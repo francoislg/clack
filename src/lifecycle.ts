@@ -45,6 +45,7 @@ import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credent
 import { getAuthDirSync } from "./secureDir.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
+import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 
 // ---------------------------------------------------------------------------
 // Dependency Injection
@@ -95,6 +96,7 @@ export interface LifecycleDeps {
   loadAndInstallPlugins: typeof loadAndInstallPlugins;
   checkServedToolServers: typeof checkServedToolServers;
   checkTokenScopes: typeof checkTokenScopes;
+  checkUserSkillSizes: typeof checkUserSkillSizes;
   flushOwnerNotices: () => Promise<void>;
 }
 
@@ -143,6 +145,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   loadAndInstallPlugins,
   checkServedToolServers,
   checkTokenScopes,
+  checkUserSkillSizes,
   flushOwnerNotices: () => flushOwnerNotices(),
 };
 
@@ -436,7 +439,10 @@ export async function restartAll(
     // Step 9: Restart all schedulers and watchers
     startSchedulers(deps);
 
-    // Step 10: Retry queued owner notices whose send failed, now that everything is back up
+    // Step 9.5: Tell the owner about user skills whose body is over the cap
+    deps.checkUserSkillSizes(config);
+
+    // Step 10: Send queued owner notices, retrying any whose send failed
     await deps.flushOwnerNotices();
 
     for (const w of warnings) {

@@ -4,6 +4,7 @@ import { testMCP } from "./claude/testMcp.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
+import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 import { reconcileMemoryReviewCron } from "./memory/dailyReview.js";
 import { loadConfig, getConfig } from "./config.js";
 import { loadGitHubCredentials, validateGitHubApp, gitHubCredentialsExist } from "./github.js";
@@ -329,7 +330,8 @@ async function main(): Promise<void> {
   }
 
   // Step 4.4: DM the owner about MCP servers refused while loading the registry — those
-  // notices were queued before the Slack client existed.
+  // notices were queued before the Slack client existed — and about user skills over the cap.
+  checkUserSkillSizes(getConfig());
   await flushOwnerNotices();
 
   // Step 4.5: List every tool server — on-demand plugin servers included — under the live

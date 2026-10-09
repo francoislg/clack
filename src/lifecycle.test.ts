@@ -69,6 +69,7 @@ function createMockDeps() {
   const mockCheckServedToolServers = vi.fn<LifecycleDeps["checkServedToolServers"]>(async () => []);
   const mockCheckTokenScopes = vi.fn<LifecycleDeps["checkTokenScopes"]>(async () => []);
   const mockFlushOwnerNotices = vi.fn<LifecycleDeps["flushOwnerNotices"]>(async () => undefined);
+  const mockCheckUserSkillSizes = vi.fn<LifecycleDeps["checkUserSkillSizes"]>();
   const mockStartManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["startManagedFilesSweepScheduler"]>();
   const mockStopManagedFilesSweepScheduler =
@@ -114,6 +115,7 @@ function createMockDeps() {
     mockCheckServedToolServers,
     mockCheckTokenScopes,
     mockFlushOwnerNotices,
+    mockCheckUserSkillSizes,
     mockStartManagedFilesSweepScheduler,
     mockStopManagedFilesSweepScheduler,
   };
@@ -163,6 +165,7 @@ function createMockDeps() {
     loadAndInstallPlugins: mockLoadAndInstallPlugins,
     checkServedToolServers: mockCheckServedToolServers,
     checkTokenScopes: mockCheckTokenScopes,
+    checkUserSkillSizes: mockCheckUserSkillSizes,
     flushOwnerNotices: mockFlushOwnerNotices,
   };
 
@@ -483,6 +486,20 @@ describe("restartAll", () => {
     );
     assert.ok(
       mocks.mockCheckTokenScopes.mock.invocationCallOrder[0] <
+        mocks.mockFlushOwnerNotices.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("checks user skill sizes against the reloaded config before flushing owner notices", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.deepEqual(mocks.mockCheckUserSkillSizes.mock.calls, [
+      [mocks.mockGetConfig.mock.results[0].value],
+    ]);
+    assert.ok(
+      mocks.mockCheckUserSkillSizes.mock.invocationCallOrder[0] <
         mocks.mockFlushOwnerNotices.mock.invocationCallOrder[0],
     );
   });

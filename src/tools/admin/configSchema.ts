@@ -582,6 +582,12 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
           type: "boolean",
           description: "false (or absent) → fully inert (no tools, no Home Tab section).",
         },
+        maxBodyChars: {
+          type: "number",
+          description:
+            "Cap on a skill body's trimmed length, in characters. Integer in [1000, 200000].",
+          default: 30000,
+        },
       },
     },
     submitResponse: {

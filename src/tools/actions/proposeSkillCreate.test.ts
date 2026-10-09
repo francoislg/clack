@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createProposeSkillCreateTool, type ProposeSkillCreateDeps } from "./proposeSkillCreate.js";
 import { parseToolResult, toolResultText } from "../testHelpers.js";
@@ -9,6 +9,7 @@ import type { Config } from "../../config.js";
 function makeCtx(opts?: {
   userSkillsEnabled?: boolean;
   role?: QueryToolContext["role"];
+  maxBodyChars?: number;
 }): QueryToolContext {
   return {
     mode: "query",
@@ -16,7 +17,9 @@ function makeCtx(opts?: {
     role: opts?.role ?? "member",
     session: { sessionId: "S", channelId: "C" } as QueryToolContext["session"],
     config: {
-      userSkills: opts?.userSkillsEnabled ? { enabled: true } : undefined,
+      userSkills: opts?.userSkillsEnabled
+        ? { enabled: true, ...(opts.maxBodyChars ? { maxBodyChars: opts.maxBodyChars } : {}) }
+        : undefined,
     } as Config,
     changesWorkflowEnabled: false,
     cronUserSchedules: false,
@@ -27,6 +30,7 @@ function makeDeps(overrides?: Partial<ProposeSkillCreateDeps>): ProposeSkillCrea
   return {
     validateSlug: vi.fn(() => ({ ok: true as const })),
     validateDescription: vi.fn(() => ({ ok: true as const })),
+    validateBody: vi.fn<ProposeSkillCreateDeps["validateBody"]>(() => ({ ok: true })),
     userSkillExists: vi.fn(() => false),
     ...overrides,
   };
@@ -120,5 +124,37 @@ describe("propose_skill_create", () => {
     if (intent?.type === "skill_create") {
       assert.equal(intent.description, "trimmed");
     }
+  });
+
+  it("validates the body against the default cap", async () => {
+    const deps = makeDeps();
+    await call(makeCtx({ userSkillsEnabled: true }), deps, {
+      name: "copy-improver",
+      description: "y",
+      body: "the body",
+    });
+    expect(deps.validateBody).toHaveBeenCalledWith("the body", 30_000);
+  });
+
+  it("validates the body against the configured cap", async () => {
+    const deps = makeDeps();
+    await call(makeCtx({ userSkillsEnabled: true, maxBodyChars: 50_000 }), deps, {
+      name: "copy-improver",
+      description: "y",
+      body: "the body",
+    });
+    expect(deps.validateBody).toHaveBeenCalledWith("the body", 50_000);
+  });
+
+  it("refuses an oversized body without staging", async () => {
+    const reason = "Skill body is 30,001 characters; the cap is 30,000. Tighten it before saving.";
+    const deps = makeDeps({ validateBody: vi.fn(() => ({ ok: false as const, reason })) });
+    const { result, intentStore } = await call(makeCtx({ userSkillsEnabled: true }), deps, {
+      name: "copy-improver",
+      description: "y",
+      body: "x".repeat(30_001),
+    });
+    assert.deepEqual(JSON.parse(toolResultText(result)), { error: reason });
+    assert.equal(intentStore.getAll().size, 0);
   });
 });

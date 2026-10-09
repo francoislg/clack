@@ -18,6 +18,7 @@ import {
   setUserSkillsDeps,
   resetUserSkillsDeps,
   defaultUserSkillsDeps,
+  DEFAULT_USER_SKILL_MAX_BODY_CHARS,
 } from "../../userSkills.js";
 import { clearUserSkillBodyCache } from "../../userSkillsBodyCache.js";
 
@@ -337,6 +338,7 @@ describe("load_skill — user-skills pack", () => {
       description: "When the user wants X",
       body: "# Body\n\nDo X.",
       ownerUserId: "U_ALICE",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     const tool = createLoadSkillTool(makeCtx(undefined, {}, true), makeDeps());
     const result = await callHandler(tool, { pack: "user-skills", skill: "copy-improver" });
@@ -346,12 +348,28 @@ describe("load_skill — user-skills pack", () => {
     assert.match(text, /# Body/);
   });
 
+  it("returns the full body of a skill stored over the cap", async () => {
+    const body = `# Big\n\n${"x".repeat(99_000)}`;
+    writeUserSkill({
+      slug: "copy-improver",
+      description: "When the user wants X",
+      body,
+      ownerUserId: "U_ALICE",
+      maxBodyChars: 200_000,
+    });
+    const tool = createLoadSkillTool(makeCtx(undefined, {}, true), makeDeps());
+    const result = await callHandler(tool, { pack: "user-skills", skill: "copy-improver" });
+    assert.equal(isError(result), false);
+    assert.ok(extractText(result).includes(body));
+  });
+
   it("rejects when feature is disabled", async () => {
     writeUserSkill({
       slug: "foo",
       description: "d",
       body: "b",
       ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     const tool = createLoadSkillTool(makeCtx(undefined, {}, false), makeDeps());
     const result = await callHandler(tool, { pack: "user-skills", skill: "foo" });
@@ -372,6 +390,7 @@ describe("load_skill — user-skills pack", () => {
       description: "d",
       body: "b",
       ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     disableUserSkill("foo");
     const tool = createLoadSkillTool(makeCtx(undefined, {}, true), makeDeps());
@@ -386,6 +405,7 @@ describe("load_skill — user-skills pack", () => {
       description: "d",
       body: "b",
       ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     const deps = makeDeps();
     const tool = createLoadSkillTool(makeCtx(undefined, {}, true), deps);

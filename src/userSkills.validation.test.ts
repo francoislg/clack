@@ -1,6 +1,13 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { validateSlug, validateDescription } from "./userSkills.js";
+import {
+  validateSlug,
+  validateDescription,
+  validateBody,
+  skillBodyLength,
+  resolveMaxBodyChars,
+  DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+} from "./userSkills.js";
 
 describe("validateSlug", () => {
   it("accepts simple lowercase names", () => {
@@ -68,5 +75,43 @@ describe("validateDescription", () => {
 
   it("rejects 1025 chars", () => {
     assert.equal(validateDescription("a".repeat(1025)).ok, false);
+  });
+});
+
+describe("validateBody", () => {
+  it("accepts a body at the cap", () => {
+    assert.deepEqual(validateBody("x".repeat(30_000), 30_000), { ok: true });
+  });
+
+  it("measures the trimmed body", () => {
+    assert.deepEqual(validateBody(`  ${"x".repeat(30_000)}\n\n`, 30_000), { ok: true });
+  });
+
+  it("refuses a body over the cap, giving its length and the cap", () => {
+    assert.deepEqual(validateBody("x".repeat(40_000), 30_000), {
+      ok: false,
+      reason: "Skill body is 40,000 characters; the cap is 30,000. Tighten it before saving.",
+    });
+  });
+});
+
+describe("skillBodyLength", () => {
+  it("measures the trimmed body", () => {
+    assert.equal(skillBodyLength("  abc \n"), 3);
+  });
+});
+
+describe("resolveMaxBodyChars", () => {
+  it("defaults to 30,000", () => {
+    assert.equal(DEFAULT_USER_SKILL_MAX_BODY_CHARS, 30_000);
+    assert.equal(resolveMaxBodyChars({}), 30_000);
+    assert.equal(resolveMaxBodyChars({ userSkills: { enabled: true } }), 30_000);
+  });
+
+  it("returns the configured cap", () => {
+    assert.equal(
+      resolveMaxBodyChars({ userSkills: { enabled: true, maxBodyChars: 50_000 } }),
+      50_000,
+    );
   });
 });

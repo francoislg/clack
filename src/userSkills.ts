@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { getDataDir } from "./config.js";
+import { getDataDir, type UserSkillsConfig } from "./config.js";
 import { logger } from "./logger.js";
 
 /**
@@ -89,6 +89,50 @@ export function validateDescription(desc: string): ValidationResult {
     return { ok: false, reason: `Description must be ${DESCRIPTION_MAX} characters or fewer` };
   }
   return { ok: true };
+}
+
+export const DEFAULT_USER_SKILL_MAX_BODY_CHARS = 30_000;
+
+/** The effective body cap: `userSkills.maxBodyChars`, or the default. */
+export function resolveMaxBodyChars(config: { userSkills?: UserSkillsConfig }): number {
+  return config.userSkills?.maxBodyChars ?? DEFAULT_USER_SKILL_MAX_BODY_CHARS;
+}
+
+const formatCount = (n: number): string => n.toLocaleString("en-US");
+
+/** The length the body cap is measured on: the trimmed body, as stored. */
+export function skillBodyLength(body: string): number {
+  return body.trim().length;
+}
+
+/** Rejects a body whose trimmed length exceeds `maxChars`. */
+export function validateBody(body: string, maxChars: number): ValidationResult {
+  const length = skillBodyLength(body);
+  if (length > maxChars) {
+    return {
+      ok: false,
+      reason: `Skill body is ${formatCount(length)} characters; the cap is ${formatCount(maxChars)}. Tighten it before saving.`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Thrown by the storage operations when a body is over the cap. */
+export class SkillBodyTooLongError extends Error {
+  readonly length: number;
+  readonly cap: number;
+
+  constructor(length: number, cap: number, message: string) {
+    super(message);
+    this.name = "SkillBodyTooLongError";
+    this.length = length;
+    this.cap = cap;
+  }
+}
+
+function assertBodyWithinCap(body: string, maxChars: number): void {
+  const check = validateBody(body, maxChars);
+  if (!check.ok) throw new SkillBodyTooLongError(skillBodyLength(body), maxChars, check.reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +406,7 @@ export interface CreateUserSkillInput {
   body: string;
   ownerUserId: string;
   editableByAnyone?: boolean;
+  maxBodyChars: number;
 }
 
 export function writeUserSkill(input: CreateUserSkillInput): UserSkill {
@@ -369,6 +414,7 @@ export function writeUserSkill(input: CreateUserSkillInput): UserSkill {
   if (!slugCheck.ok) throw new Error(`Invalid skill name: ${slugCheck.reason}`);
   const descCheck = validateDescription(input.description);
   if (!descCheck.ok) throw new Error(`Invalid description: ${descCheck.reason}`);
+  assertBodyWithinCap(input.body, input.maxBodyChars);
 
   const dir = getSkillDir(input.slug);
   deps.mkdirSync(dir, { recursive: true });
@@ -416,6 +462,7 @@ export interface UpdateUserSkillInput {
   description?: string;
   body?: string;
   editableByAnyone?: boolean;
+  maxBodyChars: number;
 }
 
 export function updateUserSkill(input: UpdateUserSkillInput): UserSkill {
@@ -435,6 +482,7 @@ export function updateUserSkill(input: UpdateUserSkillInput): UserSkill {
     const descCheck = validateDescription(input.description);
     if (!descCheck.ok) throw new Error(`Invalid description: ${descCheck.reason}`);
   }
+  if (input.body !== undefined) assertBodyWithinCap(input.body, input.maxBodyChars);
 
   const now = deps.now().toISOString();
   const newDescription = (input.description ?? existing.description).trim();

@@ -252,6 +252,8 @@ export type SkillPluginRegistry = Record<string, SkillPluginEntry>;
  */
 export interface UserSkillsConfig {
   enabled: boolean;
+  /** Cap on a skill body's trimmed length, in characters. Default 30,000, range [1,000, 200,000]. */
+  maxBodyChars?: number;
 }
 
 /**

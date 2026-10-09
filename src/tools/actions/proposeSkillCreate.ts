@@ -7,18 +7,22 @@ import { canCreateUserSkill } from "../../permissions.js";
 import {
   validateSlug as defaultValidateSlug,
   validateDescription as defaultValidateDescription,
+  validateBody as defaultValidateBody,
   userSkillExists as defaultUserSkillExists,
+  resolveMaxBodyChars,
 } from "../../userSkills.js";
 
 export interface ProposeSkillCreateDeps {
   validateSlug: typeof defaultValidateSlug;
   validateDescription: typeof defaultValidateDescription;
+  validateBody: typeof defaultValidateBody;
   userSkillExists: typeof defaultUserSkillExists;
 }
 
 export const defaultProposeSkillCreateDeps: ProposeSkillCreateDeps = {
   validateSlug: defaultValidateSlug,
   validateDescription: defaultValidateDescription,
+  validateBody: defaultValidateBody,
   userSkillExists: defaultUserSkillExists,
 };
 
@@ -56,6 +60,9 @@ export function createProposeSkillCreateTool(
 
       const descCheck = deps.validateDescription(args.description);
       if (!descCheck.ok) return errorResult(`Invalid description: ${descCheck.reason}`);
+
+      const bodyCheck = deps.validateBody(args.body, resolveMaxBodyChars(ctx.config));
+      if (!bodyCheck.ok) return errorResult(bodyCheck.reason);
 
       if (deps.userSkillExists(args.name)) {
         return errorResult(

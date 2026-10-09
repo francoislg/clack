@@ -18,8 +18,12 @@ import {
   deleteUserSkill,
   validateSlug,
   validateDescription,
+  validateBody,
+  skillBodyLength,
+  resolveMaxBodyChars,
   userSkillExists,
 } from "../../userSkills.js";
+import { getConfig } from "../../config.js";
 import {
   buildCreateSkillModal,
   buildEditSkillModal,
@@ -41,7 +45,7 @@ import {
   EDITABLE_OPTION_VALUE,
 } from "../userSkillsHomeTab.js";
 import { publishHomeView, openOrPushModal } from "./homeTab.js";
-import { t } from "../../i18n/t.js";
+import { formatNumber, t } from "../../i18n/t.js";
 
 /**
  * Wires up the Skills section of the Home Tab: open Create/Edit modals, submit those
@@ -232,6 +236,10 @@ function registerCreateSubmit(app: App): void {
     const descCheck = validateDescription(description);
     if (!descCheck.ok) errors[BLOCK_DESCRIPTION] = descCheck.reason;
 
+    const maxBodyChars = resolveMaxBodyChars(getConfig());
+    const bodyError = bodyTooLongError(bodyText, maxBodyChars);
+    if (bodyError) errors[BLOCK_BODY] = bodyError;
+
     if (Object.keys(errors).length > 0) {
       await ack({ response_action: "errors", errors });
       return;
@@ -252,6 +260,7 @@ function registerCreateSubmit(app: App): void {
         description,
         body: bodyText,
         ownerUserId: userId,
+        maxBodyChars,
       });
       await ack();
       await refreshHomeView(client, userId);
@@ -315,6 +324,13 @@ function registerEditSubmit(app: App): void {
       return;
     }
 
+    const maxBodyChars = resolveMaxBodyChars(getConfig());
+    const bodyError = bodyText === null ? null : bodyTooLongError(bodyText, maxBodyChars);
+    if (bodyError) {
+      await ack({ response_action: "errors", errors: { [BLOCK_BODY]: bodyError } });
+      return;
+    }
+
     // The editable-by-everyone checkbox is rendered only for managers; only honor it
     // when the submitter can actually manage the skill (defense-in-depth).
     const canManage = canManageUserSkill(role, existing.ownerUserId, userId);
@@ -327,8 +343,8 @@ function registerEditSubmit(app: App): void {
       // the existing body — never round-trip through Slack and risk truncation.
       const updates =
         bodyText === null
-          ? { slug: metadata.slug, description, editableByAnyone }
-          : { slug: metadata.slug, description, body: bodyText, editableByAnyone };
+          ? { slug: metadata.slug, description, editableByAnyone, maxBodyChars }
+          : { slug: metadata.slug, description, body: bodyText, editableByAnyone, maxBodyChars };
       updateUserSkill(updates);
       await ack();
       await refreshHomeView(client, userId);
@@ -345,6 +361,15 @@ function registerEditSubmit(app: App): void {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** The localized body-field error for a body over the cap, or null when it fits. */
+function bodyTooLongError(body: string, maxBodyChars: number): string | null {
+  if (validateBody(body, maxBodyChars).ok) return null;
+  return t("userSkills.body_too_long", {
+    length: formatNumber(skillBodyLength(body)),
+    cap: formatNumber(maxBodyChars),
+  });
+}
 
 function extractSlug(body: BlockAction, prefix: string): string | null {
   const action = body.actions[0];

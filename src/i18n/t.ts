@@ -64,6 +64,11 @@ export function t<K extends StringKey>(key: K, ...args: Args<(typeof en)[K]>): s
   return interpolate(template, vars as Record<string, string | number>);
 }
 
+/** Formats a number for the active language (e.g. "40,000" in English). */
+export function formatNumber(n: number): string {
+  return n.toLocaleString(LANGUAGE_METADATA[activeLanguage()].locale);
+}
+
 export function getActiveLanguageMetadata() {
   return LANGUAGE_METADATA[activeLanguage()];
 }

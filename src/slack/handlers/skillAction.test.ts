@@ -1,11 +1,12 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { App, BlockAction } from "@slack/bolt";
 import { registerSkillActionHandler, type SkillActionDeps } from "./skillAction.js";
 import type { StagedIntent } from "../../tools/types.js";
 import type { UserRole } from "../../roles.js";
-import type { UserSkill } from "../../userSkills.js";
+import { SkillBodyTooLongError, type UserSkill } from "../../userSkills.js";
 import type { SessionInfo } from "../activeSessions.js";
+import { t } from "../../i18n/t.js";
 
 // ---------------------------------------------------------------------------
 // Test scaffolding
@@ -131,6 +132,7 @@ function makeDeps(
     readUserSkill: () => overrides.existing ?? null,
     userSkillExists: () => overrides.userSkillExists ?? false,
     errorMessage: (e) => (e instanceof Error ? e.message : String(e)),
+    getMaxBodyChars: () => 20_000,
   };
 
   return {
@@ -220,6 +222,71 @@ describe("skillAction handler — create", () => {
     const { respond, postMessage } = await invoke(bundle, body);
     assert.equal(respond.mock.calls.length, 0);
     assert.equal(postMessage.mock.calls.length, 1);
+  });
+});
+
+describe("skillAction handler — body cap", () => {
+  it("passes the resolved cap to writeUserSkill", async () => {
+    const intent: StagedIntent = {
+      type: "skill_create",
+      slug: "copy-improver",
+      description: "d",
+      body: "b",
+      ownerUserId: "U_OWNER",
+    };
+    const bundle = makeDeps({ intent, role: "member", userSkillExists: false });
+    await invoke(bundle);
+    assert.equal(bundle.writeUserSkill.mock.calls[0][0].maxBodyChars, 20_000);
+  });
+
+  it("shows the storage refusal when the cap was lowered after staging", async () => {
+    const intent: StagedIntent = {
+      type: "skill_create",
+      slug: "copy-improver",
+      description: "d",
+      body: "x".repeat(25_000),
+      ownerUserId: "U_OWNER",
+    };
+    const bundle = makeDeps({ intent, role: "member", userSkillExists: false });
+    bundle.writeUserSkill.mockImplementation(() => {
+      throw new SkillBodyTooLongError(25_000, 20_000, "English reason");
+    });
+    const { postEphemeral, postMessage } = await invoke(bundle);
+    assert.equal(postMessage.mock.calls.length, 0);
+    assert.equal(postEphemeral.mock.calls.length, 1);
+    expect(postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: t("userSkills.create_failed", {
+          slug: "copy-improver",
+          error: t("userSkills.body_too_long", { length: "25,000", cap: "20,000" }),
+        }),
+      }),
+    );
+  });
+
+  it("shows the storage refusal of a skill_update body over a lowered cap", async () => {
+    const intent: StagedIntent = { type: "skill_update", slug: "foo", body: "x".repeat(25_000) };
+    const bundle = makeDeps({ intent, role: "member", existing: baseSkill });
+    bundle.updateUserSkill.mockImplementation(() => {
+      throw new SkillBodyTooLongError(25_000, 20_000, "English reason");
+    });
+    const { postEphemeral, postMessage } = await invoke(bundle);
+    assert.equal(postMessage.mock.calls.length, 0);
+    expect(postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: t("userSkills.update_failed", {
+          slug: "foo",
+          error: t("userSkills.body_too_long", { length: "25,000", cap: "20,000" }),
+        }),
+      }),
+    );
+  });
+
+  it("passes the resolved cap to updateUserSkill", async () => {
+    const intent: StagedIntent = { type: "skill_update", slug: "foo", body: "new" };
+    const bundle = makeDeps({ intent, role: "member", existing: baseSkill });
+    await invoke(bundle);
+    assert.equal(bundle.updateUserSkill.mock.calls[0][0].maxBodyChars, 20_000);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   setUserSkillsDeps,
   resetUserSkillsDeps,
   defaultUserSkillsDeps,
+  DEFAULT_USER_SKILL_MAX_BODY_CHARS,
 } from "./userSkills.js";
 import { getUserSkillBody, clearUserSkillBodyCache, _cacheSize } from "./userSkillsBodyCache.js";
 
@@ -42,7 +43,13 @@ describe("getUserSkillBody", () => {
   });
 
   it("reads from disk on first call (not from cache)", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "BODY", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "BODY",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const res = getUserSkillBody("foo");
     assert.equal(res.ok, true);
     if (!res.ok) return;
@@ -51,7 +58,13 @@ describe("getUserSkillBody", () => {
   });
 
   it("returns cached body on repeat call with unchanged mtime", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "BODY", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "BODY",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const r1 = getUserSkillBody("foo");
     const r2 = getUserSkillBody("foo");
     assert.equal(r1.ok, true);
@@ -63,7 +76,13 @@ describe("getUserSkillBody", () => {
   });
 
   it("re-reads when mtime changes", async () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "OLD", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "OLD",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const r1 = getUserSkillBody("foo");
     assert.equal(r1.ok, true);
     if (!r1.ok) return;
@@ -71,7 +90,13 @@ describe("getUserSkillBody", () => {
 
     // Wait long enough that mtime resolution captures the change.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    writeUserSkill({ slug: "foo", description: "d", body: "NEW", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "NEW",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
 
     const r2 = getUserSkillBody("foo");
     assert.equal(r2.ok, true);
@@ -81,7 +106,13 @@ describe("getUserSkillBody", () => {
   });
 
   it("rejects disabled skill as not_found", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "BODY", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "BODY",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     getUserSkillBody("foo"); // populate cache
     disableUserSkill("foo");
     const res = getUserSkillBody("foo");
@@ -96,8 +127,20 @@ describe("clearUserSkillBodyCache", () => {
   afterEach(teardown);
 
   it("clears all entries when called with no args", () => {
-    writeUserSkill({ slug: "a", description: "d", body: "x", ownerUserId: "U" });
-    writeUserSkill({ slug: "b", description: "d", body: "x", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "a",
+      description: "d",
+      body: "x",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    writeUserSkill({
+      slug: "b",
+      description: "d",
+      body: "x",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     getUserSkillBody("a");
     getUserSkillBody("b");
     assert.equal(_cacheSize(), 2);
@@ -106,8 +149,20 @@ describe("clearUserSkillBodyCache", () => {
   });
 
   it("clears a single entry when called with a slug", () => {
-    writeUserSkill({ slug: "a", description: "d", body: "x", ownerUserId: "U" });
-    writeUserSkill({ slug: "b", description: "d", body: "x", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "a",
+      description: "d",
+      body: "x",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    writeUserSkill({
+      slug: "b",
+      description: "d",
+      body: "x",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     getUserSkillBody("a");
     getUserSkillBody("b");
     clearUserSkillBodyCache("a");
@@ -115,7 +170,13 @@ describe("clearUserSkillBodyCache", () => {
   });
 
   it("is a no-op for unknown slug", () => {
-    writeUserSkill({ slug: "a", description: "d", body: "x", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "a",
+      description: "d",
+      body: "x",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     getUserSkillBody("a");
     clearUserSkillBodyCache("ghost");
     assert.equal(_cacheSize(), 1);

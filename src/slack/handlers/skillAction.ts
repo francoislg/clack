@@ -20,9 +20,12 @@ import {
   deleteUserSkill,
   readUserSkill,
   userSkillExists,
+  resolveMaxBodyChars,
 } from "../../userSkills.js";
+import { getConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { t } from "../../i18n/t.js";
+import { skillErrorText } from "./skillErrorText.js";
 import type { UserRole } from "../../roles.js";
 
 /**
@@ -45,6 +48,7 @@ export interface SkillActionDeps {
   readUserSkill: typeof readUserSkill;
   userSkillExists: typeof userSkillExists;
   errorMessage: (err: unknown) => string;
+  getMaxBodyChars: () => number;
 }
 
 export const defaultSkillActionDeps: SkillActionDeps = {
@@ -60,6 +64,7 @@ export const defaultSkillActionDeps: SkillActionDeps = {
   readUserSkill,
   userSkillExists,
   errorMessage,
+  getMaxBodyChars: () => resolveMaxBodyChars(getConfig()),
 };
 
 export function registerSkillActionHandler(
@@ -160,6 +165,7 @@ async function applyCreate(
       description: intent.description,
       body: intent.body,
       ownerUserId: intent.ownerUserId,
+      maxBodyChars: deps.getMaxBodyChars(),
     });
     await client.chat.postMessage({
       channel: sessionInfo.channelId,
@@ -174,7 +180,7 @@ async function applyCreate(
       thread_ts: sessionInfo.threadTs,
       text: t("userSkills.create_failed", {
         slug: intent.slug,
-        error: deps.errorMessage(error),
+        error: skillErrorText(error),
       }),
     });
   }
@@ -219,6 +225,7 @@ async function applyUpdate(
       description: intent.description,
       body: intent.body,
       editableByAnyone: intent.editableByAnyone,
+      maxBodyChars: deps.getMaxBodyChars(),
     });
     await client.chat.postMessage({
       channel: sessionInfo.channelId,
@@ -233,7 +240,7 @@ async function applyUpdate(
       thread_ts: sessionInfo.threadTs,
       text: t("userSkills.update_failed", {
         slug: intent.slug,
-        error: deps.errorMessage(error),
+        error: skillErrorText(error),
       }),
     });
   }

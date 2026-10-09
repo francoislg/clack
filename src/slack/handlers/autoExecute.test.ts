@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
 import type { ClaudeResponse } from "../../claude/index.js";
@@ -12,12 +12,13 @@ import type {
   Action,
 } from "../../tools/types.js";
 import type { UserRole } from "../../roles.js";
-import type { UserSkill } from "../../userSkills.js";
+import { SkillBodyTooLongError, type UserSkill } from "../../userSkills.js";
 import type { SessionContext } from "../../sessions.js";
 import type { SessionInfo } from "../activeSessions.js";
 import type { SlackDeliveryContext } from "./changeAction.js";
 import { handleAutoExecuteActions, type AutoExecuteDeps } from "./autoExecute.js";
 import { stub } from "../../testStubs.js";
+import { t } from "../../i18n/t.js";
 
 // ============================================================================
 // Mocks
@@ -141,6 +142,7 @@ function makeDeps(): AutoExecuteDeps {
     registerThreadSession: mockRegisterThreadSession,
     seedEphemeralRule: mockSeedEphemeralRule,
     restoreSession: mockActiveSessions.restore,
+    getMaxBodyChars: () => 20_000,
   };
 }
 
@@ -633,6 +635,83 @@ describe("handleAutoExecuteActions — intent resolution", () => {
 // ============================================================================
 // config_update intent
 // ============================================================================
+
+describe("handleAutoExecuteActions — skill body cap", () => {
+  const baseSkill: UserSkill = {
+    slug: "copy-improver",
+    description: "d",
+    body: "b",
+    ownerUserId: "U001",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const tooLong = () => new SkillBodyTooLongError(25_000, 20_000, "English reason");
+  const localized = t("userSkills.body_too_long", { length: "25,000", cap: "20,000" });
+
+  function skillParams(intent: Extract<StagedIntent, { type: "skill_create" | "skill_update" }>) {
+    return makeBaseParams({
+      response: makeResponseWithActions(
+        { blocks: [], actions: [{ type: intent.type, ref: "s1", auto: true }] },
+        { s1: intent },
+      ),
+    });
+  }
+
+  it("passes the resolved cap to writeUserSkill on skill_create", async () => {
+    const writeUserSkill = vi.fn<AutoExecuteDeps["writeUserSkill"]>(() => baseSkill);
+    const deps = { ...makeDeps(), writeUserSkill };
+    await handleAutoExecuteActions(
+      skillParams({
+        type: "skill_create",
+        slug: "copy-improver",
+        description: "d",
+        body: "b",
+        ownerUserId: "U001",
+      }),
+      deps,
+    );
+    assert.equal(writeUserSkill.mock.calls[0][0].maxBodyChars, 20_000);
+  });
+
+  it("reports a skill_create refused by storage", async () => {
+    const writeUserSkill = vi.fn<AutoExecuteDeps["writeUserSkill"]>(() => {
+      throw tooLong();
+    });
+    const deps = { ...makeDeps(), writeUserSkill };
+    await handleAutoExecuteActions(
+      skillParams({
+        type: "skill_create",
+        slug: "copy-improver",
+        description: "d",
+        body: "x".repeat(25_000),
+        ownerUserId: "U001",
+      }),
+      deps,
+    );
+    expect(mockPostMessageFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: t("userSkills.create_failed", { slug: "copy-improver", error: localized }),
+      }),
+    );
+  });
+
+  it("reports a skill_update body refused by storage after the cap was lowered", async () => {
+    const updateUserSkill = vi.fn<AutoExecuteDeps["updateUserSkill"]>(() => {
+      throw tooLong();
+    });
+    const deps = { ...makeDeps(), updateUserSkill, readUserSkill: () => baseSkill };
+    await handleAutoExecuteActions(
+      skillParams({ type: "skill_update", slug: "copy-improver", body: "x".repeat(25_000) }),
+      deps,
+    );
+    assert.equal(updateUserSkill.mock.calls[0][0].maxBodyChars, 20_000);
+    expect(mockPostMessageFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: t("userSkills.update_failed", { slug: "copy-improver", error: localized }),
+      }),
+    );
+  });
+});
 
 describe("handleAutoExecuteActions — config_update", () => {
   it("writes the instruction file and posts a success message", async () => {

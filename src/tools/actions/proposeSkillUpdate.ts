@@ -6,16 +6,20 @@ import { textResult, errorResult } from "../helpers.js";
 import { canEditUserSkillContent, canManageUserSkill } from "../../permissions.js";
 import {
   validateDescription as defaultValidateDescription,
+  validateBody as defaultValidateBody,
   readUserSkill as defaultReadUserSkill,
+  resolveMaxBodyChars,
 } from "../../userSkills.js";
 
 export interface ProposeSkillUpdateDeps {
   validateDescription: typeof defaultValidateDescription;
+  validateBody: typeof defaultValidateBody;
   readUserSkill: typeof defaultReadUserSkill;
 }
 
 export const defaultProposeSkillUpdateDeps: ProposeSkillUpdateDeps = {
   validateDescription: defaultValidateDescription,
+  validateBody: defaultValidateBody,
   readUserSkill: defaultReadUserSkill,
 };
 
@@ -91,6 +95,10 @@ export function createProposeSkillUpdateTool(
       if (args.description !== undefined) {
         const descCheck = deps.validateDescription(args.description);
         if (!descCheck.ok) return errorResult(`Invalid description: ${descCheck.reason}`);
+      }
+      if (args.body !== undefined) {
+        const bodyCheck = deps.validateBody(args.body, resolveMaxBodyChars(ctx.config));
+        if (!bodyCheck.ok) return errorResult(bodyCheck.reason);
       }
 
       const ref = intentStore.stage({

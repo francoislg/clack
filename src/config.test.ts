@@ -1681,6 +1681,30 @@ describe("userSkills config", () => {
     );
   });
 
+  it("accepts maxBodyChars", () => {
+    writeConfig(minimalConfig({ userSkills: { enabled: true, maxBodyChars: 50000 } }));
+    const cfg = loadConfig(configPath, true);
+    assert.deepEqual(cfg.userSkills, { enabled: true, maxBodyChars: 50000 });
+  });
+
+  for (const maxBodyChars of [1000, 200000]) {
+    it(`accepts maxBodyChars at the bound ${maxBodyChars}`, () => {
+      writeConfig(minimalConfig({ userSkills: { enabled: true, maxBodyChars } }));
+      const cfg = loadConfig(configPath, true);
+      assert.equal(cfg.userSkills?.maxBodyChars, maxBodyChars);
+    });
+  }
+
+  for (const maxBodyChars of [500, 200001, 30000.5, "30000"]) {
+    it(`rejects maxBodyChars ${JSON.stringify(maxBodyChars)}`, () => {
+      writeConfig(minimalConfig({ userSkills: { enabled: true, maxBodyChars } }));
+      assert.throws(
+        () => loadConfig(configPath, true),
+        (err: unknown) => err instanceof Error && err.message.includes("userSkills.maxBodyChars"),
+      );
+    });
+  }
+
   it("rejects unknown sibling keys", () => {
     writeConfig(minimalConfig({ userSkills: { enabled: true, packs: {} } }));
     assert.throws(

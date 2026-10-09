@@ -632,6 +632,12 @@ export const en = {
   "userSkills.label.restoring": "Restoring skill `{slug}`",
   "userSkills.label.listing": "Listing user skills",
   "userSkills.label.loading": "Loading skill `{slug}`",
+  "userSkills.body_too_long":
+    "The body is {length} characters; the cap is {cap}. Shorten it before saving.",
+  "userSkills.oversized.dm_title": ":warning: {count} user skill(s) have a body over the size cap",
+  "userSkills.oversized.dm_entry": "• `{slug}`: {length} characters (cap {cap})",
+  "userSkills.oversized.dm_footer":
+    "These skills still load, but their body can't be edited until it is shortened below the cap (`userSkills.maxBodyChars`).",
 
   // ─── Slack Assistant ───────────────────────────────────────────────
   "assistant.greeting": "Hi! Ask me anything about the codebase.",

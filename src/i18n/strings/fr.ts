@@ -654,6 +654,13 @@ export const fr: Partial<Record<StringKey, string>> = {
   "userSkills.label.restoring": "Restauration de la compétence `{slug}`",
   "userSkills.label.listing": "Liste des compétences utilisateur",
   "userSkills.label.loading": "Chargement de la compétence `{slug}`",
+  "userSkills.body_too_long":
+    "Le contenu fait {length} caractères ; la limite est de {cap}. Raccourcissez-le avant d'enregistrer.",
+  "userSkills.oversized.dm_title":
+    ":warning: {count} compétence(s) utilisateur dépassent la taille maximale du contenu",
+  "userSkills.oversized.dm_entry": "• `{slug}` : {length} caractères (limite {cap})",
+  "userSkills.oversized.dm_footer":
+    "Ces compétences se chargent toujours, mais leur contenu ne peut pas être modifié tant qu'il n'est pas raccourci sous la limite (`userSkills.maxBodyChars`).",
 
   // ─── Slack Assistant ───────────────────────────────────────────────
   "assistant.greeting": "Bonjour ! Posez-moi n'importe quelle question sur le code.",

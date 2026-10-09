@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
-import { t, _setLanguageOverrideForTesting, _resetFallbackWarnings } from "./t.js";
+import { t, formatNumber, _setLanguageOverrideForTesting, _resetFallbackWarnings } from "./t.js";
 
 describe("t() — translation helper", () => {
   beforeEach(() => {
@@ -72,5 +72,20 @@ describe("t() — translation helper", () => {
       _setLanguageOverrideForTesting(null);
       assert.doesNotThrow(() => t("_selftest.plain"));
     });
+  });
+});
+
+describe("formatNumber", () => {
+  afterEach(() => {
+    _setLanguageOverrideForTesting(null);
+  });
+
+  it("formats with the English locale by default", () => {
+    assert.equal(formatNumber(40_000), "40,000");
+  });
+
+  it("formats with the French locale when French is active", () => {
+    _setLanguageOverrideForTesting("fr");
+    assert.equal(formatNumber(40_000), (40_000).toLocaleString("fr-FR"));
   });
 });

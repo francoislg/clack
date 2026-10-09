@@ -336,28 +336,31 @@ export const skillPluginsZod = z.unknown().transform((raw, ctx): Config["skillPl
   return registry;
 });
 
-export const userSkillsZod = z.unknown().transform((raw, ctx): Config["userSkills"] => {
-  if (raw === undefined) return undefined;
-  if (!isPlainObject(raw as JsonValue)) {
-    ctx.addIssue({ code: "custom", message: "Config 'userSkills' must be an object" });
-    return z.NEVER;
-  }
-  const obj = raw as JsonObject;
-  if (typeof obj.enabled !== "boolean") {
-    ctx.addIssue({ code: "custom", message: "Config 'userSkills.enabled' must be a boolean" });
-    return z.NEVER;
-  }
-  for (const key of Object.keys(obj)) {
-    if (key !== "enabled") {
-      ctx.addIssue({
-        code: "custom",
-        message: `Config 'userSkills' contains unknown key '${key}'`,
-      });
-      return z.NEVER;
-    }
-  }
-  return { enabled: obj.enabled };
-});
+/** Inclusive bounds for `userSkills.maxBodyChars`. */
+export const USER_SKILL_MAX_BODY_CHARS_MIN = 1_000;
+export const USER_SKILL_MAX_BODY_CHARS_MAX = 200_000;
+
+const USER_SKILLS_MAX_BODY_CHARS_ERROR = `Config 'userSkills.maxBodyChars' must be an integer in [${USER_SKILL_MAX_BODY_CHARS_MIN}, ${USER_SKILL_MAX_BODY_CHARS_MAX}]`;
+
+export const userSkillsZod: z.ZodType<Config["userSkills"]> = z
+  .strictObject(
+    {
+      enabled: z.boolean({ error: "Config 'userSkills.enabled' must be a boolean" }),
+      maxBodyChars: z
+        .number({ error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
+        .int({ error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
+        .min(USER_SKILL_MAX_BODY_CHARS_MIN, { error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
+        .max(USER_SKILL_MAX_BODY_CHARS_MAX, { error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
+        .optional(),
+    },
+    {
+      error: (issue) =>
+        issue.code === "unrecognized_keys"
+          ? `Config 'userSkills' contains unknown key '${issue.keys.join("', '")}'`
+          : "Config 'userSkills' must be an object",
+    },
+  )
+  .optional();
 
 export const assistantZod = z.unknown().transform((raw, ctx): Config["assistant"] => {
   if (raw === undefined) return undefined;

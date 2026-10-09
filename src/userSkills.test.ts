@@ -18,6 +18,8 @@ import {
   defaultUserSkillsDeps,
   parseFrontmatter,
   extractBody,
+  DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+  SkillBodyTooLongError,
 } from "./userSkills.js";
 
 const tmpBase = resolve(tmpdir(), `userskills-test-${process.pid}`);
@@ -53,6 +55,7 @@ describe("writeUserSkill + readUserSkill", () => {
       description: "When the user wants X",
       body: "# Body\n\nDo this.",
       ownerUserId: "U_ALICE",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     assert.equal(created.slug, "copy-improver");
     assert.equal(created.createdAt, fixedDate.toISOString());
@@ -68,14 +71,28 @@ describe("writeUserSkill + readUserSkill", () => {
 
   it("rejects invalid slug on write", () => {
     assert.throws(
-      () => writeUserSkill({ slug: "Bad-Name", description: "x", body: "y", ownerUserId: "U" }),
+      () =>
+        writeUserSkill({
+          slug: "Bad-Name",
+          description: "x",
+          body: "y",
+          ownerUserId: "U",
+          maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+        }),
       /skill name/i,
     );
   });
 
   it("rejects empty description on write", () => {
     assert.throws(
-      () => writeUserSkill({ slug: "ok", description: "  ", body: "y", ownerUserId: "U" }),
+      () =>
+        writeUserSkill({
+          slug: "ok",
+          description: "  ",
+          body: "y",
+          ownerUserId: "U",
+          maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+        }),
       /description/i,
     );
   });
@@ -90,12 +107,24 @@ describe("writeUserSkill + readUserSkill", () => {
 
   it("userSkillExists tracks create", () => {
     assert.equal(userSkillExists("foo"), false);
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(userSkillExists("foo"), true);
   });
 
   it("preserves ownerUserId and createdAt on re-create", () => {
-    writeUserSkill({ slug: "foo", description: "first", body: "b1", ownerUserId: "U_ALICE" });
+    writeUserSkill({
+      slug: "foo",
+      description: "first",
+      body: "b1",
+      ownerUserId: "U_ALICE",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     setUserSkillsDeps({
       ...defaultUserSkillsDeps,
       getDataDir: () => dataDir,
@@ -106,10 +135,97 @@ describe("writeUserSkill + readUserSkill", () => {
       description: "second",
       body: "b2",
       ownerUserId: "U_BOB",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     assert.equal(recreated.ownerUserId, "U_ALICE");
     assert.equal(recreated.createdAt, fixedDate.toISOString());
     assert.equal(recreated.updatedAt, "2026-06-01T00:00:00.000Z");
+  });
+});
+
+describe("body size cap", () => {
+  beforeEach(() => {
+    setupTempDataDir();
+    withFixedTime();
+  });
+  afterEach(() => {
+    resetUserSkillsDeps();
+    if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
+  });
+
+  it("writeUserSkill accepts a body at the cap and refuses one over it", () => {
+    writeUserSkill({
+      slug: "copy-improver",
+      description: "d",
+      body: "x".repeat(1_000),
+      ownerUserId: "U",
+      maxBodyChars: 1_000,
+    });
+    assert.throws(
+      () =>
+        writeUserSkill({
+          slug: "copy-improver",
+          description: "d",
+          body: "x".repeat(1_001),
+          ownerUserId: "U",
+          maxBodyChars: 1_000,
+        }),
+      (err: unknown) =>
+        err instanceof SkillBodyTooLongError &&
+        err.length === 1_001 &&
+        err.cap === 1_000 &&
+        err.message.includes("1,001 characters; the cap is 1,000"),
+    );
+    assert.equal(readUserSkill("copy-improver")?.body.trim().length, 1_000);
+  });
+
+  it("updateUserSkill refuses an oversized body", () => {
+    writeUserSkill({
+      slug: "copy-improver",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: 1_000,
+    });
+    assert.throws(
+      () =>
+        updateUserSkill({ slug: "copy-improver", body: "x".repeat(1_500), maxBodyChars: 1_000 }),
+      (err: unknown) =>
+        err instanceof SkillBodyTooLongError && err.length === 1_500 && err.cap === 1_000,
+    );
+    assert.equal(readUserSkill("copy-improver")?.body.trim(), "b");
+  });
+
+  it("updateUserSkill edits the description of a skill already over the cap", () => {
+    const body = "x".repeat(5_000);
+    writeUserSkill({
+      slug: "copy-improver",
+      description: "old",
+      body,
+      ownerUserId: "U",
+      maxBodyChars: 10_000,
+    });
+    const updated = updateUserSkill({
+      slug: "copy-improver",
+      description: "new",
+      maxBodyChars: 1_000,
+    });
+    assert.equal(updated.description, "new");
+    assert.equal(readUserSkill("copy-improver")?.body.trim(), body);
+  });
+
+  it("disables and restores a skill already over the cap", () => {
+    const body = "x".repeat(5_000);
+    writeUserSkill({
+      slug: "copy-improver",
+      description: "d",
+      body,
+      ownerUserId: "U",
+      maxBodyChars: 10_000,
+    });
+    assert.ok(disableUserSkill("copy-improver").disabledAt);
+    assert.equal(restoreUserSkill("copy-improver").disabledAt, undefined);
+    assert.equal(readUserSkill("copy-improver")?.body.trim(), body);
   });
 });
 
@@ -124,13 +240,23 @@ describe("updateUserSkill", () => {
   });
 
   it("updates description only", () => {
-    writeUserSkill({ slug: "foo", description: "old", body: "body", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "old",
+      body: "body",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     setUserSkillsDeps({
       ...defaultUserSkillsDeps,
       getDataDir: () => dataDir,
       now: () => new Date("2026-06-01T00:00:00.000Z"),
     });
-    const updated = updateUserSkill({ slug: "foo", description: "new" });
+    const updated = updateUserSkill({
+      slug: "foo",
+      description: "new",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(updated.description, "new");
     assert.match(updated.body, /^body/);
     assert.equal(updated.updatedAt, "2026-06-01T00:00:00.000Z");
@@ -138,30 +264,85 @@ describe("updateUserSkill", () => {
   });
 
   it("updates body only", () => {
-    writeUserSkill({ slug: "foo", description: "desc", body: "old body", ownerUserId: "U" });
-    const updated = updateUserSkill({ slug: "foo", body: "new body" });
+    writeUserSkill({
+      slug: "foo",
+      description: "desc",
+      body: "old body",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    const updated = updateUserSkill({
+      slug: "foo",
+      body: "new body",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.match(updated.body, /^new body/);
     assert.equal(updated.description, "desc");
   });
 
   it("rejects update with no fields", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
-    assert.throws(() => updateUserSkill({ slug: "foo" }), /at least one/);
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    assert.throws(
+      () => updateUserSkill({ slug: "foo", maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS }),
+      /at least one/,
+    );
   });
 
   it("rejects update of disabled skill", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     disableUserSkill("foo");
-    assert.throws(() => updateUserSkill({ slug: "foo", body: "x" }), /disabled/);
+    assert.throws(
+      () =>
+        updateUserSkill({
+          slug: "foo",
+          body: "x",
+          maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+        }),
+      /disabled/,
+    );
   });
 
   it("rejects update of unknown slug", () => {
-    assert.throws(() => updateUserSkill({ slug: "ghost", body: "x" }), /not found/);
+    assert.throws(
+      () =>
+        updateUserSkill({
+          slug: "ghost",
+          body: "x",
+          maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+        }),
+      /not found/,
+    );
   });
 
   it("rejects invalid description on update", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
-    assert.throws(() => updateUserSkill({ slug: "foo", description: "   " }), /description/i);
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    assert.throws(
+      () =>
+        updateUserSkill({
+          slug: "foo",
+          description: "   ",
+          maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+        }),
+      /description/i,
+    );
   });
 });
 
@@ -176,13 +357,25 @@ describe("disable + restore", () => {
   });
 
   it("disable sets disabledAt", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const disabled = disableUserSkill("foo");
     assert.equal(disabled.disabledAt, fixedDate.toISOString());
   });
 
   it("disable rejects already-disabled", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     disableUserSkill("foo");
     assert.throws(() => disableUserSkill("foo"), /already disabled/);
   });
@@ -192,14 +385,26 @@ describe("disable + restore", () => {
   });
 
   it("restore clears disabledAt", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     disableUserSkill("foo");
     const restored = restoreUserSkill("foo");
     assert.equal(restored.disabledAt, undefined);
   });
 
   it("restore rejects not-disabled", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.throws(() => restoreUserSkill("foo"), /not disabled/);
   });
 
@@ -219,7 +424,13 @@ describe("deleteUserSkill", () => {
   });
 
   it("removes the skill directory", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(userSkillExists("foo"), true);
     deleteUserSkill("foo");
     assert.equal(userSkillExists("foo"), false);
@@ -228,7 +439,13 @@ describe("deleteUserSkill", () => {
   });
 
   it("works on a disabled skill", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     disableUserSkill("foo");
     deleteUserSkill("foo");
     assert.equal(userSkillExists("foo"), false);
@@ -254,7 +471,13 @@ describe("editableByAnyone", () => {
   });
 
   it("absent reads back as undefined (treated as false)", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(readUserSkill("foo")?.editableByAnyone, undefined);
   });
 
@@ -265,13 +488,24 @@ describe("editableByAnyone", () => {
       body: "b",
       ownerUserId: "U",
       editableByAnyone: true,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     assert.equal(readUserSkill("foo")?.editableByAnyone, true);
   });
 
   it("update can set the flag", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
-    const updated = updateUserSkill({ slug: "foo", editableByAnyone: true });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    const updated = updateUserSkill({
+      slug: "foo",
+      editableByAnyone: true,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(updated.editableByAnyone, true);
     assert.equal(readUserSkill("foo")?.editableByAnyone, true);
   });
@@ -283,8 +517,13 @@ describe("editableByAnyone", () => {
       body: "b",
       ownerUserId: "U",
       editableByAnyone: true,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
-    const updated = updateUserSkill({ slug: "foo", editableByAnyone: false });
+    const updated = updateUserSkill({
+      slug: "foo",
+      editableByAnyone: false,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(updated.editableByAnyone, false);
     assert.equal(readUserSkill("foo")?.editableByAnyone, undefined);
   });
@@ -296,8 +535,13 @@ describe("editableByAnyone", () => {
       body: "b",
       ownerUserId: "U",
       editableByAnyone: true,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
-    updateUserSkill({ slug: "foo", body: "new body" });
+    updateUserSkill({
+      slug: "foo",
+      body: "new body",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     assert.equal(readUserSkill("foo")?.editableByAnyone, true);
   });
 
@@ -308,6 +552,7 @@ describe("editableByAnyone", () => {
       body: "b",
       ownerUserId: "U",
       editableByAnyone: true,
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     disableUserSkill("foo");
     assert.equal(readUserSkill("foo")?.editableByAnyone, true);
@@ -331,14 +576,26 @@ describe("discoverUserSkills", () => {
   });
 
   it("returns one entry for a well-formed skill", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const skills = discoverUserSkills();
     assert.equal(skills.length, 1);
     assert.equal(skills[0].slug, "foo");
   });
 
   it("skips directory missing SKILL.md", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     mkdirSync(join(dataDir, "user-skills", "broken"), { recursive: true });
     writeFileSync(
       join(dataDir, "user-skills", "broken", ".meta.json"),
@@ -377,8 +634,20 @@ describe("discoverUserSkills", () => {
   });
 
   it("returns both enabled and disabled (caller filters)", () => {
-    writeUserSkill({ slug: "alpha", description: "d", body: "b", ownerUserId: "U" });
-    writeUserSkill({ slug: "beta", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "alpha",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
+    writeUserSkill({
+      slug: "beta",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     disableUserSkill("beta");
     const slugs = discoverUserSkills()
       .map((s) => s.slug)
@@ -402,7 +671,13 @@ describe("getSkillMtimeMs", () => {
   });
 
   it("returns a number after write", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const mtime = getSkillMtimeMs("foo");
     assert.equal(typeof mtime, "number");
   });
@@ -424,6 +699,7 @@ describe("on-disk format", () => {
       description: 'A "quoted" thing',
       body: "# Body",
       ownerUserId: "U",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
     const skillMd = readFileSync(join(dataDir, "user-skills", "foo", "SKILL.md"), "utf-8");
     assert.match(skillMd, /^---\nname: foo\ndescription: "/);
@@ -432,7 +708,13 @@ describe("on-disk format", () => {
   });
 
   it(".meta.json is valid JSON with expected fields", () => {
-    writeUserSkill({ slug: "foo", description: "d", body: "b", ownerUserId: "U_ALICE" });
+    writeUserSkill({
+      slug: "foo",
+      description: "d",
+      body: "b",
+      ownerUserId: "U_ALICE",
+      maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+    });
     const meta: unknown = JSON.parse(
       readFileSync(join(dataDir, "user-skills", "foo", ".meta.json"), "utf-8"),
     );

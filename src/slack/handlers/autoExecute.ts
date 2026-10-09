@@ -5,6 +5,7 @@
 import type { App } from "@slack/bolt";
 import { errorMessage } from "../../errors.js";
 import { t } from "../../i18n/t.js";
+import { skillErrorText } from "./skillErrorText.js";
 import type { ClaudeResponse } from "../../claude/index.js";
 import type { Action, PostToAction } from "../../tools/types.js";
 import type { UserRole } from "../../roles.js";
@@ -23,7 +24,9 @@ import {
   restoreUserSkill,
   deleteUserSkill,
   readUserSkill,
+  resolveMaxBodyChars,
 } from "../../userSkills.js";
+import { getConfig } from "../../config.js";
 import { triggerChangeWorkflow } from "./changeAction.js";
 import { triggerFollowUp } from "./changeThreadActions.js";
 import { postAnswerToChannel, resolveOrigin } from "./dmActions.js";
@@ -90,6 +93,7 @@ export interface AutoExecuteDeps {
   ) => Promise<SessionContext | null>;
   seedEphemeralRule: typeof seedEphemeralRule;
   restoreSession: (sessionId: string) => Promise<SessionInfo | null>;
+  getMaxBodyChars: () => number;
 }
 
 export const defaultAutoExecuteDeps: AutoExecuteDeps = {
@@ -118,6 +122,7 @@ export const defaultAutoExecuteDeps: AutoExecuteDeps = {
   updateSession,
   restoreSession: (sessionId: string) =>
     activeSessions.restore(sessionId) as Promise<SessionInfo | null>,
+  getMaxBodyChars: () => resolveMaxBodyChars(getConfig()),
 };
 
 export interface AutoExecuteParams {
@@ -316,6 +321,7 @@ export async function handleAutoExecuteActions(
               description: intent.description,
               body: intent.body,
               ownerUserId: intent.ownerUserId,
+              maxBodyChars: deps.getMaxBodyChars(),
             });
             await client.chat.postMessage({
               channel: channelId,
@@ -330,7 +336,7 @@ export async function handleAutoExecuteActions(
                 thread_ts: threadTs,
                 text: t("userSkills.create_failed", {
                   slug: intent.slug,
-                  error: errorMessage(err),
+                  error: skillErrorText(err),
                 }),
               })
               .catch(() => {});
@@ -376,6 +382,7 @@ export async function handleAutoExecuteActions(
               description: intent.description,
               body: intent.body,
               editableByAnyone: intent.editableByAnyone,
+              maxBodyChars: deps.getMaxBodyChars(),
             });
             await client.chat.postMessage({
               channel: channelId,
@@ -390,7 +397,7 @@ export async function handleAutoExecuteActions(
                 thread_ts: threadTs,
                 text: t("userSkills.update_failed", {
                   slug: intent.slug,
-                  error: errorMessage(err),
+                  error: skillErrorText(err),
                 }),
               })
               .catch(() => {});

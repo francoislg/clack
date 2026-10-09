@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createProposeSkillUpdateTool, type ProposeSkillUpdateDeps } from "./proposeSkillUpdate.js";
 import { parseToolResult, toolResultText } from "../testHelpers.js";
@@ -32,6 +32,7 @@ function makeCtx(role: QueryToolContext["role"], userId = "U_OWNER"): QueryToolC
 function makeDeps(overrides?: Partial<ProposeSkillUpdateDeps>): ProposeSkillUpdateDeps {
   return {
     validateDescription: vi.fn(() => ({ ok: true as const })),
+    validateBody: vi.fn<ProposeSkillUpdateDeps["validateBody"]>(() => ({ ok: true })),
     readUserSkill: vi.fn(() => makeSkill()),
     ...overrides,
   };
@@ -158,5 +159,33 @@ describe("propose_skill_update", () => {
     const ctxOff: QueryToolContext = { ...ctx, config: {} as Config };
     const { result } = await call(ctxOff, makeDeps(), { name: "foo", body: "x" });
     assert.match(toolResultText(result), /not enabled/);
+  });
+
+  it("validates a given body against the resolved cap", async () => {
+    const deps = makeDeps();
+    await call(makeCtx("member", "U_OWNER"), deps, { name: "foo", body: "new" });
+    expect(deps.validateBody).toHaveBeenCalledWith("new", 30_000);
+  });
+
+  it("refuses an oversized body without staging", async () => {
+    const reason = "Skill body is 40,000 characters; the cap is 30,000. Tighten it before saving.";
+    const deps = makeDeps({ validateBody: vi.fn(() => ({ ok: false as const, reason })) });
+    const { result, intentStore } = await call(makeCtx("member", "U_OWNER"), deps, {
+      name: "foo",
+      body: "x".repeat(40_000),
+    });
+    assert.deepEqual(JSON.parse(toolResultText(result)), { error: reason });
+    assert.equal(intentStore.getAll().size, 0);
+  });
+
+  it("stages a description-only update of a skill already over the cap", async () => {
+    const deps = makeDeps({ readUserSkill: vi.fn(() => makeSkill({ body: "x".repeat(99_000) })) });
+    const { result, intentStore } = await call(makeCtx("member", "U_OWNER"), deps, {
+      name: "foo",
+      description: "new trigger",
+    });
+    const json = parseToolResult(result as { content: readonly { type: string }[] });
+    assert.equal(intentStore.resolve(json.ref)?.type, "skill_update");
+    expect(deps.validateBody).not.toHaveBeenCalled();
   });
 });
