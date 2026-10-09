@@ -98,6 +98,25 @@ export function resolveMaxBodyChars(config: { userSkills?: UserSkillsConfig }): 
   return config.userSkills?.maxBodyChars ?? DEFAULT_USER_SKILL_MAX_BODY_CHARS;
 }
 
+/** Writing guidance shared by the skill create/update tools' `description` parameter. */
+export const SKILL_DESCRIPTION_WRITING_GUIDANCE = [
+  "Shown to Claude in every prompt — this is the ONLY signal Claude has for deciding to load the skill, so write it for high recall.",
+  'Format: start with the literal phrases a user might say to invoke the skill ("Use when the user asks to <X>, be a <Y>, act as <Z>..."),',
+  'then list the topic keywords/synonyms that should also fire it ("...or when the conversation involves <topic1>, <topic2>, <topic3>"),',
+  "then one short clause naming the persona/behavior it activates.",
+  'Example: "Use when the user asks to be a sports analyst, talk hockey, or break down a game.',
+  "Also fires on any mention of NHL, playoffs, teams, scores, trades, or sports analysis.",
+  'Activates the Hockey & Sports Analyst persona."',
+  'Avoid generic phrasing like "Use this for sports questions" — that under-triggers.',
+].join(" ");
+
+/** Writing guidance shared by the skill create/update tools' `body` parameter. */
+export const SKILL_BODY_WRITING_GUIDANCE = [
+  "Write the body as the current rules only.",
+  "To change a rule, rewrite it where it is; define each rule once and refer to it by name elsewhere.",
+  'Never append dated notes, revision history ("added/revised on <date>"), or who asked for a change.',
+].join(" ");
+
 const formatCount = (n: number): string => n.toLocaleString("en-US");
 
 /** The length the body cap is measured on: the trimmed body, as stored. */
