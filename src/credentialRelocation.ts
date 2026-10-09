@@ -1,5 +1,7 @@
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { logger } from "./logger.js";
+import { errorMessage } from "./errors.js";
+import { isWithinOrEqual } from "./pathContainment.js";
 import {
   DIR_MODE,
   FILE_MODE,
@@ -101,15 +103,136 @@ async function rewriteReferences(
   );
 }
 
-async function rewriteEnvFile(fs: SecureDirFs, cwd: string, authDir: string): Promise<void> {
+/** One `KEY=VALUE` line of a `.env` file, split so the value can be replaced byte-exactly. */
+interface EnvEntry {
+  prefix: string;
+  key: string;
+  quote: string;
+  value: string;
+  suffix: string;
+}
+
+const ENV_LINE = /^(\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*)(.*)$/s;
+const QUOTED_VALUE = /^(["'])(.*?)\1(.*)$/s;
+const BARE_VALUE = /^([^\s#]*)(.*)$/s;
+
+function parseEnvLine(line: string): EnvEntry | null {
+  const match = ENV_LINE.exec(line);
+  if (!match) return null;
+  const [, prefix, key, rest] = match;
+  const quoted = QUOTED_VALUE.exec(rest);
+  if (quoted) return { prefix, key, quote: quoted[1], value: quoted[2], suffix: quoted[3] };
+  const bare = BARE_VALUE.exec(rest);
+  if (!bare) return null;
+  return { prefix, key, quote: "", value: bare[1], suffix: bare[2] };
+}
+
+function formatEnvLine(entry: EnvEntry, value: string): string {
+  return `${entry.prefix}${entry.quote}${value}${entry.quote}${entry.suffix}`;
+}
+
+/**
+ * Directories a relative credential path resolves against, in order: the MCP child's cwd
+ * (`<cwd>/data/repositories`, where query runs start) and the app cwd.
+ */
+function credentialPathBases(cwd: string): string[] {
+  return [resolve(cwd, "data", "repositories"), cwd];
+}
+
+function isRelativePathValue(value: string): boolean {
+  return (
+    value !== "" &&
+    !isAbsolute(value) &&
+    !value.includes("://") &&
+    (value.includes("/") || value.startsWith("."))
+  );
+}
+
+/**
+ * The secure path for a relative `value` that resolves, against one of the credential path
+ * bases, to a file under the legacy folder that now exists under `authDir`; `null` otherwise.
+ */
+async function relocatedRelativePath(
+  fs: SecureDirFs,
+  value: string,
+  cwd: string,
+  authDir: string,
+): Promise<string | null> {
+  if (!isRelativePathValue(value)) return null;
+  const legacyDir = resolve(cwd, "data", "auth");
+  for (const base of credentialPathBases(cwd)) {
+    const resolved = resolve(base, value);
+    if (!isWithinOrEqual(resolved, legacyDir)) continue;
+    const rel = relative(legacyDir, resolved);
+    if (rel === "") continue;
+    const target = join(authDir, rel);
+    if (await fileExists(fs, target)) return target;
+  }
+  return null;
+}
+
+async function rewriteRelativeLine(
+  fs: SecureDirFs,
+  line: string,
+  cwd: string,
+  authDir: string,
+): Promise<string> {
+  const entry = parseEnvLine(line);
+  if (!entry) return line;
+  const target = await relocatedRelativePath(fs, entry.value, cwd, authDir);
+  return target === null ? line : formatEnvLine(entry, target);
+}
+
+interface EnvChange {
+  key: string;
+  from: string;
+  to: string;
+}
+
+/** Keys whose value differs between two line-aligned versions of a `.env` text. */
+function changedEntries(before: string[], after: string[]): EnvChange[] {
+  const changes: EnvChange[] = [];
+  before.forEach((line, index) => {
+    const old = parseEnvLine(line);
+    const next = parseEnvLine(after[index] ?? "");
+    if (old && next && old.key === next.key && old.value !== next.value) {
+      changes.push({ key: old.key, from: old.value, to: next.value });
+    }
+  });
+  return changes;
+}
+
+/**
+ * Points variables already set to an old `.env` value (docker `--env-file` sets them before the
+ * app starts, and dotenv does not override them) at the rewritten value.
+ */
+function syncProcessEnv(env: NodeJS.ProcessEnv, changes: EnvChange[]): void {
+  const updated = changes.filter(({ key, from }) => env[key] === from);
+  for (const { key, to } of updated) env[key] = to;
+  if (updated.length > 0) {
+    const keys = updated.map(({ key }) => key).join(", ");
+    logger.info(`Updated rewritten credential paths in the process environment: ${keys}`);
+  }
+}
+
+async function rewriteEnvFile(deps: SecureDirDeps, authDir: string): Promise<void> {
+  const { fs, cwd } = deps;
   const path = join(authDir, ".env");
   const content = await readIfExists(fs, path);
   if (!content) return;
   const original = content.toString("utf8");
-  const rewritten = await rewriteReferences(fs, original, cwd, authDir);
+  const literal = await rewriteReferences(fs, original, cwd, authDir);
+  const lines: string[] = [];
+  for (const line of literal.split("\n")) {
+    lines.push(await rewriteRelativeLine(fs, line, cwd, authDir));
+  }
+  const rewritten = lines.join("\n");
   if (rewritten === original) return;
   await fs.writeFile(path, rewritten, { mode: FILE_MODE });
-  logger.info(`Rewrote data/auth references in ${path}`);
+  const changes = changedEntries(original.split("\n"), lines);
+  const keys = changes.map(({ key }) => key).join(", ");
+  logger.info(`Rewrote legacy credential references in ${path}: ${keys}`);
+  syncProcessEnv(deps.env, changes);
 }
 
 async function rewriteGithubJson(fs: SecureDirFs, cwd: string, authDir: string): Promise<void> {
@@ -143,7 +266,10 @@ const POINTER_TEXT =
 /**
  * Moves every regular file under `data/auth` (subdirectories included, recreated `0700`) into
  * `<secure>/auth`, file by file, then rewrites
- * old-location references in `<secure>/auth/.env` and `github.json`. The rewrite runs on every
+ * old-location references in `<secure>/auth/.env` and `github.json`: `data/auth/...` spellings,
+ * and `.env` values holding a relative path that resolves into `data/auth` from the MCP cwd
+ * (`data/repositories`) or the app cwd. A rewritten `.env` variable that `deps.env` holds at its
+ * old value is updated to the new one. The rewrite runs on every
  * call, so a run interrupted after the moves is completed by the next one. Idempotent: writes
  * nothing when there is nothing to move or rewrite. Throws, naming the file, on any conflict.
  * Symlinks are left in place, each logged as a warning.
@@ -153,7 +279,7 @@ export async function relocateLegacyCredentials(
 ): Promise<void> {
   await moveLegacyFiles(deps);
   const authDir = join(await resolveSecureDir(deps), "auth");
-  await rewriteEnvFile(deps.fs, deps.cwd, authDir);
+  await rewriteEnvFile(deps, authDir);
   await rewriteGithubJson(deps.fs, deps.cwd, authDir);
 }
 
@@ -222,5 +348,71 @@ async function moveLegacyFiles(deps: SecureDirDeps): Promise<void> {
       mode: POINTER_MODE,
       flag: "wx",
     });
+  }
+}
+
+const CREDENTIAL_KEY_SUFFIXES = ["_CREDENTIALS", "_FILE", "_PATH", "_KEY_FILE", "_DIR"];
+const CREDENTIAL_EXTENSIONS = [".json", ".pem", ".key"];
+
+function isCredentialPathEntry(key: string, value: string): boolean {
+  if (value.includes("://")) return false;
+  if (!isAbsolute(value) && !isRelativePathValue(value)) return false;
+  return (
+    CREDENTIAL_KEY_SUFFIXES.some((suffix) => key.endsWith(suffix)) ||
+    CREDENTIAL_EXTENSIONS.some((extension) => value.endsWith(extension))
+  );
+}
+
+async function pathExists(fs: SecureDirFs, path: string): Promise<boolean> {
+  try {
+    await fs.lstat(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOTDIR"
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function anyPathExists(fs: SecureDirFs, paths: string[]): Promise<boolean> {
+  for (const path of paths) {
+    if (await pathExists(fs, path)) return true;
+  }
+  return false;
+}
+
+/**
+ * Warns, by key name and resolved path, about each `<secure>/auth/.env` variable naming a
+ * credential path (key ending in `_CREDENTIALS`, `_FILE`, `_PATH`, `_KEY_FILE` or `_DIR`, or a
+ * `.json`/`.pem`/`.key` value) when nothing exists there. A relative path is tried against the
+ * MCP cwd (`data/repositories`) and the app cwd.
+ */
+export async function warnMissingCredentialPaths(
+  deps: SecureDirDeps = defaultSecureDirDeps(),
+): Promise<void> {
+  try {
+    const authDir = join(await resolveSecureDir(deps), "auth");
+    const content = await readIfExists(deps.fs, join(authDir, ".env"));
+    if (!content) return;
+    for (const line of content.toString("utf8").split("\n")) {
+      const entry = parseEnvLine(line);
+      if (!entry || !isCredentialPathEntry(entry.key, entry.value)) continue;
+      const candidates = isAbsolute(entry.value)
+        ? [entry.value]
+        : credentialPathBases(deps.cwd).map((base) => resolve(base, entry.value));
+      if (await anyPathExists(deps.fs, candidates)) continue;
+      logger.warn(
+        `Credential path ${entry.key} points at a missing file: ${candidates.join(" or ")}`,
+      );
+    }
+  } catch (error) {
+    logger.warn(`Could not check credential paths in the credentials .env: ${errorMessage(error)}`);
   }
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { relocateLegacyCredentials } from "./credentialRelocation.js";
+import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credentialRelocation.js";
 import { logger } from "./logger.js";
 import type { SecureDirDeps } from "./secureDir.js";
 import { createFsMocks, type FsMocks, type FsTable, programFs } from "./secureDir.testHelpers.js";
@@ -39,6 +39,8 @@ let deps: SecureDirDeps;
 beforeEach(() => {
   fs = createFsMocks();
   deps = { env: {}, cwd: CWD, fs };
+  vi.mocked(logger.info).mockClear();
+  vi.mocked(logger.warn).mockClear();
 });
 
 describe("relocateLegacyCredentials", () => {
@@ -180,6 +182,88 @@ describe("relocateLegacyCredentials", () => {
       "FOREIGN=/elsewhere/data/auth/sa.json",
     ].join("\n");
     expect(fs.writeFile).toHaveBeenCalledWith(`${AUTH}/.env`, expected, { mode: 0o600 });
+  });
+
+  it("rewrites a relative .env value that resolves into data/auth from the MCP cwd", async () => {
+    const table = legacyTable({ ".env": "GOOGLE_APPLICATION_CREDENTIALS=../auth/gcloud-sa.json" });
+    table.files.set(`${LEGACY}/gcloud-sa.json`, "{}");
+    programFs(fs, table);
+    await relocateLegacyCredentials(deps);
+    expect(table.files.get(`${AUTH}/.env`)).toBe(
+      `GOOGLE_APPLICATION_CREDENTIALS=${AUTH}/gcloud-sa.json`,
+    );
+  });
+
+  it("still rewrites a data/auth spelling", async () => {
+    programFs(fs, legacyTable({}, { ".env": "K=data/auth/x.json", "x.json": "{}" }));
+    await relocateLegacyCredentials(deps);
+    expect(fs.writeFile).toHaveBeenCalledWith(`${AUTH}/.env`, `K=${AUTH}/x.json`, { mode: 0o600 });
+  });
+
+  it("leaves a relative value outside data/auth, comments and other lines untouched", async () => {
+    const env = [
+      "# CREDS=../auth/sa.json",
+      "OTHER=./relative/elsewhere.json",
+      "PLAIN=value",
+      "",
+    ].join("\n");
+    programFs(fs, legacyTable({}, { ".env": env, "sa.json": "{}" }));
+    await relocateLegacyCredentials(deps);
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the quotes and the rest of the file byte-identical when rewriting", async () => {
+    const env = [
+      "# service account",
+      `GOOGLE_APPLICATION_CREDENTIALS="../auth/sa.json"`,
+      "SINGLE='../auth/sa.json' # inline",
+      "PLAIN=value\r",
+      "",
+    ].join("\n");
+    const table = legacyTable({}, { ".env": env, "sa.json": "{}" });
+    programFs(fs, table);
+    await relocateLegacyCredentials(deps);
+    expect(table.files.get(`${AUTH}/.env`)).toBe(
+      [
+        "# service account",
+        `GOOGLE_APPLICATION_CREDENTIALS="${AUTH}/sa.json"`,
+        `SINGLE='${AUTH}/sa.json' # inline`,
+        "PLAIN=value\r",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("writes nothing on a second run", async () => {
+    const table = legacyTable(
+      {},
+      { ".env": "A=../auth/sa.json\nB=data/auth/sa.json", "sa.json": "{}" },
+    );
+    programFs(fs, table);
+    await relocateLegacyCredentials(deps);
+    expect(fs.writeFile).toHaveBeenCalledTimes(1);
+    fs.writeFile.mockClear();
+    await relocateLegacyCredentials(deps);
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("updates a process env variable only when it held the old value", async () => {
+    deps.env = {
+      STALE: "../auth/sa.json",
+      OVERRIDDEN: "/custom/sa.json",
+      UNRELATED: "keep",
+    };
+    const env = "STALE=../auth/sa.json\nOVERRIDDEN=../auth/sa.json\nABSENT=../auth/sa.json";
+    programFs(fs, legacyTable({}, { ".env": env, "sa.json": "{}" }));
+    await relocateLegacyCredentials(deps);
+    expect(deps.env).toEqual({
+      STALE: `${AUTH}/sa.json`,
+      OVERRIDDEN: "/custom/sa.json",
+      UNRELATED: "keep",
+    });
+    const logged = vi.mocked(logger.info).mock.calls.map(([message]) => String(message));
+    expect(logged.some((message) => message.includes("STALE"))).toBe(true);
+    expect(logged.some((message) => message.includes("sa.json"))).toBe(false);
   });
 
   it("rewrites a relative github.json privateKeyPath", async () => {
@@ -331,5 +415,58 @@ describe("relocateLegacyCredentials", () => {
       expect.anything(),
       expect.anything(),
     );
+  });
+});
+
+describe("warnMissingCredentialPaths", () => {
+  function warnings(): string[] {
+    return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+  }
+
+  it("warns with the key and resolved paths for a missing credential file", async () => {
+    programFs(fs, legacyTable({}, { ".env": "GOOGLE_APPLICATION_CREDENTIALS=../auth/sa.json" }));
+    await warnMissingCredentialPaths(deps);
+    expect(warnings()).toEqual([
+      "Credential path GOOGLE_APPLICATION_CREDENTIALS points at a missing file: /app/data/auth/sa.json or /auth/sa.json",
+    ]);
+  });
+
+  it("logs and resolves when the credentials .env can't be read", async () => {
+    programFs(fs, legacyTable({}, {}));
+    fs.readFile.mockRejectedValue(
+      Object.assign(new Error("permission denied"), { code: "EACCES" }),
+    );
+    await expect(warnMissingCredentialPaths(deps)).resolves.toBeUndefined();
+    expect(warnings()).toEqual([
+      "Could not check credential paths in the credentials .env: permission denied",
+    ]);
+  });
+
+  it("warns for a missing absolute path matched by its extension", async () => {
+    programFs(fs, legacyTable({}, { ".env": `SIGNING=${AUTH}/gone.pem` }));
+    await warnMissingCredentialPaths(deps);
+    expect(warnings()).toEqual([
+      `Credential path SIGNING points at a missing file: ${AUTH}/gone.pem`,
+    ]);
+  });
+
+  it("stays silent for existing paths, URLs and non-path values", async () => {
+    const env = [
+      `GOOGLE_APPLICATION_CREDENTIALS=${AUTH}/sa.json`,
+      "RELATIVE_CREDENTIALS=../../secure/auth/sa.json",
+      "SCHEMA_URL=https://example.com/schema.json",
+      "API_TOKEN=not-a-path",
+      "CACHE_DIR=data",
+      "NOTES=some/thing",
+    ].join("\n");
+    programFs(fs, legacyTable({}, { ".env": env, "sa.json": "{}" }));
+    await warnMissingCredentialPaths(deps);
+    expect(warnings()).toEqual([]);
+  });
+
+  it("does nothing without a .env", async () => {
+    programFs(fs, legacyTable({}, { "slack.json": "{}" }));
+    await warnMissingCredentialPaths(deps);
+    expect(warnings()).toEqual([]);
   });
 });

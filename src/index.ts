@@ -49,7 +49,7 @@ import { getLoadedPluginIntegrations } from "./plugins-core/state.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 import { runBaselineSmoke } from "./startupBaselineSmoke.js";
 import { startStatusServer } from "./statusServer.js";
-import { relocateLegacyCredentials } from "./credentialRelocation.js";
+import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credentialRelocation.js";
 import { getAuthDirSync, initSecureDir } from "./secureDir.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
 
@@ -57,6 +57,7 @@ import { registerCredentialSecrets } from "./secretRegistration.js";
 // directory before anything reads a credential.
 try {
   await relocateLegacyCredentials();
+  await warnMissingCredentialPaths();
   await initSecureDir();
 } catch (error) {
   logger.error("Failed to prepare the credentials directory:", error);

@@ -34,11 +34,13 @@ What the deploy does with credentials:
    - in both with different content → conflict, nothing is overwritten;
    - a copy that fails verification is removed, keeping the source.
 
-   It leaves a `MOVED.txt` pointer in `<data>/auth`, rewrites `data/auth/` references in `<secure-host>/auth/.env` to `<secure-container>/auth/` (docker reads `--env-file` before the app starts), and resets the directory to `0700` and its files to `0600`, all owned by the container user (uid 1001). A failed move aborts the deploy with the old container still up and nothing stopped.
+   It leaves a `MOVED.txt` pointer in `<data>/auth`, rewrites references to moved files in `<secure-host>/auth/.env` to `<secure-container>/auth/` — both `data/auth/...` spellings and relative values (such as `../auth/sa.json`) that resolve into `<data>/auth` from the MCP cwd (`<data>/repositories`) or the app cwd (docker reads `--env-file` before the app starts), and resets the directory to `0700` and its files to `0600`, all owned by the container user (uid 1001). A failed move aborts the deploy with the old container still up and nothing stopped.
 
 3. It stops the old container, then starts the app container with `--env-file <secure-host>/auth/.env`, `-e CLACK_SECURE_DIR=<secure-container>`, and `-v <secure-host>:<secure-container>`. The Playwright sidecar, the docker proxy, and the `clack-svc-*` tester services never get that mount or any folder above it.
 
-At startup the app runs its own relocation (`relocateLegacyCredentials`) before reading any credential. After the host move it finds nothing to move; it still rewrites old-location references in `.env` and the `privateKeyPath` in `github.json`. It applies the same per-file rules, so an interrupted move resumes on the next start and a conflict stops boot naming the file.
+At startup the app runs its own relocation (`relocateLegacyCredentials`) before reading any credential. After the host move it finds nothing to move; it still rewrites old-location references in `.env` and the `privateKeyPath` in `github.json`. In `.env` that covers `data/auth/...` spellings and relative values that resolve into `data/auth` from the MCP cwd (`data/repositories`) or the app cwd; a rewritten variable the process environment still holds at its old value (set by `--env-file`) is updated to the new path. It applies the same per-file rules, so an interrupted move resumes on the next start and a conflict stops boot naming the file.
+
+Right after the relocation, at startup and on every soft restart, `warnMissingCredentialPaths` logs a warning naming each `.env` variable that points at a credential path where nothing exists (a key ending in `_CREDENTIALS`, `_FILE`, `_PATH`, `_KEY_FILE` or `_DIR`, or a `.json`/`.pem`/`.key` value; relative paths are tried against both cwds), with the resolved path.
 
 `--provision` on an empty VM seeds `<secure-host>` from the local credentials directory (`CLACK_SECURE_DIR`, default `./secure`) when the VM's is empty.
 

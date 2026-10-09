@@ -258,8 +258,9 @@ IDLE_MAX_WAIT="${IDLE_MAX_WAIT:-900}"
 # bytes → conflict, nothing is overwritten and the script fails. `check` only
 # reports conflicts and a missing .env. `apply` also creates the directory 0700
 # owned by the container user, leaves a MOVED.txt pointer in data/auth, rewrites
-# data/auth references in <secure>/auth/.env (docker reads --env-file before the
-# app's own relocation runs), and resets modes (dirs 0700, files 0600).
+# data/auth references in <secure>/auth/.env, spelled data/auth/... or relative
+# paths resolving into it (docker reads --env-file before the app's own relocation
+# runs), and resets modes (dirs 0700, files 0600).
 # `check` runs before the image pull; `apply` runs right before the old container
 # stops, so a failed apply aborts the deploy with the old container still running.
 secure_relocate_script() {
@@ -338,6 +339,72 @@ rewrite_env_references() {
             fi
             ;;
     esac
+    rewrite_relative_env_values
+}
+
+# Rewrites .env values holding a relative path that resolves into $legacy, from the
+# MCP cwd ($container_data/repositories → host <data>/repositories) or the app cwd
+# (host parent of <data>), to $container_auth/<rel> when $auth/<rel> exists.
+# Comments, quoting and every other line are kept byte-identical.
+rewrite_relative_env_values() {
+    local data_dir app_dir legacy_real out line rest quote value tail base resolved rel target
+    local changed=0 keys=""
+    local line_re='^([[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_.-]*)[[:space:]]*=[[:space:]]*)(.*)$'
+    local dq_re='^"([^"]*)"(.*)$'
+    local sq_re="^'([^']*)'(.*)$"
+    local bare_re='^([^[:space:]#]*)(.*)$'
+    data_dir=$(dirname "$legacy")
+    app_dir=$(dirname "$data_dir")
+    legacy_real=$(realpath -m "$legacy")
+    out="$auth/.env.rewrite"
+    (umask 077 && : > "$out")
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ $line =~ $line_re ]]; then
+            local prefix=${BASH_REMATCH[1]} key=${BASH_REMATCH[3]}
+            rest=${BASH_REMATCH[4]}
+            if [[ $rest =~ $dq_re ]]; then
+                quote='"' value=${BASH_REMATCH[1]} tail=${BASH_REMATCH[2]}
+            elif [[ $rest =~ $sq_re ]]; then
+                quote="'" value=${BASH_REMATCH[1]} tail=${BASH_REMATCH[2]}
+            else
+                [[ $rest =~ $bare_re ]]
+                quote='' value=${BASH_REMATCH[1]} tail=${BASH_REMATCH[2]}
+            fi
+            target=""
+            case "$value" in
+                "" | /* | *://*) ;;
+                */* | .*)
+                    for base in "$data_dir/repositories" "$app_dir"; do
+                        resolved=$(realpath -m "$base/$value")
+                        case "$resolved" in
+                            "$legacy_real"/*)
+                                rel=${resolved#"$legacy_real"/}
+                                if [ -f "$auth/$rel" ]; then
+                                    target="$container_auth/$rel"
+                                    break
+                                fi
+                                ;;
+                        esac
+                    done
+                    ;;
+            esac
+            if [ -n "$target" ]; then
+                line="$prefix$quote$target$quote$tail"
+                changed=1
+                keys="$keys $key"
+            fi
+        fi
+        printf '%s\n' "$line" >> "$out"
+    done < "$auth/.env"
+    if [ "$changed" = 1 ]; then
+        # Keep a missing final newline missing.
+        if [ -n "$(tail -c1 "$auth/.env")" ]; then
+            truncate -s -1 "$out"
+        fi
+        cat "$out" > "$auth/.env"
+        echo "Rewrote relative credential references in $auth/.env:$keys"
+    fi
+    rm -f "$out"
 }
 
 reset_permissions() {
