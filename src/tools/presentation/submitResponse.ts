@@ -13,6 +13,7 @@ import type {
 } from "../types.js";
 import { DEFAULT_MAX_ADDITIONAL_MESSAGES } from "../../config.js";
 import { logger } from "../../logger.js";
+import { scrubDeep } from "../../secretRedaction.js";
 import { appendStagedIntents as _appendStagedIntents } from "../../sessions.js";
 import type { AttentionLevel, DeliveryMode } from "../../sessions.js";
 import type { EphemeralAttentionLevel } from "../../ephemeralRules.js";
@@ -1314,7 +1315,7 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
             const res = await deliverToChannel({
               channel: entry.channel,
               ...(entry.thread_ts && { threadTs: entry.thread_ts }),
-              payload: entry.response,
+              payload: scrubDeep(entry.response),
               ...(entry.attention_level && { attentionLevel: entry.attention_level }),
               ...(entry.creation_context && { creationContext: entry.creation_context }),
               ...(entry.default_delivery_mode && { deliveryMode: entry.default_delivery_mode }),
@@ -1498,7 +1499,9 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
       stampConfigUpdateLabels(flatActions, intentStore, readInstructionFile);
 
       const message = "message" in args ? args.message : undefined;
-      const payload: SubmitResponsePayload = {
+      // Scrubbed once, before rendering, persistence and delivery: every posted message,
+      // snapshot and follower below reads from this payload, never from the raw args.
+      const payload: SubmitResponsePayload = scrubDeep({
         ...(message && { message }),
         blocks,
         ...(table && { table }),
@@ -1507,7 +1510,7 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
         ...(args.additional_messages && { additionalMessages: args.additional_messages }),
         ...(args.thread_replies && { threadReplies: args.thread_replies }),
         ...(args.thread_title && { thread_title: args.thread_title }),
-      };
+      });
 
       // Persist a replayable snapshot for each post_to action (deferred button-click delivery).
       if (persistSnapshot) await persistPostToSnapshots(payload.actions, persistSnapshot);
@@ -1578,19 +1581,19 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
           | { msg: MessagePayload; mode: "thread"; threadTs: string; path: string };
         const followers: FollowerEntry[] = [];
 
-        if (args.additional_messages) {
-          args.additional_messages.forEach((msg, i) => {
+        if (payload.additionalMessages) {
+          payload.additionalMessages.forEach((msg, i) => {
             followers.push({ msg, mode: "topLevel", path: `additional_messages[${i}]` });
           });
         }
-        if (args.thread_replies) {
+        if (payload.threadReplies) {
           // Anchor replies under the primary we just posted. thread_replies is exposed only in
           // the scheduled (cron) trigger, where sessionThreadTs is a synthetic Date.now() sentinel
           // (not a real Slack message) — routing to it makes Slack post replies top-level instead
           // of threading them. sessionThreadTs is a fallback only if the primary returned no ts.
           const replyThreadTs = primaryTs ?? sessionThreadTs;
           if (replyThreadTs) {
-            args.thread_replies.forEach((msg, i) => {
+            payload.threadReplies?.forEach((msg, i) => {
               followers.push({
                 msg,
                 mode: "thread",

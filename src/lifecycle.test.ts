@@ -23,6 +23,11 @@ function createMockDeps() {
   const mockLoadConfig = vi.fn<LifecycleDeps["loadConfig"]>(defaultConfig);
   const mockGetConfig = vi.fn<LifecycleDeps["getConfig"]>(defaultConfig);
   const mockDotenvConfig = vi.fn<LifecycleDeps["dotenvConfig"]>();
+  const mockRelocateLegacyCredentials = vi.fn<LifecycleDeps["relocateLegacyCredentials"]>(
+    async () => {},
+  );
+  const mockGetAuthDirSync = vi.fn<LifecycleDeps["getAuthDirSync"]>(() => "/secure/auth");
+  const mockRegisterCredentialSecrets = vi.fn<LifecycleDeps["registerCredentialSecrets"]>();
   const mockLoadGitHubCredentials = vi.fn<LifecycleDeps["loadGitHubCredentials"]>();
   const mockClearGitHubTokenCache = vi.fn<LifecycleDeps["clearGitHubTokenCache"]>();
   const mockStartSyncScheduler = vi.fn<LifecycleDeps["startSyncScheduler"]>();
@@ -60,6 +65,7 @@ function createMockDeps() {
   );
   const mockCheckServedToolServers = vi.fn<LifecycleDeps["checkServedToolServers"]>(async () => []);
   const mockCheckTokenScopes = vi.fn<LifecycleDeps["checkTokenScopes"]>(async () => []);
+  const mockFlushOwnerNotices = vi.fn<LifecycleDeps["flushOwnerNotices"]>(async () => undefined);
   const mockStartManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["startManagedFilesSweepScheduler"]>();
   const mockStopManagedFilesSweepScheduler =
@@ -69,6 +75,9 @@ function createMockDeps() {
     mockLoadConfig,
     mockGetConfig,
     mockDotenvConfig,
+    mockRelocateLegacyCredentials,
+    mockGetAuthDirSync,
+    mockRegisterCredentialSecrets,
     mockLoadGitHubCredentials,
     mockClearGitHubTokenCache,
     mockStartSyncScheduler,
@@ -100,12 +109,16 @@ function createMockDeps() {
     mockLoadAndInstallPlugins,
     mockCheckServedToolServers,
     mockCheckTokenScopes,
+    mockFlushOwnerNotices,
     mockStartManagedFilesSweepScheduler,
     mockStopManagedFilesSweepScheduler,
   };
 
   const deps: LifecycleDeps = {
     dotenvConfig: mockDotenvConfig,
+    relocateLegacyCredentials: mockRelocateLegacyCredentials,
+    getAuthDirSync: mockGetAuthDirSync,
+    registerCredentialSecrets: mockRegisterCredentialSecrets,
     loadConfig: mockLoadConfig,
     getConfig: mockGetConfig,
     loadGitHubCredentials: mockLoadGitHubCredentials,
@@ -145,6 +158,7 @@ function createMockDeps() {
     loadAndInstallPlugins: mockLoadAndInstallPlugins,
     checkServedToolServers: mockCheckServedToolServers,
     checkTokenScopes: mockCheckTokenScopes,
+    flushOwnerNotices: mockFlushOwnerNotices,
   };
 
   return { deps, mocks };
@@ -155,6 +169,33 @@ function createMockDeps() {
 // ============================================================================
 
 describe("restartAll", () => {
+  it("relocates legacy credentials, then reloads the credentials directory's .env", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockRelocateLegacyCredentials.mock.calls.length, 1);
+    assert.deepEqual(mocks.mockDotenvConfig.mock.calls, [
+      [{ path: "/secure/auth/.env", override: true }],
+    ]);
+    assert.ok(
+      mocks.mockRelocateLegacyCredentials.mock.invocationCallOrder[0] <
+        mocks.mockDotenvConfig.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("registers the credential secrets after reloading the .env", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockRegisterCredentialSecrets.mock.calls.length, 1);
+    assert.ok(
+      mocks.mockDotenvConfig.mock.invocationCallOrder[0] <
+        mocks.mockRegisterCredentialSecrets.mock.invocationCallOrder[0],
+    );
+  });
+
   it("resets all caches on successful restart", async () => {
     const { deps, mocks } = createMockDeps();
 
@@ -412,6 +453,22 @@ describe("restartAll", () => {
     assert.equal(mocks.mockStartCleanupScheduler.mock.calls.length, 1);
     assert.equal(mocks.mockStopCompletionMonitor.mock.calls.length, 1);
     assert.equal(mocks.mockStartCompletionMonitor.mock.calls.length, 1);
+  });
+
+  it("flushes queued owner notices once, after the schedulers restart", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockFlushOwnerNotices.mock.calls.length, 1);
+    assert.ok(
+      mocks.mockStartManagedFilesSweepScheduler.mock.invocationCallOrder[0] <
+        mocks.mockFlushOwnerNotices.mock.invocationCallOrder[0],
+    );
+    assert.ok(
+      mocks.mockCheckTokenScopes.mock.invocationCallOrder[0] <
+        mocks.mockFlushOwnerNotices.mock.invocationCallOrder[0],
+    );
   });
 
   it("returns repo count and warnings", async () => {

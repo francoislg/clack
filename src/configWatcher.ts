@@ -12,6 +12,8 @@ import {
 } from "./config.js";
 import { clearUserSkillBodyCache } from "./userSkillsBodyCache.js";
 import { logger } from "./logger.js";
+import { getAuthDirSync } from "./secureDir.js";
+import { registerCredentialSecrets } from "./secretRegistration.js";
 
 const DEBOUNCE_MS = 500;
 
@@ -98,7 +100,7 @@ export interface ConfigWatcherOptions {
  */
 export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void {
   const mcpPath = join(process.cwd(), "data", "mcp.json");
-  const envPath = join(process.cwd(), "data", "auth", ".env");
+  const envPath = join(getAuthDirSync(), ".env");
   const configJsonPath = join(process.cwd(), "data", "config.json");
   const defaultConfigDir = getDefaultConfigurationDir();
   const userConfigDir = getConfigurationDir();
@@ -140,9 +142,10 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
     envPath,
     () => {
       logger.info(
-        "Environment file changed (data/auth/.env) — reloading env vars and invalidating MCP cache",
+        `Environment file changed (${envPath}) — reloading env vars and invalidating MCP cache`,
       );
       dotenvConfig({ path: envPath, override: true });
+      registerCredentialSecrets();
       resetMcpCache();
       resetToolMappingCache();
       reinstallPinned(".env change");

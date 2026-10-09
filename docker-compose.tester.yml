@@ -17,6 +17,10 @@
 # sidecar). data/ is already the main container's mounted volume, so Clack sees
 # them without extra plumbing — set config.tester.recordingsDir accordingly
 # ("data/tester/recordings" locally, "/app/data/tester/recordings" in Docker).
+#
+# Neither sidecar mounts the credentials directory (CLACK_SECURE_DIR, default
+# ./secure) or any folder above it: Playwright can open file:// URLs. Only the
+# main Clack container gets that mount.
 
 services:
   clack-playwright:

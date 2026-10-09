@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import { getConfigurationDir, getDefaultConfigurationDir } from "./config.js";
 import type { UserRole } from "./roles.js";
 import { canEditConfig, canRequestChanges, meetsMinimumRole } from "./permissions.js";
+import { logger } from "./logger.js";
+import { canonicalizeSync, isWithinOrEqual } from "./pathContainment.js";
 
 /** Known role directory names in cascade order (lowest to highest) */
-const ALL_ROLE_DIRS = ["user", "dev", "admin", "owner"] as const;
+export const ALL_ROLE_DIRS = ["user", "dev", "admin", "owner"] as const;
 export type RoleDir = (typeof ALL_ROLE_DIRS)[number];
 
 /**
@@ -411,13 +413,29 @@ export function readRoleTopicFile(
   const defaultDir = getDefaultConfigurationDir();
   const configDir = getConfigurationDir();
 
-  const defaultPath = resolve(defaultDir, role, "topics", topic, filename);
-  const customPath = resolve(configDir, role, "topics", topic, filename);
-
   return {
-    default_content: existsSync(defaultPath) ? readFileSync(defaultPath, "utf-8") : null,
-    custom_content: existsSync(customPath) ? readFileSync(customPath, "utf-8") : null,
+    default_content: readContainedFile(defaultDir, [role, "topics", topic, filename]),
+    custom_content: readContainedFile(configDir, [role, "topics", topic, filename]),
   };
+}
+
+/**
+ * Read `root/...segments`, or null when the file is missing or when it lies outside `root`,
+ * either as written or after following symlinks.
+ */
+function readContainedFile(root: string, segments: string[]): string | null {
+  const rootPath = resolve(root);
+  const filePath = resolve(rootPath, ...segments);
+  const refuse = (): null => {
+    logger.warn(
+      `Refused config file read outside the configuration directories: ${segments.join("/")}`,
+    );
+    return null;
+  };
+  if (filePath === rootPath || !isWithinOrEqual(filePath, rootPath)) return refuse();
+  if (!existsSync(filePath)) return null;
+  if (!isWithinOrEqual(canonicalizeSync(filePath), canonicalizeSync(rootPath))) return refuse();
+  return readFileSync(filePath, "utf-8");
 }
 
 /**
@@ -453,7 +471,8 @@ export function listSingleDirFiles(dir: string): InstructionFileEntry[] {
 
 /**
  * Read a specific instruction file from a role directory.
- * Returns both default and custom content for comparison.
+ * Returns both default and custom content for comparison. A `role`/`filename` that
+ * resolves outside the configuration directories reads nothing and returns null/null.
  */
 export function readRoleFile(
   role: string,
@@ -465,11 +484,8 @@ export function readRoleFile(
   const defaultDir = getDefaultConfigurationDir();
   const configDir = getConfigurationDir();
 
-  const defaultPath = resolve(defaultDir, role, filename);
-  const customPath = resolve(configDir, role, filename);
-
   return {
-    default_content: existsSync(defaultPath) ? readFileSync(defaultPath, "utf-8") : null,
-    custom_content: existsSync(customPath) ? readFileSync(customPath, "utf-8") : null,
+    default_content: readContainedFile(defaultDir, [role, filename]),
+    custom_content: readContainedFile(configDir, [role, filename]),
   };
 }

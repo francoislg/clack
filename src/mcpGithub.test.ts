@@ -5,6 +5,12 @@ import type { McpDeps } from "./mcp.js";
 import { loadMcpServers, resetMcpCache } from "./mcp.js";
 import { mapPermissionsToToolsets } from "./mcpGithub.js";
 
+vi.mock(import("./secureDir.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getSecureDirSync: () => "/secure",
+  getAuthDirSync: () => "/secure/auth",
+}));
+
 // ---------------------------------------------------------------------------
 // Mock functions
 // ---------------------------------------------------------------------------
@@ -25,7 +31,7 @@ function mcpConfigPath(): string {
   return join(process.cwd(), "data", "mcp.json");
 }
 function githubAuthPath(): string {
-  return join(process.cwd(), "data", "auth", "github.json");
+  return "/secure/auth/github.json";
 }
 
 function makeDeps(): McpDeps {

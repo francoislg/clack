@@ -67,13 +67,13 @@ export function pushApplyCommand(
   }
   const handOver = [
     `sudo chown ${CONTAINER_OWNER} ${shellWords(written)}`,
-    `sudo chmod u+rw,go+r ${shellWords(written)}`,
+    `sudo chmod u+rw,go-rwx ${shellWords(written)}`,
   ];
   const dirs = ancestorDirs(written);
   if (dirs.length > 0) {
     handOver.push(
       `sudo chown ${CONTAINER_OWNER} ${shellWords(dirs)}`,
-      `sudo chmod u+rwx,go+rx ${shellWords(dirs)}`,
+      `sudo chmod u+rwx,go-rwx ${shellWords(dirs)}`,
     );
   }
   // A partial extraction still hands over what it wrote, so the bot can read it.

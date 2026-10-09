@@ -1,6 +1,7 @@
 import { getConfig, findRepoByName } from "../config.js";
 import { t } from "../i18n/t.js";
 import type { WorktreeInfo } from "../worktrees.js";
+import type { ToolRedaction } from "../tools/types.js";
 import {
   isRecoveryCommand,
   type ChangeRequest,
@@ -78,6 +79,7 @@ interface RunClaudeInWorktreeOptions {
   prompt: string;
   cwd: string;
   systemPrompt?: string;
+  tools: string[];
   allowedTools: string[];
   disallowedTools: string[];
   branchName: string;
@@ -89,6 +91,7 @@ interface RunClaudeInWorktreeOptions {
   timeout?: number;
   resumeSessionId?: string;
   onSessionId?: (id: string) => void;
+  toolRedactions: ReadonlyMap<string, ToolRedaction>;
 }
 
 export interface WorkflowDeps {
@@ -999,10 +1002,12 @@ export async function handleFollowUp(
           prompt,
           cwd: worktree.worktreePath,
           systemPrompt,
+          tools: ["Read", "Glob", "Grep", "Write", "Edit", "Bash"],
           allowedTools: ["Read", "Glob", "Grep", "Write", "Edit", "Bash"],
           disallowedTools: ["Task"],
           branchName: activeChange.branch,
           mcpServers: { clack: workerTools.mcpServer },
+          toolRedactions: workerTools.toolRedactions,
           onEvent,
           abortController,
           onHandle: captureHandle,
@@ -1103,6 +1108,8 @@ The instructions above were generated from the user's full Slack thread context 
         const result = await deps.runClaudeInWorktree(activeChange.repo, {
           prompt: `Merge the pull request at ${activeChange.prUrl} using the merge_pr tool. Report the result using report_status.`,
           cwd: worktree.worktreePath,
+          tools: ["ToolSearch"],
+          toolRedactions: workerTools.toolRedactions,
           allowedTools: [],
           disallowedTools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task"],
           timeout: 2,
@@ -1145,6 +1152,8 @@ The instructions above were generated from the user's full Slack thread context 
         const result = await deps.runClaudeInWorktree(activeChange.repo, {
           prompt: `Close the pull request at ${activeChange.prUrl} using the close_pr tool${deleteBranchRequested ? " with delete_branch: true" : ""}. Report the result using report_status.`,
           cwd: worktree.worktreePath,
+          tools: ["ToolSearch"],
+          toolRedactions: workerTools.toolRedactions,
           allowedTools: [],
           disallowedTools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task"],
           timeout: 2,

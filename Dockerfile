@@ -39,26 +39,30 @@ LABEL clack.build-sha=$BUILD_SHA
 # Copy example configs for reference
 COPY data/config.example.json ./data/
 COPY data/mcp.example.json ./data/
-COPY data/auth/slack.example.json ./data/auth/
-COPY data/auth/.env.example ./data/auth/
-COPY data/auth/github.example.json ./data/auth/
+COPY examples/auth/slack.example.json ./examples/auth/
+COPY examples/auth/.env.example ./examples/auth/
+COPY examples/auth/github.example.json ./examples/auth/
 
 # Copy default configuration (instruction templates)
 COPY data/default_configuration/ ./data/default_configuration/
 
-# Create data directories
-RUN mkdir -p data/repositories data/sessions data/auth data/configuration
+# Create data directories and the credentials directory (mounted separately from
+# /app/data at CLACK_SECURE_DIR)
+RUN mkdir -p data/repositories data/sessions data/configuration secure
 
 # Create non-root user and set permissions
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S clack -u 1001 -G nodejs && \
-    chown -R clack:nodejs /app
+    chown -R clack:nodejs /app && \
+    chmod 700 /app/secure
 
 # Switch to non-root user
 USER clack
 
 # Set HOME for Claude Code
 ENV HOME=/home/clack
+# Credentials directory (auth/ and secrets/); mount it here, outside /app/data
+ENV CLACK_SECURE_DIR=/app/secure
 # Store Claude Code sessions inside /app/data so they survive container restarts
 ENV CLAUDE_CONFIG_DIR=/app/data/.claude
 # Persist npm/npx cache in /app/data so MCP packages survive container rebuilds

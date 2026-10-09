@@ -32,6 +32,10 @@ describe("pushApplyCommand", () => {
     expect(command).toContain("'/mnt/m/.gce-sync-backups/push-20260922-120000'");
     expect(command).toContain("sudo tar -xf -");
     expect(command).toContain("sudo chown 1001:1001 'data/config.json' 'data/new dir/x.md'");
+    expect(command).toContain("sudo chmod u+rw,go-rwx 'data/config.json' 'data/new dir/x.md'");
+    expect(command).toContain("sudo chown 1001:1001 'data/new dir'");
+    expect(command).toContain("sudo chmod u+rwx,go-rwx 'data/new dir'");
+    expect(command).not.toContain("go+r");
 
     const extractAt = command.indexOf("sudo tar -xf -");
     expect(command.indexOf("sha256sum -c")).toBeLessThan(extractAt);

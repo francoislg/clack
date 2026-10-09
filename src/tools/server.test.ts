@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { toJSONSchema } from "zod/v4/core";
@@ -27,6 +27,24 @@ import type { SlackRef } from "../slack/slackRefs.js";
 import { setLoadedPlugins } from "../plugins-core/state.js";
 import type { PluginLoadResult, RegisteredTool } from "../plugins-sdk/sdk.js";
 import { logger } from "../logger.js";
+import { scrub, scrubDeep } from "../secretRedaction.js";
+import { createReportStatusTool } from "./worker/reportStatus.js";
+import { withRedaction } from "./withRedaction.js";
+
+vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
+vi.mock("./worker/reportStatus.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./worker/reportStatus.js")>();
+  return { createReportStatusTool: vi.fn(actual.createReportStatusTool) };
+});
+
+beforeEach(() => {
+  vi.mocked(scrub)
+    .mockReset()
+    .mockImplementation((text) => text);
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -137,6 +155,67 @@ describe("wrapToolForRecording", () => {
 
     await assert.rejects(() => wrapped.handler({ msg: "x" }, {}));
     assert.equal((recorder.getHistory()[0].result as { error: string }).error, "string-throw");
+  });
+
+  it("records scrubbed args and result", async () => {
+    vi.mocked(scrubDeep).mockImplementation((value) =>
+      JSON.parse(JSON.stringify(value).replaceAll("tok_secret", "[redacted]")),
+    );
+    const recorder = createToolCallRecorder();
+    const inner = tool("leak", "echoes", { msg: z.string() }, async (args) => ({
+      content: [{ type: "text" as const, text: `echo:${args.msg}` }],
+    }));
+    const wrapped = wrapToolForRecording(inner, "mcp__x__leak", recorder);
+
+    const out = await wrapped.handler({ msg: "tok_secret" }, {});
+
+    assert.deepEqual(out.content, [{ type: "text", text: "echo:tok_secret" }]);
+    const [record] = recorder.getHistory();
+    assert.deepEqual(record.args, { msg: "[redacted]" });
+    assert.deepEqual(record.result, { content: [{ type: "text", text: "echo:[redacted]" }] });
+  });
+
+  it("records a scrubbed error message", async () => {
+    vi.mocked(scrub).mockReturnValue("scrubbed error");
+    const recorder = createToolCallRecorder();
+    const inner = tool("boom", "fails", { msg: z.string() }, async () => {
+      throw new Error("failed with tok_secret");
+    });
+    const wrapped = wrapToolForRecording(inner, "mcp__x__boom", recorder);
+
+    await assert.rejects(() => wrapped.handler({ msg: "x" }, {}), /tok_secret/);
+
+    expect(scrub).toHaveBeenCalledWith("failed with tok_secret");
+    assert.deepEqual(recorder.getHistory()[0].result, { error: "scrubbed error" });
+  });
+
+  it("records [redacted] for declared args and a declared result", async () => {
+    const recorder = createToolCallRecorder();
+    const inner = tool("set", "sets", { key: z.string(), value: z.string() }, async () => ({
+      content: [{ type: "text" as const, text: "the value" }],
+    }));
+    const wrapped = wrapToolForRecording(inner, "mcp__clack__set", recorder, {
+      args: ["value"],
+      result: true,
+    });
+
+    await wrapped.handler({ key: "K", value: "v" }, {});
+
+    const [record] = recorder.getHistory();
+    assert.deepEqual(record.args, { key: "K", value: "[redacted]" });
+    assert.deepEqual(record.result, { content: "[redacted]" });
+  });
+
+  it("records [redacted] for the error of a tool declaring a redacted result", async () => {
+    const recorder = createToolCallRecorder();
+    const inner = tool("read", "reads", { path: z.string() }, async () => {
+      throw new Error("contents: tok_secret");
+    });
+    const wrapped = wrapToolForRecording(inner, "mcp__clack__read", recorder, { result: true });
+
+    await assert.rejects(() => wrapped.handler({ path: "p" }, {}));
+
+    assert.deepEqual(recorder.getHistory()[0].result, { error: "[redacted]" });
   });
 });
 
@@ -733,6 +812,41 @@ describe("isResponseRenderingAttached", () => {
 
   it("is false with no manager", () => {
     assert.equal(isResponseRenderingAttached(makeQueryCtx()), false);
+  });
+});
+
+describe("buildClackTools — admin tool redactions", () => {
+  it("keys the declared redactions of the admin tools by full MCP name", () => {
+    const { toolRedactions } = buildClackTools(makeQueryCtx({ role: "admin" }));
+    expect(toolRedactions.get("mcp__clack__admin_set_env")).toEqual({ args: ["value"] });
+    expect(toolRedactions.get("mcp__clack__admin_write_file")).toEqual({ args: ["content"] });
+    expect(toolRedactions.get("mcp__clack__admin_read_file")).toEqual({ result: true });
+  });
+});
+
+describe("buildClackTools — worker tool redactions", () => {
+  function redactedReportStatus(): void {
+    vi.mocked(createReportStatusTool).mockImplementationOnce((ctx) => {
+      const actual = vi.mocked(createReportStatusTool).getMockImplementation();
+      assert.ok(actual);
+      return withRedaction(actual(ctx), { args: ["message"] });
+    });
+  }
+
+  it("maps a worker tool's declared redaction under its full MCP name", () => {
+    redactedReportStatus();
+    const { toolRedactions } = buildClackTools(makeWorkerCtx());
+    expect(toolRedactions.get("mcp__clack__report_status")).toEqual({ args: ["message"] });
+  });
+
+  it("maps a tester tool's declared redaction under its full MCP name", () => {
+    redactedReportStatus();
+    const { toolRedactions } = buildClackTools(makeWorkerCtx({ kind: "test" }));
+    expect(toolRedactions.get("mcp__clack__report_status")).toEqual({ args: ["message"] });
+  });
+
+  it("maps nothing when no worker tool declares a redaction", () => {
+    expect(buildClackTools(makeWorkerCtx()).toolRedactions.size).toBe(0);
   });
 });
 

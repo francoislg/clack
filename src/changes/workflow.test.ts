@@ -367,6 +367,7 @@ function resetMocks(): void {
   mockBuildClackTools.mockImplementation(() => ({
     mcpServer: createSdkMcpServer({ name: "test" }),
     toolNames: [],
+    toolRedactions: new Map(),
     getResult: () => null,
     getRenderedBlocks: () => null,
     getStagedIntents: () => new Map(),

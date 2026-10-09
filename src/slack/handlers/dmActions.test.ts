@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { SessionContext } from "../../sessions.js";
 import type { ResponseSnapshot } from "../../tools/types.js";
@@ -7,6 +7,9 @@ import type { DmActionsDeps } from "./dmActions.js";
 import { postAnswerToChannel, resolveOrigin, registerDmActionHandlers } from "./dmActions.js";
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
 import { createBlockActionArgs, createSlackAppMock, type MockSlackApp } from "../testBoltApp.js";
+import { scrubDeep } from "../../secretRedaction.js";
+
+vi.mock("../../secretRedaction.js", () => ({ scrubDeep: vi.fn() }));
 
 /**
  * Polls `calls.length` until it reaches `expected`. Used by tests covering
@@ -129,6 +132,9 @@ beforeEach(() => {
   ]);
   mockAsSlackBlocks.mockImplementation((blocks) => blocks);
   mockDecodeActionValue.mockImplementation((v) => ({ sessionId: v }));
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
 });
 
 // ============================================================================
@@ -136,6 +142,30 @@ beforeEach(() => {
 // ============================================================================
 
 describe("postAnswerToChannel", () => {
+  it("posts the scrubbed snapshot and options", async () => {
+    const deps = makeDeps();
+    const client = makeClient();
+    const snapshot = makeSnapshot({ text: "raw text" });
+    const scrubbedSnapshot = makeSnapshot({
+      text: "scrubbed text",
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: "scrubbed" } }],
+    });
+    vi.mocked(scrubDeep).mockImplementation((value) =>
+      value === snapshot ? scrubbedSnapshot : value,
+    );
+
+    await postAnswerToChannel(client, snapshot, "C100", undefined, deps, { reactions: [] });
+
+    expect(scrubDeep).toHaveBeenCalledWith(snapshot);
+    expect(scrubDeep).toHaveBeenCalledWith({ reactions: [] });
+    expect(mockGetStructuredAcceptedBlocks).toHaveBeenCalledWith(
+      scrubbedSnapshot.blocks,
+      undefined,
+      undefined,
+    );
+    expect(client.chat.postMessage.mock.calls[0]![0]).toMatchObject({ text: "scrubbed text" });
+  });
+
   it("posts message with empty-blocks snapshot", async () => {
     const deps = makeDeps();
     const client = makeClient();

@@ -27,7 +27,7 @@ describe("find_gif tool (giphy)", () => {
     assert.equal(result.isError, true);
     const parsed = parseToolResult(result);
     assert.ok(parsed.error.includes("GIPHY_API_KEY"));
-    assert.ok(parsed.error.includes("data/auth/.env"));
+    assert.ok(parsed.error.includes("<CLACK_SECURE_DIR>/auth/.env"));
   });
 
   it("returns an array of gif results on success", async () => {

@@ -66,7 +66,7 @@ curl -X POST https://auth.monday.com/oauth2/token \
 
 ### 1. Set the API token
 
-Add to `data/auth/.env`:
+Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 MONDAY_TOKEN=your_oauth_token

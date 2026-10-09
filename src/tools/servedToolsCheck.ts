@@ -5,11 +5,10 @@ import type { App } from "@slack/bolt";
 import { McpServerManager } from "../claude/mcpServerManager.js";
 import type { Config } from "../config.js";
 import { errorMessage } from "../errors.js";
-import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { getLoadedPluginIntegrations } from "../plugins-core/state.js";
 import type { SessionContext } from "../sessions.js";
-import { getOwnerUserId, sendOwnerDm, type OwnerNotifierDeps } from "../slack/ownerDm.js";
+import { notifyOwnerBatch } from "../slack/ownerDm.js";
 import { buildQueryContext } from "./context.js";
 import { buildClackTools } from "./server.js";
 
@@ -22,8 +21,6 @@ export interface UnlistableToolServer {
   name: string;
   error: string;
 }
-
-export const defaultServedToolsCheckDeps: OwnerNotifierDeps = { getOwnerUserId, sendOwnerDm };
 
 function checkSession(): SessionContext {
   return {
@@ -108,7 +105,7 @@ export async function findUnlistableToolServers(
 /** Logs each failure and DMs the owner once about all of them. Best-effort — it never throws. */
 export async function reportUnlistableToolServers(
   failures: UnlistableToolServer[],
-  deps: OwnerNotifierDeps = defaultServedToolsCheckDeps,
+  notify: typeof notifyOwnerBatch = notifyOwnerBatch,
 ): Promise<void> {
   if (failures.length === 0) return;
   for (const { name, error } of failures) {
@@ -116,19 +113,14 @@ export async function reportUnlistableToolServers(
       `Tool server "${name}" cannot list its tools — Claude sees none of them: ${error}`,
     );
   }
-  try {
-    const owner = await deps.getOwnerUserId();
-    if (!owner) return;
-    const text = [
-      t("tools.unlistable.dm_title", { count: failures.length }),
-      ...failures.map(({ name, error }) => t("tools.unlistable.dm_entry", { server: name, error })),
-      "",
-      t("tools.unlistable.dm_footer"),
-    ].join("\n");
-    await deps.sendOwnerDm(owner, text, { suppressUnfurls: true });
-  } catch (error) {
-    logger.warn(`served-tools-check: owner DM failed: ${errorMessage(error)}`);
-  }
+  await notify(
+    failures.map(({ name, error }) => ({ server: name, error })),
+    {
+      titleKey: "tools.unlistable.dm_title",
+      entryKey: "tools.unlistable.dm_entry",
+      footerKey: "tools.unlistable.dm_footer",
+    },
+  );
 }
 
 /**

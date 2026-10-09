@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createSdkMcpServer, type McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
@@ -8,7 +8,9 @@ import {
   loadMcpServer,
   loadAlwaysOnMcpServers,
   getConfiguredMcpServerNames,
+  getPinnedEntries,
   resetMcpCache,
+  setPinnedSpawnConfig,
   resolveEffectiveRegistry,
   resolveSessionPlaceholders,
   resolveSessionPlaceholdersAll,
@@ -18,6 +20,13 @@ import {
 } from "./mcp.js";
 import type { McpServerRegistry } from "./config.js";
 import { logger } from "./logger.js";
+import type { McpCredentialGuard } from "./mcpCredentialCheck.js";
+
+vi.mock(import("./secureDir.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getSecureDirSync: () => "/secure",
+  getAuthDirSync: () => "/secure/auth",
+}));
 
 // ---------------------------------------------------------------------------
 // Mock functions
@@ -34,6 +43,9 @@ const mockGetInstallationToken = vi.fn<
     expiresAt: Date;
   }>
 >();
+const mockGuardCheck = vi.fn<McpCredentialGuard["check"]>();
+const mockGuardReport = vi.fn<McpCredentialGuard["report"]>();
+const mockGuardFlush = vi.fn<McpCredentialGuard["flushNotices"]>();
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -46,7 +58,7 @@ function mcpConfigPath(): string {
 
 /** Build the expected GitHub auth path based on cwd */
 function githubAuthPath(): string {
-  return join(process.cwd(), "data", "auth", "github.json");
+  return "/secure/auth/github.json";
 }
 
 /**
@@ -58,6 +70,11 @@ function makeDeps(): McpDeps {
     readFileSync: mockReadFileSync,
     execSync: mockExecSync,
     getInstallationToken: mockGetInstallationToken,
+    credentialGuard: {
+      check: mockGuardCheck,
+      report: mockGuardReport,
+      flushNotices: mockGuardFlush,
+    },
   };
 }
 
@@ -112,6 +129,11 @@ function resetMocks(): void {
   mockReadFileSync.mockClear();
   mockExecSync.mockClear();
   mockGetInstallationToken.mockClear();
+  mockGuardCheck.mockReset();
+  mockGuardReport.mockReset();
+  mockGuardFlush.mockReset();
+  mockGuardCheck.mockReturnValue({ refused: false });
+  mockGuardFlush.mockResolvedValue(undefined);
 
   // Defaults: nothing exists, binary not found
   mockExistsSync.mockImplementation(() => false);
@@ -922,5 +944,127 @@ describe("loadAlwaysOnMcpServers", () => {
     assert.deepEqual(Object.keys(result).sort(), ["metabase"]);
     // `untagged` is filtered out; the caller is expected to have run
     // `resolveEffectiveRegistry` first which would synthesize an always-load entry.
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Credential guard
+// ---------------------------------------------------------------------------
+
+describe("credential guard on mcp.json load", () => {
+  beforeEach(resetMocks);
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const REASON = 'arg "/project" contains the credentials directory (/project/secure)';
+
+  function guardedMcpJson(): string {
+    return JSON.stringify({
+      mcpServers: {
+        fs: {
+          command: "npx",
+          args: ["@modelcontextprotocol/server-filesystem", "/project"],
+          env: { ROOT: "${MCP_TEST_ROOT}" },
+        },
+        pinnedfs: { package: "fs-mcp", version: "1.0.0", args: ["/project"] },
+        safe: { command: "safe-mcp" },
+        remote: { type: "http", url: "https://example.com/mcp" },
+      },
+    });
+  }
+
+  function refuseFilesystemServers(): void {
+    mockGuardCheck.mockImplementation((server) =>
+      server.args?.includes("/project") ? { refused: true, reason: REASON } : { refused: false },
+    );
+  }
+
+  it("checks each stdio server's spawn spec, with env variables substituted, and never a remote one", async () => {
+    vi.stubEnv("MCP_TEST_ROOT", "/srv/root");
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+
+    await loadMcpServers(makeDeps());
+
+    expect(mockGuardCheck).toHaveBeenCalledTimes(3);
+    expect(mockGuardCheck).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: "npx",
+        args: ["@modelcontextprotocol/server-filesystem", "/project"],
+        env: { ROOT: "/srv/root" },
+      }),
+    );
+    expect(mockGuardCheck).toHaveBeenCalledWith(
+      expect.objectContaining({ package: "fs-mcp", args: ["/project"] }),
+    );
+  });
+
+  it("leaves a refused server out of every loader and reports it", async () => {
+    refuseFilesystemServers();
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+    const deps = makeDeps();
+
+    const all = await loadMcpServers(deps);
+
+    expect(Object.keys(all ?? {}).sort()).toEqual(["remote", "safe"]);
+    expect(await loadMcpServer("fs", deps)).toBeUndefined();
+    expect(getConfiguredMcpServerNames(deps).sort()).toEqual(["remote", "safe"]);
+    expect(getPinnedEntries(deps)).toEqual({});
+    expect(mockGuardReport).toHaveBeenCalledWith("fs", REASON);
+    expect(mockGuardReport).toHaveBeenCalledWith("pinnedfs", REASON);
+  });
+
+  it("ignores a spawn config registered later for a refused pinned server", async () => {
+    refuseFilesystemServers();
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+    const deps = makeDeps();
+    getPinnedEntries(deps);
+
+    setPinnedSpawnConfig("pinnedfs", { type: "stdio", command: "node", args: ["bin.js"] });
+
+    expect(await loadMcpServer("pinnedfs", deps)).toBeUndefined();
+  });
+
+  it("removes a refused server from the effective registry even when config.json maps it", () => {
+    refuseFilesystemServers();
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+    const mcpServerNames = getConfiguredMcpServerNames(makeDeps());
+
+    const { registry } = resolveEffectiveRegistry({
+      configRegistry: { fs: { alwaysLoad: false, description: "files" } },
+      mcpServerNames,
+      githubAutoInjected: false,
+    });
+
+    expect(registry).not.toHaveProperty("fs");
+    expect(registry).toHaveProperty("safe");
+  });
+
+  it("drops a refused server introduced by a hot reload of mcp.json", async () => {
+    refuseFilesystemServers();
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => stdioMcpJson());
+    const deps = makeDeps();
+    expect(await loadMcpServer("myserver", deps)).toBeDefined();
+    expect(mockGuardReport).not.toHaveBeenCalled();
+
+    // What the config watcher does on an mcp.json change.
+    resetMcpCache();
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+
+    expect(await loadMcpServer("fs", deps)).toBeUndefined();
+    expect(await loadMcpServer("safe", deps)).toBeDefined();
+    expect(mockGuardReport).toHaveBeenCalledWith("fs", REASON);
+  });
+
+  it("flushes queued refusal notices on async loads", async () => {
+    await loadMcpServers(makeDeps());
+    await loadMcpServer("anything", makeDeps());
+
+    expect(mockGuardFlush).toHaveBeenCalledTimes(2);
   });
 });

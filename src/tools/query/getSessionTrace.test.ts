@@ -1,9 +1,21 @@
-import { describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseToolResult } from "../testHelpers.js";
 import assert from "node:assert/strict";
 import { createGetSessionTraceTool, type GetSessionTraceDeps } from "./getSessionTrace.js";
 import type { QueryToolContext } from "../types.js";
 import { stub } from "../../testStubs.js";
+import { scrub, scrubDeep } from "../../secretRedaction.js";
+
+vi.mock("../../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(scrub)
+    .mockReset()
+    .mockImplementation((text) => text);
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -29,6 +41,7 @@ function makeDeps(overrides: Partial<GetSessionTraceDeps> = {}): GetSessionTrace
     getActiveChange: vi.fn(() => undefined) as GetSessionTraceDeps["getActiveChange"],
     getRepositoriesDir: () => "/repos",
     readFile: vi.fn(async () => "") as GetSessionTraceDeps["readFile"],
+    getClaudeConfigDir: () => "/home/test/.claude",
     ...overrides,
   };
 }
@@ -236,6 +249,72 @@ describe("get_session_trace", () => {
     assert.deepEqual(parsed.trace[0].toolArgs, { pattern: "foo", path: "/bar" });
   });
 
+  it("scrubs text, results and tool args before truncating them", async () => {
+    const longText = `${"t".repeat(495)}tok_secret_value`;
+    const jsonl = makeJsonlContent([
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", name: "Grep", input: { pattern: "tok_secret_value" } },
+            { type: "text", text: longText },
+          ],
+        },
+      },
+      { type: "result", subtype: "success", result: "result tok_secret_value" },
+    ]);
+    vi.mocked(scrub).mockImplementation((text) =>
+      text.replaceAll("tok_secret_value", "[redacted]"),
+    );
+    vi.mocked(scrubDeep).mockReturnValue({ pattern: "[redacted]" });
+    const deps = makeDeps({
+      getSession: async () =>
+        stub<NonNullable<Awaited<ReturnType<GetSessionTraceDeps["getSession"]>>>>({
+          sessionId: "test-session",
+          sdkSessionId: "sdk-uuid-s",
+        }),
+      readFile: vi.fn(async () => jsonl) as GetSessionTraceDeps["readFile"],
+    });
+
+    const parsed = parseToolResult(
+      await callTool(makeCtx(), deps, { sessionId: "test-session", verbose: true }),
+    );
+
+    expect(scrub).toHaveBeenCalledWith(longText);
+    expect(scrubDeep).toHaveBeenCalledWith({ pattern: "tok_secret_value" });
+    assert.deepEqual(parsed.trace[0].toolArgs, { pattern: "[redacted]" });
+    assert.equal(parsed.trace[0].content, `${"t".repeat(495)}[reda`);
+    assert.equal(parsed.trace[1].content, "result [redacted]");
+  });
+
+  it("skips lines that do not match the transcript shape and tool inputs that are not objects", async () => {
+    const jsonl = [
+      "not json",
+      JSON.stringify({ type: 5 }),
+      JSON.stringify("a string"),
+      JSON.stringify({
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Odd", input: "not an object" }] },
+      }),
+    ].join("\n");
+    const deps = makeDeps({
+      getSession: async () =>
+        stub<NonNullable<Awaited<ReturnType<GetSessionTraceDeps["getSession"]>>>>({
+          sessionId: "test-session",
+          sdkSessionId: "sdk-uuid-s",
+        }),
+      readFile: vi.fn<GetSessionTraceDeps["readFile"]>(async () => jsonl),
+    });
+
+    const parsed = parseToolResult(
+      await callTool(makeCtx(), deps, { sessionId: "test-session", verbose: true }),
+    );
+
+    assert.equal(parsed.totalMessages, 1);
+    assert.deepEqual(parsed.trace[0], { type: "assistant" });
+    expect(scrubDeep).not.toHaveBeenCalled();
+  });
+
   it("hints about change trace when QA has no sdkSessionId but change does", async () => {
     const getSession: GetSessionTraceDeps["getSession"] = async () => ({
       sessionId: "test-session",
@@ -265,5 +344,35 @@ describe("get_session_trace", () => {
     const parsed = parseToolResult(result);
 
     assert.ok(parsed.error.includes("change execution trace IS available"));
+  });
+
+  it("reads the JSONL under the injected Claude config dir", async () => {
+    const getSession: GetSessionTraceDeps["getSession"] = async () => ({
+      sessionId: "test-session",
+      sdkSessionId: "sdk-uuid-dir",
+      channelId: "C1",
+      messageTs: "1.0",
+      threadTs: "1.0",
+      userId: "U1",
+      trigger: { type: "mentions" as const, userId: "U1", messageTs: "1.0", messageText: "q" },
+      messages: [],
+      threadContext: [],
+      errors: [],
+      lastActivity: Date.now(),
+      createdAt: Date.now(),
+    });
+    const readFile = vi.fn<GetSessionTraceDeps["readFile"]>(async () => "");
+    const deps = makeDeps({
+      getSession,
+      readFile,
+      getClaudeConfigDir: () => "/app/data/.claude",
+    });
+
+    await callTool(makeCtx(), deps, { sessionId: "test-session" });
+
+    expect(readFile).toHaveBeenCalledWith(
+      "/app/data/.claude/projects/-repos/sdk-uuid-dir.jsonl",
+      "utf-8",
+    );
   });
 });

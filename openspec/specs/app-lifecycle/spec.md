@@ -22,7 +22,7 @@ The system SHALL provide a centralized lifecycle module (`src/lifecycle.ts`) tha
 #### Scenario: restartAll performs soft restart
 - **WHEN** `restartAll(app)` is called
 - **THEN** it executes the restart sequence:
-  1. Reload env vars from `data/auth/.env` (dotenv with override)
+  1. Reload env vars from `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below) (dotenv with override)
   2. Reload config via `loadConfig(undefined, true)` — if this fails, abort and throw without stopping anything
   3. Stop all schedulers, watchers, config watcher, and completion monitor
   4. Reset all module caches (MCP, tool mappings, roles, user preferences, github token, auto-respond, cron jobs)

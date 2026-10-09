@@ -61,19 +61,22 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
     slack: {
       type: "object",
       description:
-        "Slack workspace integration. botToken/appToken/signingSecret are loaded from data/auth/slack.json — only the two boolean toggles below come from config.json.",
+        "Slack workspace integration. botToken/appToken/signingSecret are loaded from slack.json in the credentials directory (`<CLACK_SECURE_DIR>/auth`) — only the two boolean toggles below come from config.json.",
       fields: {
         botToken: {
           type: "string",
-          description: "Bot token (xoxb-…). Lives in data/auth/slack.json, NOT config.json.",
+          description:
+            "Bot token (xoxb-…). Lives in slack.json in the credentials directory (`<CLACK_SECURE_DIR>/auth`), NOT config.json.",
         },
         appToken: {
           type: "string",
-          description: "App-level token (xapp-…). Lives in data/auth/slack.json.",
+          description:
+            "App-level token (xapp-…). Lives in slack.json in the credentials directory (`<CLACK_SECURE_DIR>/auth`).",
         },
         signingSecret: {
           type: "string",
-          description: "Signing secret. Lives in data/auth/slack.json.",
+          description:
+            "Signing secret. Lives in slack.json in the credentials directory (`<CLACK_SECURE_DIR>/auth`).",
         },
         fetchAndStoreUsername: {
           type: "boolean",

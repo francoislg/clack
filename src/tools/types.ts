@@ -1,4 +1,5 @@
 import type { App } from "@slack/bolt";
+import type { AnyZodRawShape, SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type { Block as SlackRawBlock, KnownBlock } from "@slack/types";
 import type { SlackBlocks } from "../slack/blocks.js";
 import type { EphemeralAttentionLevel } from "../ephemeralRules.js";
@@ -727,12 +728,26 @@ export interface ToolCallRecord {
   timestamp: number;
 }
 
+/**
+ * Fields of a tool call that captured records store as `[redacted]`, whatever their content:
+ * each named arg, and the whole result when `result` is true.
+ */
+export interface ToolRedaction {
+  args?: string[];
+  result?: boolean;
+}
+
+export type RedactableToolDefinition<Schema extends AnyZodRawShape> =
+  SdkMcpToolDefinition<Schema> & { redact?: ToolRedaction };
+
 // ============================================================================
 // Tool Server Result
 // ============================================================================
 
 interface ClackToolsResultBase {
   toolNames: string[];
+  /** Declared redactions keyed by full MCP tool name (`mcp__<server>__<tool>`). */
+  toolRedactions: ReadonlyMap<string, ToolRedaction>;
   getResult: () => SubmitResponsePayload | null;
   /** Slack Block Kit blocks rendered for the response (null until a response is captured). */
   getRenderedBlocks: () => SlackBlocks | null;

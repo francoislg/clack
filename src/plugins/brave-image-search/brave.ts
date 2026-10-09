@@ -49,8 +49,8 @@ function isError(result: { ok: true } | SourceError): result is SourceError {
 }
 
 /**
- * Resolve the Brave API key from the environment (loaded from `data/auth/.env` at boot, the same
- * convention as the other media plugins). Returns `null` when unset so the tool can surface
+ * Resolve the Brave API key from the environment (loaded at boot from the credentials .env,
+ * `<CLACK_SECURE_DIR>/auth/.env`, the same convention as the other media plugins). Returns `null` when unset so the tool can surface
  * `keyMissing`. Injectable for tests.
  */
 export function loadBraveApiKey(

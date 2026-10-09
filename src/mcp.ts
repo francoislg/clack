@@ -6,6 +6,7 @@ import { getInstallationToken } from "./github.js";
 import { RESPONSE_RENDERING_TOPIC } from "./claude/builtinTopics.js";
 import { logger } from "./logger.js";
 import type { McpServerRegistry } from "./config.js";
+import { defaultMcpCredentialGuard, type McpCredentialGuard } from "./mcpCredentialCheck.js";
 import {
   buildGithubMcpEntry,
   DEFAULT_GITHUB_REGISTRY_ENTRY as GITHUB_DEFAULT_REGISTRY,
@@ -39,6 +40,8 @@ export interface McpDeps {
     permissions: Record<string, string>;
     expiresAt: Date;
   }>;
+  /** Vets each stdio server against the protected directories. Defaults to the real check. */
+  credentialGuard?: McpCredentialGuard;
 }
 
 export const defaultMcpDeps: McpDeps = {
@@ -77,6 +80,8 @@ export const DEFAULT_GITHUB_REGISTRY_ENTRY = GITHUB_DEFAULT_REGISTRY;
 // node-binary spawn configs for pinned entries (set via setPinnedSpawnConfig).
 let cachedStaticServers: Record<string, McpServerConfig> | undefined;
 let staticConfigLoaded = false;
+// Names of mcp.json servers the credential guard refused on the last load.
+let refusedServers = new Set<string>();
 
 /**
  * Load and cache the static MCP server config from data/mcp.json.
@@ -113,6 +118,7 @@ function loadStaticMcpConfig(
   // Validation errors (partial pin, missing command) propagate to the caller —
   // boot must fail fast on a misconfigured mcp.json, unlike a parse/IO error
   // (handled above) which keeps the bot running without external MCPs.
+  const guard = deps.credentialGuard ?? defaultMcpCredentialGuard;
   const result: Record<string, McpServerConfig> = {};
   const pinned: Record<string, PinnedEntry> = {};
   for (const [name, server] of Object.entries(config.mcpServers)) {
@@ -126,6 +132,14 @@ function loadStaticMcpConfig(
     }
 
     const parsed = parseStdioEntry(name, server, substituteEnvVars);
+    const spawnSpec =
+      parsed.kind === "pinned" ? parsed.entry : "command" in parsed.config ? parsed.config : {};
+    const verdict = guard.check(spawnSpec);
+    if (verdict.refused) {
+      refusedServers.add(name);
+      guard.report(name, verdict.reason);
+      continue;
+    }
     if (parsed.kind === "pinned") {
       pinned[name] = parsed.entry;
     } else {
@@ -150,6 +164,7 @@ export async function loadMcpServers(
   deps: McpDeps = defaultMcpDeps,
 ): Promise<Record<string, McpServerConfig> | undefined> {
   const staticServers = loadStaticMcpConfig(deps);
+  flushCredentialNotices(deps);
 
   // Skip auto-inject if the operator explicitly configured github in mcp.json.
   const hasManualGitHub = staticServers && "github" in staticServers;
@@ -159,6 +174,14 @@ export async function loadMcpServers(
   if (!githubEntry) return staticServers;
 
   return { ...staticServers, github: githubEntry };
+}
+
+/** Send any queued refused-server owner DMs; they wait until the Slack client exists. */
+function flushCredentialNotices(deps: McpDeps): void {
+  const guard = deps.credentialGuard ?? defaultMcpCredentialGuard;
+  guard.flushNotices().catch((error: unknown) => {
+    logger.warn("Failed to flush refused MCP server notices:", error);
+  });
 }
 
 /**
@@ -173,6 +196,7 @@ export async function loadMcpServer(
   name: string,
   deps: McpDeps = defaultMcpDeps,
 ): Promise<McpServerConfig | undefined> {
+  flushCredentialNotices(deps);
   if (name === "github") {
     const staticServers = loadStaticMcpConfig(deps);
     if (staticServers && "github" in staticServers) return staticServers.github;
@@ -228,6 +252,7 @@ export function getConfiguredMcpServerNames(deps: McpDeps = defaultMcpDeps): str
 export function resetMcpCache(): void {
   cachedStaticServers = undefined;
   staticConfigLoaded = false;
+  refusedServers = new Set<string>();
   resetGithubCache();
   resetPinnedState();
 }
@@ -248,6 +273,7 @@ export function getPinnedEntries(deps: McpDeps = defaultMcpDeps): Record<string,
  * `loadMcpServer(name)` calls will return this config.
  */
 export function setPinnedSpawnConfig(name: string, config: McpServerConfig): void {
+  if (refusedServers.has(name)) return;
   if (!cachedStaticServers) cachedStaticServers = {};
   cachedStaticServers[name] = config;
 }
@@ -310,6 +336,8 @@ export interface ResolveEffectiveRegistryResult {
  *  - If GitHub is auto-injected and absent from the config registry, a default
  *    `DEFAULT_GITHUB_REGISTRY_ENTRY` is inserted (NOT reported as unmapped — it's
  *    a first-class feature, not a misconfig).
+ *  - A server the credential guard refused on the last `mcp.json` load is removed, even when
+ *    `config.mcpServers` maps it, so `attach_integration` reports it as unknown.
  *  - Startup never fails from a missing registry entry; functionality is preserved
  *    because synthetic entries are `alwaysLoad: true` (legacy behavior parity).
  *
@@ -322,6 +350,9 @@ export function resolveEffectiveRegistry(
   const { configRegistry, mcpServerNames, githubAutoInjected, pluginIntegrations } = input;
   const registry: McpServerRegistry = { ...configRegistry };
   const unmapped: string[] = [];
+
+  // A server the credential guard refused is unknown everywhere, even when config.json maps it.
+  for (const name of refusedServers) delete registry[name];
 
   for (const name of mcpServerNames) {
     if (!(name in registry)) {

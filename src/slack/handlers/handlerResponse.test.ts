@@ -13,6 +13,12 @@ import {
   type HandlerResponseDeps,
 } from "./handlerResponse.js";
 import { stub } from "../../testStubs.js";
+import { scrub } from "../../secretRedaction.js";
+
+vi.mock("../../secretRedaction.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../secretRedaction.js")>()),
+  scrub: vi.fn((text: string) => text),
+}));
 
 // ============================================================================
 // Mocks
@@ -814,6 +820,30 @@ describe("executeAndDeliver — error handling", () => {
     const call = postMessage.mock.calls[0][0] as { text: string };
     assert.ok(call.text.includes("session-1"));
     assert.ok(call.text.includes("crashed"));
+  });
+
+  it("persists the scrubbed error message to the session and the conversation log", async () => {
+    vi.mocked(scrub).mockClear().mockReturnValueOnce("token=[redacted]");
+    mockAskClaude.mockImplementation(async () => ({
+      success: false,
+      answer: "",
+      error: "token=sk-secret",
+      conversationTrace: [],
+    }));
+    deps.appendAssistantMessage = mockAppendAssistantMessage;
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.deepEqual(vi.mocked(scrub).mock.calls[0], ["token=sk-secret"]);
+    assert.equal(mockAddError.mock.calls[0][1], "token=[redacted]");
+    const appended = mockAppendAssistantMessage.mock.calls[0][1];
+    assert.equal(appended.error?.errorMessage, "token=[redacted]");
   });
 
   it("renders usage-limit blocks with the reset time for platform limit errors", async () => {

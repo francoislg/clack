@@ -25,7 +25,7 @@ Uses a Google Gemini API key.
 
 ### Step 2: Set the API key
 
-Add to `data/auth/.env`:
+Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
@@ -75,7 +75,7 @@ Plugin "gemini-image" loaded: 1 instructions, 1 tools
 
 ## Notes
 
-- **No key set?** The plugin still loads, but every `generate_image` call returns a friendly error pointing the admin at `data/auth/.env`. Everything else keeps working.
+- **No key set?** The plugin still loads, but every `generate_image` call returns a friendly error pointing the admin at `secure/auth/.env`. Everything else keeps working.
 - **No upstream URL.** Gemini returns raw image bytes, not a hosted URL. The image is stored as a Slack file; reference it by `fileId` via an image block's `slack_file: { id }` (not `image_url`, which is for public URLs). The stored file's `permalink` is auth-gated but works as an `input_image_url` for follow-up edits (the tool fetches it with the bot token).
 - **Safety filters.** If Gemini refuses a prompt, the model returns no image and the tool surfaces a "try rephrasing" error.
 - **Self-hosting concerns.** The prompt text (and, for edits, the input image bytes) are sent to Google. No Slack user IDs or thread context are sent.

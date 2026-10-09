@@ -49,7 +49,7 @@ export function createFindGifTool(deps: FindGifDeps = defaultFindGifDeps) {
       const apiKey = deps.getApiKey();
       if (!apiKey) {
         return errorResult(
-          "GIPHY_API_KEY is not set. An admin needs to add it to data/auth/.env — see the README for setup steps.",
+          "GIPHY_API_KEY is not set. An admin needs to add it to the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) — see the README for setup steps.",
         );
       }
 

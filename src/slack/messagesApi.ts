@@ -11,6 +11,7 @@ import {
   resolveReactionUsernames,
 } from "./messageBuilder.js";
 import { unfurlOptions } from "./unfurlOptions.js";
+import { scrubDeep } from "../secretRedaction.js";
 
 export interface SendMessageOptions {
   /** When true, disables Slack link/media unfurling on the posted message. */
@@ -175,7 +176,7 @@ export async function sendErrorReport(
   options: ErrorReportOptions,
   postOptions: SendMessageOptions = {},
 ): Promise<void> {
-  const { sessionId, errorMessage, conversationTrace, stderrOutput, analysis } = options;
+  const { sessionId, errorMessage, conversationTrace, stderrOutput, analysis } = scrubDeep(options);
 
   const blocks = [
     {

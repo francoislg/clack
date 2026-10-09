@@ -15,10 +15,15 @@ import { loadConfig } from "../src/config.js";
 import { askClaude } from "../src/claude/index.js";
 import { getSession } from "../src/sessions.js";
 import type { SessionContext } from "../src/sessions.js";
+import { relocateLegacyCredentials } from "../src/credentialRelocation.js";
+import { getAuthDirSync, initSecureDir } from "../src/secureDir.js";
 
-// Load environment variables
-dotenvConfig({ path: join(process.cwd(), ".env") });
-dotenvConfig({ path: join(process.cwd(), "data", "auth", ".env") });
+async function loadEnvironment(): Promise<void> {
+  dotenvConfig({ path: join(process.cwd(), ".env") });
+  await relocateLegacyCredentials();
+  await initSecureDir();
+  dotenvConfig({ path: join(getAuthDirSync(), ".env") });
+}
 
 function parseArgs(): { sessionId?: string; prompt: string } {
   const args = process.argv.slice(2);
@@ -41,6 +46,7 @@ function parseArgs(): { sessionId?: string; prompt: string } {
 }
 
 async function main(): Promise<void> {
+  await loadEnvironment();
   const { sessionId, prompt } = parseArgs();
 
   if (!prompt) {

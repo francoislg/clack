@@ -1,62 +1,37 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { isValidEnvKey } from "./envFile.js";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { isValidEnvKey, listEnvKeys, setEnvVar } from "./envFile.js";
 
-const testDir = join(tmpdir(), "clack-env-test");
-const envPath = join(testDir, "auth", ".env");
+vi.mock("node:fs", () => ({
+  existsSync: vi.fn(),
+  readFileSync: vi.fn(),
+  writeFileSync: vi.fn(),
+  mkdirSync: vi.fn(),
+}));
+vi.mock("../../secureDir.js", () => ({ getAuthDirSync: () => "/secure/auth" }));
 
-// ---------------------------------------------------------------------------
-// Helpers — mirror envFile.ts logic but targeting the test directory
-// ---------------------------------------------------------------------------
+const ENV_PATH = "/secure/auth/.env";
 
-function loadLines(): string[] {
-  if (!existsSync(envPath)) return [];
-  return readFileSync(envPath, "utf-8").split("\n");
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+/** Programs the mocked fs: the auth dir exists, and `.env` holds `content` (absent when null). */
+function givenEnvFile(content: string | null): void {
+  vi.mocked(existsSync).mockImplementation((p) =>
+    String(p) === ENV_PATH ? content !== null : String(p) === "/secure/auth",
+  );
+  vi.mocked(readFileSync).mockReturnValue(content ?? "");
 }
 
-function writeLines(lines: string[]): void {
-  const parentDir = join(envPath, "..");
-  if (!existsSync(parentDir)) mkdirSync(parentDir, { recursive: true });
-  const content = lines.filter((l, i) => i < lines.length - 1 || l.trim() !== "").join("\n") + "\n";
-  writeFileSync(envPath, content, "utf-8");
-}
-
-function setEnv(key: string, value?: string): { key: string; action: string } {
-  const isDelete = !value || value === "";
-  const lines = loadLines();
-  const idx = lines.findIndex((l) => {
-    const t = l.trim();
-    return !t.startsWith("#") && t.startsWith(`${key}=`);
-  });
-
-  if (isDelete) {
-    if (idx === -1) return { key, action: "not_found" };
-    lines.splice(idx, 1);
-    writeLines(lines);
-    return { key, action: "deleted" };
-  }
-
-  if (idx !== -1) {
-    lines[idx] = `${key}=${value}`;
-    writeLines(lines);
-    return { key, action: "updated" };
-  }
-
-  lines.push(`${key}=${value}`);
-  writeLines(lines);
-  return { key, action: "added" };
-}
-
-function listKeys(): string[] {
-  if (!existsSync(envPath)) return [];
-  return readFileSync(envPath, "utf-8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "" && !l.startsWith("#") && l.includes("="))
-    .map((l) => l.split("=")[0]);
+function writtenContent(): string {
+  const calls = vi.mocked(writeFileSync).mock.calls;
+  assert.equal(calls.length, 1);
+  const [path, content, options] = calls[0];
+  assert.equal(path, ENV_PATH);
+  assert.deepEqual(options, { encoding: "utf-8", mode: 0o600 });
+  return String(content);
 }
 
 // ---------------------------------------------------------------------------
@@ -83,104 +58,86 @@ describe("isValidEnvKey", () => {
 
 describe("setEnvVar", () => {
   beforeEach(() => {
-    mkdirSync(join(testDir, "auth"), { recursive: true });
-    writeFileSync(envPath, "EXISTING_KEY=old_value\n# a comment\nANOTHER=123\n", "utf-8");
+    givenEnvFile("EXISTING_KEY=old_value\n# a comment\nANOTHER=123\n");
   });
 
-  afterEach(() => {
-    if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+  it("reads the .env in the credentials directory", () => {
+    setEnvVar("NEW_KEY", "new_value");
+    assert.deepEqual(vi.mocked(readFileSync).mock.calls, [[ENV_PATH, "utf-8"]]);
   });
 
   it("adds a new key", () => {
-    const result = setEnv("NEW_KEY", "new_value");
+    const result = setEnvVar("NEW_KEY", "new_value");
     assert.equal(result.action, "added");
-    const content = readFileSync(envPath, "utf-8");
-    assert.ok(content.includes("NEW_KEY=new_value"));
-    assert.ok(content.includes("EXISTING_KEY=old_value"));
+    const content = writtenContent();
+    assert.ok(content.startsWith("EXISTING_KEY=old_value\n# a comment\nANOTHER=123\n"));
+    assert.ok(content.endsWith("NEW_KEY=new_value\n"));
   });
 
   it("updates an existing key", () => {
-    const result = setEnv("EXISTING_KEY", "updated_value");
+    const result = setEnvVar("EXISTING_KEY", "updated_value");
     assert.equal(result.action, "updated");
-    const content = readFileSync(envPath, "utf-8");
-    assert.ok(content.includes("EXISTING_KEY=updated_value"));
-    assert.ok(!content.includes("old_value"));
+    assert.equal(writtenContent(), "EXISTING_KEY=updated_value\n# a comment\nANOTHER=123\n");
   });
 
   it("deletes a key with empty value", () => {
-    const result = setEnv("EXISTING_KEY", "");
+    const result = setEnvVar("EXISTING_KEY", "");
     assert.equal(result.action, "deleted");
-    const content = readFileSync(envPath, "utf-8");
-    assert.ok(!content.includes("EXISTING_KEY"));
-    assert.ok(content.includes("ANOTHER=123"));
+    assert.equal(writtenContent(), "# a comment\nANOTHER=123\n");
   });
 
   it("deletes a key with omitted value", () => {
-    const result = setEnv("ANOTHER");
+    const result = setEnvVar("ANOTHER");
     assert.equal(result.action, "deleted");
-    const content = readFileSync(envPath, "utf-8");
-    assert.ok(!content.includes("ANOTHER"));
+    assert.equal(writtenContent(), "EXISTING_KEY=old_value\n# a comment\n");
   });
 
   it("returns not_found when deleting non-existent key", () => {
-    const result = setEnv("NONEXISTENT", "");
+    const result = setEnvVar("NONEXISTENT", "");
     assert.equal(result.action, "not_found");
+    assert.equal(vi.mocked(writeFileSync).mock.calls.length, 0);
   });
 
   it("creates .env file if missing", () => {
-    rmSync(envPath, { force: true });
-    const result = setEnv("FRESH_KEY", "fresh_value");
+    givenEnvFile(null);
+    const result = setEnvVar("FRESH_KEY", "fresh_value");
     assert.equal(result.action, "added");
-    assert.ok(existsSync(envPath));
-    assert.ok(readFileSync(envPath, "utf-8").includes("FRESH_KEY=fresh_value"));
+    assert.equal(writtenContent(), "FRESH_KEY=fresh_value\n");
   });
 
-  it("preserves comments and ordering", () => {
-    setEnv("ANOTHER", "updated_another");
-    const content = readFileSync(envPath, "utf-8");
-    const lines = content.split("\n").filter((l) => l.trim() !== "");
-    assert.equal(lines[0], "EXISTING_KEY=old_value");
-    assert.equal(lines[1], "# a comment");
-    assert.equal(lines[2], "ANOTHER=updated_another");
+  it("creates the credentials directory 0700 when missing", () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    setEnvVar("FRESH_KEY", "fresh_value");
+    assert.deepEqual(vi.mocked(mkdirSync).mock.calls, [
+      ["/secure/auth", { recursive: true, mode: 0o700 }],
+    ]);
   });
 
   it("never returns the value in the result", () => {
-    const result = setEnv("SECRET_KEY", "super_secret_value");
-    const resultStr = JSON.stringify(result);
-    assert.ok(!resultStr.includes("super_secret_value"));
+    const result = setEnvVar("SECRET_KEY", "super_secret_value");
+    assert.ok(!JSON.stringify(result).includes("super_secret_value"));
   });
 });
 
 describe("listEnvKeys", () => {
-  beforeEach(() => {
-    mkdirSync(join(testDir, "auth"), { recursive: true });
-  });
-
-  afterEach(() => {
-    if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
-  });
-
   it("lists key names only", () => {
-    writeFileSync(envPath, "API_KEY=secret123\nDB_HOST=localhost\n", "utf-8");
-    const keys = listKeys();
-    assert.deepEqual(keys, ["API_KEY", "DB_HOST"]);
+    givenEnvFile("API_KEY=secret123\nDB_HOST=localhost\n");
+    assert.deepEqual(listEnvKeys(), ["API_KEY", "DB_HOST"]);
+    assert.deepEqual(vi.mocked(readFileSync).mock.calls, [[ENV_PATH, "utf-8"]]);
   });
 
   it("excludes comments and empty lines", () => {
-    writeFileSync(envPath, "# comment\n\nKEY=val\n\n# another\n", "utf-8");
-    const keys = listKeys();
-    assert.deepEqual(keys, ["KEY"]);
+    givenEnvFile("# comment\n\nKEY=val\n\n# another\n");
+    assert.deepEqual(listEnvKeys(), ["KEY"]);
   });
 
   it("returns empty array for missing file", () => {
-    rmSync(envPath, { force: true });
-    const keys = listKeys();
-    assert.deepEqual(keys, []);
+    givenEnvFile(null);
+    assert.deepEqual(listEnvKeys(), []);
   });
 
   it("returns empty array for empty file", () => {
-    writeFileSync(envPath, "\n# just comments\n\n", "utf-8");
-    const keys = listKeys();
-    assert.deepEqual(keys, []);
+    givenEnvFile("\n# just comments\n\n");
+    assert.deepEqual(listEnvKeys(), []);
   });
 });

@@ -1,6 +1,9 @@
 # Ignore everything by default
 *
 
+# Credentials directory (CLACK_SECURE_DIR, default ./secure): never in the build context
+secure/
+
 # Source code (for builder stage)
 !src/
 !tsconfig.json
@@ -14,9 +17,7 @@
 # Example configs
 !data/config.example.json
 !data/mcp.example.json
-!data/auth/slack.example.json
-!data/auth/.env.example
-!data/auth/github.example.json
+!examples/auth/
 
 # Dockerfile itself (needed by BuildKit)
 !Dockerfile

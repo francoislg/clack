@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { createResponseCapture } from "../server.js";
@@ -14,6 +14,15 @@ import {
   type SubmitResponseDeps,
 } from "./submitResponse.js";
 import { validateSingleMessage } from "./submitResponse/messageValidation.js";
+import { scrubDeep } from "../../secretRedaction.js";
+
+vi.mock("../../secretRedaction.js", () => ({ scrubDeep: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
+});
 
 // ---------------------------------------------------------------------------
 // Block function mocks — injected via SubmitResponseDeps
@@ -260,6 +269,88 @@ function resetBlockMocks() {
 
 describe("createSubmitResponseTool", () => {
   beforeEach(resetBlockMocks);
+
+  describe("credential scrubbing", () => {
+    type MakeDepsOverrides = NonNullable<Parameters<typeof makeDeps>[0]>;
+    const rawBlock = { type: "section", text: { type: "mrkdwn", text: "raw tok_secret" } };
+    const cleanBlock = { type: "section", text: { type: "mrkdwn", text: "raw [redacted]" } };
+
+    function replaceSecret<T>(value: T): T {
+      return JSON.parse(JSON.stringify(value).replaceAll("tok_secret", "[redacted]"));
+    }
+
+    it("renders, captures and delivers the scrubbed payload, followers included", async () => {
+      vi.mocked(scrubDeep).mockImplementation(replaceSecret);
+      const deliver = vi.fn<NonNullable<MakeDepsOverrides["deliver"]>>(async () => ({
+        ok: true as const,
+        ts: "1.1",
+      }));
+      const deps = makeDeps({ deliver, allowMultiMessage: true });
+
+      await callToolRawTopLevel(deps, {
+        message: "msg tok_secret",
+        blocks: [rawBlock],
+        actions: [],
+        additional_messages: [{ blocks: [rawBlock] }],
+        thread_replies: [{ blocks: [rawBlock] }],
+      });
+
+      expect(scrubDeep).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "msg tok_secret",
+          blocks: [rawBlock],
+          additionalMessages: [{ blocks: [rawBlock] }],
+          threadReplies: [{ blocks: [rawBlock] }],
+        }),
+      );
+      const rendered = mockGetStructuredResponseBlocks.mock.calls.map(([payload]) => payload);
+      assert.equal(rendered.length, 3);
+      for (const payload of rendered) assert.deepEqual(payload.blocks, [cleanBlock]);
+      const [captured] = vi.mocked(deps.responseCapture.set).mock.calls[0]!;
+      assert.equal(captured.message, "msg [redacted]");
+      assert.deepEqual(captured.additionalMessages, [{ blocks: [cleanBlock] }]);
+      assert.deepEqual(captured.threadReplies, [{ blocks: [cleanBlock] }]);
+      assert.equal(deliver.mock.calls.length, 3);
+    });
+
+    it("persists scrubbed post_to snapshots", async () => {
+      vi.mocked(scrubDeep).mockImplementation(replaceSecret);
+      const persistSnapshot = vi.fn<(id: string, snapshot: ResponseSnapshot) => Promise<void>>(
+        async () => {},
+      );
+      const deps = makeDeps({ persistSnapshot });
+
+      await callTool(deps, {
+        blocks: [cleanBlock],
+        actions: [{ type: "post_to", label: "Share", channel: "C2", blocks: [rawBlock] }],
+      });
+
+      assert.equal(persistSnapshot.mock.calls.length, 1);
+      const [, snapshot] = persistSnapshot.mock.calls[0]!;
+      assert.ok(!JSON.stringify(snapshot).includes("tok_secret"), JSON.stringify(snapshot));
+    });
+
+    it("delivers each deliver_to entry's scrubbed response", async () => {
+      const response = { blocks: [rawBlock] };
+      const scrubbedResponse = { blocks: [cleanBlock] };
+      vi.mocked(scrubDeep).mockImplementation((value) =>
+        value === response ? scrubbedResponse : value,
+      );
+      const deliverToChannel = vi.fn<NonNullable<MakeDepsOverrides["deliverToChannel"]>>(
+        async () => ({ ok: true as const, ts: "1.1" }),
+      );
+      const deps = makeDeps({
+        submitResponseMode: "optional-post-to",
+        deliverToChannel,
+        recordResponseTs: async () => {},
+      });
+
+      await callToolRawTopLevel(deps, { deliver_to: [{ channel: "C1", response }] });
+
+      expect(scrubDeep).toHaveBeenCalledWith(response);
+      assert.equal(deliverToChannel.mock.calls[0]![0].payload, scrubbedResponse);
+    });
+  });
 
   describe("successful submission", () => {
     it("returns success result with blocks and action counts", async () => {

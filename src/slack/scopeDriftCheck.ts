@@ -1,12 +1,9 @@
 import type { App } from "@slack/bolt";
 import type { Config } from "../config.js";
 import { errorMessage } from "../errors.js";
-import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
-import { getOwnerUserId, sendOwnerDm, type OwnerNotifierDeps } from "./ownerDm.js";
+import { notifyOwnerBatch } from "./ownerDm.js";
 import { manifestFeatures, requiredBotScopes } from "./requiredScopes.js";
-
-export const defaultScopeDriftCheckDeps: OwnerNotifierDeps = { getOwnerUserId, sendOwnerDm };
 
 /** The required scopes the token lacks, in `required` order. Extra granted scopes are ignored. */
 export function findMissingScopes(
@@ -18,29 +15,21 @@ export function findMissingScopes(
 }
 
 /** Logs each missing scope and DMs the owner once about all of them. Best-effort — it never throws. */
-export async function reportMissingScopes(
-  missing: string[],
-  deps: OwnerNotifierDeps = defaultScopeDriftCheckDeps,
-): Promise<void> {
+export async function reportMissingScopes(missing: string[]): Promise<void> {
   if (missing.length === 0) return;
   for (const scope of missing) {
     logger.error(
       `Bot token is missing scope "${scope}" — the features that need it fail until the manifest is re-uploaded and the app reinstalled`,
     );
   }
-  try {
-    const owner = await deps.getOwnerUserId();
-    if (!owner) return;
-    const text = [
-      t("scopes.missing.dm_title", { count: missing.length }),
-      ...missing.map((scope) => t("scopes.missing.dm_entry", { scope })),
-      "",
-      t("scopes.missing.dm_footer"),
-    ].join("\n");
-    await deps.sendOwnerDm(owner, text, { suppressUnfurls: true });
-  } catch (error) {
-    logger.warn(`scope-drift-check: owner DM failed: ${errorMessage(error)}`);
-  }
+  await notifyOwnerBatch(
+    missing.map((scope) => ({ scope })),
+    {
+      titleKey: "scopes.missing.dm_title",
+      entryKey: "scopes.missing.dm_entry",
+      footerKey: "scopes.missing.dm_footer",
+    },
+  );
 }
 
 /**

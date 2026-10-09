@@ -56,7 +56,8 @@ export function createFindImageTool(deps: FindImageDeps = defaultFindImageDeps) 
       if (!apiKey) {
         return sourceErrorResult({
           kind: "keyMissing",
-          message: "Brave Search API key not configured — set BRAVE_API_KEY in data/auth/.env",
+          message:
+            "Brave Search API key not configured — set BRAVE_API_KEY in the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`)",
         });
       }
 

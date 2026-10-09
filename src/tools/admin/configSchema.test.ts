@@ -9,6 +9,12 @@ describe("CONFIG_SCHEMA", () => {
     assert.ok(CONFIG_SCHEMA.fields);
   });
 
+  it("places Slack credentials in the credentials directory, not data/auth", () => {
+    const serialized = JSON.stringify(CONFIG_SCHEMA.fields.slack);
+    assert.ok(serialized.includes("<CLACK_SECURE_DIR>/auth"));
+    assert.ok(!serialized.includes("data/auth"));
+  });
+
   it("every top-level field carries a non-empty description and a recognized type", () => {
     const allowed = new Set(["string", "boolean", "number", "enum", "array", "object", "record"]);
     for (const [key, doc] of Object.entries(CONFIG_SCHEMA.fields)) {

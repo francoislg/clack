@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { getAuthDirSync } from "../../secureDir.js";
 
-const ENV_PATH = join(process.cwd(), "data", "auth", ".env");
+function envPath(): string {
+  return join(getAuthDirSync(), ".env");
+}
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 // ---------------------------------------------------------------------------
@@ -56,8 +59,9 @@ export function setEnvVar(key: string, value?: string): SetEnvResult {
 }
 
 export function listEnvKeys(): string[] {
-  if (!existsSync(ENV_PATH)) return [];
-  return readFileSync(ENV_PATH, "utf-8")
+  const path = envPath();
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf-8")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "" && !l.startsWith("#") && l.includes("="))
@@ -69,15 +73,17 @@ export function listEnvKeys(): string[] {
 // ---------------------------------------------------------------------------
 
 function loadEnvLines(): string[] {
-  if (!existsSync(ENV_PATH)) return [];
-  return readFileSync(ENV_PATH, "utf-8").split("\n");
+  const path = envPath();
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf-8").split("\n");
 }
 
 function writeEnvLines(lines: string[]): void {
-  const parentDir = join(ENV_PATH, "..");
+  const path = envPath();
+  const parentDir = join(path, "..");
   if (!existsSync(parentDir)) {
-    mkdirSync(parentDir, { recursive: true });
+    mkdirSync(parentDir, { recursive: true, mode: 0o700 });
   }
   const content = lines.filter((l, i) => i < lines.length - 1 || l.trim() !== "").join("\n") + "\n";
-  writeFileSync(ENV_PATH, content, "utf-8");
+  writeFileSync(path, content, { encoding: "utf-8", mode: 0o600 });
 }

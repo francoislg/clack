@@ -11,6 +11,10 @@
  * Both force `verbatimPrompts: true`: prompts carry Slack text other people typed, and
  * without it the CLI expands `@path` mentions into file contents (any file the process can
  * read, credentials included) and dispatches leading `/commands`.
+ *
+ * Both also sandbox every run (`withAgentSandbox`): the credential guard is installed as the
+ * first `PreToolUse` matcher, and the CLI environment is built from the agent allowlist, with
+ * the caller's `options.env` treated as extras on top of it.
  */
 import {
   query as _query,
@@ -19,7 +23,17 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { buildAgentEnv } from "../agentSandbox/agentEnv.js";
+import {
+  createCredentialGuard,
+  FILE_FREE_TOOLS,
+  GUARDED_FILE_TOOLS,
+} from "../agentSandbox/credentialGuard.js";
+import { isWorkerBashGuard } from "../changes/workerBashGuard.js";
 import { logger } from "../logger.js";
+import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
+import { getSecureDirSync } from "../secureDir.js";
+import { getClaudeConfigDir } from "../config.js";
 import { isResumeMissingError } from "./messageParser.js";
 import { createPushableAsyncIterable, type PushableAsyncIterable } from "./pushableIterable.js";
 import { createRunHandle, type ClaudeRunDriver } from "./runHandle.js";
@@ -43,25 +57,94 @@ export const defaultQueryDeps: QueryDeps = {
 };
 
 /* -------------------------------------------------------------------------- */
+/*  Agent sandbox                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * SDK options with an explicit built-in tool list. Runs use `bypassPermissions`, under which
+ * `allowedTools` restricts nothing: `tools` is what decides which built-ins the run has.
+ */
+export type SandboxedOptions = Omit<Options, "tools"> & { tools: string[] };
+
+/**
+ * Throws when `tools` names a built-in the credential guard neither inspects nor lists as
+ * file-free, or enables `Bash` without the worker bash guard among the PreToolUse hooks.
+ */
+function assertSandboxedTools(options: Pick<SandboxedOptions, "tools" | "hooks">): void {
+  const known = new Set<string>([...GUARDED_FILE_TOOLS, ...Object.keys(FILE_FREE_TOOLS)]);
+  const unknown = options.tools.filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `Built-in tools not covered by the agent sandbox: ${unknown.join(", ")}. Add them to GUARDED_FILE_TOOLS or FILE_FREE_TOOLS (src/agentSandbox/credentialGuard.ts).`,
+    );
+  }
+  if (
+    options.tools.includes("Bash") &&
+    !(options.hooks?.PreToolUse ?? []).some((matcher) => isWorkerBashGuard(matcher))
+  ) {
+    throw new Error(
+      "Bash is enabled without the worker bash guard (buildWorkerBashGuardHook) in the PreToolUse hooks.",
+    );
+  }
+}
+
+/**
+ * The `hooks` and `env` every SDK run gets: the credential guard runs before any
+ * caller-supplied `PreToolUse` matcher (other hook events pass through unchanged), and the
+ * environment is the allowlisted agent env with the caller's `env` merged in as extras.
+ * Validates the run's `tools` first (`assertSandboxedTools`).
+ */
+function withAgentSandbox(
+  options: Pick<SandboxedOptions, "tools" | "hooks" | "env">,
+): Required<Pick<Options, "hooks" | "env">> {
+  assertSandboxedTools(options);
+  const guard = createCredentialGuard({
+    protectedRoots: [getSecureDirSync(), getClaudeConfigDir()],
+  });
+  return {
+    hooks: {
+      ...options.hooks,
+      PreToolUse: [guard, ...(options.hooks?.PreToolUse ?? [])],
+    },
+    env: buildAgentEnv(options.env),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /*  clackQuery — ephemeral, no persistence                                    */
 /* -------------------------------------------------------------------------- */
 
 export function clackQuery(
   params: {
     prompt: string;
-    options?: Omit<Options, "persistSession" | "resume" | "continue">;
+    options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue">;
   },
   deps: QueryDeps = defaultQueryDeps,
 ): AsyncIterable<SDKMessage> {
-  return deps.query({
+  const stderrLog = createScrubbingLineLogger((line) => logger.warn(`[claude-stderr] ${line}`));
+  const stream = deps.query({
     prompt: params.prompt,
     options: {
       ...params.options,
+      ...withAgentSandbox(params.options),
       verbatimPrompts: true,
       persistSession: false,
-      stderr: (data) => logger.warn(`[claude-stderr] ${data.trimEnd()}`),
+      stderr: (data) => stderrLog.write(data),
     },
   });
+  return flushAfter(stream, stderrLog.flush);
+}
+
+/** Yields `stream` through, then runs `flush` however the iteration ends. */
+async function* flushAfter(
+  stream: AsyncIterable<SDKMessage>,
+  flush: () => void,
+): AsyncGenerator<SDKMessage> {
+  try {
+    yield* stream;
+  } finally {
+    flush();
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -70,7 +153,7 @@ export function clackQuery(
 
 export interface ClackSessionParams {
   prompt: string;
-  options?: Omit<Options, "persistSession" | "resume" | "continue" | "abortController">;
+  options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue" | "abortController">;
   /** SDK session ID from a previous turn — passed as `resume` */
   resumeSessionId?: string;
   /** Called once the SDK emits the init message with the session ID */
@@ -151,6 +234,8 @@ export function clackSession(
 ): ClackSessionRun {
   const { prompt, options, resumeSessionId, onSessionId, onQuery, onTerminal, onResumeFallback } =
     params;
+  // Fail at the call, not on the first iteration of `messages`.
+  assertSandboxedTools(options);
 
   // Replay buffer — every SDKUserMessage pushed via the driver is appended here so the
   // resume-fallback path can replay them onto a fresh input stream.
@@ -239,6 +324,7 @@ export function clackSession(
       prompt: currentInputStream,
       options: {
         ...options,
+        ...withAgentSandbox(options),
         verbatimPrompts: true,
         persistSession: true,
         ...(useResume && resumeSessionId ? { resume: resumeSessionId } : {}),

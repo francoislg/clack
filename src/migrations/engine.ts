@@ -124,6 +124,7 @@ Rules:
           systemPrompt,
           model: "sonnet",
           permissionMode: "bypassPermissions",
+          tools: ["Read", "Write", "Edit"],
           disallowedTools: ["Bash", "Task", "NotebookEdit", "Glob", "Grep"],
           maxTurns: 10,
         },

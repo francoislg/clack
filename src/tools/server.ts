@@ -14,6 +14,8 @@ import type {
   QueryToolContext,
   WorkerToolContext,
   DeliverToChannelFn,
+  RedactableToolDefinition,
+  ToolRedaction,
 } from "./types.js";
 import { postAnswerToChannel } from "../slack/handlers/dmActions.js";
 import { extractDisplayText } from "../slack/blockText.js";
@@ -22,6 +24,8 @@ import { meetsMinimumRole } from "../permissions.js";
 import { slackFileWriteRole } from "../configSchemas.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
 import { logger } from "../logger.js";
+import { scrub, scrubDeep } from "../secretRedaction.js";
+import { REDACTED, redactArgs, redactResult } from "../claude/messageParser.js";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { asSlackBlocks } from "../slack/blocks.js";
 import type { SlackBlocks } from "../slack/blocks.js";
@@ -218,21 +222,27 @@ export function wrapToolForRecording<Schema extends AnyZodRawShape>(
   toolDef: SdkMcpToolDefinition<Schema>,
   fullName: string,
   recorder: ToolCallRecorder,
+  redaction?: ToolRedaction,
 ): SdkMcpToolDefinition<Schema> {
   const originalHandler = toolDef.handler;
   return {
     ...toolDef,
     handler: async (args, extra) => {
+      const recordedArgs = redactArgs({ ...args }, redaction);
       try {
         const result = await originalHandler(args, extra);
-        recorder.record(fullName, { ...args }, { ...result });
-        return result;
-      } catch (err) {
+        const recordedResult = redactResult(redaction, () => scrubDeep({ ...result }));
         recorder.record(
           fullName,
-          { ...args },
-          { error: err instanceof Error ? err.message : String(err) },
+          recordedArgs,
+          recordedResult === REDACTED ? { content: REDACTED } : recordedResult,
         );
+        return result;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        recorder.record(fullName, recordedArgs, {
+          error: redactResult(redaction, () => scrub(message)),
+        });
         throw err;
       }
     },
@@ -445,7 +455,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
 
   // Tool factories return different SdkMcpToolDefinition<T> generics; `any` required for the heterogeneous array
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tools: SdkMcpToolDefinition<any>[] = [];
+  const tools: Array<SdkMcpToolDefinition<any> | RedactableToolDefinition<any>> = [];
 
   // --- Query tools ---
   tools.push(createListRepositoriesTool(ctx));
@@ -869,6 +879,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
 
   const coreToolNames = tools.map((t) => t.name);
   const toolNames = [...coreToolNames, ...pluginToolFullNames];
+  const toolRedactions = collectClackToolRedactions(tools);
 
   // Wrap every clack core tool so its invocation lands in the recorder under its full MCP name
   // (`mcp__clack__<tool>`). This gives `submit_response`'s required-tools gate a uniform view of
@@ -878,7 +889,12 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const wrappedCoreTools = tools.map((tool) =>
     tool.name === "submit_response"
       ? tool
-      : wrapToolForRecording(tool, `mcp__clack__${tool.name}`, recorder),
+      : wrapToolForRecording(
+          tool,
+          `mcp__clack__${tool.name}`,
+          recorder,
+          toolRedactions.get(`mcp__clack__${tool.name}`),
+        ),
   );
 
   // Diagnostic warning: surface requiredTools entries that don't match any available tool.
@@ -912,6 +928,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   return {
     mcpServers,
     toolNames,
+    toolRedactions,
     getResult: () => responseCapture.get(),
     getRenderedBlocks: () => {
       const blocks = responseCapture.getRenderedBlocks();
@@ -927,15 +944,30 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   };
 }
 
+/** The tool-definition fields the redaction map reads. */
+type NamedTool = { name: string; redact?: ToolRedaction };
+
+/** Declared redactions of clack-server tools, keyed by full MCP name (`mcp__clack__<tool>`). */
+function collectClackToolRedactions(tools: ReadonlyArray<NamedTool>): Map<string, ToolRedaction> {
+  const toolRedactions = new Map<string, ToolRedaction>();
+  for (const tool of tools) {
+    if (tool.redact) {
+      toolRedactions.set(`mcp__clack__${tool.name}`, tool.redact);
+    }
+  }
+  return toolRedactions;
+}
+
 /** Shared worker-mode result wrapper — only the intent store varies between toolbelts. */
 function workerToolsResult(
   mcpServer: ClackWorkerToolsResult["mcpServer"],
-  toolNames: string[],
+  tools: ReadonlyArray<NamedTool>,
   getStagedIntents: ClackWorkerToolsResult["getStagedIntents"],
 ): ClackWorkerToolsResult {
   return {
     mcpServer,
-    toolNames,
+    toolNames: tools.map((t) => t.name),
+    toolRedactions: collectClackToolRedactions(tools),
     getResult: () => null,
     getRenderedBlocks: () => null,
     getStagedIntents,
@@ -961,15 +993,13 @@ function buildTesterTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
     createRecallTool(),
   ];
 
-  const toolNames = tools.map((t) => t.name);
-
   const mcpServer = createSdkMcpServer({
     name: "clack",
     version: "1.0.0",
     tools,
   });
 
-  return workerToolsResult(mcpServer, toolNames, () => new Map());
+  return workerToolsResult(mcpServer, tools, () => new Map());
 }
 
 function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
@@ -1002,15 +1032,13 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createRememberTool());
   tools.push(createRecallTool());
 
-  const toolNames = tools.map((t) => t.name);
-
   const mcpServer = createSdkMcpServer({
     name: "clack",
     version: "1.0.0",
     tools,
   });
 
-  return workerToolsResult(mcpServer, toolNames, () => intentStore.getAll());
+  return workerToolsResult(mcpServer, tools, () => intentStore.getAll());
 }
 
 /**

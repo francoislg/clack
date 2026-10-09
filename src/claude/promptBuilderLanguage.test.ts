@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +12,12 @@ const tmpAuthDir = join(tmpDataDir, "auth");
 const configPath = join(tmpDataDir, "config.json");
 const slackAuthPath = join(tmpAuthDir, "slack.json");
 const defaultDir = join(tmpDataDir, "default_configuration");
+
+vi.mock("../secureDir.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../secureDir.js")>()),
+  getAuthDirSync: () => tmpAuthDir,
+  getSecureDirSync: () => tmpDataDir,
+}));
 
 interface ConfigExtras {
   language?: "en" | "fr";

@@ -3,12 +3,18 @@ import assert from "node:assert/strict";
 import type { Config } from "../config.js";
 import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
-import { getOwnerUserId, sendOwnerDm, type OwnerNotifierDeps } from "./ownerDm.js";
+import { notifyOwnerBatch } from "./ownerDm.js";
 import { manifestFeatures, requiredBotScopes } from "./requiredScopes.js";
 import { checkTokenScopes, findMissingScopes, reportMissingScopes } from "./scopeDriftCheck.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
-vi.mock("./ownerDm.js", () => ({ getOwnerUserId: vi.fn(), sendOwnerDm: vi.fn() }));
+vi.mock("./ownerDm.js", () => ({ notifyOwnerBatch: vi.fn() }));
+
+const SCOPE_KEYS = {
+  titleKey: "scopes.missing.dm_title",
+  entryKey: "scopes.missing.dm_entry",
+  footerKey: "scopes.missing.dm_footer",
+};
 
 let warn: MockInstance<typeof logger.warn>;
 let error: MockInstance<typeof logger.error>;
@@ -16,6 +22,7 @@ let error: MockInstance<typeof logger.error>;
 beforeEach(() => {
   warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
   error = vi.spyOn(logger, "error").mockImplementation(() => {});
+  vi.mocked(notifyOwnerBatch).mockReset().mockResolvedValue(true);
 });
 
 describe("findMissingScopes", () => {
@@ -32,58 +39,22 @@ describe("findMissingScopes", () => {
 });
 
 describe("reportMissingScopes", () => {
-  let deps: {
-    getOwnerUserId: ReturnType<typeof vi.fn<OwnerNotifierDeps["getOwnerUserId"]>>;
-    sendOwnerDm: ReturnType<typeof vi.fn<OwnerNotifierDeps["sendOwnerDm"]>>;
-  };
-
-  beforeEach(() => {
-    deps = {
-      getOwnerUserId: vi.fn<OwnerNotifierDeps["getOwnerUserId"]>(async () => "U_OWNER"),
-      sendOwnerDm: vi.fn<OwnerNotifierDeps["sendOwnerDm"]>(async () => true),
-    };
-  });
-
   it("does nothing when no scope is missing", async () => {
-    await reportMissingScopes([], deps);
+    await reportMissingScopes([]);
 
     assert.equal(error.mock.calls.length, 0);
-    assert.equal(deps.getOwnerUserId.mock.calls.length, 0);
-    assert.equal(deps.sendOwnerDm.mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
-  it("logs each missing scope and DMs the owner once, naming all of them", async () => {
-    await reportMissingScopes(["reactions:write", "search:read.public"], deps);
+  it("logs each missing scope and sends one owner notice naming all of them", async () => {
+    await reportMissingScopes(["reactions:write", "search:read.public"]);
 
     assert.equal(error.mock.calls.length, 2);
     assert.match(String(error.mock.calls[0][0]), /reactions:write/);
     assert.match(String(error.mock.calls[1][0]), /search:read\.public/);
-    assert.equal(deps.sendOwnerDm.mock.calls.length, 1);
-    const [owner, text, options] = deps.sendOwnerDm.mock.calls[0];
-    assert.equal(owner, "U_OWNER");
-    assert.match(text, /missing 2 scope\(s\)/);
-    assert.match(text, /`reactions:write`/);
-    assert.match(text, /`search:read\.public`/);
-    assert.match(text, /npm run manifest/);
-    assert.deepEqual(options, { suppressUnfurls: true });
-  });
-
-  it("logs the missing scope and attempts no DM when no owner is configured", async () => {
-    deps.getOwnerUserId.mockResolvedValue(null);
-
-    await reportMissingScopes(["reactions:write"], deps);
-
-    assert.equal(error.mock.calls.length, 1);
-    assert.equal(deps.sendOwnerDm.mock.calls.length, 0);
-  });
-
-  it("resolves and warns when the owner DM throws", async () => {
-    deps.sendOwnerDm.mockRejectedValue(new Error("channel_not_found"));
-
-    await reportMissingScopes(["reactions:write"], deps);
-
-    assert.equal(warn.mock.calls.length, 1);
-    assert.match(String(warn.mock.calls[0][0]), /owner DM failed: channel_not_found/);
+    assert.deepEqual(vi.mocked(notifyOwnerBatch).mock.calls, [
+      [[{ scope: "reactions:write" }, { scope: "search:read.public" }], SCOPE_KEYS],
+    ]);
   });
 });
 
@@ -96,8 +67,6 @@ describe("checkTokenScopes", () => {
     client = createSlackClientMock();
     config = stub<Config>({ allowPublicSearch: true });
     required = requiredBotScopes(manifestFeatures(config));
-    vi.mocked(getOwnerUserId).mockReset().mockResolvedValue("U_OWNER");
-    vi.mocked(sendOwnerDm).mockReset().mockResolvedValue(true);
   });
 
   function grant(scopes: string[]): void {
@@ -107,7 +76,7 @@ describe("checkTokenScopes", () => {
   it("makes no Slack call without a client", async () => {
     assert.deepEqual(await checkTokenScopes(config, undefined), []);
 
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
   it("logs nothing and sends no DM when the token carries every required scope", async () => {
@@ -118,7 +87,7 @@ describe("checkTokenScopes", () => {
     assert.equal(client.auth.test.mock.calls.length, 1);
     assert.equal(error.mock.calls.length, 0);
     assert.equal(warn.mock.calls.length, 0);
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
   it("reports the scope of a feature enabled without a reinstall", async () => {
@@ -127,8 +96,10 @@ describe("checkTokenScopes", () => {
     assert.deepEqual(await checkTokenScopes(config, client), ["search:read.public"]);
 
     assert.equal(error.mock.calls.length, 1);
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 1);
-    assert.match(vi.mocked(sendOwnerDm).mock.calls[0][1], /`search:read\.public`/);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 1);
+    assert.deepEqual(vi.mocked(notifyOwnerBatch).mock.calls[0][0], [
+      { scope: "search:read.public" },
+    ]);
   });
 
   it("does not report a scope the config does not require", async () => {
@@ -136,7 +107,7 @@ describe("checkTokenScopes", () => {
 
     assert.deepEqual(await checkTokenScopes(config, client), []);
 
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
   it("asks auth.test again on every run", async () => {
@@ -156,7 +127,7 @@ describe("checkTokenScopes", () => {
 
     assert.equal(warn.mock.calls.length, 1);
     assert.match(String(warn.mock.calls[0][0]), /invalid_auth/);
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
   it("warns that it was skipped and reports nothing when the response has no scope list", async () => {
@@ -167,6 +138,6 @@ describe("checkTokenScopes", () => {
     assert.equal(warn.mock.calls.length, 1);
     assert.match(String(warn.mock.calls[0][0]), /skipped/);
     assert.equal(error.mock.calls.length, 0);
-    assert.equal(vi.mocked(sendOwnerDm).mock.calls.length, 0);
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 });

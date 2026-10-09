@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,19 +13,25 @@ import { loadInstructions } from "./instructions.js";
 // uses synthetic temp fixtures only.
 
 const originalCwd = process.cwd();
+const smokeBase = resolve(tmpdir(), `cascade-smoke-${process.pid}`);
+const smokeDataDir = join(smokeBase, "data");
+
+vi.mock("./secureDir.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./secureDir.js")>()),
+  getAuthDirSync: () => join(smokeDataDir, "auth"),
+  getSecureDirSync: () => smokeDataDir,
+}));
 
 describe("shipped default_configuration smoke test", () => {
   // Point config at the real project root so resolveInstructions reads actual files.
   // We use the project root (where data/default_configuration lives) but provide
   // an empty configuration/ so no custom files interfere.
   const projectRoot = resolve(import.meta.dirname, "..");
-  const smokeBase = resolve(tmpdir(), `cascade-smoke-${process.pid}`);
 
   beforeEach(() => {
     // Create a data dir that symlinks default_configuration and has empty configuration
     if (existsSync(smokeBase)) rmSync(smokeBase, { recursive: true });
     mkdirSync(smokeBase, { recursive: true });
-    const smokeDataDir = join(smokeBase, "data");
     mkdirSync(smokeDataDir, { recursive: true });
 
     // Symlink real defaults — use junction on Windows so non-admin users can create it

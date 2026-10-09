@@ -206,7 +206,7 @@ seed_data_disk_if_empty() {
     fi
 
     # Excludes (DATA_TAR_EXCLUDES from gce-common.sh): caches and locally-regeneratable
-    # artifacts. Everything else (auth, config, sessions, state, configuration overrides,
+    # artifacts. Everything else (config, sessions, state, configuration overrides,
     # default_configuration, repositories, worktrees) is synced.
 
     # Ensure the remote data dir exists and is writable, then stream the tree in.
@@ -219,11 +219,43 @@ seed_data_disk_if_empty() {
 
     # The container runs as the 'clack' user (UID 1001 per Dockerfile). Make the
     # entire data tree owned by that UID/GID so the bot can read + write everything.
-    # Then loosen .env to mode 644 so the SSH user (not in the clack group) can read
-    # it when invoking `docker run --env-file`. The file stays owned by UID 1001 so
-    # the in-container clack user can also read it.
     gce_ssh \
-        --command="sudo chown -R 1001:1001 '$REMOTE_DATA_DIR' && sudo chmod 644 '$REMOTE_DATA_DIR/auth/.env'"
+        --command="sudo chown -R $CONTAINER_UID_GID '$REMOTE_DATA_DIR'"
 
     echo -e "${GREEN}✓ Empty data disk seeded from ./data/${NC}"
+}
+
+# Seeds the VM credentials directory (GCE_SECURE_HOST_DIR) from the local one
+# (CLACK_SECURE_DIR, default ./secure) when the VM's is empty: directories 0700,
+# files 0600, all owned by the container user.
+seed_secure_dir_if_empty() {
+    local local_secure="${CLACK_SECURE_DIR:-$PROJECT_DIR/secure}"
+    case "$local_secure" in
+        /*) ;;
+        *) local_secure="$PROJECT_DIR/$local_secure" ;;
+    esac
+
+    gce_ssh --command="sudo mkdir -p '$SECURE_HOST_DIR' && sudo chown $CONTAINER_UID_GID '$SECURE_HOST_DIR' && sudo chmod 700 '$SECURE_HOST_DIR'"
+
+    local secure_state
+    secure_state=$(gce_ssh --command="sudo sh -c '[ -n \"\$(ls -A \"$SECURE_HOST_DIR\" 2>/dev/null)\" ] && echo used || echo empty'") || true
+    if printf '%s' "$secure_state" | grep -q used; then
+        echo -e "${YELLOW}Credentials directory on the VM already holds files — skipping its seed.${NC}"
+        return 0
+    fi
+    secure_state=$(printf '%s' "$secure_state" | tr -d '[:space:]')
+    if [ "$secure_state" != "empty" ]; then
+        echo -e "${RED}✗ Could not tell whether the VM credentials directory is empty (probe output: '$secure_state') — not seeding.${NC}"
+        return 1
+    fi
+    if [ ! -d "$local_secure" ] || [ -z "$(ls -A "$local_secure" 2>/dev/null)" ]; then
+        echo -e "${YELLOW}No local credentials directory at $local_secure — nothing to seed. The deploy moves any credentials found in the VM's data/auth.${NC}"
+        return 0
+    fi
+
+    COPYFILE_DISABLE=1 tar -C "$local_secure" -cf - . \
+        | gce_ssh \
+            --command="sudo tar -C '$SECURE_HOST_DIR' -xf - && sudo chown -R $CONTAINER_UID_GID '$SECURE_HOST_DIR' && sudo find '$SECURE_HOST_DIR' -type d -exec chmod 700 {} + && sudo find '$SECURE_HOST_DIR' -type f -exec chmod 600 {} +"
+
+    echo -e "${GREEN}✓ VM credentials directory seeded from $local_secure${NC}"
 }

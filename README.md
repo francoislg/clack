@@ -87,26 +87,28 @@ Clack authenticates with GitHub using a GitHub App. Each self-hosted deployment 
 7. Click **Install App** in the sidebar, install it on your org, and select the repositories Clack should access
 8. Note the **Installation ID** from the URL (`https://github.com/settings/installations/{ID}`)
 
-Now configure the credentials:
+Now configure the credentials. They live in the credentials directory, set by `CLACK_SECURE_DIR` (default `./secure`; it must be outside `data/`), under `auth/`. Clack creates it with mode `0700` on first start; keep every file in it at `0600`. Credentials left in `data/auth/` from an older install are moved there at startup.
 
 ```bash
-cp data/auth/github.example.json data/auth/github.json
+mkdir -p secure/auth && chmod 700 secure secure/auth
+cp examples/auth/github.example.json secure/auth/github.json
+chmod 600 secure/auth/github.json
 ```
 
-Edit `data/auth/github.json`:
+Edit `secure/auth/github.json` with your App ID and installation ID. The private key is read from `secure/auth/github-app.pem` unless `privateKeyPath` names another file:
 
 ```json
 {
   "appId": "123456",
-  "installationId": "78901234",
-  "privateKeyPath": "data/auth/github-app.pem"
+  "installationId": "78901234"
 }
 ```
 
 Copy your `.pem` file:
 
 ```bash
-cp ~/Downloads/your-app-name.private-key.pem data/auth/github-app.pem
+cp ~/Downloads/your-app-name.private-key.pem secure/auth/github-app.pem
+chmod 600 secure/auth/github-app.pem
 ```
 
 ### Claude Authentication
@@ -124,7 +126,7 @@ Use your existing Claude subscription with no additional API charges:
    export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
    ```
 
-For Docker, add to `data/auth/.env`:
+For Docker, add to `secure/auth/.env`:
 
 ```
 CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-your-token-here
@@ -140,7 +142,7 @@ Use the Anthropic API with pay-per-use billing:
    export ANTHROPIC_API_KEY=sk-ant-api...
    ```
 
-For Docker, add to `data/auth/.env`:
+For Docker, add to `secure/auth/.env`:
 
 ```
 ANTHROPIC_API_KEY=sk-ant-api-your-key-here
@@ -183,7 +185,7 @@ ANTHROPIC_API_KEY=sk-ant-api-your-key-here
 2. Enable **Socket Mode** in the app settings
 3. Generate an **App-Level Token** with `connections:write` scope
 4. Install the app to your workspace
-5. Save credentials to `data/auth/slack.json`:
+5. Save credentials to `secure/auth/slack.json` (mode `0600`):
    ```json
    {
      "botToken": "xoxb-...",
@@ -202,8 +204,15 @@ npm run docker-setup
 
 # Or manually
 docker build -t clack .
-docker run -d --name clack --env-file data/auth/.env -v ./data:/app/data clack
+docker run -d --name clack \
+  --env-file secure/auth/.env \
+  -e CLACK_SECURE_DIR=/app/secure \
+  -v ./data:/app/data \
+  -v ./secure:/app/secure \
+  clack
 ```
+
+The credentials directory is mounted into the Clack container only, separately from `data/`. Never mount it, or a folder above it, into another container (the tester's Playwright sidecar can open `file://` URLs). For the GCE VM, see [docs/secure-credentials-rollout.md](docs/secure-credentials-rollout.md).
 
 ## Changes Workflow
 

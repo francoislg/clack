@@ -1,4 +1,4 @@
-import { describe, it, beforeEach } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   ClaudeMessageParser,
@@ -6,8 +6,10 @@ import {
   extractToolErrorMessage,
   isResumeMissingError,
   platformLimitMessage,
+  redactResult,
 } from "./messageParser.js";
 import type { StreamEvent } from "../streaming/types.js";
+import { scrub, scrubDeep } from "../secretRedaction.js";
 import type {
   SDKToolProgressMessage,
   SDKAssistantMessage,
@@ -18,6 +20,17 @@ import type {
   SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { UUID } from "node:crypto";
+
+vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(scrub)
+    .mockReset()
+    .mockImplementation((text) => text);
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
+});
 
 // ---------------------------------------------------------------------------
 // Test helpers — factory functions for SDK message types
@@ -110,6 +123,19 @@ function rateLimitEvent(info: SDKRateLimitInfo): SDKRateLimitEvent {
 // ---------------------------------------------------------------------------
 // detectPlatformError
 // ---------------------------------------------------------------------------
+describe("redactResult", () => {
+  it("returns [redacted] without computing when the result is declared redacted", () => {
+    const compute = vi.fn(() => "secret");
+    expect(redactResult({ result: true }, compute)).toBe("[redacted]");
+    expect(compute).not.toHaveBeenCalled();
+  });
+
+  it("returns the computed value when the result is not declared redacted", () => {
+    expect(redactResult({ args: ["value"] }, () => "shown")).toBe("shown");
+    expect(redactResult(undefined, () => "shown")).toBe("shown");
+  });
+});
+
 describe("detectPlatformError", () => {
   it("returns a usage_limit info when text matches rate-limit pattern", () => {
     const text = "Sorry, you've hit your limit for today. Your usage resets 14 hours from now.";
@@ -167,7 +193,7 @@ describe("platformLimitMessage", () => {
 // ---------------------------------------------------------------------------
 describe("ClaudeMessageParser rate_limit_event handling", () => {
   it("captures a rejected rate_limit_event with resetsAt and rateLimitType", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(
       rateLimitEvent({ status: "rejected", resetsAt: 1783105200, rateLimitType: "five_hour" }),
     );
@@ -179,7 +205,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("ignores allowed and allowed_warning events", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(rateLimitEvent({ status: "allowed" }));
     assert.equal(parser.platformLimit, null);
     await parser.process(rateLimitEvent({ status: "allowed_warning", utilization: 90 }));
@@ -187,7 +213,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("clears an earlier rejection when a later event reports allowed", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(rateLimitEvent({ status: "rejected", resetsAt: 1783105200 }));
     assert.notEqual(parser.platformLimit, null);
     await parser.process(rateLimitEvent({ status: "allowed" }));
@@ -195,7 +221,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("captures the snapshot of an allowed event (utilization + window), not just rejections", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(
       rateLimitEvent({ status: "allowed", utilization: 0.4, rateLimitType: "five_hour" }),
     );
@@ -208,7 +234,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("captures the snapshot AND sets platformLimit on a rejected event", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(
       rateLimitEvent({ status: "rejected", resetsAt: 1783105200, rateLimitType: "seven_day" }),
     );
@@ -218,7 +244,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("retains the latest snapshot even when a later allowed event clears the rejection", async () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     await parser.process(rateLimitEvent({ status: "rejected", resetsAt: 1783105200 }));
     await parser.process(
       rateLimitEvent({ status: "allowed", utilization: 0.1, rateLimitType: "five_hour" }),
@@ -229,7 +255,7 @@ describe("ClaudeMessageParser rate_limit_event handling", () => {
   });
 
   it("has a null snapshot until any rate_limit_event is seen", () => {
-    const parser = new ClaudeMessageParser();
+    const parser = new ClaudeMessageParser(undefined, new Map());
     assert.equal(parser.rateLimitSnapshot, null);
   });
 });
@@ -330,7 +356,7 @@ describe("ClaudeMessageParser", () => {
     events = [];
     parser = new ClaudeMessageParser((event) => {
       events.push(event);
-    });
+    }, new Map());
   });
 
   // ---- tool_progress ----
@@ -362,7 +388,7 @@ describe("ClaudeMessageParser", () => {
     });
 
     it("does not emit when onEvent is not provided", async () => {
-      const noCallbackParser = new ClaudeMessageParser();
+      const noCallbackParser = new ClaudeMessageParser(undefined, new Map());
       await assert.doesNotReject(
         noCallbackParser.process(toolProgress({ tool_use_id: "tu_1", tool_name: "read_file" })),
       );
@@ -772,6 +798,188 @@ describe("ClaudeMessageParser", () => {
         "result content should be shorter than original",
       );
       assert.match(result.content, /truncated/);
+    });
+  });
+
+  describe("redaction", () => {
+    const SECRET = "tok_parserTestSecret_0123456789abcdef";
+
+    function replaceSecret(text: string): string {
+      return text.replaceAll(SECRET, "[redacted]");
+    }
+
+    beforeEach(() => {
+      vi.mocked(scrub).mockImplementation(replaceSecret);
+      vi.mocked(scrubDeep).mockImplementation((value) =>
+        JSON.parse(replaceSecret(JSON.stringify(value))),
+      );
+    });
+
+    it("stores [redacted] for each declared arg, whatever its content", async () => {
+      const redacting = new ClaudeMessageParser(
+        undefined,
+        new Map([["mcp__clack__admin_set_env", { args: ["value"] }]]),
+      );
+      await redacting.process(
+        assistantMsg([
+          {
+            type: "tool_use",
+            id: "tu_env",
+            name: "mcp__clack__admin_set_env",
+            input: { key: "API_KEY", value: "short" },
+          },
+        ]),
+      );
+
+      const parsed = await redacting.process(
+        userMsg([{ type: "tool_result", tool_use_id: "tu_env", content: "ok" }]),
+      );
+
+      assert.deepEqual(parsed.completedToolCalls[0].args, { key: "API_KEY", value: "[redacted]" });
+      assert.deepEqual(parsed.completedToolCalls[0].result, { content: "ok" });
+    });
+
+    it("stores [redacted] for the whole result when the tool declares it", async () => {
+      const redacting = new ClaudeMessageParser(
+        undefined,
+        new Map([["mcp__clack__admin_read_file", { result: true }]]),
+      );
+      await redacting.process(
+        assistantMsg([
+          {
+            type: "tool_use",
+            id: "tu_read",
+            name: "mcp__clack__admin_read_file",
+            input: { path: "config.json" },
+          },
+        ]),
+      );
+
+      const parsed = await redacting.process(
+        userMsg([{ type: "tool_result", tool_use_id: "tu_read", content: '{"a":1}' }]),
+      );
+
+      assert.deepEqual(parsed.completedToolCalls[0].args, { path: "config.json" });
+      assert.deepEqual(parsed.completedToolCalls[0].result, { content: "[redacted]" });
+    });
+
+    it("scrubs undeclared args and results through scrubDeep and scrub", async () => {
+      const input = { header: `Bearer ${SECRET}`, nested: { list: [SECRET] } };
+      await parser.process(
+        assistantMsg([{ type: "tool_use", id: "tu_s", name: "mcp__ext__call", input }]),
+      );
+
+      const parsed = await parser.process(
+        userMsg([
+          {
+            type: "tool_result",
+            tool_use_id: "tu_s",
+            content: `failed with ${SECRET}`,
+            is_error: true,
+          },
+        ]),
+      );
+
+      expect(scrubDeep).toHaveBeenCalledWith(input);
+      expect(scrub).toHaveBeenCalledWith(`failed with ${SECRET}`);
+      const record = parsed.completedToolCalls[0];
+      assert.deepEqual(record.args, {
+        header: "Bearer [redacted]",
+        nested: { list: ["[redacted]"] },
+      });
+      assert.deepEqual(record.result, { error: "failed with [redacted]" });
+      const end = events.find((e) => e.type === "tool_end");
+      assert.ok(end?.type === "tool_end");
+      assert.equal(end.errorMessage, "failed with [redacted]");
+    });
+
+    it("emits scrubbed tool_start args with declared args replaced", async () => {
+      const redacting = new ClaudeMessageParser(
+        (e) => {
+          events.push(e);
+        },
+        new Map([["mcp__clack__admin_set_env", { args: ["value"] }]]),
+      );
+
+      await redacting.process(
+        assistantMsg([
+          {
+            type: "tool_use",
+            id: "tu_env",
+            name: "mcp__clack__admin_set_env",
+            input: { key: `K_${SECRET}`, value: "plain" },
+          },
+        ]),
+      );
+
+      const start = events.find((e) => e.type === "tool_start");
+      assert.ok(start?.type === "tool_start");
+      assert.deepEqual(start.toolArgs, { key: "K_[redacted]", value: "[redacted]" });
+    });
+
+    it("scrubs the real args re-emitted after a tool_progress start", async () => {
+      await parser.process(toolProgress({ tool_use_id: "tu_p", tool_name: "mcp__ext__call" }));
+      await parser.process(
+        assistantMsg([
+          { type: "tool_use", id: "tu_p", name: "mcp__ext__call", input: { token: SECRET } },
+        ]),
+      );
+
+      const starts = events.filter((e) => e.type === "tool_start");
+      const last = starts[starts.length - 1];
+      assert.ok(last?.type === "tool_start");
+      assert.deepEqual(last.toolArgs, { token: "[redacted]" });
+    });
+
+    it("shows [redacted] as the task-card error of a tool declaring a redacted result", async () => {
+      const redacting = new ClaudeMessageParser(
+        (e) => {
+          events.push(e);
+        },
+        new Map([["mcp__clack__admin_read_file", { result: true }]]),
+      );
+      await redacting.process(
+        assistantMsg([
+          { type: "tool_use", id: "tu_r", name: "mcp__clack__admin_read_file", input: {} },
+        ]),
+      );
+
+      await redacting.process(
+        userMsg([
+          { type: "tool_result", tool_use_id: "tu_r", content: "file body", is_error: true },
+        ]),
+      );
+
+      const end = events.find((e) => e.type === "tool_end");
+      assert.ok(end?.type === "tool_end");
+      assert.equal(end.errorMessage, "[redacted]");
+      expect(scrub).not.toHaveBeenCalledWith("file body");
+    });
+
+    it("scrubs the full tool error before the truncation cut", () => {
+      const prefix = "e".repeat(85);
+      const message = `${prefix}${SECRET}${"z".repeat(50)}`;
+
+      const shown = extractToolErrorMessage(message);
+
+      expect(scrub).toHaveBeenCalledWith(message);
+      assert.ok(shown !== undefined);
+      assert.ok(shown.startsWith(`${prefix}[redacted]`), shown);
+    });
+
+    it("scrubs the full recorded result before the truncation cut", async () => {
+      await parser.process(
+        assistantMsg([{ type: "tool_use", id: "tu_cut", name: "BigTool", input: {} }]),
+      );
+      const big = `${"x".repeat(100_000 - 10)}${SECRET}${"y".repeat(100)}`;
+
+      const parsed = await parser.process(
+        userMsg([{ type: "tool_result", tool_use_id: "tu_cut", content: big }]),
+      );
+
+      expect(scrub).toHaveBeenCalledWith(big);
+      const result = parsed.completedToolCalls[0].result as { content: string };
+      assert.ok(result.content.includes("[redacted]"));
     });
   });
 });

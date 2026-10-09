@@ -1,0 +1,145 @@
+## ADDED Requirements
+
+### Requirement: Agent file tools cannot reach credentials
+
+The single wrapper through which every Agent SDK run starts SHALL install, for every run, an in-process `PreToolUse` hook covering the built-in file tools `Read`, `Glob`, `Grep`, `Write`, `Edit`, `NotebookEdit` and `NotebookRead`. The hook SHALL resolve the path argument against the run's cwd, follow symlinks (judging a not-yet-existing path by its nearest existing ancestor), and deny the call when the path:
+
+- lies inside the credentials directory or the Claude config directory;
+- lies under `/proc` or `/dev/fd`; or
+- is a `.git/config` file.
+
+`Glob` and `Grep` SHALL also be denied when their search root contains one of those directories, or when their path, glob or pattern argument targets a `.git` directory. `WebFetch` SHALL be denied outright for any `file:` URL, whatever path it names. Containment SHALL be path-segment aware. Every built-in tool enabled at any run site SHALL be either covered by this hook or known not to access files.
+
+#### Scenario: Query run reads a repository file
+
+- **WHEN** a query run reads `my-repo/src/index.ts`
+- **THEN** the call is allowed
+
+#### Scenario: Query run reads a credential
+
+- **WHEN** a query run reads `<secure>/auth/.env` by absolute or relative path
+- **THEN** the call is denied
+
+#### Scenario: Write a new file in the credentials directory
+
+- **WHEN** a run calls `Write` to create `<secure>/auth/newfile`, which does not exist yet
+- **THEN** the call is denied
+
+#### Scenario: Edit a credential
+
+- **WHEN** a worker run calls `Edit` on a file inside `<secure>/auth`
+- **THEN** the call is denied
+
+#### Scenario: CLI credential in the Claude config directory
+
+- **WHEN** a run reads a file inside the Claude config directory
+- **THEN** the call is denied
+
+#### Scenario: Symlink to the credentials directory
+
+- **WHEN** a repository contains a symlink into the credentials directory and the run reads it
+- **THEN** the call is denied
+
+#### Scenario: Sibling directory with a similar name
+
+- **WHEN** a run reads a file in a directory named `secure-backup` next to the credentials directory
+- **THEN** the call is allowed
+
+#### Scenario: Remote config with a token
+
+- **WHEN** a run reads `my-repo/.git/config`
+- **THEN** the call is denied
+
+#### Scenario: Search inside a git directory
+
+- **WHEN** a run calls `Grep` with path `my-repo/.git`
+- **THEN** the call is denied
+
+#### Scenario: Run that omits env and hooks
+
+- **WHEN** a code path starts an agent run without passing `env` or `hooks`
+- **THEN** the run still gets the constructed environment and the credential hook
+
+#### Scenario: Search from the filesystem root
+
+- **WHEN** a run calls `Grep` with path `/`
+- **THEN** the call is denied
+
+#### Scenario: Local file URL
+
+- **WHEN** a run calls `WebFetch` with a `file:` URL naming any path, inside the credentials directory or not
+- **THEN** the call is denied
+
+### Requirement: Explicit built-in tool list
+
+Every Agent SDK run SHALL pass an explicit list of built-in tools. Before the run starts, the wrapper SHALL reject the run when the list names a built-in tool that the credential hook neither inspects nor lists as known not to access files, or when it enables `Bash` without the worker bash guard among the run's `PreToolUse` hooks.
+
+#### Scenario: Unknown built-in tool
+
+- **WHEN** a run site enables a built-in tool that is neither guarded by the credential hook nor listed as file-free
+- **THEN** the run is rejected before it starts, naming the tool
+
+#### Scenario: Bash without the worker bash guard
+
+- **WHEN** a run enables `Bash` and its `PreToolUse` hooks do not include the worker bash guard
+- **THEN** the run is rejected before it starts
+
+#### Scenario: Worker run with Bash
+
+- **WHEN** a worker run enables `Bash` with the worker bash guard installed
+- **THEN** the run starts with both the credential hook and the worker bash guard
+
+### Requirement: Worker bash guard denies credential access
+
+The worker bash guard SHALL deny commands that reference:
+
+- the credentials directory or the Claude config directory;
+- `/proc/(self|thread-self|<pid>)/(environ|cmdline|root|cwd|fd)` or `/dev/fd`;
+- `.git/config`.
+
+It SHALL also deny commands whose head is an environment dump (`env`, `printenv`, `set`, `declare -p`, `export -p`, including absolute paths), alongside its existing rules. The guard SHALL be documented as defense in depth that does not withstand deliberate obfuscation, hardlinks, or `/proc/<pid>/root` paths it does not recognize.
+
+#### Scenario: Worker prints the environment
+
+- **WHEN** a worker run executes `printenv`
+- **THEN** the command is denied
+
+#### Scenario: Worker reads the credentials directory
+
+- **WHEN** a worker run executes `cat <secure>/auth/.env` with the absolute path
+- **THEN** the command is denied
+
+#### Scenario: Worker reads another process's environment
+
+- **WHEN** a worker run executes `cat /proc/1/environ`
+- **THEN** the command is denied
+
+#### Scenario: Worker reads its remote config
+
+- **WHEN** a worker run executes `cat .git/config`
+- **THEN** the command is denied
+
+### Requirement: Constructed agent environment
+
+Every Agent SDK run (set by the same wrapper, whatever the caller passes) SHALL receive an environment built from an explicit allowlist: `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `NODE_OPTIONS`, `CLAUDE_CONFIG_DIR`, the Claude CLI credential variable, `ENABLE_TOOL_SEARCH` and `CLAUDE_CODE_MCP_ALLOWLIST_ENV=1`, plus mode-specific non-credential additions. Every MCP server the system spawns directly (for diagnosis, or to list its tools at boot) SHALL receive the same allowlist without the Claude CLI credential, plus its declared `env`. No other process environment value SHALL be passed. External MCP servers SHALL receive credentials only through their declared `env` or `headers`.
+
+#### Scenario: MCP token absent from the agent environment
+
+- **WHEN** the credentials `.env` defines `SENTRY_ACCESS_TOKEN` and a query run starts
+- **THEN** the CLI environment does not contain it
+- **AND** the stdio server whose declared `env` maps it still receives it
+
+#### Scenario: Remote server header
+
+- **WHEN** a remote MCP server declares an `Authorization` header from the credentials `.env`
+- **THEN** the server receives the header and the CLI environment holds no other credential
+
+#### Scenario: Diagnosing a failing server
+
+- **WHEN** the boot check spawns a failing stdio server to diagnose it
+- **THEN** the spawned process has only the allowlisted variables, without the Claude CLI credential, and that server's declared `env`
+
+#### Scenario: Boot listing of a stdio server
+
+- **WHEN** the boot check lists a stdio server's tools under the allowlist and the server fails to list them
+- **THEN** the boot continues, a warning is logged, and the owner is DMed once Slack is connected

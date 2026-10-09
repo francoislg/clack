@@ -16,7 +16,7 @@ DESCRIPTION (not name):
 1. Sign up at https://www.themoviedb.org/signup and confirm your email.
 2. Settings → API → request access (instant approval for personal use).
 3. Copy the **API Read Access Token** (the long v4 JWT — NOT the short v3 "API Key").
-4. Add `TMDB_READ_TOKEN=<token>` to `data/auth/.env`.
+4. Add `TMDB_READ_TOKEN=<token>` to the credentials `.env` (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`).
 5. Add `"tmdb-image-search"` to the `plugins` array in `data/config.json` and restart.
 
 Without the token the plugin still loads; every tool call returns a structured `keyMissing`

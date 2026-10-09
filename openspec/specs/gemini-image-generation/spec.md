@@ -97,4 +97,4 @@ The plugin SHALL load `GEMINI_API_KEY` from the environment and SHALL degrade gr
 #### Scenario: Missing API key
 
 - **WHEN** `generate_image` is called and `GEMINI_API_KEY` is not set
-- **THEN** the tool returns a clear error envelope instructing an admin to set `GEMINI_API_KEY` in `data/auth/.env`, and the plugin's presence does not break bot startup or other plugins
+- **THEN** the tool returns a clear error envelope instructing an admin to set `GEMINI_API_KEY` in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below), and the plugin's presence does not break bot startup or other plugins

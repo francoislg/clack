@@ -5,6 +5,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { logger } from "../../logger.js";
+import { scrub } from "../../secretRedaction.js";
 import { resolveOwnedFile, markUploaded, type UploadedFileInfo } from "../../managedFiles/files.js";
 
 const MAX_CONTENT_BYTES = 64 * 1024;
@@ -94,7 +95,7 @@ function resolveContentSource(content: string, filename: string | undefined): Up
   }
   if (!filename) return { ok: false, error: "filename is required with content" };
 
-  return { ok: true, payload: { content }, filename };
+  return { ok: true, payload: { content: scrub(content) }, filename };
 }
 
 export function createUploadFileTool(

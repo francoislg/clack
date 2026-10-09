@@ -86,8 +86,8 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Resolve the TMDB v4 read access token from the environment (loaded from `data/auth/.env` at
- * boot, the same convention as the other media plugins). Returns `null` when unset so the tool
+ * Resolve the TMDB v4 read access token from the environment (loaded at boot from the credentials
+ * .env, `<CLACK_SECURE_DIR>/auth/.env`, the same convention as the other media plugins). Returns `null` when unset so the tool
  * can surface `keyMissing`. Injectable for tests.
  */
 export function loadTmdbReadToken(

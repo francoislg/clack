@@ -13,9 +13,14 @@
  * `mcpServerManager.ts`.
  *
  * Fire-and-forget: failures log a warning but never block startup.
+ *
+ * Before measuring, it runs the agent sandbox checks (`runSandboxChecks`, in
+ * `agentSandbox/sandboxChecks.ts`). Their failures never block startup.
  */
 
 import type { McpServerConfig, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { runSandboxChecks } from "./agentSandbox/sandboxChecks.js";
+import { errorMessage } from "./errors.js";
 import { clackQuery as defaultClackQuery } from "./claude/query.js";
 import {
   buildSystemPrompt as defaultBuildSystemPrompt,
@@ -82,6 +87,7 @@ export interface BaselineSmokeDeps {
   prepareSkillsSession: typeof defaultPrepareSkillsSession;
   discoverUserSkills: typeof defaultDiscoverUserSkills;
   ensureSystemDownloadsDir: () => Promise<string>;
+  runSandboxChecks: () => Promise<void>;
   logger: BaselineSmokeLogger;
 }
 
@@ -98,6 +104,7 @@ export const defaultBaselineSmokeDeps: BaselineSmokeDeps = {
   prepareSkillsSession: defaultPrepareSkillsSession,
   discoverUserSkills: defaultDiscoverUserSkills,
   ensureSystemDownloadsDir: () => ensureSystemDownloadsDir(),
+  runSandboxChecks: () => runSandboxChecks(),
   logger: defaultLogger,
 };
 
@@ -120,6 +127,12 @@ export async function runBaselineSmoke(
   deps: BaselineSmokeDeps = defaultBaselineSmokeDeps,
 ): Promise<void> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  try {
+    await deps.runSandboxChecks();
+  } catch (error) {
+    deps.logger.warn(`sandbox.check.failed stage=unexpected error=${errorMessage(error)}`);
+  }
 
   let mcpServers;
   let mcpRegistry;
@@ -253,6 +266,8 @@ async function measureRoleBaseline(
         model: options.model,
         systemPrompt,
         permissionMode: "bypassPermissions",
+        // The built-ins a real query run gets (askClaude), so their schemas count in the baseline.
+        tools: ["Read", "Glob", "Grep", "Skill", "WebSearch", "ToolSearch"],
         maxTurns: 1,
         plugins: deps.discoverEagerSkillPlugins(),
         mcpServers: mergedMcpServers,

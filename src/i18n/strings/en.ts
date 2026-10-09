@@ -447,6 +447,16 @@ export const en = {
   "tools.unlistable.dm_title":
     ":rotating_light: {count} tool server(s) cannot list their tools — Claude sees none of them",
   "tools.unlistable.dm_entry": "• `{server}`: {error}",
+  "sandbox.credential_guard.dm_title":
+    ":rotating_light: The credential guard did not block a test read of the credentials `.env` file",
+  "sandbox.credential_guard.dm_entry": "• Cause: {reason}",
+  "sandbox.credential_guard.dm_footer":
+    "Claude's file tools may be able to read credentials — check the logs and fix it before relying on the bot.",
+  "sandbox.mcp_unlistable.dm_title":
+    ":warning: {count} MCP server(s) cannot list their tools under the agent environment allowlist",
+  "sandbox.mcp_unlistable.dm_entry": "• `{server}`: {error}",
+  "sandbox.mcp_unlistable.dm_footer":
+    "Stdio MCP servers get only the allowlisted environment plus their own `env` from mcp.json. Add any variable a server needs to its `env` entry.",
   "tools.unlistable.dm_footer":
     "A tool input schema on each server can't be converted for Claude, which hides every tool on that server. The cause is in code (often a `z.record` or `.default()` in a tool schema) — it needs a fix and a deploy.",
 
@@ -456,6 +466,13 @@ export const en = {
   "scopes.missing.dm_entry": "• `{scope}`",
   "scopes.missing.dm_footer":
     "The features that need these scopes fail until the token gains them. Regenerate the manifest with `npm run manifest`, re-upload it to the Slack app, then reinstall the app to the workspace.",
+
+  // ─── Refused MCP server owner DM ───────────────────────────────────
+  "mcp.refused.dm_title":
+    ":rotating_light: {count} MCP server(s) in `mcp.json` were refused because they reach a protected directory",
+  "mcp.refused.dm_entry": "• `{server}`: {reason}",
+  "mcp.refused.dm_footer":
+    "A refused server is left out of the registry and cannot be attached. Point its command, args and env at paths outside the credentials, Claude config and repositories directories, then save `mcp.json` again.",
 
   // ─── Quarantined state Home Tab panel ──────────────────────────────
   "home.state_quarantine.header": "Quarantined state",

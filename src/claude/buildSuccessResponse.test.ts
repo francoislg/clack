@@ -13,6 +13,7 @@ describe("buildSuccessResponse escalation propagation", () => {
   beforeEach(() => {
     tools = {
       toolNames: [],
+      toolRedactions: new Map(),
       mcpServers: {},
       getResult: vi.fn<ClackQueryToolsResult["getResult"]>(() => null),
       getRenderedBlocks: vi.fn<ClackQueryToolsResult["getRenderedBlocks"]>(() => null),

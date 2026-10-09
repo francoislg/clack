@@ -41,6 +41,10 @@ import { getLoadedPlugins } from "./plugins-core/state.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { unregisterByPluginName as unregisterPluginInteractivity } from "./slack/pluginActionRegistry.js";
+import { relocateLegacyCredentials } from "./credentialRelocation.js";
+import { getAuthDirSync } from "./secureDir.js";
+import { registerCredentialSecrets } from "./secretRegistration.js";
+import { flushOwnerNotices } from "./slack/ownerDm.js";
 
 // ---------------------------------------------------------------------------
 // Dependency Injection
@@ -48,6 +52,9 @@ import { unregisterByPluginName as unregisterPluginInteractivity } from "./slack
 
 export interface LifecycleDeps {
   dotenvConfig: typeof dotenvConfig;
+  relocateLegacyCredentials: typeof relocateLegacyCredentials;
+  getAuthDirSync: typeof getAuthDirSync;
+  registerCredentialSecrets: typeof registerCredentialSecrets;
   loadConfig: typeof loadConfig;
   getConfig: typeof getConfig;
   loadGitHubCredentials: typeof loadGitHubCredentials;
@@ -87,10 +94,14 @@ export interface LifecycleDeps {
   loadAndInstallPlugins: typeof loadAndInstallPlugins;
   checkServedToolServers: typeof checkServedToolServers;
   checkTokenScopes: typeof checkTokenScopes;
+  flushOwnerNotices: () => Promise<void>;
 }
 
 export const defaultLifecycleDeps: LifecycleDeps = {
   dotenvConfig,
+  relocateLegacyCredentials,
+  getAuthDirSync,
+  registerCredentialSecrets,
   loadConfig,
   getConfig,
   loadGitHubCredentials,
@@ -130,6 +141,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   loadAndInstallPlugins,
   checkServedToolServers,
   checkTokenScopes,
+  flushOwnerNotices: () => flushOwnerNotices(),
 };
 
 // ---------------------------------------------------------------------------
@@ -262,7 +274,8 @@ export function requestSoftRestart(
  * The Bolt App socket stays connected throughout.
  *
  * Sequence:
- * 1. Reload env vars (dotenv with override)
+ * 1. Move any credentials left in the legacy credentials folder under data/, then reload env vars from the credentials
+ *    directory's .env (dotenv with override)
  * 2. Reload config — if this fails, abort without side effects
  * 3. Stop all schedulers and watchers
  * 4. Reset all module caches
@@ -273,6 +286,7 @@ export function requestSoftRestart(
  * 7. Initialize + sync repositories
  * 8. Ensure worktree directories
  * 9. Restart all schedulers and watchers
+ * 10. Retry queued owner notices
  */
 export async function restartAll(
   deps: LifecycleDeps = defaultLifecycleDeps,
@@ -285,9 +299,12 @@ export async function restartAll(
   try {
     const warnings: string[] = [];
 
-    // Step 1: Reload env vars
-    const envPath = join(process.cwd(), "data", "auth", ".env");
+    // Step 1: Move credentials dropped into the legacy credentials folder under data/
+    // since boot, then reload env vars
+    await deps.relocateLegacyCredentials();
+    const envPath = join(deps.getAuthDirSync(), ".env");
     deps.dotenvConfig({ path: envPath, override: true });
+    deps.registerCredentialSecrets();
 
     // Step 2: Reload config — abort on failure (no side effects yet)
     deps.loadConfig(undefined, true);
@@ -415,6 +432,9 @@ export async function restartAll(
 
     // Step 9: Restart all schedulers and watchers
     startSchedulers(deps);
+
+    // Step 10: Retry queued owner notices whose send failed, now that everything is back up
+    await deps.flushOwnerNotices();
 
     for (const w of warnings) {
       deps.logger.warn(`Restart warning: ${w}`);

@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type {
   query as sdkQuery,
@@ -6,7 +6,27 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
+import { buildAgentEnv } from "../agentSandbox/agentEnv.js";
+import { createCredentialGuard } from "../agentSandbox/credentialGuard.js";
+import { buildWorkerBashGuardHook } from "../changes/workerBashGuard.js";
+import { getSecureDirSync } from "../secureDir.js";
+import { getClaudeConfigDir } from "../config.js";
 import { clackQuery, clackSession, type QueryDeps, defaultQueryDeps } from "./query.js";
+import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
+import { logger } from "../logger.js";
+
+vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn() }));
+vi.mock(import("../config.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getClaudeConfigDir: vi.fn(),
+}));
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>()),
+  createCredentialGuard: vi.fn(),
+}));
+vi.mock("../agentSandbox/agentEnv.js", () => ({ buildAgentEnv: vi.fn() }));
+vi.mock("../scrubbingLineLogger.js", () => ({ createScrubbingLineLogger: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -202,6 +222,116 @@ async function collectMessages(messages: AsyncIterable<SDKMessage>): Promise<SDK
 // clackQuery
 // ---------------------------------------------------------------------------
 
+const GUARD: HookCallbackMatcher = { matcher: "Read", hooks: [] };
+const BUILT_ENV = { PATH: "/bin", ENABLE_TOOL_SEARCH: "true" };
+
+beforeEach(() => {
+  vi.mocked(getSecureDirSync).mockReturnValue("/secure");
+  vi.mocked(getClaudeConfigDir).mockReturnValue("/home/.claude");
+  vi.mocked(createCredentialGuard).mockReturnValue(GUARD);
+  vi.mocked(buildAgentEnv).mockReturnValue(BUILT_ENV);
+  vi.mocked(createScrubbingLineLogger)
+    .mockReset()
+    .mockReturnValue({ write: vi.fn(), flush: vi.fn() });
+});
+
+describe("agent sandbox", () => {
+  beforeEach(() => {
+    mockQuery = vi.fn<typeof sdkQuery>();
+    mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
+  });
+
+  it("clackQuery installs the credential guard and the built env when the caller passes neither", () => {
+    clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
+
+    expect(createCredentialGuard).toHaveBeenCalledWith({
+      protectedRoots: ["/secure", "/home/.claude"],
+    });
+    expect(buildAgentEnv).toHaveBeenCalledWith(undefined);
+    const options = mockQuery.mock.calls[0]?.[0].options;
+    expect(options?.hooks).toEqual({ PreToolUse: [GUARD] });
+    expect(options?.env).toBe(BUILT_ENV);
+  });
+
+  it("clackSession installs the credential guard and the built env when the caller passes neither", async () => {
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
+    await collectMessages(run.messages);
+
+    const options = mockQuery.mock.calls[0]?.[0].options;
+    expect(options?.hooks).toEqual({ PreToolUse: [GUARD] });
+    expect(options?.env).toBe(BUILT_ENV);
+  });
+
+  it("keeps caller PreToolUse matchers after the guard and passes other hook events through", () => {
+    const callerMatcher: HookCallbackMatcher = { matcher: "Bash", hooks: [] };
+    const stopMatcher: HookCallbackMatcher = { hooks: [] };
+
+    clackQuery(
+      {
+        prompt: "test",
+        options: { tools: [], hooks: { PreToolUse: [callerMatcher], Stop: [stopMatcher] } },
+      },
+      makeDeps(),
+    );
+
+    expect(mockQuery.mock.calls[0]?.[0].options?.hooks).toEqual({
+      PreToolUse: [GUARD, callerMatcher],
+      Stop: [stopMatcher],
+    });
+  });
+
+  it("rejects a built-in tool neither guarded nor listed as file-free", () => {
+    expect(() =>
+      clackQuery({ prompt: "test", options: { tools: ["Read", "Agent"] } }, makeDeps()),
+    ).toThrow(/Agent/);
+    expect(() =>
+      clackSession({ prompt: "test", options: { tools: ["Agent"] } }, makeDeps()),
+    ).toThrow(/Agent/);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("rejects Bash without the worker bash guard", () => {
+    const lookalike: HookCallbackMatcher = { matcher: "Bash", hooks: [] };
+
+    expect(() =>
+      clackQuery(
+        { prompt: "test", options: { tools: ["Bash"], hooks: { PreToolUse: [lookalike] } } },
+        makeDeps(),
+      ),
+    ).toThrow(/worker bash guard/);
+    expect(() =>
+      clackSession({ prompt: "test", options: { tools: ["Bash"] } }, makeDeps()),
+    ).toThrow(/worker bash guard/);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("accepts Bash with the worker bash guard", () => {
+    const bashGuard = buildWorkerBashGuardHook({
+      credentialsDir: "/secure",
+      claudeConfigDir: "/home/.claude",
+    });
+
+    clackQuery(
+      { prompt: "test", options: { tools: ["Bash", "Read"], hooks: { PreToolUse: [bashGuard] } } },
+      makeDeps(),
+    );
+
+    expect(mockQuery.mock.calls[0]?.[0].options?.tools).toEqual(["Bash", "Read"]);
+    expect(mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse).toEqual([GUARD, bashGuard]);
+  });
+
+  it("passes the caller env to buildAgentEnv as extras", async () => {
+    const extras = { GIT_AUTHOR_NAME: "Clack" };
+    vi.mocked(buildAgentEnv).mockReturnValue({ ...BUILT_ENV, ...extras });
+
+    const run = clackSession({ prompt: "test", options: { tools: [], env: extras } }, makeDeps());
+    await collectMessages(run.messages);
+
+    expect(buildAgentEnv).toHaveBeenCalledWith(extras);
+    expect(mockQuery.mock.calls[0]?.[0].options?.env).toEqual({ ...BUILT_ENV, ...extras });
+  });
+});
+
 describe("clackQuery", () => {
   beforeEach(() => {
     mockQuery = vi.fn<typeof sdkQuery>();
@@ -213,7 +343,7 @@ describe("clackQuery", () => {
     clackQuery(
       {
         prompt: "test",
-        options: { model: "sonnet" },
+        options: { tools: [], model: "sonnet" },
       },
       makeDeps(),
     );
@@ -229,15 +359,60 @@ describe("clackQuery", () => {
   it("forces verbatimPrompts on, even when the caller turns it off", () => {
     mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
 
-    clackQuery({ prompt: "@/app/data/auth/.env", options: { verbatimPrompts: false } }, makeDeps());
+    clackQuery(
+      { prompt: "@/app/data/example/file.txt", options: { tools: [], verbatimPrompts: false } },
+      makeDeps(),
+    );
 
     assert.equal(mockQuery.mock.calls[0]?.[0].options?.verbatimPrompts, true);
+  });
+
+  it("routes stderr through a scrubbing line logger and flushes it when the stream ends", async () => {
+    mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
+    const lineLogger = { write: vi.fn(), flush: vi.fn() };
+    vi.mocked(createScrubbingLineLogger).mockReturnValue(lineLogger);
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    const stream = clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
+    mockQuery.mock.calls[0]?.[0].options?.stderr?.("chunk");
+
+    expect(lineLogger.write).toHaveBeenCalledWith("chunk");
+    expect(lineLogger.flush).not.toHaveBeenCalled();
+    await collectMessages(stream);
+    expect(lineLogger.flush).toHaveBeenCalledTimes(1);
+    const [log] = vi.mocked(createScrubbingLineLogger).mock.calls[0]!;
+    log("a line");
+    expect(warn).toHaveBeenCalledWith("[claude-stderr] a line");
+  });
+
+  it("flushes the stderr line logger exactly once when the SDK stream throws", async () => {
+    async function* failingStream(): AsyncGenerator<SDKMessage, void> {
+      yield* makeMockQuery([makeAssistantMessage("partial", "tool_use")]);
+      throw new Error("sdk crashed");
+    }
+    mockQuery.mockImplementation(() => {
+      const inner = makeMockQuery([]);
+      const generator = failingStream();
+      return Object.assign(inner, {
+        next: generator.next.bind(generator),
+        return: generator.return.bind(generator),
+        throw: generator.throw.bind(generator),
+        [Symbol.asyncIterator]: () => generator,
+      });
+    });
+    const lineLogger = { write: vi.fn(), flush: vi.fn() };
+    vi.mocked(createScrubbingLineLogger).mockReturnValue(lineLogger);
+
+    const stream = clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
+
+    await expect(collectMessages(stream)).rejects.toThrow("sdk crashed");
+    expect(lineLogger.flush).toHaveBeenCalledTimes(1);
   });
 
   it("does not pass resume", () => {
     mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
 
-    clackQuery({ prompt: "test" }, makeDeps());
+    clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
 
     const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
     assert.equal(args.options.resume, undefined);
@@ -258,7 +433,7 @@ describe("clackSession", () => {
       makeMockQuery([makeInitMessage("abc-123"), makeResultMessage("done")]),
     );
 
-    const run = clackSession({ prompt: "test" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
     const messages = await collectMessages(run.messages);
 
     const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
@@ -274,7 +449,7 @@ describe("clackSession", () => {
     );
 
     const run = clackSession(
-      { prompt: "@/app/data/auth/.env", options: { verbatimPrompts: false } },
+      { prompt: "@/app/data/example/file.txt", options: { tools: [], verbatimPrompts: false } },
       makeDeps(),
     );
     await collectMessages(run.messages);
@@ -290,6 +465,7 @@ describe("clackSession", () => {
     let capturedId: string | undefined;
     const run = clackSession(
       {
+        options: { tools: [] },
         prompt: "test",
         onSessionId: (id) => {
           capturedId = id;
@@ -308,10 +484,7 @@ describe("clackSession", () => {
     );
 
     const run = clackSession(
-      {
-        prompt: "test",
-        resumeSessionId: "previous-session-id",
-      },
+      { options: { tools: [] }, prompt: "test", resumeSessionId: "previous-session-id" },
       makeDeps(),
     );
     await collectMessages(run.messages);
@@ -325,7 +498,7 @@ describe("clackSession", () => {
       makeMockQuery([makeInitMessage("fresh-id"), makeResultMessage("done")]),
     );
 
-    const run = clackSession({ prompt: "test" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
     await collectMessages(run.messages);
 
     const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
@@ -348,6 +521,7 @@ describe("clackSession", () => {
     const onResumeFallback = vi.fn();
     const run = clackSession(
       {
+        options: { tools: [] },
         prompt: "test",
         resumeSessionId: "broken-session",
         onSessionId: (id) => {
@@ -386,6 +560,7 @@ describe("clackSession", () => {
     const onResumeFallback = vi.fn();
     const run = clackSession(
       {
+        options: { tools: [] },
         prompt: "test",
         resumeSessionId: "broken-session",
         onSessionId: (id) => {
@@ -415,10 +590,7 @@ describe("clackSession", () => {
     );
 
     const run = clackSession(
-      {
-        prompt: "test",
-        resumeSessionId: "some-session",
-      },
+      { options: { tools: [] }, prompt: "test", resumeSessionId: "some-session" },
       makeDeps(),
     );
     const messages = await collectMessages(run.messages);
@@ -432,7 +604,7 @@ describe("clackSession", () => {
       throw new Error("API rate limit");
     });
 
-    const run = clackSession({ prompt: "test" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
     await assert.rejects(async () => collectMessages(run.messages), { message: "API rate limit" });
   });
 
@@ -444,11 +616,7 @@ describe("clackSession", () => {
     const run = clackSession(
       {
         prompt: "test",
-        options: {
-          model: "opus",
-          cwd: "/repos",
-          permissionMode: "bypassPermissions",
-        },
+        options: { tools: [], model: "opus", cwd: "/repos", permissionMode: "bypassPermissions" },
       },
       makeDeps(),
     );
@@ -465,7 +633,7 @@ describe("clackSession", () => {
       makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
     );
 
-    const run = clackSession({ prompt: "hello world" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "hello world" }, makeDeps());
     await collectMessages(run.messages);
 
     const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
@@ -495,7 +663,7 @@ describe("clackSession", () => {
       makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
     );
 
-    const run = clackSession({ prompt: "first" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "first" }, makeDeps());
     // Start consuming `run.messages` so the SDK query is constructed and the input
     // stream becomes the prompt source — only then does `sendUpdate` land somewhere
     // observable.
@@ -560,7 +728,7 @@ describe("clackSession", () => {
       });
     });
 
-    const run = clackSession({ prompt: "first" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "first" }, makeDeps());
     async function drainMessages(): Promise<void> {
       for await (const _msg of run.messages) {
         // drain
@@ -619,7 +787,7 @@ describe("clackSession", () => {
       });
     });
 
-    const run = clackSession({ prompt: "first" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "first" }, makeDeps());
     async function drainMessages(): Promise<void> {
       for await (const _msg of run.messages) {
         // drain
@@ -678,7 +846,7 @@ describe("clackSession", () => {
       });
     });
 
-    const run = clackSession({ prompt: "first" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "first" }, makeDeps());
     async function drainMessages(): Promise<void> {
       for await (const _msg of run.messages) {
         // drain
@@ -712,7 +880,7 @@ describe("clackSession", () => {
       ]),
     );
 
-    const run = clackSession({ prompt: "first" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "first" }, makeDeps());
     for await (const _msg of run.messages) {
       // drain
     }
@@ -724,7 +892,7 @@ describe("clackSession", () => {
       makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
     );
 
-    const run = clackSession({ prompt: "test" }, makeDeps());
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
     assert.equal(run.status, "running");
     run.settle({ success: true, answer: "ok" });
     const response = await run.futureResponse;

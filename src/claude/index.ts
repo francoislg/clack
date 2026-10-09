@@ -12,8 +12,10 @@ import {
   detectPlatformError,
   isResumeMissingError,
   platformLimitMessage,
+  redactArgs,
   type PlatformLimitInfo,
 } from "./messageParser.js";
+import { scrub } from "../secretRedaction.js";
 import {
   buildSystemPrompt,
   buildPrompt,
@@ -35,6 +37,7 @@ import type {
   DeliverFn,
   DeliveryControl,
   ClackToolsResult,
+  ToolRedaction,
 } from "../tools/types.js";
 import { McpServerManager, prepareMcpSession, completeSessionStart } from "./mcpServerManager.js";
 import type { StreamEvent } from "../streaming/types.js";
@@ -185,7 +188,7 @@ function summarizeContentBlocks(content: unknown[]): string {
   const parts: string[] = [];
   for (const block of content) {
     if (block && typeof block === "object" && "text" in block && typeof block.text === "string") {
-      parts.push(block.text.substring(0, 500));
+      parts.push(scrub(block.text).substring(0, 500));
     }
     if (block && typeof block === "object" && "type" in block) {
       parts.push(`[${block.type}]`);
@@ -206,14 +209,14 @@ function summarizeMessageContent(message: unknown): string {
   }
 
   if (hasProperty(message, "result") && typeof message.result === "string") {
-    return message.result.substring(0, 1000);
+    return scrub(message.result).substring(0, 1000);
   }
 
   if (hasProperty(message, "errors") && Array.isArray(message.errors)) {
-    return `Errors: ${message.errors.join(", ")}`;
+    return scrub(`Errors: ${message.errors.join(", ")}`);
   }
 
-  return JSON.stringify(message).substring(0, 500);
+  return scrub(JSON.stringify(message)).substring(0, 500);
 }
 
 export interface QuerySetup {
@@ -340,9 +343,10 @@ export async function buildQuerySetup(
   };
 }
 
-function recordTraceEntry(
+export function recordTraceEntry(
   message: SDKMessage,
   parsed: { toolUses: Array<{ name: string; args: Record<string, unknown> }> },
+  toolRedactions: ReadonlyMap<string, ToolRedaction>,
 ): ConversationMessage {
   const entry: ConversationMessage = {
     type: message.type,
@@ -353,7 +357,11 @@ function recordTraceEntry(
 
   if (parsed.toolUses.length > 0) {
     const first = parsed.toolUses[0];
-    entry.toolCall = { tool: first.name, args: first.args, result: {} };
+    entry.toolCall = {
+      tool: first.name,
+      args: redactArgs(first.args, toolRedactions.get(first.name)),
+      result: {},
+    };
   }
 
   return entry;
@@ -448,15 +456,16 @@ export function buildSuccessResponse(
   };
 }
 
-function handleQueryError(
+export function handleQueryError(
   error: unknown,
   sessionId: string,
   conversationTrace: ConversationMessage[],
-  stderrOutput: string,
+  rawStderrOutput: string,
   streamToolHistory: ToolCallRecord[],
   abortController?: AbortController,
 ): ClaudeResponse {
   const toolHistory = optionalHistory(streamToolHistory);
+  const stderrOutput = scrub(rawStderrOutput);
   // Detect cancellation via AbortController
   const isAbortError = error instanceof Error && error.name === "AbortError";
   const isSignalAbort =
@@ -561,14 +570,6 @@ export async function askClaude(
       tools: ["Read", "Glob", "Grep", "Skill", "WebSearch", "ToolSearch"],
       plugins: discoverEagerSkillPlugins(),
       mcpServers,
-      // Force-pass ENABLE_TOOL_SEARCH so it reaches claude.exe regardless of
-      // env propagation quirks. The SDK destructures `env: U = {...process.env}`,
-      // so providing `env` here REPLACES process.env entirely — must spread it
-      // back in to keep PATH, HOME, credentials, etc.
-      env: {
-        ...process.env,
-        ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? "true",
-      },
       stderr: (data) => stderrLines.push(data),
     },
   });
@@ -617,14 +618,14 @@ export async function askClaude(
   }
 
   async function driveRunToCompletion(): Promise<void> {
-    const parser = new ClaudeMessageParser(options?.onEvent);
+    const parser = new ClaudeMessageParser(options?.onEvent, clackTools.toolRedactions);
     try {
       let answer = "";
 
       for await (const message of run.messages) {
         const parsed = await parser.process(message);
 
-        conversationTrace.push(recordTraceEntry(message, parsed));
+        conversationTrace.push(recordTraceEntry(message, parsed, clackTools.toolRedactions));
 
         for (const completed of parsed.completedToolCalls) {
           streamToolHistory.push(completed);

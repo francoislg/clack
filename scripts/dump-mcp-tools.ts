@@ -12,10 +12,12 @@
  */
 
 import { readFileSync, existsSync } from "fs";
-import { join, resolve } from "path";
+import { join } from "path";
 import { spawn } from "child_process";
 import { z } from "zod";
 import { truncate } from "../src/text.js";
+import { relocateLegacyCredentials } from "../src/credentialRelocation.js";
+import { getAuthDirSync, initSecureDir } from "../src/secureDir.js";
 import { parseStdioEntry } from "../src/mcpPinned.js";
 import { ensureInstalled, pinnedSpawnConfig } from "../src/mcpInstaller.js";
 import {
@@ -89,8 +91,8 @@ function parseJsonRpcLine(line: string): JsonRpcMessage | undefined {
 function substituteEnvVars(obj?: Record<string, string>): Record<string, string> | undefined {
   if (!obj) return undefined;
   const result: Record<string, string> = {};
-  // Load .env file if present
-  const envPath = resolve(process.cwd(), "data/auth/.env");
+  // Load the credentials .env file if present
+  const envPath = join(getAuthDirSync(), ".env");
   const dotEnv: Record<string, string> = {};
   if (existsSync(envPath)) {
     const content = readFileSync(envPath, "utf-8");
@@ -265,6 +267,8 @@ async function listServerTools(name: string, server: McpServerEntry): Promise<To
 // ---------------------------------------------------------------------------
 
 async function main() {
+  await relocateLegacyCredentials();
+  await initSecureDir();
   const args = process.argv.slice(2);
   const jsonOutput = args.includes("--json");
   const filterServer = args.find((a) => !a.startsWith("--"));

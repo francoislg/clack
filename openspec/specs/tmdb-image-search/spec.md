@@ -158,7 +158,7 @@ When no usable result is found within the cap/budget, the tool SHALL return `{ k
 
 ### Requirement: keyMissing returned when the token is unset
 
-The plugin SHALL load successfully when no TMDB token is configured. It SHALL read the token from `process.env.TMDB_READ_TOKEN` (set in `data/auth/.env`) and SHALL NOT import core config. When the token is unset/blank, every tool call SHALL return `{ kind: "keyMissing", message: "<message naming TMDB_READ_TOKEN / data/auth/.env>" }` without making any HTTP request. The plugin SHALL NOT throw, fail to load, or log errors when the token is unset.
+The plugin SHALL load successfully when no TMDB token is configured. It SHALL read the token from `process.env.TMDB_READ_TOKEN` (set in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below)) and SHALL NOT import core config. When the token is unset/blank, every tool call SHALL return `{ kind: "keyMissing", message: "<message naming TMDB_READ_TOKEN / <secure>/auth/.env>" }` without making any HTTP request. The plugin SHALL NOT throw, fail to load, or log errors when the token is unset.
 
 #### Scenario: No token — keyMissing returned
 

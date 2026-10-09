@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseSha256sum, remoteInventoryCommand } from "./inventory.js";
+import { PULL_ALL_PRUNED_PATHS } from "./manifest.js";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -37,5 +38,11 @@ describe("remoteInventoryCommand", () => {
     expect(command).toContain(
       `\\( -name '._*' -o -name '.DS_Store' -o -path 'data/cache' \\) -prune -o -type f -exec sha256sum {} +`,
     );
+  });
+
+  it("walks only data/ for the pull --all scope, never secure/", () => {
+    const command = remoteInventoryCommand("/mnt/m", ["data"], PULL_ALL_PRUNED_PATHS);
+    expect(command).toContain(`for p in 'data'; do`);
+    expect(command).not.toContain("secure");
   });
 });

@@ -45,7 +45,7 @@ An OAuth2 app gives Clack a distinct bot identity in Linear but requires periodi
 
 ### 1. Set the API token
 
-Add to `data/auth/.env`:
+Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 LINEAR_API_TOKEN=lin_api_xxxxx

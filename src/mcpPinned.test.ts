@@ -10,6 +10,13 @@ import {
   setPinnedSpawnConfig,
   resetMcpCache,
 } from "./mcp.js";
+import type { McpCredentialGuard } from "./mcpCredentialCheck.js";
+
+vi.mock(import("./secureDir.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getSecureDirSync: () => "/secure",
+  getAuthDirSync: () => "/secure/auth",
+}));
 
 // ---------------------------------------------------------------------------
 // Mock setup (mirrors mcp.test.ts's pattern)
@@ -26,6 +33,8 @@ const mockGetInstallationToken = vi.fn<
     expiresAt: Date;
   }>
 >();
+const mockGuardCheck = vi.fn<McpCredentialGuard["check"]>();
+const mockGuardFlush = vi.fn<McpCredentialGuard["flushNotices"]>();
 
 function mcpConfigPath(): string {
   return join(process.cwd(), "data", "mcp.json");
@@ -37,6 +46,7 @@ function makeDeps(): McpDeps {
     readFileSync: mockReadFileSync,
     execSync: mockExecSync,
     getInstallationToken: mockGetInstallationToken,
+    credentialGuard: { check: mockGuardCheck, report: vi.fn(), flushNotices: mockGuardFlush },
   };
 }
 
@@ -50,6 +60,8 @@ function resetMocks(): void {
   mockReadFileSync.mockClear();
   mockExecSync.mockClear();
   mockGetInstallationToken.mockClear();
+  mockGuardCheck.mockReturnValue({ refused: false });
+  mockGuardFlush.mockResolvedValue(undefined);
   mockExistsSync.mockImplementation(() => false);
   mockReadFileSync.mockImplementation(() => "");
   mockExecSync.mockImplementation(() => {

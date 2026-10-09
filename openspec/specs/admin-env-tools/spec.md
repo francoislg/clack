@@ -7,7 +7,7 @@ Secure environment variable management tools that allow admins to set, delete, a
 
 ### Requirement: admin_set_env Tool
 
-The system SHALL provide an `admin_set_env` tool that creates, updates, or deletes a single environment variable in `data/auth/.env`.
+The system SHALL provide an `admin_set_env` tool that creates, updates, or deletes a single environment variable in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below).
 
 #### Scenario: Set a new env var
 - **WHEN** Claude calls `admin_set_env` with `key` and a non-empty `value`
@@ -39,7 +39,7 @@ The system SHALL provide an `admin_set_env` tool that creates, updates, or delet
 
 #### Scenario: Create .env file if missing
 - **WHEN** Claude calls `admin_set_env` with a valid key and value
-- **AND** `data/auth/.env` does not exist
+- **AND** `<secure>/auth/.env` does not exist
 - **THEN** the tool creates the file and writes the key-value pair
 
 #### Scenario: Value never returned
@@ -53,13 +53,13 @@ The system SHALL provide an `admin_list_env` tool that returns the names of conf
 
 #### Scenario: List configured keys
 - **WHEN** Claude calls `admin_list_env`
-- **THEN** the tool returns an array of key names from `data/auth/.env`
+- **THEN** the tool returns an array of key names from `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below)
 - **AND** does NOT include values, only key names
 - **AND** excludes comment lines and empty lines
 
 #### Scenario: Empty or missing .env
 - **WHEN** Claude calls `admin_list_env`
-- **AND** `data/auth/.env` does not exist or contains no key-value pairs
+- **AND** `<secure>/auth/.env` does not exist or contains no key-value pairs
 - **THEN** the tool returns an empty array
 
 ### Requirement: Tool Role Gating

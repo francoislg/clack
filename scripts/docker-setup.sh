@@ -12,15 +12,31 @@ NC='\033[0m' # No Color
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DATA_DIR="$PROJECT_DIR/data"
-AUTH_DIR="$DATA_DIR/auth"
+source "$SCRIPT_DIR/lib/path-contain.sh"
+# Credentials directory (CLACK_SECURE_DIR, default ./secure). It must sit outside data/.
+SECURE_DIR="${CLACK_SECURE_DIR:-$PROJECT_DIR/secure}"
+case "$SECURE_DIR" in
+    /*) ;;
+    *) SECURE_DIR="$PROJECT_DIR/$SECURE_DIR" ;;
+esac
+AUTH_DIR="$SECURE_DIR/auth"
+# Where the credentials directory is mounted inside the container.
+SECURE_CONTAINER_DIR="/app/secure"
 
 echo -e "${BLUE}=================================${NC}"
 echo -e "${BLUE}   Clack Docker Setup Script${NC}"
 echo -e "${BLUE}=================================${NC}"
 echo ""
 
-# Create auth directory
-mkdir -p "$AUTH_DIR"
+# Create the credentials directory (0700)
+mkdir -p "$AUTH_DIR" "$SECURE_DIR/secrets"
+chmod 700 "$SECURE_DIR" "$AUTH_DIR" "$SECURE_DIR/secrets"
+SECURE_DIR="$(cd "$SECURE_DIR" && pwd -P)"
+AUTH_DIR="$SECURE_DIR/auth"
+mkdir -p "$DATA_DIR"
+DATA_DIR_REAL="$(cd "$DATA_DIR" && pwd -P)"
+require_secure_outside_data "$SECURE_DIR" "$DATA_DIR_REAL" CLACK_SECURE_DIR "Set CLACK_SECURE_DIR to a directory outside data/."
+echo -e "${GREEN}✓ Credentials directory: $SECURE_DIR${NC}"
 
 # ============================================
 # Step 1: Config file check
@@ -104,14 +120,15 @@ else
     cp "$pem_path" "$AUTH_DIR/github-app.pem"
     chmod 600 "$AUTH_DIR/github-app.pem"
 
-    # Write github.json
-    cat > "$AUTH_DIR/github.json" << EOF
+    # Write github.json (no privateKeyPath: the key is read from <secure>/auth/github-app.pem)
+    (umask 077 && cat > "$AUTH_DIR/github.json" << EOF
 {
   "appId": "$app_id",
-  "installationId": "$installation_id",
-  "privateKeyPath": "data/auth/github-app.pem"
+  "installationId": "$installation_id"
 }
 EOF
+    )
+    chmod 600 "$AUTH_DIR/github.json"
 
     echo -e "${GREEN}✓ Created github.json and copied private key${NC}"
 fi
@@ -157,13 +174,15 @@ else
     fi
 
     # Write slack.json
-    cat > "$AUTH_DIR/slack.json" << EOF
+    (umask 077 && cat > "$AUTH_DIR/slack.json" << EOF
 {
   "botToken": "$bot_token",
   "appToken": "$app_token",
   "signingSecret": "$signing_secret"
 }
 EOF
+    )
+    chmod 600 "$AUTH_DIR/slack.json"
 
     echo -e "${GREEN}✓ Created slack.json${NC}"
 fi
@@ -222,7 +241,7 @@ else
             fi
         fi
 
-        echo "CLAUDE_CODE_OAUTH_TOKEN=$oauth_token" > "$AUTH_DIR/.env"
+        (umask 077 && echo "CLAUDE_CODE_OAUTH_TOKEN=$oauth_token" > "$AUTH_DIR/.env")
         chmod 600 "$AUTH_DIR/.env"
 
         echo -e "${GREEN}✓ Created .env with OAuth token${NC}"
@@ -246,7 +265,7 @@ else
             fi
         fi
 
-        echo "ANTHROPIC_API_KEY=$api_key" > "$AUTH_DIR/.env"
+        (umask 077 && echo "ANTHROPIC_API_KEY=$api_key" > "$AUTH_DIR/.env")
         chmod 600 "$AUTH_DIR/.env"
 
         echo -e "${GREEN}✓ Created .env with API key${NC}"
@@ -271,14 +290,16 @@ if [ -f "$AUTH_DIR/github.json" ]; then
 
     # Check private key
     pem_path=$(grep -o '"privateKeyPath":[[:space:]]*"[^"]*"' "$AUTH_DIR/github.json" 2>/dev/null | sed 's/.*"privateKeyPath":[[:space:]]*"\(.*\)"/\1/')
-    if [ -n "$pem_path" ]; then
-        full_pem_path="$PROJECT_DIR/$pem_path"
-        if [ -f "$full_pem_path" ]; then
-            echo -e "${GREEN}✓ GitHub App private key found${NC}"
-        else
-            echo -e "${RED}✗ GitHub App private key not found at $full_pem_path${NC}"
-            errors=$((errors + 1))
-        fi
+    case "$pem_path" in
+        "") full_pem_path="$AUTH_DIR/github-app.pem" ;;
+        /*) full_pem_path="$pem_path" ;;
+        *) full_pem_path="$PROJECT_DIR/$pem_path" ;;
+    esac
+    if [ -f "$full_pem_path" ]; then
+        echo -e "${GREEN}✓ GitHub App private key found${NC}"
+    else
+        echo -e "${RED}✗ GitHub App private key not found at $full_pem_path${NC}"
+        errors=$((errors + 1))
     fi
 else
     echo -e "${RED}✗ GitHub App credentials not configured${NC}"
@@ -351,7 +372,9 @@ echo "docker run -d \\"
 echo "  --name clack \\"
 echo "  --restart unless-stopped \\"
 echo "  --env-file $AUTH_DIR/.env \\"
+echo "  -e CLACK_SECURE_DIR=$SECURE_CONTAINER_DIR \\"
 echo "  -v $DATA_DIR:/app/data \\"
+echo "  -v $SECURE_DIR:$SECURE_CONTAINER_DIR \\"
 echo "  clack"
 echo ""
 echo -e "${GREEN}# View logs${NC}"

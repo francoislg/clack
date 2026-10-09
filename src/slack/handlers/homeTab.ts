@@ -46,7 +46,9 @@ import {
   writeInstructionFile,
   deleteInstructionFile,
   getEffectiveContentLength,
+  getConfiguredRepoNames,
 } from "../../configurationFiles.js";
+import { ALL_ROLE_DIRS } from "../../cascadingConfigResolver.js";
 import { setUserPreference, mergePluginPreferenceSlice } from "../../userPreferences.js";
 import type { ReactionDelivery } from "../../userPreferences.js";
 import { getConfig, type JsonObject } from "../../config.js";
@@ -65,6 +67,34 @@ import { getLoadedPluginPreferences } from "../../plugins-core/state.js";
 
 const configFileModalMetaZod = z.object({ dir: z.string(), filename: z.string() });
 const configCreateModalMetaZod = z.object({ dir: z.string() });
+
+const INSTRUCTION_FILENAME_PATTERN = /^[^/\\]+\.md$/;
+
+/**
+ * Split a `{dir}/{filename}` action value into its parts, accepting only a known role
+ * directory, the pre-analysis directory, or a configured repository, and a plain `.md`
+ * basename. Anything else is refused (logged, returns null).
+ */
+function parseConfigFileTarget(
+  value: string | undefined,
+  repoNames: string[],
+): { dir: string; filename: string } | null {
+  if (!value) return null;
+  const parts = value.split("/");
+  const [dir, filename] = parts;
+  const knownDir =
+    ALL_ROLE_DIRS.some((role) => role === dir) || dir === "pre-analysis" || repoNames.includes(dir);
+  if (
+    parts.length !== 2 ||
+    !knownDir ||
+    !INSTRUCTION_FILENAME_PATTERN.test(filename) ||
+    filename.includes("..")
+  ) {
+    logger.warn(`Refused config file action with invalid target: ${value}`);
+    return null;
+  }
+  return { dir, filename };
+}
 
 const attentionSelectionSchema = z.enum(SETTABLE_ATTENTION_LEVELS);
 
@@ -185,6 +215,7 @@ export interface HomeTabDeps {
   writeInstructionFile: typeof writeInstructionFile;
   deleteInstructionFile: typeof deleteInstructionFile;
   getEffectiveContentLength: typeof getEffectiveContentLength;
+  getConfiguredRepoNames: typeof getConfiguredRepoNames;
   setUserPreference: typeof setUserPreference;
   toggleJob: typeof toggleJob;
   deleteJob: typeof deleteJob;
@@ -228,6 +259,7 @@ export const defaultHomeTabDeps: HomeTabDeps = {
   writeInstructionFile,
   deleteInstructionFile,
   getEffectiveContentLength,
+  getConfiguredRepoNames,
   setUserPreference,
   toggleJob,
   deleteJob,
@@ -861,14 +893,13 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       await ack();
 
       try {
-        const filepath = action.value;
-        if (!filepath) return;
+        if (!(await deps.userCanEditConfig(body.user.id))) return;
 
-        const parts = filepath.split("/");
-        if (parts.length !== 2) return;
-        const [dir, filename] = parts;
+        const target = parseConfigFileTarget(action.value, deps.getConfiguredRepoNames());
+        if (!target) return;
+        const { dir, filename } = target;
 
-        const { default_content, custom_content } = deps.readInstructionFile(filepath);
+        const { default_content, custom_content } = deps.readInstructionFile(`${dir}/${filename}`);
 
         let fileState: ConfigFileState;
         let content: string;
@@ -909,7 +940,19 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       return;
     }
 
-    const { dir, filename } = configFileModalMetaZod.parse(JSON.parse(view.private_metadata));
+    const meta = configFileModalMetaZod.parse(JSON.parse(view.private_metadata));
+    const target = parseConfigFileTarget(
+      `${meta.dir}/${meta.filename}`,
+      deps.getConfiguredRepoNames(),
+    );
+    if (!target) {
+      await ack({
+        response_action: "errors",
+        errors: { content_block: t("home.config.error_save_failed") },
+      });
+      return;
+    }
+    const { dir, filename } = target;
     const content = view.state.values.content_block.file_content.value ?? "";
 
     try {
@@ -1252,10 +1295,14 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       await ack();
 
       try {
-        const filepath = action.value;
-        if (!filepath) return;
-
         const userId = body.user.id;
+        if (!(await deps.userCanEditConfig(userId))) return;
+
+        const target = parseConfigFileTarget(action.value, deps.getConfiguredRepoNames());
+        if (!target) return;
+        const { filename } = target;
+        const filepath = `${target.dir}/${filename}`;
+
         const { default_content, custom_content } = deps.readInstructionFile(filepath);
         const content = custom_content ?? default_content ?? "";
 
@@ -1263,7 +1310,6 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         const dmChannelId = await openDmChannel(client, userId);
         if (!dmChannelId) return;
 
-        const filename = filepath.split("/").pop() ?? filepath;
         await client.files.uploadV2({
           channel_id: dmChannelId,
           content,

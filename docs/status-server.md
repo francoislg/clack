@@ -22,7 +22,7 @@ Always available, no auth. Returns a JSON snapshot of runtime state:
 
 Renders the assembled system prompt (language directive + cascaded instruction files, byte-for-byte what `buildSystemPrompt` produces for those inputs) so operators can inspect and size it — e.g. auditing what a channelless idler fire pays for on every API call.
 
-**Disabled unless `STATUS_TOKEN` is set.** Without the secret the route returns 404. Configure it in `data/auth/.env`:
+**Disabled unless `STATUS_TOKEN` is set.** Without the secret the route returns 404. Configure it in `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```
 STATUS_TOKEN=<any long random string>
@@ -64,13 +64,13 @@ The server lives inside the container:
 ```bash
 source scripts/gce-common.sh
 gce_ssh --command 'docker exec clack node -e "
-  const t = require(\"fs\").readFileSync(\"/app/data/auth/.env\", \"utf8\")
+  const t = require(\"fs\").readFileSync(process.env.CLACK_SECURE_DIR + \"/auth/.env\", \"utf8\")
     .match(/^STATUS_TOKEN=(.*)$/m)[1].trim();
   fetch(\"http://127.0.0.1:8787/prompt?role=owner&topics=idler\", { headers: { \"x-status-token\": t } })
     .then((r) => r.text()).then((x) => console.log(x));
 "'
 ```
 
-(dotenv loads `data/auth/.env` into the bot process only — a `docker exec` shell does not inherit it, so the snippet reads the token from the file.)
+(dotenv loads `secure/auth/.env` into the bot process only — a `docker exec` shell does not inherit it, so the snippet reads the token from the file.)
 
-Env vars are read at boot: after changing `data/auth/.env` on the VM, restart the container with `scripts/gce-restart.sh` — it waits for the bot to go idle before restarting (aborts if still busy at the deadline; `--force` overrides). Never `docker restart clack` by hand; that skips the drain gate.
+Env vars are read at boot: after changing `<GCE_SECURE_HOST_DIR>/auth/.env` on the VM, restart the container with `scripts/gce-restart.sh` — it waits for the bot to go idle before restarting (aborts if still busy at the deadline; `--force` overrides). Never `docker restart clack` by hand; that skips the drain gate.

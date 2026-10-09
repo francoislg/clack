@@ -93,6 +93,7 @@ const mockReadInstructionFile =
 const mockWriteInstructionFile = vi.fn<(filename: string, content: string) => void>();
 const mockDeleteInstructionFile = vi.fn<(filepath: string) => void>();
 const mockGetEffectiveContentLength = vi.fn<(filepath: string) => number>();
+const mockGetConfiguredRepoNames = vi.fn<HomeTabDeps["getConfiguredRepoNames"]>();
 const mockSetUserPreference = vi.fn<
   (userId: string, key: string, value: string | boolean | number) => Promise<void>
 >(async () => {});
@@ -153,6 +154,7 @@ function makeDeps(): HomeTabDeps {
     writeInstructionFile: mockWriteInstructionFile,
     deleteInstructionFile: mockDeleteInstructionFile,
     getEffectiveContentLength: mockGetEffectiveContentLength,
+    getConfiguredRepoNames: mockGetConfiguredRepoNames,
     setUserPreference: mockSetUserPreference as HomeTabDeps["setUserPreference"],
     toggleJob: mockToggleJob as HomeTabDeps["toggleJob"],
     deleteJob: mockDeleteJob as HomeTabDeps["deleteJob"],
@@ -354,6 +356,7 @@ function setDefaultMocks() {
   mockWriteInstructionFile.mockImplementation(() => {});
   mockDeleteInstructionFile.mockImplementation(() => {});
   mockGetEffectiveContentLength.mockImplementation(() => 100);
+  mockGetConfiguredRepoNames.mockImplementation(() => ["my-repo"]);
   mockMergePluginPreferenceSlice.mockImplementation(async () => {});
   mockGetLoadedPluginPreferences.mockImplementation(() => []);
   mockGetRole.mockImplementation(async () => "member" as UserRole);
@@ -1192,6 +1195,63 @@ describe("edit_config_file action", () => {
     assert.equal(modalArgs[2], "custom only content"); // content
     assert.equal(modalArgs[3], "custom-only"); // fileState
   });
+
+  it("does nothing when the user cannot edit configuration", async () => {
+    mockUserCanEditConfig.mockImplementation(async () => false);
+    const client = makeClient();
+    const handler = getActionHandler("edit_config_file");
+    const args = createBlockActionArgs({
+      userId: "U_MEMBER",
+      triggerId: "t1",
+      value: "user/identity.md",
+      client,
+    });
+    args.body.view = stubViewOutput("V123");
+
+    await handler(args);
+
+    assert.deepEqual(mockUserCanEditConfig.mock.calls, [["U_MEMBER"]]);
+    assert.equal(mockReadInstructionFile.mock.calls.length, 0);
+    assert.equal(client.views.push.mock.calls.length, 0);
+  });
+
+  it("opens a configured repository's file", async () => {
+    const client = makeClient();
+    const handler = getActionHandler("edit_config_file");
+    const args = createBlockActionArgs({
+      userId: "U001",
+      triggerId: "t1",
+      value: "my-repo/changes_instructions.md",
+      client,
+    });
+    args.body.view = stubViewOutput("V123");
+
+    await handler(args);
+
+    assert.deepEqual(mockReadInstructionFile.mock.calls, [["my-repo/changes_instructions.md"]]);
+    assert.equal(client.views.push.mock.calls.length, 1);
+  });
+
+  for (const value of [
+    "user/../../mcp.json",
+    "../mcp.json",
+    "user/..",
+    "unknown-dir/identity.md",
+    "user/identity.json",
+    "user/sub\\identity.md",
+  ]) {
+    it(`refuses the invalid target ${JSON.stringify(value)}`, async () => {
+      const client = makeClient();
+      const handler = getActionHandler("edit_config_file");
+      const args = createBlockActionArgs({ userId: "U001", triggerId: "t1", value, client });
+      args.body.view = stubViewOutput("V123");
+
+      await handler(args);
+
+      assert.equal(mockReadInstructionFile.mock.calls.length, 0);
+      assert.equal(client.views.push.mock.calls.length, 0);
+    });
+  }
 });
 
 // ============================================================================
@@ -1240,6 +1300,25 @@ describe("config_editor_modal submission", () => {
     assert.ok(ackResponse);
     assert.ok(ackResponse.response_action === "errors");
     assert.equal(ackResponse.errors.content_block, t("home.config.error_no_edit_permission"));
+    assert.equal(mockWriteInstructionFile.mock.calls.length, 0);
+  });
+
+  it("refuses a traversal target in the metadata", async () => {
+    const client = makeClient();
+    const handler = getViewHandler("config_editor_modal");
+    const args = createViewSubmitArgs({
+      userId: "U001",
+      values: { content_block: { file_content: textInputValue("content") } },
+      privateMetadata: JSON.stringify({ dir: "user", filename: "../../mcp.json" }),
+      client,
+    });
+
+    await handler(args);
+
+    const ackResponse = args.ack.mock.calls[0]?.[0];
+    assert.ok(ackResponse);
+    assert.ok(ackResponse.response_action === "errors");
+    assert.equal(ackResponse.errors.content_block, t("home.config.error_save_failed"));
     assert.equal(mockWriteInstructionFile.mock.calls.length, 0);
   });
 });
@@ -1464,6 +1543,40 @@ describe("chat_edit_config_file action", () => {
 
     assert.ok(client.files.uploadV2.mock.calls[0]);
   });
+
+  it("does nothing when the user cannot edit configuration", async () => {
+    mockUserCanEditConfig.mockImplementation(async () => false);
+    const client = makeClient();
+    const handler = getActionHandler("chat_edit_config_file");
+    const args = createBlockActionArgs({
+      userId: "U_MEMBER",
+      triggerId: "t1",
+      value: "user/identity.md",
+      client,
+    });
+    args.body.view = stubViewOutput("V123");
+
+    await handler(args);
+
+    assert.deepEqual(mockUserCanEditConfig.mock.calls, [["U_MEMBER"]]);
+    assert.equal(mockReadInstructionFile.mock.calls.length, 0);
+    assert.equal(client.conversations.open.mock.calls.length, 0);
+    assert.equal(client.files.uploadV2.mock.calls.length, 0);
+  });
+
+  for (const value of ["user/../../mcp.json", "../mcp.json"]) {
+    it(`refuses the traversal target ${JSON.stringify(value)}`, async () => {
+      const client = makeClient();
+      const handler = getActionHandler("chat_edit_config_file");
+      const args = createBlockActionArgs({ userId: "U001", triggerId: "t1", value, client });
+      args.body.view = stubViewOutput("V123");
+
+      await handler(args);
+
+      assert.equal(mockReadInstructionFile.mock.calls.length, 0);
+      assert.equal(client.files.uploadV2.mock.calls.length, 0);
+    });
+  }
 });
 
 describe("ai_stop_following action", () => {

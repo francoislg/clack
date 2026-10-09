@@ -127,9 +127,11 @@ export async function detectFollowUpCommand(
   repoName: string,
 ): Promise<{ isCommand: boolean; info?: FollowUpInfo }> {
   const result = await runClaudeInWorktree(repoName, {
+    toolRedactions: new Map(),
     prompt: `Analyze this message in a change thread and determine the user's intent:\n\n"${message}"`,
     cwd: worktreePath,
     systemPrompt: FOLLOW_UP_DETECTION_PROMPT,
+    tools: [],
     allowedTools: [], // No tools needed for intent detection
     disallowedTools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task"],
     timeout: 1, // 1 minute for quick detection

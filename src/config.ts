@@ -1,8 +1,11 @@
 import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { UserRole } from "./roles.js";
 import { type Lang } from "./i18n/languages.js";
 import { validateConfig } from "./configZod.js";
+import { getAuthDirSync } from "./secureDir.js";
+import { registerSecret } from "./secretRedaction.js";
 import type {
   SlackAccessMode,
   SlackFileFeatureConfig,
@@ -512,13 +515,14 @@ export interface Config {
 }
 
 export function loadSlackAuth(): SlackAuthConfig {
-  const authPath = resolve(process.cwd(), "data", "auth", "slack.json");
+  const authDir = getAuthDirSync();
+  const authPath = join(authDir, "slack.json");
 
   if (!existsSync(authPath)) {
     throw new Error(
       `Slack auth file not found at ${authPath}.\n` +
-        `Run 'npm run docker-setup' or create data/auth/slack.json manually.\n` +
-        `See data/auth/slack.example.json for the expected format.`,
+        `Run 'npm run docker-setup' or create slack.json in the credentials directory (\`<CLACK_SECURE_DIR>/auth\`, here ${authDir}) manually.\n` +
+        `See examples/auth/slack.example.json for the expected format.`,
     );
   }
 
@@ -545,6 +549,10 @@ export function loadSlackAuth(): SlackAuthConfig {
   if (typeof auth.signingSecret !== "string" || auth.signingSecret.length === 0) {
     throw new Error("Slack auth 'signingSecret' is required");
   }
+
+  registerSecret(auth.botToken);
+  registerSecret(auth.appToken);
+  registerSecret(auth.signingSecret);
 
   return {
     botToken: auth.botToken,
@@ -647,6 +655,17 @@ export function getRepositoriesDir(): string {
 
 export function getSessionsDir(): string {
   return resolve(getDataDir(), "sessions");
+}
+
+/**
+ * The Claude Code config directory the SDK writes session transcripts under:
+ * `CLAUDE_CONFIG_DIR` when set, `~/.claude` otherwise.
+ */
+export function getClaudeConfigDir(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): string {
+  return env.CLAUDE_CONFIG_DIR ?? join(home, ".claude");
 }
 
 export function getWorktreesDir(): string {

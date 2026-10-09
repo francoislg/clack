@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { getDataDir } from "./config.js";
 import { logger } from "./logger.js";
+import { scrubDeep } from "./secretRedaction.js";
 import { fileExists } from "./fs.js";
 import type { ConversationMessage } from "./claude/index.js";
 import type { ToolCallRecord } from "./tools/types.js";
@@ -49,7 +50,7 @@ export async function writeErrorReport(report: ErrorReport): Promise<string> {
   const filename = getReportFilename(report.sessionId);
   const filepath = resolve(dir, filename);
 
-  await writeFile(filepath, JSON.stringify(report, null, 2));
+  await writeFile(filepath, JSON.stringify(scrubDeep(report), null, 2));
   logger.info(`Error report written: ${filename}`);
 
   return filepath;

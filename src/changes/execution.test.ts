@@ -7,10 +7,19 @@ import { runClaude, type RunClaudeDeps } from "./execution.js";
 import { getWorkerSettingsPath, type Config } from "../config.js";
 import type { ClackSessionRun, ClackSessionParams } from "../claude/query.js";
 import { createRunHandle } from "../claude/runHandle.js";
+import { buildWorkerBashGuardHook } from "./workerBashGuard.js";
 
 vi.mock("node:fs", async (importActual) => ({
   ...(await importActual<typeof import("node:fs")>()),
   existsSync: vi.fn(),
+}));
+vi.mock("../secureDir.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../secureDir.js")>()),
+  getSecureDirSync: () => "/secure",
+}));
+vi.mock("./workerBashGuard.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./workerBashGuard.js")>()),
+  buildWorkerBashGuardHook: vi.fn(),
 }));
 
 // ============================================================================
@@ -76,6 +85,8 @@ describe("runClaude — timeout abort", () => {
     const result = await runClaude({
       prompt: "do something",
       cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
       // 0 minutes → setTimeout fires with 0ms delay, run.stop("timeout") aborts the
       // driver's internal controller, which is what the hanging iterator listens on.
       timeout: 0,
@@ -95,6 +106,8 @@ describe("runClaude — timeout abort", () => {
     const claudePromise = runClaude({
       prompt: "do something",
       cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
       timeout: 60,
       abortController: ac,
       _deps: deps,
@@ -116,7 +129,13 @@ describe("runClaude — timeout abort", () => {
       },
     };
 
-    const result = await runClaude({ prompt: "", cwd: "/tmp", _deps: deps });
+    const result = await runClaude({
+      prompt: "",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("empty prompt"));
@@ -170,7 +189,13 @@ describe("runClaude — usage capture", () => {
       clackSession: vi.fn(() => makeRunFromMessages([resultMsg])),
     };
 
-    const result = await runClaude({ prompt: "do something", cwd: "/tmp", _deps: deps });
+    const result = await runClaude({
+      prompt: "do something",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(result.success, true);
     assert.deepEqual(result.usage, {
@@ -209,7 +234,13 @@ describe("runClaude — worker settings forwarding", () => {
     vi.mocked(existsSync).mockReturnValue(true);
     const { deps, getOptions } = captureOptions();
 
-    await runClaude({ prompt: "go", cwd: "/some/worktree/path", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/some/worktree/path",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(getOptions()?.settings, getWorkerSettingsPath());
     // Absolute + independent of the per-run worktree cwd.
@@ -220,7 +251,13 @@ describe("runClaude — worker settings forwarding", () => {
     vi.mocked(existsSync).mockReturnValue(false);
     const { deps, getOptions } = captureOptions();
 
-    await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(getOptions()?.settings, undefined);
   });
@@ -230,10 +267,51 @@ describe("runClaude — worker settings forwarding", () => {
       vi.mocked(existsSync).mockReturnValue(present);
       const { deps, getOptions } = captureOptions();
 
-      await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+      await runClaude({
+        prompt: "go",
+        cwd: "/tmp",
+        tools: [],
+        toolRedactions: new Map(),
+        _deps: deps,
+      });
 
       assert.equal(getOptions()?.hooks?.PreToolUse?.length, 1);
     }
+  });
+
+  it("points the bash guard at the credentials directory", async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    const { deps } = captureOptions();
+
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
+
+    assert.equal(vi.mocked(buildWorkerBashGuardHook).mock.calls[0]?.[0].credentialsDir, "/secure");
+  });
+
+  it("passes only the git identity as env extras, never the process environment", async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    const { deps, getOptions } = captureOptions();
+
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
+
+    assert.deepEqual(Object.keys(getOptions()?.env ?? {}).sort(), [
+      "GIT_AUTHOR_EMAIL",
+      "GIT_AUTHOR_NAME",
+      "GIT_COMMITTER_EMAIL",
+      "GIT_COMMITTER_NAME",
+    ]);
   });
 });
 
@@ -260,7 +338,13 @@ describe("runClaude — model selection", () => {
       claudeCode: { model: "sonnet", workerModel: "opus" },
     });
 
-    await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(getOptions()?.model, "opus");
   });
@@ -270,7 +354,13 @@ describe("runClaude — model selection", () => {
       claudeCode: { model: "sonnet" },
     });
 
-    await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(getOptions()?.model, "sonnet");
   });
@@ -278,7 +368,13 @@ describe("runClaude — model selection", () => {
   it("passes undefined when neither model is configured", async () => {
     const { deps, getOptions } = captureOptionsWithConfig({ claudeCode: {} });
 
-    await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.equal(getOptions()?.model, undefined);
   });
@@ -286,7 +382,13 @@ describe("runClaude — model selection", () => {
   it("never receives built-in topics — worker sessions bypass the instruction cascade", async () => {
     const { deps, getOptions } = captureOptionsWithConfig({ claudeCode: {} });
 
-    await runClaude({ prompt: "go", cwd: "/tmp", _deps: deps });
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      _deps: deps,
+    });
 
     assert.ok(!("preAttachedTopics" in (getOptions() ?? {})));
   });

@@ -6,7 +6,7 @@ import { listEnvKeys } from "./envFile.js";
 export function createAdminListEnvTool() {
   return tool(
     "admin_list_env",
-    "List the names of configured environment variables in data/auth/.env. Returns key names only — values are never shown.",
+    "List the names of configured environment variables in the .env of the credentials directory (`<CLACK_SECURE_DIR>/auth/.env`). Returns key names only — values are never shown.",
     {
       _placeholder: z.boolean().optional().describe("Unused parameter (tool takes no input)"),
     },

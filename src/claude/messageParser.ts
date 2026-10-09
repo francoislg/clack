@@ -1,7 +1,8 @@
-import type { SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKRateLimitInfo, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { truncate } from "../text.js";
 import type { StreamEvent } from "../streaming/types.js";
-import type { ToolCallRecord } from "../tools/types.js";
+import type { ToolCallRecord, ToolRedaction } from "../tools/types.js";
+import { scrub, scrubDeep } from "../secretRedaction.js";
 import { resultOutcome } from "./resultOutcome.js";
 import { readResultUsage, type SessionUsage } from "./usage.js";
 
@@ -99,7 +100,7 @@ export function extractToolErrorMessage(content: unknown): string | undefined {
   }
 
   if (!text || !text.trim()) return undefined;
-  text = text.trim();
+  text = scrub(text.trim());
   return truncate(text, MAX_LENGTH);
 }
 
@@ -126,6 +127,11 @@ interface ToolResultOtherBlock {
 
 type ToolResultContent = string | Array<ToolResultTextBlock | ToolResultOtherBlock>;
 
+type ToolResultBlock = Extract<
+  Exclude<SDKUserMessage["message"]["content"], string>[number],
+  { type: "tool_result" }
+>;
+
 // Cap per-record serialized size so image blocks or large binary tool_results don't bloat
 // session files. Text results routinely exceed 10k; tool_call recorder is for debugging shape,
 // not preserving every byte. 100k is generous for text, aggressive enough to skip binaries.
@@ -138,7 +144,7 @@ const TOOL_RESULT_MAX_CHARS = 100_000;
  */
 function stringifyToolResultContent(content: ToolResultContent | null | undefined): string {
   if (content == null) return "";
-  const raw = typeof content === "string" ? content : joinContentBlocks(content);
+  const raw = scrub(typeof content === "string" ? content : joinContentBlocks(content));
   if (raw.length <= TOOL_RESULT_MAX_CHARS) return raw;
   return `${raw.slice(0, TOOL_RESULT_MAX_CHARS)}… [truncated — ${raw.length - TOOL_RESULT_MAX_CHARS} chars elided]`;
 }
@@ -155,6 +161,28 @@ function joinContentBlocks(blocks: Array<ToolResultTextBlock | ToolResultOtherBl
   return parts.join("\n");
 }
 
+export const REDACTED = "[redacted]";
+
+/** Scrubbed deep copy of tool args with every declared redacted arg replaced by `[redacted]`. */
+export function redactArgs(
+  args: ToolUseInfo["args"],
+  redaction: ToolRedaction | undefined,
+): ToolUseInfo["args"] {
+  const scrubbed = scrubDeep({ ...args });
+  for (const key of redaction?.args ?? []) {
+    if (key in scrubbed) scrubbed[key] = REDACTED;
+  }
+  return scrubbed;
+}
+
+/** `[redacted]` when the redaction declares its result redacted; otherwise the computed value. */
+export function redactResult<T>(
+  redaction: ToolRedaction | undefined,
+  compute: () => T,
+): T | typeof REDACTED {
+  return redaction?.result ? REDACTED : compute();
+}
+
 export class ClaudeMessageParser {
   private emittedToolIds = new Set<string>();
   private _lastAssistantText = "";
@@ -163,9 +191,18 @@ export class ClaudeMessageParser {
   private _rateLimitSnapshot: SDKRateLimitInfo | null = null;
   private onEvent?: (event: StreamEvent) => void | Promise<void>;
   private pendingToolUses = new Map<string, PendingToolUse>();
+  private toolRedactions: ReadonlyMap<string, ToolRedaction>;
 
-  constructor(onEvent?: (event: StreamEvent) => void | Promise<void>) {
+  /**
+   * @param toolRedactions Declared redactions keyed by full tool name; applied to the
+   *   recorded `completedToolCalls` and to the task-card `tool_start` args and `tool_end` error.
+   */
+  constructor(
+    onEvent: ((event: StreamEvent) => void | Promise<void>) | undefined,
+    toolRedactions: ReadonlyMap<string, ToolRedaction>,
+  ) {
     this.onEvent = onEvent;
+    this.toolRedactions = toolRedactions;
   }
 
   get lastAssistantText(): string {
@@ -234,12 +271,13 @@ export class ClaudeMessageParser {
           }
 
           if (this.onEvent && taskId) {
+            const shownArgs = redactArgs(toolArgs, this.toolRedactions.get(toolName));
             if (!this.emittedToolIds.has(taskId)) {
               this.emittedToolIds.add(taskId);
-              await this.onEvent({ type: "tool_start", taskId, toolName, toolArgs });
+              await this.onEvent({ type: "tool_start", taskId, toolName, toolArgs: shownArgs });
             } else if (Object.keys(toolArgs).length > 0) {
               // Already emitted from tool_progress with empty args — re-emit with real args
-              await this.onEvent({ type: "tool_start", taskId, toolName, toolArgs });
+              await this.onEvent({ type: "tool_start", taskId, toolName, toolArgs: shownArgs });
             }
           }
         } else if ("text" in block && typeof block.text === "string" && block.text) {
@@ -255,29 +293,7 @@ export class ClaudeMessageParser {
       if (Array.isArray(content)) {
         for (const block of content) {
           if (typeof block === "object" && block.type === "tool_result") {
-            const isError = block.is_error === true;
-            const rawContent = block.content as ToolResultContent | null | undefined;
-            const resultText = stringifyToolResultContent(rawContent);
-
-            const pending = this.pendingToolUses.get(block.tool_use_id);
-            if (pending) {
-              this.pendingToolUses.delete(block.tool_use_id);
-              parsed.completedToolCalls.push({
-                tool: pending.name,
-                args: pending.args,
-                result: isError ? { error: resultText } : { content: resultText },
-                timestamp: pending.startedAt,
-              });
-            }
-
-            if (!this.onEvent) continue;
-            const errorMessage = isError ? extractToolErrorMessage(block.content) : undefined;
-            await this.onEvent({
-              type: "tool_end",
-              taskId: block.tool_use_id,
-              error: isError,
-              errorMessage,
-            });
+            await this.recordToolResultBlock(block, parsed.completedToolCalls);
           }
         }
       }
@@ -294,5 +310,37 @@ export class ClaudeMessageParser {
     }
 
     return parsed;
+  }
+
+  private async recordToolResultBlock(
+    block: ToolResultBlock,
+    completedToolCalls: ToolCallRecord[],
+  ): Promise<void> {
+    const isError = block.is_error === true;
+    const pending = this.pendingToolUses.get(block.tool_use_id);
+    const redaction = pending ? this.toolRedactions.get(pending.name) : undefined;
+    if (pending) {
+      this.pendingToolUses.delete(block.tool_use_id);
+      const resultText = redactResult(redaction, () =>
+        stringifyToolResultContent(block.content as ToolResultContent | null | undefined),
+      );
+      completedToolCalls.push({
+        tool: pending.name,
+        args: redactArgs(pending.args, redaction),
+        result: isError ? { error: resultText } : { content: resultText },
+        timestamp: pending.startedAt,
+      });
+    }
+
+    if (!this.onEvent) return;
+    const errorMessage = isError
+      ? redactResult(redaction, () => extractToolErrorMessage(block.content))
+      : undefined;
+    await this.onEvent({
+      type: "tool_end",
+      taskId: block.tool_use_id,
+      error: isError,
+      errorMessage,
+    });
   }
 }

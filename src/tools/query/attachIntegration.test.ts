@@ -151,6 +151,19 @@ describe("attach_integration tool", () => {
     expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
   });
 
+  it("reports an unknown integration for a server the credential guard refused, starting nothing", async () => {
+    // A refused server is absent from the effective registry and from `loadMcpServer`.
+    const t = setup({ state: "unknown" });
+
+    const { result, text } = await t.run("refused-fs");
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain("Unknown integration: refused-fs.");
+    expect(t.loadMcpServer).not.toHaveBeenCalled();
+    expect(t.manager.attach).not.toHaveBeenCalled();
+    expect(t.recordMcpAttach).not.toHaveBeenCalled();
+  });
+
   describe("unregistered names", () => {
     it("attaches an MCP-backed integration with its config and returns the tools note and instructions", async () => {
       const t = setup({ state: "unregistered", attach: MADE_LIVE });

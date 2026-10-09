@@ -57,6 +57,7 @@ import { isChannellessChannelId } from "../../channelless.js";
 import { getUserInfo } from "../userCache.js";
 import { getUserPreference } from "../../userPreferences.js";
 import { logger } from "../../logger.js";
+import { scrub } from "../../secretRedaction.js";
 import { resolveChannelLabel, slackLink } from "../logContext.js";
 import { writeErrorReport } from "../../errorReports.js";
 import { getOwnerUserId, sendOwnerDm } from "../ownerDm.js";
@@ -697,7 +698,7 @@ async function warnOnOrphanStagedIntents(
  * Handle a failed Claude response: log error, post error UI, and optionally send DM report.
  */
 async function handleError(ctx: DeliveryContext, response: ClaudeResponse): Promise<void> {
-  const errorMessage = response.error || "Unknown error";
+  const errorMessage = scrub(response.error || "Unknown error");
   const conversationTrace = response.conversationTrace || [];
 
   logger.error("Claude failed:", errorMessage);

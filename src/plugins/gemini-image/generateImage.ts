@@ -123,7 +123,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
     const apiKey = deps.getApiKey();
     if (!apiKey) {
       return plainErrorResult(
-        "GEMINI_API_KEY is not set. An admin needs to add it to data/auth/.env before image generation works.",
+        "GEMINI_API_KEY is not set. An admin needs to add it to the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) before image generation works.",
       );
     }
 

@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +26,12 @@ const configPath = join(tmpDataDir, "config.json");
 const slackAuthPath = join(tmpAuthDir, "slack.json");
 const configDir = join(tmpDataDir, "configuration");
 const defaultDir = join(tmpDataDir, "default_configuration");
+
+vi.mock("./secureDir.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./secureDir.js")>()),
+  getAuthDirSync: () => tmpAuthDir,
+  getSecureDirSync: () => tmpDataDir,
+}));
 
 function setup() {
   if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
@@ -393,6 +399,22 @@ describe("readRoleFile", () => {
 
   it("returns both null when file does not exist", () => {
     const result = readRoleFile("user", "nonexistent.md");
+    assert.equal(result.default_content, null);
+    assert.equal(result.custom_content, null);
+  });
+
+  it("refuses a filename that traverses out of the configuration directories", () => {
+    writeFileSync(join(tmpDataDir, "mcp.json"), '{"secret":true}', "utf-8");
+
+    const result = readRoleFile("user", "../../mcp.json");
+    assert.equal(result.default_content, null);
+    assert.equal(result.custom_content, null);
+  });
+
+  it("refuses a role that traverses out of the configuration directories", () => {
+    writeFileSync(join(tmpDataDir, "mcp.json"), '{"secret":true}', "utf-8");
+
+    const result = readRoleFile("..", "mcp.json");
     assert.equal(result.default_content, null);
     assert.equal(result.custom_content, null);
   });

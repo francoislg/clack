@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { getDownloadsDir, type Config, type ManagedRootName } from "../config.js";
+import { isContainedRelative } from "../pathContainment.js";
 
 /** A folder whose files Clack tracks in the file ledger. */
 export interface ManagedRoot {
@@ -42,11 +43,6 @@ export function isSafeSegment(s: string): boolean {
   if (s.length === 0) return false;
   if (s === "." || s === "..") return false;
   return !s.includes("/") && !s.includes("\\") && !s.includes("\0");
-}
-
-/** `relative` result is inside its base: non-empty, not climbing out, not on another drive. */
-export function isContainedRelative(rel: string): boolean {
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 export function toPosixRel(rel: string): string {

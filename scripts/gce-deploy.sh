@@ -1,8 +1,9 @@
 #!/bin/bash
 # Deploy the committed HEAD to the Clack GCE VM: build the image from a clean
 # `git archive` of HEAD (uncommitted work never ships), push it, and swap the
-# container. Writes no files under the VM's data directory — data moves only
-# through scripts/gce-push.sh and scripts/gce-pull.sh.
+# container. The only data it touches is the credentials: it moves any file left
+# in data/auth into the credentials directory (GCE_SECURE_HOST_DIR). Other data
+# moves only through scripts/gce-push.sh and scripts/gce-pull.sh.
 #
 # Usage: scripts/gce-deploy.sh [--provision] [--redeploy] [--allow-rollback]
 #                              [--allow-unstamped] [--refresh-sidecars] [--no-idle-wait]
@@ -62,10 +63,12 @@ echo "Instance: $INSTANCE_NAME"
 echo ""
 
 require_settings
+require_secure_settings
 if [ "$PROVISION" = true ]; then
     source "$SCRIPT_DIR/lib/gce-provision.sh"
     provision_infra
     seed_data_disk_if_empty
+    seed_secure_dir_if_empty
 else
     require_instance
 fi
@@ -247,6 +250,119 @@ STATUS_PORT="${STATUS_PORT:-8787}"
 DRAIN_MAX_WAIT="${DRAIN_MAX_WAIT:-300}"
 IDLE_MAX_WAIT="${IDLE_MAX_WAIT:-900}"
 
+# Credentials move, run as root on the VM:
+#   bash -s -- <check|apply> <legacy auth dir> <secure dir> <container data dir> <container auth dir> <uid:gid>
+# Per regular file under data/auth (subdirectories walked, recreated 0700 under
+# <secure>/auth; symlinks skipped): missing from <secure>/auth → copied 0600, verified, source
+# removed; present with identical bytes → source removed; present with different
+# bytes → conflict, nothing is overwritten and the script fails. `check` only
+# reports conflicts and a missing .env. `apply` also creates the directory 0700
+# owned by the container user, leaves a MOVED.txt pointer in data/auth, rewrites
+# data/auth references in <secure>/auth/.env (docker reads --env-file before the
+# app's own relocation runs), and resets modes (dirs 0700, files 0600).
+# `check` runs before the image pull; `apply` runs right before the old container
+# stops, so a failed apply aborts the deploy with the old container still running.
+secure_relocate_script() {
+    cat <<'RELOCATE'
+set -eu
+mode=$1 legacy=$2 secure=$3 container_data=$4 container_auth=$5 owner=$6
+auth="$secure/auth"
+
+# Creates a missing directory under $auth (and its missing parents) 0700.
+make_parent() {
+    if [ "$1" = "$auth" ] || [ -d "$1" ]; then return 0; fi
+    make_parent "${1%/*}"
+    mkdir -m 700 "$1"
+    chown "$owner" "$1"
+}
+
+# Both modes report conflicts and exit 1 on any; apply also moves each file.
+move_credentials() {
+    local conflicts=0 src name dst
+    [ -d "$legacy" ] || return 0
+    while IFS= read -r -d '' src; do
+        name=${src#"$legacy"/}
+        if [ -L "$src" ]; then
+            echo "Skipped symlink data/auth/$name: left in place, not loaded from there"
+            continue
+        fi
+        case "${src##*/}" in
+            MOVED.txt | .gitkeep | *.example | *.example.* | .env.example) continue ;;
+        esac
+        dst="$auth/$name"
+        if [ -e "$dst" ] || [ -L "$dst" ]; then
+            if cmp -s "$src" "$dst"; then
+                if [ "$mode" = apply ]; then
+                    rm -f "$src"
+                    echo "Removed already-moved $name from $legacy"
+                fi
+            else
+                echo "Credential conflict: $name differs between $legacy and $auth. Nothing was overwritten; resolve it by hand and re-run."
+                conflicts=1
+            fi
+            continue
+        fi
+        [ "$mode" = apply ] || continue
+        make_parent "${dst%/*}"
+        install -m 600 -o "${owner%%:*}" -g "${owner##*:}" "$src" "$dst"
+        if ! cmp -s "$src" "$dst"; then
+            rm -f "$dst"
+            echo "Credential copy of $name failed verification; $src was kept."
+            exit 1
+        fi
+        rm -f "$src"
+        echo "Moved $name to $auth"
+    done < <(find "$legacy" \( -type f -o -type l \) -print0 | sort -z)
+    [ "$conflicts" = 0 ] || exit 1
+}
+
+write_pointer_file() {
+    if [ -d "$legacy" ] && [ ! -e "$legacy/MOVED.txt" ]; then
+        echo "Credentials no longer live here. They are in the credentials directory set by CLACK_SECURE_DIR, under auth/." > "$legacy/MOVED.txt"
+        chown "$owner" "$legacy/MOVED.txt"
+        chmod 644 "$legacy/MOVED.txt"
+    fi
+}
+
+rewrite_env_references() {
+    case "$container_auth/" in
+        *data/auth/*)
+            echo "Skipping the .env rewrite: the container credentials path itself contains data/auth/."
+            ;;
+        *)
+            if grep -q 'data/auth/' "$auth/.env"; then
+                (umask 077 && sed -E -e "s#${container_data}/auth/#${container_auth}/#g" -e "s#(\./)?data/auth/#${container_auth}/#g" "$auth/.env" > "$auth/.env.rewrite")
+                cat "$auth/.env.rewrite" > "$auth/.env"
+                rm -f "$auth/.env.rewrite"
+                echo "Rewrote data/auth references in $auth/.env"
+            fi
+            ;;
+    esac
+}
+
+reset_permissions() {
+    chown -R "$owner" "$secure"
+    find "$secure" -type d -exec chmod 700 {} +
+    find "$secure" -type f -exec chmod 600 {} +
+}
+
+if [ "$mode" = apply ]; then
+    mkdir -p "$auth" "$secure/secrets"
+fi
+move_credentials
+if [ ! -f "$auth/.env" ] && { [ "$mode" = apply ] || [ ! -f "$legacy/.env" ]; }; then
+    echo "No credentials env file: $auth/.env does not exist and $legacy/.env has nothing to move."
+    exit 1
+fi
+[ "$mode" = apply ] || exit 0
+write_pointer_file
+rewrite_env_references
+reset_permissions
+RELOCATE
+}
+SECURE_RELOCATE_B64=$(secure_relocate_script | base64 | tr -d '\n')
+SECURE_RELOCATE_ARGS="'$REMOTE_DATA_DIR/auth' '$SECURE_HOST_DIR' '$CONTAINER_DATA_DIR' '$SECURE_CONTAINER_DIR/auth' '$CONTAINER_UID_GID'"
+
 # ============================================
 # Phase 1: Pre-pull new image (old container keeps running, no downtime)
 # ============================================
@@ -255,9 +371,9 @@ echo -e "${YELLOW}Pre-pulling new image (bot still running)...${NC}"
 gce_ssh --command="
     set -e
 
-    # Make sure .env is readable by the SSH user (idempotent — the --provision
-    # seed sets this initially; reapplied in case a manual edit reverted it).
-    sudo chmod 644 $DATA_MOUNT_POINT/data/auth/.env
+    # Stop here, before any container changes, on a credentials conflict or a
+    # missing .env. The move itself runs right before the old container stops.
+    echo '$SECURE_RELOCATE_B64' | base64 -d | sudo bash -s -- check $SECURE_RELOCATE_ARGS
 
     # Reclaim any file not owned by the container user (1001) — a manual sudo
     # edit on the VM leaves root-owned files the app then EACCESes on.
@@ -328,16 +444,23 @@ gce_ssh --command="
     TOTAL_MB=\$(free -m | grep Mem | tr -s ' ' | cut -d' ' -f2)
     CLACK_MEM_MB=\$((TOTAL_MB - $HOST_RESERVE_MB - $SIDECAR_RESERVE_MB))
     echo \"Memory cap: \${CLACK_MEM_MB}m of \${TOTAL_MB}m (host reserve ${HOST_RESERVE_MB}m, sidecar reserve ${SIDECAR_RESERVE_MB}m)\"
+    # Move the credentials while the old container still runs, so a failed move
+    # aborts the deploy before anything is stopped.
+    echo '$SECURE_RELOCATE_B64' | base64 -d | sudo bash -s -- apply $SECURE_RELOCATE_ARGS
     docker stop -t ${DRAIN_MAX_WAIT} clack 2>/dev/null || true
     docker rm clack 2>/dev/null || true
-    docker run -d \\
+    # sudo: the env file is 0600 in a 0700 directory owned by the container user,
+    # and the docker CLI reads --env-file itself.
+    sudo docker run -d \\
         --name clack \\
         --restart unless-stopped \\
         --memory \${CLACK_MEM_MB}m \\
         --memory-swap \${CLACK_MEM_MB}m \\
-        --env-file $DATA_MOUNT_POINT/data/auth/.env \\
+        --env-file '$SECURE_HOST_DIR/auth/.env' \\
+        -e CLACK_SECURE_DIR='$SECURE_CONTAINER_DIR' \\
         -p 127.0.0.1:${STATUS_PORT}:${STATUS_PORT} \\
-        -v $DATA_MOUNT_POINT/data:/app/data \\
+        -v $DATA_MOUNT_POINT/data:$CONTAINER_DATA_DIR \\
+        -v '$SECURE_HOST_DIR:$SECURE_CONTAINER_DIR' \\
         $IMAGE_NAME
 
     # The pre-pull prune runs while the OLD image is still tagged and in use, so

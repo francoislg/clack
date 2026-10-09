@@ -1,10 +1,11 @@
 import { join } from "path";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { logger } from "./logger.js";
+import { getAuthDirSync } from "./secureDir.js";
 import type { McpDeps } from "./mcp.js";
 
 function getGitHubAuthPath(): string {
-  return join(process.cwd(), "data", "auth", "github.json");
+  return join(getAuthDirSync(), "github.json");
 }
 
 /**
@@ -68,7 +69,8 @@ export function mapPermissionsToToolsets(permissions: Record<string, string>): s
 /**
  * Build a fresh GitHub MCP server entry via GitHub App credentials. Returns undefined
  * when auto-injection conditions aren't met (no credentials, missing binary, no useful
- * permissions, or token fetch failed). Always mints a fresh token on each call.
+ * permissions, or token fetch failed). The token comes from `getInstallationToken()`, which
+ * reuses its cached installation token until five minutes before expiry.
  */
 export async function buildGithubMcpEntry(deps: McpDeps): Promise<McpServerConfig | undefined> {
   if (!deps.existsSync(getGitHubAuthPath())) return undefined;

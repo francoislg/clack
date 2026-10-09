@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -52,6 +52,7 @@ const stubBuildQueryContext: BaselineSmokeDeps["buildQueryContext"] = (params) =
 const stubBuildClackTools: BaselineSmokeDeps["buildClackTools"] = () => ({
   mcpServers: {},
   toolNames: [],
+  toolRedactions: new Map(),
   getResult: () => null,
   getRenderedBlocks: () => null,
   getStagedIntents: () => new Map(),
@@ -83,6 +84,7 @@ function makeDeps(
     discoverSkillPluginInfo: () => [],
     prepareSkillsSession: defaultBaselineSmokeDeps.prepareSkillsSession,
     ensureSystemDownloadsDir: vi.fn(async () => "/downloads/_system"),
+    runSandboxChecks: vi.fn<BaselineSmokeDeps["runSandboxChecks"]>(async () => undefined),
     logger: makeLogger(calls),
   };
 }
@@ -284,5 +286,34 @@ describe("runBaselineSmoke", () => {
       infos[0].message,
       /Current tokens usage per role: user: error, dev: error, admin: error/,
     );
+  });
+
+  it("runs the sandbox checks before measuring", async () => {
+    mockQuery.mockImplementation(() => asyncIterableOf([fakeAssistantMessage(1000)]));
+    const calls: LogCall[] = [];
+    const deps = makeDeps(mockQuery, calls);
+    const runChecks = vi.mocked(deps.runSandboxChecks);
+
+    await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
+
+    expect(runChecks).toHaveBeenCalledOnce();
+    expect(runChecks.mock.invocationCallOrder[0]).toBeLessThan(
+      mockQuery.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("still measures when the sandbox checks reject", async () => {
+    mockQuery.mockImplementation(() => asyncIterableOf([fakeAssistantMessage(1000)]));
+    const calls: LogCall[] = [];
+    const deps = makeDeps(mockQuery, calls);
+    vi.mocked(deps.runSandboxChecks).mockRejectedValue(new Error("boom"));
+
+    await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
+
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(calls).toContainEqual({
+      level: "warn",
+      message: "sandbox.check.failed stage=unexpected error=boom",
+    });
   });
 });

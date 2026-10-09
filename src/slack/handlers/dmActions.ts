@@ -1,5 +1,6 @@
 import type { App, BlockAction, ViewSubmitAction } from "@slack/bolt";
 import { logger } from "../../logger.js";
+import { scrubDeep } from "../../secretRedaction.js";
 import { t } from "../../i18n/t.js";
 import {
   getSession,
@@ -111,17 +112,19 @@ async function resolveActionSession(
  */
 export async function postAnswerToChannel(
   client: App["client"],
-  snapshot: ResponseSnapshot,
+  rawSnapshot: ResponseSnapshot,
   targetChannel: string,
   targetThreadTs?: string,
   deps: DmActionsDeps = defaultDmActionsDeps,
-  opts: {
+  rawOpts: {
     sessionId?: string;
     actions?: Action[];
     reactions?: string[];
     suppressUnfurls?: boolean;
   } = {},
 ): Promise<{ ok: boolean; ts?: string }> {
+  const snapshot = scrubDeep(rawSnapshot);
+  const opts = scrubDeep(rawOpts);
   const contentBlocks = deps.getStructuredAcceptedBlocks(
     snapshot.blocks,
     snapshot.table,

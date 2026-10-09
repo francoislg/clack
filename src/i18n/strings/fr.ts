@@ -463,6 +463,16 @@ export const fr: Partial<Record<StringKey, string>> = {
   "tools.unlistable.dm_title":
     ":rotating_light: {count} serveur(s) d'outils ne peuvent pas lister leurs outils — Claude n'en voit aucun",
   "tools.unlistable.dm_entry": "• `{server}` : {error}",
+  "sandbox.credential_guard.dm_title":
+    ":rotating_light: La protection des identifiants n'a pas bloqué une lecture test du fichier `.env` des identifiants",
+  "sandbox.credential_guard.dm_entry": "• Cause : {reason}",
+  "sandbox.credential_guard.dm_footer":
+    "Les outils de fichiers de Claude pourraient lire les identifiants — consultez les journaux et corrigez avant de vous fier au bot.",
+  "sandbox.mcp_unlistable.dm_title":
+    ":warning: {count} serveur(s) MCP ne peuvent pas lister leurs outils avec la liste d'autorisation de l'environnement de l'agent",
+  "sandbox.mcp_unlistable.dm_entry": "• `{server}` : {error}",
+  "sandbox.mcp_unlistable.dm_footer":
+    "Les serveurs MCP stdio ne reçoivent que l'environnement autorisé, plus leur propre `env` de mcp.json. Ajoutez toute variable nécessaire à un serveur dans son entrée `env`.",
   "tools.unlistable.dm_footer":
     "Un schéma d'entrée d'outil sur chaque serveur ne peut pas être converti pour Claude, ce qui masque tous les outils de ce serveur. La cause est dans le code (souvent un `z.record` ou un `.default()` dans un schéma d'outil) — il faut un correctif et un déploiement.",
 
@@ -472,6 +482,13 @@ export const fr: Partial<Record<StringKey, string>> = {
   "scopes.missing.dm_entry": "• Portée `{scope}`",
   "scopes.missing.dm_footer":
     "Les fonctionnalités qui dépendent de ces portées échouent tant que le jeton ne les a pas. Régénérez le manifeste avec `npm run manifest`, téléversez-le de nouveau dans l'application Slack, puis réinstallez l'application dans l'espace de travail.",
+
+  // ─── Serveur MCP refusé — DM au propriétaire ───────────────────────
+  "mcp.refused.dm_title":
+    ":rotating_light: {count} serveur(s) MCP de `mcp.json` ont été refusés parce qu'ils atteignent un répertoire protégé",
+  "mcp.refused.dm_entry": "• Serveur `{server}` : {reason}",
+  "mcp.refused.dm_footer":
+    "Un serveur refusé est exclu du registre et ne peut pas être attaché. Faites pointer sa commande, ses arguments et son environnement vers des chemins hors des répertoires des identifiants, de configuration de Claude et des dépôts, puis enregistrez de nouveau `mcp.json`.",
 
   // ─── État en quarantaine — panneau de l'onglet Accueil ─────────────
   "home.state_quarantine.header": "État en quarantaine",

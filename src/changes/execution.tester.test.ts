@@ -15,6 +15,10 @@ import { executeChange } from "./execution.js";
 import type { LoadedSetupNotes } from "../memory/setupMemory.js";
 
 const clackSessionMock = vi.hoisted(() => vi.fn());
+vi.mock("../secureDir.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../secureDir.js")>()),
+  getSecureDirSync: () => "/secure",
+}));
 vi.mock("../claude/query.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../claude/query.js")>();
   return { ...original, clackSession: clackSessionMock };

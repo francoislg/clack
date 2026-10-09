@@ -1,8 +1,10 @@
 import { Octokit } from "@octokit/rest";
 import { createAppAuth } from "@octokit/auth-app";
 import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { logger } from "./logger.js";
+import { getAuthDirSync, githubCredentialsZod } from "./secureDir.js";
+import { registerSecret } from "./secretRedaction.js";
 
 export interface GitHubAppCredentials {
   appId: string;
@@ -32,17 +34,18 @@ let octokitInstance: Octokit | null = null;
  * GitHub-less deployments (e.g. a Slack-only trivia bot) boot normally.
  */
 export function gitHubCredentialsExist(): boolean {
-  return existsSync(resolve(process.cwd(), "data", "auth", "github.json"));
+  return existsSync(join(getAuthDirSync(), "github.json"));
 }
 
 export function loadGitHubCredentials(): GitHubAppCredentials {
-  const authPath = resolve(process.cwd(), "data", "auth", "github.json");
+  const authDir = getAuthDirSync();
+  const authPath = join(authDir, "github.json");
 
   if (!existsSync(authPath)) {
     throw new Error(
       `GitHub App auth file not found at ${authPath}.\n` +
-        `Create a GitHub App and save credentials to data/auth/github.json.\n` +
-        `See data/auth/github.example.json for the expected format.`,
+        `Create a GitHub App and save credentials to github.json in the credentials directory (\`<CLACK_SECURE_DIR>/auth\`, here ${authDir}).\n` +
+        `See examples/auth/github.example.json for the expected format.`,
     );
   }
 
@@ -67,7 +70,9 @@ export function loadGitHubCredentials(): GitHubAppCredentials {
     throw new Error("GitHub App auth 'installationId' is required (numeric string)");
   }
 
-  const privateKeyPath = (auth.privateKeyPath as string) || "data/auth/github-app.pem";
+  const fields = githubCredentialsZod.safeParse(parsed);
+  const configuredKeyPath = fields.success ? fields.data.privateKeyPath : undefined;
+  const privateKeyPath = configuredKeyPath || join(authDir, "github-app.pem");
   const resolvedKeyPath = resolve(process.cwd(), privateKeyPath);
 
   if (!existsSync(resolvedKeyPath)) {
@@ -126,6 +131,7 @@ export async function getInstallationToken(): Promise<InstallationTokenResult> {
     permissions,
     expiresAt: new Date(result.expiresAt!),
   };
+  registerSecret(result.token);
 
   logger.debug("Generated new GitHub App installation token");
   return cachedToken;

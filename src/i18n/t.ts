@@ -8,6 +8,9 @@ type Vars<S extends string> = S extends `${string}{${infer V}}${infer Rest}`
   ? V | Vars<Rest>
   : never;
 
+/** The `{placeholder}` names in the string at `key`. */
+export type StringVars<K extends StringKey> = Vars<(typeof en)[K]>;
+
 type Args<S extends string> = [Vars<S>] extends [never] ? [] : [Record<Vars<S>, string | number>];
 
 const DICTIONARIES: { en: Record<StringKey, string>; fr: Partial<Record<StringKey, string>> } = {

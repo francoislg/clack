@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { extractMessageText } from "./messageBuilder.js";
 import {
@@ -10,6 +10,15 @@ import {
 } from "./messagesApi.js";
 import type { ConversationMessage } from "../claude/index.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
+import { scrubDeep } from "../secretRedaction.js";
+
+vi.mock("../secretRedaction.js", () => ({ scrubDeep: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(scrubDeep)
+    .mockReset()
+    .mockImplementation((value) => value);
+});
 
 // ---------------------------------------------------------------------------
 // extractMessageText — pure function tests
@@ -719,6 +728,32 @@ describe("sendDirectMessage", () => {
 // ---------------------------------------------------------------------------
 
 describe("sendErrorReport", () => {
+  it("posts and attaches the scrubbed report", async () => {
+    const client = makeClient({ openChannel: "DM_CHAN" });
+    const options = {
+      sessionId: "sess-1",
+      errorMessage: "failed with tok_secret",
+      conversationTrace: [],
+      stderrOutput: "stderr tok_secret",
+      analysis: "analysis",
+    };
+    vi.mocked(scrubDeep).mockReturnValue({
+      ...options,
+      errorMessage: "failed with [redacted]",
+      stderrOutput: "stderr [redacted]",
+    });
+
+    await sendErrorReport(client, "U1", options);
+
+    expect(scrubDeep).toHaveBeenCalledWith(options);
+    const posted = JSON.stringify(getPostMessageCall(client, 0));
+    assert.ok(posted.includes("failed with [redacted]"));
+    assert.ok(!posted.includes("tok_secret"));
+    const upload = JSON.stringify(vi.mocked(client.filesUploadV2).mock.calls[0]![0]);
+    assert.ok(upload.includes("stderr [redacted]"));
+    assert.ok(!upload.includes("tok_secret"));
+  });
+
   it("sends an error report DM with formatted blocks", async () => {
     const client = makeClient({ openChannel: "DM_CHAN" });
     const trace: ConversationMessage[] = [

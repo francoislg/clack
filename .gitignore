@@ -31,9 +31,9 @@ data/.gce-sync-baseline.json
 data/.gce-sync-backups/
 data/auth/*
 !data/auth/.gitkeep
-!data/auth/slack.example.json
-!data/auth/github.example.json
-!data/auth/.env.example
+
+# Credentials directory (CLACK_SECURE_DIR, default ./secure)
+secure/
 
 # Generated files
 slack-app-manifest.json

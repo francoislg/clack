@@ -1,5 +1,5 @@
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { clackQuery as _clackQuery } from "./query.js";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { clackQuery as _clackQuery, type SandboxedOptions } from "./query.js";
 import { basename } from "node:path";
 import { logger } from "../logger.js";
 import type { ConversationMessage } from "./index.js";
@@ -31,7 +31,7 @@ export function detectRuntime(): "node" | "bun" | "deno" {
 /** A one-shot SDK query; `clackQuery` in production, a mock in tests. */
 export type OneShotQuery = (params: {
   prompt: string;
-  options?: Omit<Options, "persistSession" | "resume" | "continue">;
+  options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue">;
 }) => AsyncIterable<SDKMessage>;
 
 export interface CompleteTextParams {

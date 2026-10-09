@@ -20,7 +20,7 @@ function discoverRegisteredCoreToolNames(): Set<string> {
   // are registered in buildWorkerTools and are NOT part of the clack query surface, so they
   // are intentionally excluded from CLACK_CORE_TOOL_NAMES.
   const names = new Set<string>();
-  const toolCallPattern = /return tool\(\s*"([a-z_][a-z0-9_]*)"/g;
+  const toolCallPattern = /return (?:withRedaction\(\s*)?tool\(\s*"([a-z_][a-z0-9_]*)"/g;
 
   for (const file of walk(TEST_DIR)) {
     if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;

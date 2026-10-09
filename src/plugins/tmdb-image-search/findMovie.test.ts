@@ -131,7 +131,7 @@ describe("find_movie tool", () => {
     assert.equal(r.isError, true);
     assert.equal(parsed.kind, "keyMissing");
     assert.match(parsed.message, /TMDB_READ_TOKEN/);
-    assert.match(parsed.message, /data\/auth\/\.env/);
+    assert.ok(parsed.message.includes("<CLACK_SECURE_DIR>/auth/.env"));
     assert.equal(searched, false);
   });
 

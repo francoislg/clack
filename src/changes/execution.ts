@@ -1,7 +1,13 @@
 import { clackSession } from "../claude/query.js";
 import { existsSync, readFileSync } from "node:fs";
 import { simpleGit } from "simple-git";
-import { getConfig, findRepoByName, getWorkerSettingsPath, type Config } from "../config.js";
+import {
+  getConfig,
+  findRepoByName,
+  getClaudeConfigDir,
+  getWorkerSettingsPath,
+  type Config,
+} from "../config.js";
 import { t } from "../i18n/t.js";
 import {
   buildTesterCorrectivePrompt,
@@ -28,6 +34,7 @@ import {
   setupNotesLogLine,
 } from "../memory/setupMemory.js";
 import { buildWorkerBashGuardHook } from "./workerBashGuard.js";
+import { getSecureDirSync } from "../secureDir.js";
 import { getActiveChange } from "./activeState.js";
 import {
   detectPlatformError,
@@ -36,6 +43,7 @@ import {
 } from "../claude/messageParser.js";
 import { ClaudeMessageParser } from "../claude/messageParser.js";
 import type { SessionUsage } from "../claude/usage.js";
+import type { ToolRedaction } from "../tools/types.js";
 import { addSessionUsage } from "../sessions.js";
 import { detectRuntime } from "../claude/utilities.js";
 import { buildWorkerContext } from "../tools/context.js";
@@ -63,9 +71,13 @@ export async function runClaude(options: {
   prompt: string;
   cwd: string;
   systemPrompt?: string;
+  /** Built-in tools the run has (the SDK `tools` option); MCP tools go in `allowedTools`. */
+  tools: string[];
   allowedTools?: string[];
   disallowedTools?: string[];
   mcpServers?: Record<string, McpServerConfig>;
+  /** Declared redactions of the run's clack tools, applied to streamed tool events. */
+  toolRedactions: ReadonlyMap<string, ToolRedaction>;
   timeout?: number;
   branchName?: string;
   onProgress?: (message: string) => void;
@@ -139,7 +151,7 @@ export async function runClaude(options: {
   let lastProgressMessage = "";
   let resultSuccess = false;
   let resultError: string | undefined;
-  const parser = new ClaudeMessageParser(options.onEvent);
+  const parser = new ClaudeMessageParser(options.onEvent, options.toolRedactions);
 
   // Optional operator-provided native settings.json — forwarded to the SDK to attach
   // external guardrails (PreToolUse command hooks, permissions.deny) without any
@@ -158,18 +170,25 @@ export async function runClaude(options: {
       executable: detectRuntime(),
       model: config.claudeCode?.workerModel ?? config.claudeCode?.model,
       systemPrompt: options.systemPrompt,
+      tools: options.tools,
       allowedTools: options.allowedTools,
       disallowedTools: options.disallowedTools,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      hooks: { PreToolUse: [buildWorkerBashGuardHook()] },
+      hooks: {
+        PreToolUse: [
+          buildWorkerBashGuardHook({
+            credentialsDir: getSecureDirSync(),
+            claudeConfigDir: getClaudeConfigDir(),
+          }),
+        ],
+      },
       plugins: discoverEagerSkillPlugins(),
       ...(workerSettings && { settings: workerSettings }),
       ...(options.mcpServers && {
         mcpServers: options.mcpServers as Record<string, McpServerConfig>,
       }),
       env: {
-        ...process.env,
         GIT_AUTHOR_NAME: botName,
         GIT_AUTHOR_EMAIL: botEmail,
         GIT_COMMITTER_NAME: botName,
@@ -353,6 +372,11 @@ export async function runClaudeInWorktree(
 // Execution Phase
 // ============================================================================
 
+/** Built-in Claude Code tools are PascalCase; MCP and Clack tools are snake_case or `mcp__…`. */
+function isBuiltInToolName(name: string): boolean {
+  return /^[A-Z][A-Za-z]*$/.test(name);
+}
+
 const EXECUTION_SYSTEM_PROMPT = `You are an autonomous code change agent. Your job is to implement the requested changes.
 
 Instructions:
@@ -438,6 +462,7 @@ export async function executeChange(opts: ExecuteChangeOptions): Promise<Executi
   const defaultTools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "ToolSearch"];
   const additionalTools = config.changesWorkflow?.additionalAllowedTools ?? [];
   const allowedTools = [...defaultTools, ...additionalTools];
+  const tools = [...defaultTools, ...additionalTools.filter(isBuiltInToolName)];
 
   // Always disallow Task/TaskOutput to prevent sub-agents
   const disallowedTools = ["Task", "TaskOutput"];
@@ -536,10 +561,12 @@ Follow the workflow steps in the system prompt. Report your final status using t
     prompt,
     cwd: worktree.worktreePath,
     systemPrompt,
+    tools,
     allowedTools,
     disallowedTools,
     branchName: plan.branchName,
     mcpServers: { clack: workerTools.mcpServer },
+    toolRedactions: workerTools.toolRedactions,
     onEvent,
     abortController,
     ...(onHandle && { onHandle }),
@@ -661,10 +688,12 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
       prompt: buildTesterUserPrompt(promptOpts),
       cwd: worktree.worktreePath,
       systemPrompt,
+      tools: allowedTools,
       allowedTools,
       disallowedTools,
       branchName: plan.branchName,
       mcpServers,
+      toolRedactions: testerTools.toolRedactions,
       onEvent: spyOnEvent,
       abortController,
       ...(onHandle && { onHandle }),
@@ -708,6 +737,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
         config,
         systemPrompt,
         mcpServers,
+        toolRedactions: testerTools.toolRedactions,
         allowedTools,
         disallowedTools,
         baselineSetupUpdatedAt: testerSetupNotes?.updatedAt ?? null,
@@ -749,6 +779,7 @@ interface CorrectiveResumeOptions {
   config: Config;
   systemPrompt: string;
   mcpServers: Record<string, McpServerConfig>;
+  toolRedactions: ReadonlyMap<string, ToolRedaction>;
   allowedTools: string[];
   disallowedTools: string[];
   baselineSetupUpdatedAt: string | null;
@@ -779,10 +810,12 @@ async function runCorrectiveResume(opts: CorrectiveResumeOptions): Promise<boole
     }),
     cwd: opts.worktree.worktreePath,
     systemPrompt: opts.systemPrompt,
+    tools: opts.allowedTools,
     allowedTools: opts.allowedTools,
     disallowedTools: opts.disallowedTools,
     branchName: opts.plan.branchName,
     mcpServers: opts.mcpServers,
+    toolRedactions: opts.toolRedactions,
     timeout: Math.min(
       CORRECTIVE_RESUME_TIMEOUT_MINUTES,
       opts.config.changesWorkflow?.timeoutMinutes ?? CORRECTIVE_RESUME_TIMEOUT_MINUTES,
@@ -885,6 +918,7 @@ export async function runWorktreeSetup(
   }
 
   const result = await runClaudeInWorktree(repoName, {
+    toolRedactions: new Map(),
     prompt: setupInstructions,
     cwd: worktreePath,
     systemPrompt: [
@@ -894,6 +928,7 @@ export async function runWorktreeSetup(
       "Do not guess what setup commands to run — only run what the instructions explicitly tell you to.",
       "Do not ask questions — just execute the steps.",
     ].join(" "),
+    tools: ["Bash", "Write", "Edit", "Read", "ToolSearch"],
     allowedTools: ["Bash", "Write", "Edit", "Read", "ToolSearch"],
     disallowedTools: ["Task", "TaskOutput", "Glob", "Grep"],
     branchName,
@@ -948,6 +983,7 @@ export async function runWorktreeInstall(
   }
 
   const result = await runClaudeInWorktree(repoName, {
+    toolRedactions: new Map(),
     prompt: instructions,
     cwd: worktreePath,
     systemPrompt: [
@@ -956,6 +992,7 @@ export async function runWorktreeInstall(
       "Do not run heavy setup steps that were already done — only the install step.",
       "Do not ask questions — just execute.",
     ].join(" "),
+    tools: ["Bash", "Read"],
     allowedTools: ["Bash", "Read"],
     disallowedTools: ["Task", "TaskOutput", "Write", "Edit", "Glob", "Grep"],
     branchName,

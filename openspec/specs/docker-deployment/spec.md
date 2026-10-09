@@ -8,7 +8,7 @@ The system SHALL provide an interactive setup script that configures credentials
 
 #### Scenario: Script creates auth directory structure
 - **WHEN** `scripts/docker-setup.sh` is executed
-- **THEN** the script creates `data/auth/` directory if it doesn't exist
+- **THEN** the script creates `<secure>/auth/` directory, in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below), if it doesn't exist
 
 #### Scenario: Missing config file
 - **WHEN** `data/config.json` does not exist
@@ -16,11 +16,11 @@ The system SHALL provide an interactive setup script that configures credentials
 - **AND** opens the file in `$EDITOR` for customization
 
 #### Scenario: GitHub App credentials configuration
-- **WHEN** no `data/auth/github.json` exists
+- **WHEN** no `<secure>/auth/github.json` exists
 - **THEN** the script prompts for GitHub App ID, Installation ID, and private key path
-- **AND** copies the private key to `data/auth/github-app.pem`
+- **AND** copies the private key to `<secure>/auth/github-app.pem`
 - **AND** sets correct permissions (600 for private key)
-- **AND** saves credentials to `data/auth/github.json`
+- **AND** saves credentials to `<secure>/auth/github.json`
 
 #### Scenario: GitHub App instructions displayed
 - **WHEN** GitHub App credentials are not yet configured
@@ -30,15 +30,15 @@ The system SHALL provide an interactive setup script that configures credentials
 - **AND** explains where to find the App ID and Installation ID
 
 #### Scenario: Slack credentials configuration
-- **WHEN** no `data/auth/slack.json` exists
+- **WHEN** no `<secure>/auth/slack.json` exists
 - **THEN** the script prompts for bot token, app token, and signing secret
 - **AND** validates token formats (xoxb-* for bot, xapp-* for app)
-- **AND** saves credentials to `data/auth/slack.json`
+- **AND** saves credentials to `<secure>/auth/slack.json`
 
 #### Scenario: API key configuration
-- **WHEN** no `ANTHROPIC_API_KEY` is configured in `data/auth/.env`
+- **WHEN** no `ANTHROPIC_API_KEY` is configured in `<secure>/auth/.env`
 - **THEN** the script prompts for the API key
-- **AND** saves it to `data/auth/.env`
+- **AND** saves it to `<secure>/auth/.env`
 
 #### Scenario: Credential validation
 - **WHEN** setup completes
@@ -71,36 +71,36 @@ The system SHALL provide a Dockerfile that builds a production-ready container i
 #### Scenario: Volume mount points
 - **WHEN** container runs
 - **THEN** `/app/data/config.json` is mountable for configuration
-- **AND** `/app/data/auth/` is mountable for credentials
+- **AND** the credentials directory is mounted separately from `/app/data` at the container path given by `CLACK_SECURE_DIR`
 - **AND** `/app/data/repositories/` is mountable for persistence
 
 ### Requirement: Auth Directory Structure
 The system SHALL use a dedicated auth directory for all credentials.
 
 #### Scenario: Auth directory gitignored
-- **WHEN** credentials are stored in `data/auth/`
+- **WHEN** credentials are stored in `<secure>/auth/` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below)
 - **THEN** the contents are excluded from git via `.gitignore`
 - **AND** example files are preserved for reference
 
 #### Scenario: GitHub App credentials location
 - **WHEN** Docker container runs
-- **THEN** GitHub App config is loaded from `data/auth/github.json`
+- **THEN** GitHub App config is loaded from `<secure>/auth/github.json`
 - **AND** the private key is loaded from the path specified in the config
 
 #### Scenario: Slack credentials location
 - **WHEN** Docker container runs
-- **THEN** Slack tokens are loaded from `data/auth/slack.json`
+- **THEN** Slack tokens are loaded from `<secure>/auth/slack.json`
 
 #### Scenario: Environment file location
 - **WHEN** Docker container runs
-- **THEN** Claude authentication is loaded from `data/auth/.env`
+- **THEN** Claude authentication is loaded from `<secure>/auth/.env`
 - **AND** supports either `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
 
 ### Requirement: Slack Credential Separation
 The system SHALL load Slack credentials from a separate auth file.
 
 #### Scenario: Slack auth file format
-- **WHEN** `data/auth/slack.json` is read
+- **WHEN** `<secure>/auth/slack.json` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below) is read
 - **THEN** it contains `botToken`, `appToken`, and `signingSecret` fields
 
 #### Scenario: Config file without Slack secrets
@@ -109,13 +109,13 @@ The system SHALL load Slack credentials from a separate auth file.
 - **AND** it contains only non-sensitive configuration (reactions, repos, settings)
 
 #### Scenario: Missing Slack auth file
-- **WHEN** `data/auth/slack.json` does not exist
+- **WHEN** `<secure>/auth/slack.json` does not exist
 - **THEN** the application exits with clear error message
 - **AND** the error message explains how to create the file or run setup script
 
 #### Scenario: Migration from old config format
 - **WHEN** setup script detects Slack tokens in `data/config.json`
-- **THEN** it offers to migrate them to `data/auth/slack.json`
+- **THEN** it offers to migrate them to `<secure>/auth/slack.json`
 - **AND** removes tokens from `data/config.json` after successful migration
 
 ### Requirement: Docker Ignore
@@ -127,7 +127,7 @@ The system SHALL provide a `.dockerignore` file for build optimization.
 
 #### Scenario: Exclude sensitive data
 - **WHEN** Docker image is built
-- **THEN** `data/config.json`, `data/auth/`, and `data/repositories/` are excluded from context
+- **THEN** `data/config.json`, the credentials directory, and `data/repositories/` are excluded from context
 
 ### Requirement: GCE Deployment Script
 The system SHALL provide one deployment script for Google Compute Engine, `scripts/gce-deploy.sh`, that builds and distributes the container image via Google Artifact Registry and swaps the running container. The deploy SHALL NOT write files under the VM's data directory; data moves only through `scripts/gce-push.sh` and `scripts/gce-pull.sh`.

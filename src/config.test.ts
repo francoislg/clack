@@ -12,6 +12,7 @@ import {
   getConfigurationDir,
   getDefaultConfigurationDir,
   getWorktreeSessionsDir,
+  getClaudeConfigDir,
   loadConfig,
   getConfig,
   getTaskCardMaxDetails,
@@ -26,6 +27,11 @@ import {
   type RepositoryConfig,
 } from "./config.js";
 import { logger } from "./logger.js";
+
+// Credentials are read from the credentials directory; point it at the temp auth dir below.
+vi.mock("./secureDir.js", () => ({
+  getAuthDirSync: () => tmpAuthDir,
+}));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -163,6 +169,17 @@ describe("path helpers", () => {
   it("getWorktreeSessionsDir returns data/worktree-sessions", () => {
     assert.equal(getWorktreeSessionsDir(), resolve(dataDir, "worktree-sessions"));
   });
+
+  it("getClaudeConfigDir uses CLAUDE_CONFIG_DIR when set", () => {
+    assert.equal(
+      getClaudeConfigDir({ CLAUDE_CONFIG_DIR: "/app/data/.claude" }, "/home/u"),
+      "/app/data/.claude",
+    );
+  });
+
+  it("getClaudeConfigDir falls back to ~/.claude when CLAUDE_CONFIG_DIR is unset", () => {
+    assert.equal(getClaudeConfigDir({}, "/home/u"), "/home/u/.claude");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -178,7 +195,7 @@ describe("loadConfig", () => {
       rmSync(tmpBase, { recursive: true });
     }
     mkdirSync(tmpBase, { recursive: true });
-    // Change cwd so loadSlackAuth finds our temp auth file
+    // Change cwd so loadConfig resolves data/ under the temp base
     process.chdir(tmpBase);
   });
 

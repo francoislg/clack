@@ -144,6 +144,7 @@ export async function testMCP(deps: TestMcpDeps = defaultTestMcpDeps): Promise<M
         executable: detectRuntime(),
         model: "haiku", // Use cheapest model for test
         permissionMode: "bypassPermissions",
+        tools: [],
         mcpServers: mcpServers as Record<
           string,
           import("@anthropic-ai/claude-agent-sdk").McpServerConfig

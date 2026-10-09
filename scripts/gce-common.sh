@@ -14,7 +14,7 @@ NC='\033[0m'
 GCE_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$GCE_COMMON_DIR")"
 DATA_DIR="$PROJECT_DIR/data"
-AUTH_DIR="$DATA_DIR/auth"
+source "$GCE_COMMON_DIR/lib/path-contain.sh"
 
 # Instance settings: environment variables, else data/gce.env (gitignored; copy
 # data/gce.env.example). An environment variable wins over the file.
@@ -107,6 +107,14 @@ DATA_DISK_DEVICE_NAME="clack-data"
 DATA_MOUNT_POINT="/mnt/disks/clack-data"
 REMOTE_DATA_DIR="$DATA_MOUNT_POINT/data"
 
+# Credentials directory (CLACK_SECURE_DIR): its host path on the VM, beside data/
+# on the data disk, and the path it is mounted at inside the app container. Both
+# come from data/gce.env; require_secure_settings checks them.
+SECURE_HOST_DIR="${GCE_SECURE_HOST_DIR:-}"
+SECURE_CONTAINER_DIR="${GCE_SECURE_CONTAINER_DIR:-}"
+CONTAINER_DATA_DIR="/app/data"
+CONTAINER_UID_GID="1001:1001"
+
 NETWORK_NAME="clack-network"
 SSH_FIREWALL_RULE="clack-allow-ssh"
 
@@ -136,6 +144,32 @@ require_settings() {
         echo -e "${RED}✗ No zone set. Set GCE_ZONE in data/gce.env (see data/gce.env.example).${NC}"
         exit 1
     fi
+}
+
+# Stops, naming the missing or invalid settings, unless both credentials paths are
+# set, absolute, and neither equal to, inside, nor containing the data directory.
+require_secure_settings() {
+    local missing=()
+    [ -n "$SECURE_HOST_DIR" ] || missing+=(GCE_SECURE_HOST_DIR)
+    [ -n "$SECURE_CONTAINER_DIR" ] || missing+=(GCE_SECURE_CONTAINER_DIR)
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo -e "${RED}✗ Missing credentials directory settings: ${missing[*]}. Set them in data/gce.env (see data/gce.env.example).${NC}"
+        exit 1
+    fi
+    case "$SECURE_HOST_DIR" in
+        /*) ;;
+        *) echo -e "${RED}✗ GCE_SECURE_HOST_DIR must be an absolute path on the VM.${NC}"; exit 1 ;;
+    esac
+    case "$SECURE_CONTAINER_DIR" in
+        /*) ;;
+        *) echo -e "${RED}✗ GCE_SECURE_CONTAINER_DIR must be an absolute path inside the container.${NC}"; exit 1 ;;
+    esac
+    require_secure_outside_data "$SECURE_HOST_DIR" "$REMOTE_DATA_DIR" GCE_SECURE_HOST_DIR
+    if path_within "$SECURE_HOST_DIR" "$DATA_MOUNT_POINT/clack-playwright"; then
+        echo -e "${RED}✗ GCE_SECURE_HOST_DIR ($SECURE_HOST_DIR) must not lie inside the Playwright sidecar's mounted folder ($DATA_MOUNT_POINT/clack-playwright).${NC}"
+        exit 1
+    fi
+    require_secure_outside_data "$SECURE_CONTAINER_DIR" "$CONTAINER_DATA_DIR" GCE_SECURE_CONTAINER_DIR
 }
 
 require_instance() {

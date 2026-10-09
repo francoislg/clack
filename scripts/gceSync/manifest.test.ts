@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { isUnder, parseManifest, selectRoots, unpushableEntries } from "./manifest.js";
+import {
+  PULL_ALL_PRUNED_PATHS,
+  isUnder,
+  parseManifest,
+  selectRoots,
+  unpushableEntries,
+} from "./manifest.js";
 
 describe("parseManifest", () => {
   it("drops comments, blanks, surrounding whitespace, and trailing slashes", () => {
@@ -41,6 +47,21 @@ describe("unpushableEntries", () => {
       "data: must be a path under data/",
       "data/../etc: must not contain '..'",
     ]);
+  });
+
+  it("rejects the secure/ tree, which sits outside data/", () => {
+    expect(unpushableEntries(["secure/auth/.env", "secure"])).toEqual([
+      "secure/auth/.env: must be a path under data/",
+      "secure: must be a path under data/",
+    ]);
+  });
+});
+
+describe("PULL_ALL_PRUNED_PATHS", () => {
+  it("prunes only paths under data/, so the pull --all scope stays inside data/", () => {
+    for (const path of PULL_ALL_PRUNED_PATHS) {
+      expect(isUnder(path, "data") && path !== "data").toBe(true);
+    }
   });
 });
 

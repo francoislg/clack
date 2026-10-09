@@ -3,6 +3,7 @@ import { join } from "path";
 import { testMCP } from "./claude/testMcp.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
+import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { reconcileMemoryReviewCron } from "./memory/dailyReview.js";
 import { loadConfig, getConfig } from "./config.js";
 import { loadGitHubCredentials, validateGitHubApp, gitHubCredentialsExist } from "./github.js";
@@ -48,10 +49,24 @@ import { getLoadedPluginIntegrations } from "./plugins-core/state.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 import { runBaselineSmoke } from "./startupBaselineSmoke.js";
 import { startStatusServer } from "./statusServer.js";
+import { relocateLegacyCredentials } from "./credentialRelocation.js";
+import { getAuthDirSync, initSecureDir } from "./secureDir.js";
+import { registerCredentialSecrets } from "./secretRegistration.js";
+
+// Move credentials out of the legacy credentials folder under data/ and resolve the credentials
+// directory before anything reads a credential.
+try {
+  await relocateLegacyCredentials();
+  await initSecureDir();
+} catch (error) {
+  logger.error("Failed to prepare the credentials directory:", error);
+  process.exit(1);
+}
 
 // Load environment variables from .env files (later files don't override earlier ones)
 dotenvConfig({ path: join(process.cwd(), ".env") });
-dotenvConfig({ path: join(process.cwd(), "data", "auth", ".env") });
+dotenvConfig({ path: join(getAuthDirSync(), ".env") });
+registerCredentialSecrets();
 
 // Defer MCP tool schemas via Claude Code's Tool Search. Without this, the full
 // tool registry (~150 PostHog tools, ~50 MongoDB tools, etc.) lands in every
@@ -89,7 +104,8 @@ async function main(): Promise<void> {
   }
 
   // Step 1.6: Load and validate GitHub App credentials.
-  // GitHub is optional: when no data/auth/github.json is present, GitHub-backed
+  // GitHub is optional: when no github.json is present in the credentials directory
+  // (`<CLACK_SECURE_DIR>/auth`), GitHub-backed
   // features (repo clone/sync, Changes Workflow, github-mcp-server) are simply
   // unavailable and the bot boots normally — e.g. a Slack-only trivia deployment.
   if (gitHubCredentialsExist()) {
@@ -310,6 +326,10 @@ async function main(): Promise<void> {
     logger.error("Failed to start Slack app:", error);
     process.exit(1);
   }
+
+  // Step 4.4: DM the owner about MCP servers refused while loading the registry — those
+  // notices were queued before the Slack client existed.
+  await flushOwnerNotices();
 
   // Step 4.5: List every tool server — on-demand plugin servers included — under the live
   // config. testMCP only proves the core server lists; a plugin tool schema the SDK can't

@@ -36,7 +36,7 @@ The token does not expire. It can be revoked at any time from the same page.
 
 ### 1. Set the access token
 
-Add to `data/auth/.env`:
+Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 ASANA_ACCESS_TOKEN=your_personal_access_token
@@ -77,7 +77,7 @@ Claude will then have access to Asana tools during query sessions.
 ## Notes
 
 - **Enterprise plan?** If you have Asana Enterprise or Enterprise+, prefer a [Service Account](https://help.asana.com/s/article/service-accounts) over a PAT — it's a true bot identity with no human user dependency. The MCP config stays the same; just set `ASANA_ACCESS_TOKEN` to the service account token.
-- **Rotation:** Revoke from `app.asana.com/0/my-apps`, generate a new PAT, update `data/auth/.env`, restart.
+- **Rotation:** Revoke from `app.asana.com/0/my-apps`, generate a new PAT, update `secure/auth/.env`, restart.
 - **User deactivation:** If the Clack user is deactivated, the PAT stops working. Keep the user active.
 - **Not the official Asana MCP:** Asana's official V2 MCP server (`https://mcp.asana.com/v2/mcp`) is OAuth-only and not bot-friendly. We use the community [@roychri/mcp-server-asana](https://github.com/roychri/mcp-server-asana), which accepts a static access token.
 

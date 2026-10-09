@@ -79,7 +79,7 @@ Requires Metabase 49+. For older versions, use the personal access token approac
 
 ### 1. Set the API key
 
-Add to `data/auth/.env`:
+Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 METABASE_URL=https://metabase.yourdomain.com
@@ -137,7 +137,7 @@ The Metabase MCP server will be loaded on startup. Verify by checking the logs f
 Loaded MCP config: metabase
 ```
 
-If `watchMcpConfig` is enabled in your config, changes to `data/mcp.json` and `data/auth/.env` are picked up automatically on the next query — no restart needed.
+If `watchMcpConfig` is enabled in your config, changes to `data/mcp.json` and `secure/auth/.env` are picked up automatically on the next query — no restart needed.
 
 ## Accessing Metabase behind IAP
 

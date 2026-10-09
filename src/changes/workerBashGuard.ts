@@ -1,3 +1,21 @@
+/**
+ * Worker-mode PreToolUse guard for the `Bash` tool.
+ *
+ * It denies raw `git push`, access to the docker control plane, and commands that
+ * reference credentials: the credentials directory, the Claude config directory,
+ * `/proc/{self,thread-self,<pid>}/…`, `/dev/fd`, any `.git/config`, and
+ * environment dumps (`env`, `printenv`, `set` or `export` with no arguments, `export -p`,
+ * `declare -p` / `declare -x` / `typeset -p` / `typeset -x`).
+ *
+ * This is a best-effort, defense-in-depth layer that matches command text. It
+ * does not stop deliberate obfuscation: paths or commands built through shell
+ * variables or other indirection, base64-decoded or `eval`ed commands,
+ * interpreters reading files themselves (`node -e`, `python -c`, …), hardlinks or
+ * symlinks to protected files, and `/proc/<pid>/root` or other paths it does not
+ * recognize all get through. The isolation of the agent's environment and
+ * filesystem is the real boundary.
+ */
+import { homedir } from "node:os";
 import type {
   HookCallbackMatcher,
   HookInput,
@@ -51,6 +69,99 @@ export function isDockerControlPlaneCommand(command: string): boolean {
   return DOCKER_CONTROL_PLANE_PATTERNS.some((pattern) => pattern.test(command));
 }
 
+/** Directories whose contents a worker Bash command must never reference. */
+export interface CredentialDirs {
+  /** The credentials directory (the secure dir holding `auth/`). */
+  credentialsDir: string;
+  /** The Claude Code config directory (session transcripts, CLI credentials). */
+  claudeConfigDir: string;
+}
+
+const PATH_END = String.raw`(?![\w.-])`;
+const PATH_START = String.raw`(?<![\w.-])`;
+
+const PROC_PATTERN = new RegExp(String.raw`/proc/(?:self|thread-self|\d+)` + PATH_END);
+const DEV_FD_PATTERN = new RegExp(String.raw`/dev/fd` + PATH_END);
+const GIT_CONFIG_PATTERN = /(?:^|[^\w-])\.git\/config(?![\w-])/;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The textual forms a directory can take in a command: absolute and home-relative. */
+function directoryForms(dir: string, home: string): string[] {
+  const trimmed = dir.replace(/\/+$/, "");
+  const forms = [trimmed];
+  if (home && trimmed.startsWith(`${home}/`)) {
+    const rest = trimmed.slice(home.length);
+    forms.push(`~${rest}`, `$HOME${rest}`, `\${HOME}${rest}`);
+  }
+  return forms;
+}
+
+function directoryPatterns(dirs: CredentialDirs, home: string): RegExp[] {
+  const forms = [
+    ...directoryForms(dirs.credentialsDir, home),
+    ...directoryForms(dirs.claudeConfigDir, home),
+    "~/.claude",
+    "$HOME/.claude",
+    "${HOME}/.claude",
+  ];
+  return [...new Set(forms)]
+    .filter((form) => form.length > 1)
+    .map((form) => new RegExp(PATH_START + escapeRegExp(form) + PATH_END));
+}
+
+const ENV_DUMP_SEGMENT_SPLIT = /&&|\|\||\$\(|[;|\n&(){}`]/;
+
+function isEnvDumpSegment(segment: string): boolean {
+  const tokens = segment.trim().split(/\s+/).filter(Boolean);
+  const raw = tokens[0];
+  if (raw === undefined) return false;
+  const head = raw.slice(raw.lastIndexOf("/") + 1);
+  const args = tokens.slice(1);
+  switch (head) {
+    case "env":
+    case "printenv":
+      return true;
+    case "set":
+      return args.length === 0;
+    case "export":
+      return args.length === 0 || args.includes("-p");
+    case "declare":
+    case "typeset":
+      return args.some((arg) => /^-[a-zA-Z]*[px]/.test(arg));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a shell command dumps the process environment. Each segment of a
+ * pipeline, `&&` / `||` / `;` chain, or `$(…)` / backtick substitution is checked
+ * for a head of `env`, `printenv`, `set` or `export` with no arguments, `export -p`, or
+ * `declare -p` / `declare -x` / `typeset -p` / `typeset -x`, including absolute paths such as `/usr/bin/env`.
+ */
+export function isEnvDumpCommand(command: string): boolean {
+  return command.split(ENV_DUMP_SEGMENT_SPLIT).some(isEnvDumpSegment);
+}
+
+/**
+ * Whether a shell command references credentials: the credentials directory or
+ * the Claude config directory (absolute, `~/…`, or `$HOME/…` forms), a
+ * `/proc/{self,thread-self,<pid>}` path, `/dev/fd`, or any `.git/config`.
+ */
+export function isCredentialPathCommand(
+  command: string,
+  dirs: CredentialDirs,
+  home: string = homedir(),
+): boolean {
+  if (PROC_PATTERN.test(command)) return true;
+  if (DEV_FD_PATTERN.test(command)) return true;
+  if (GIT_CONFIG_PATTERN.test(command)) return true;
+  return directoryPatterns(dirs, home).some((pattern) => pattern.test(command));
+}
+
 function extractCommand(toolInput: unknown): string {
   if (toolInput && typeof toolInput === "object" && "command" in toolInput) {
     const command = (toolInput as { command: unknown }).command;
@@ -59,13 +170,17 @@ function extractCommand(toolInput: unknown): string {
   return "";
 }
 
+const workerBashGuards = new WeakSet<HookCallbackMatcher>();
+
 /**
- * PreToolUse hook matcher that denies any `Bash` command invoking `git push`,
- * steering the worker to the `git_push` tool (which enforces protected-branch
- * and force-with-lease rules). Registered on every worker SDK invocation.
+ * PreToolUse hook matcher that denies any `Bash` command invoking `git push`
+ * (steering the worker to the `git_push` tool, which enforces protected-branch
+ * and force-with-lease rules), reaching the docker control plane, referencing
+ * credentials, or dumping the environment. Registered on every worker SDK
+ * invocation.
  */
-export function buildWorkerBashGuardHook(): HookCallbackMatcher {
-  return {
+export function buildWorkerBashGuardHook(dirs: CredentialDirs): HookCallbackMatcher {
+  const matcher: HookCallbackMatcher = {
     matcher: "Bash",
     hooks: [
       async (input: HookInput): Promise<HookJSONOutput> => {
@@ -92,8 +207,25 @@ export function buildWorkerBashGuardHook(): HookCallbackMatcher {
             },
           };
         }
+        if (isCredentialPathCommand(command, dirs) || isEnvDumpCommand(command)) {
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason:
+                "This command reads credentials or the process environment (credentials or Claude config directory, /proc/<pid>, /dev/fd, .git/config, or an environment dump), which is not allowed in worker mode. Work only with the repository's source files.",
+            },
+          };
+        }
         return { continue: true };
       },
     ],
   };
+  workerBashGuards.add(matcher);
+  return matcher;
+}
+
+/** Whether a PreToolUse matcher was built by `buildWorkerBashGuardHook`. */
+export function isWorkerBashGuard(matcher: HookCallbackMatcher): boolean {
+  return workerBashGuards.has(matcher);
 }

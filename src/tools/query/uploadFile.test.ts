@@ -1,9 +1,18 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import assert from "node:assert/strict";
 import { createUploadFileTool, type UploadFileDeps } from "./uploadFile.js";
 import type { QueryToolContext } from "../types.js";
 import { logger } from "../../logger.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
+import { scrub } from "../../secretRedaction.js";
+
+vi.mock("../../secretRedaction.js", () => ({ scrub: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(scrub)
+    .mockReset()
+    .mockImplementation((text) => text);
+});
 
 type UploadV2Mock = MockSlackClient["filesUploadV2"];
 type UploadV2Result = Awaited<ReturnType<UploadV2Mock>>;
@@ -163,6 +172,27 @@ describe("createUploadFileTool", () => {
     assert.equal(callArgs.thread_ts, "1234567890.000001");
     assert.equal(callArgs.filename, "report.csv");
     assert.equal(callArgs.content, "csv,data");
+  });
+
+  it("uploads scrubbed content", async () => {
+    vi.mocked(scrub).mockReturnValue("clean content");
+    const { client, uploadV2 } = makeSlackClient();
+    const tool = createUploadFileTool(makeContext({ slackClient: client }));
+
+    await tool.handler(uploadArgs({ content: "raw tok_secret", filename: "a.txt" }), {});
+
+    expect(scrub).toHaveBeenCalledWith("raw tok_secret");
+    assert.equal(firstCallArgs(uploadV2).content, "clean content");
+  });
+
+  it("uploads file_path bytes without scrubbing", async () => {
+    const { client, uploadV2 } = makeSlackClient();
+    const tool = createUploadFileTool(makeContext({ slackClient: client }), makeDeps());
+
+    await tool.handler(fileArgs(), {});
+
+    expect(scrub).not.toHaveBeenCalled();
+    assert.ok(Buffer.isBuffer(firstCallArgs(uploadV2).file));
   });
 
   it("inherits session thread when explicit channel matches session channel", async () => {

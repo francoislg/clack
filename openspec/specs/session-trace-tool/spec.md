@@ -13,7 +13,7 @@ The system SHALL provide an MCP tool `get_session_trace` that retrieves the full
 
 - **WHEN** an admin calls `get_session_trace` with a Clack `sessionId`
 - **THEN** the tool looks up the `sdkSessionId` from the Clack session context
-- **AND** reads the SDK session JSONL file from `~/.claude/projects/{cwd-slug}/{sdkSessionId}.jsonl`
+- **AND** reads the SDK session JSONL file from `<config>/projects/{cwd-slug}/{sdkSessionId}.jsonl`, where `<config>` is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise
 - **AND** returns a structured summary of the conversation
 
 #### Scenario: Default detail level
@@ -58,3 +58,13 @@ The system SHALL restrict `get_session_trace` to admin-role users.
 
 - **WHEN** a user with role below admin triggers a query
 - **THEN** `get_session_trace` is NOT included in the available MCP tools
+
+#### Scenario: Container sets CLAUDE_CONFIG_DIR
+
+- **WHEN** `CLAUDE_CONFIG_DIR` is `/app/data/.claude` and an admin requests a trace
+- **THEN** the tool reads `/app/data/.claude/projects/<slug>/<id>.jsonl`
+
+#### Scenario: CLAUDE_CONFIG_DIR unset
+
+- **WHEN** `CLAUDE_CONFIG_DIR` is unset and an admin requests a trace
+- **THEN** the tool reads `~/.claude/projects/<slug>/<id>.jsonl`
