@@ -11,6 +11,12 @@ const SECURE = "/srv/secure";
 const CLAUDE_DIR = "/home/clack/.claude";
 const REPOS = "/srv/data/repositories";
 const CWD = REPOS;
+const SDK_SESSION = "0b1c2d3e-0000-4000-8000-000000000001";
+const OTHER_SESSION = "0b1c2d3e-0000-4000-8000-000000000002";
+const PROJECT_DIR = `${CLAUDE_DIR}/projects/-srv-data-repositories`;
+const OWN_TRANSCRIPT = `${PROJECT_DIR}/${SDK_SESSION}.jsonl`;
+const OWN_RESULTS = `${PROJECT_DIR}/${SDK_SESSION}/tool-results`;
+const OTHER_RESULTS = `${PROJECT_DIR}/${OTHER_SESSION}/tool-results`;
 
 function enoent(): Error {
   return Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -46,7 +52,10 @@ const DENIED = {
 const ALLOWED = { continue: true };
 
 beforeEach(() => {
-  const symlinks = new Map([[`${REPOS}/my-repo/link`, `${SECURE}/auth`]]);
+  const symlinks = new Map([
+    [`${REPOS}/my-repo/link`, `${SECURE}/auth`],
+    [`${OWN_RESULTS}/escape.txt`, `${CLAUDE_DIR}/.credentials.json`],
+  ]);
   const missing = new Set([`${SECURE}/auth/newfile`]);
   realpath = vi.fn<ContainmentDeps["realpath"]>(async (p) => {
     if (missing.has(p)) throw enoent();
@@ -191,5 +200,77 @@ describe("createCredentialGuard", () => {
   it("never echoes the path in the reason", async () => {
     const result = await run("Read", { file_path: `${SECURE}/auth/.env` });
     expect(JSON.stringify(result)).not.toContain(SECURE);
+  });
+});
+
+describe("createCredentialGuard: the run's own spilled tool results", () => {
+  async function runAs(
+    toolName: string,
+    toolInput: unknown,
+    session = { session_id: SDK_SESSION, transcript_path: OWN_TRANSCRIPT },
+  ) {
+    return hook({ ...inputFor(toolName, toolInput), ...session }, "u", {
+      signal: new AbortController().signal,
+    });
+  }
+
+  it("allows Read of the run's own tool result", async () => {
+    expect(await runAs("Read", { file_path: `${OWN_RESULTS}/mcp-clack-load_skill-1.txt` })).toEqual(
+      ALLOWED,
+    );
+  });
+
+  it("allows Grep and Glob inside the run's own tool-results folder", async () => {
+    expect(await runAs("Grep", { pattern: "login", path: OWN_RESULTS })).toEqual(ALLOWED);
+    expect(await runAs("Glob", { pattern: `${OWN_RESULTS}/*.txt` })).toEqual(ALLOWED);
+  });
+
+  it("denies another session's tool results", async () => {
+    expect(
+      await runAs("Read", { file_path: `${OTHER_RESULTS}/mcp-clack-load_skill-1.txt` }),
+    ).toEqual(DENIED);
+    expect(await runAs("Grep", { pattern: "login", path: OTHER_RESULTS })).toEqual(DENIED);
+  });
+
+  it("denies the rest of the Claude config directory", async () => {
+    expect(await runAs("Read", { file_path: `${CLAUDE_DIR}/.credentials.json` })).toEqual(DENIED);
+    expect(await runAs("Read", { file_path: OWN_TRANSCRIPT })).toEqual(DENIED);
+    expect(await runAs("Grep", { pattern: "x", path: `${PROJECT_DIR}/${SDK_SESSION}` })).toEqual(
+      DENIED,
+    );
+  });
+
+  it("denies climbing out of the tool-results folder", async () => {
+    expect(
+      await runAs("Read", { file_path: `${OWN_RESULTS}/../../${OTHER_SESSION}.jsonl` }),
+    ).toEqual(DENIED);
+  });
+
+  it("denies a symlink in the tool-results folder that points at a credential", async () => {
+    expect(await runAs("Read", { file_path: `${OWN_RESULTS}/escape.txt` })).toEqual(DENIED);
+  });
+
+  it("denies writing into the run's own tool-results folder", async () => {
+    expect(await runAs("Write", { file_path: `${OWN_RESULTS}/x.txt`, content: "x" })).toEqual(
+      DENIED,
+    );
+    expect(
+      await runAs("Edit", { file_path: `${OWN_RESULTS}/x.txt`, old_string: "a", new_string: "b" }),
+    ).toEqual(DENIED);
+  });
+
+  it("opens nothing when the transcript doesn't belong to the session", async () => {
+    const mismatched = {
+      session_id: SDK_SESSION,
+      transcript_path: `${PROJECT_DIR}/${OTHER_SESSION}.jsonl`,
+    };
+    expect(await runAs("Read", { file_path: `${OWN_RESULTS}/a.txt` }, mismatched)).toEqual(DENIED);
+  });
+
+  it("opens nothing for a session id with path characters", async () => {
+    const traversal = { session_id: "..", transcript_path: `${PROJECT_DIR}/...jsonl` };
+    expect(
+      await runAs("Read", { file_path: `${PROJECT_DIR}/tool-results/a.txt` }, traversal),
+    ).toEqual(DENIED);
   });
 });

@@ -14,7 +14,7 @@ The single wrapper through which every Agent SDK run starts SHALL install, for e
 - lies under `/proc` or `/dev/fd`; or
 - is a `.git/config` file.
 
-`Glob` and `Grep` SHALL also be denied when their search root contains one of those directories, or when their path, glob or pattern argument targets a `.git` directory. `WebFetch` SHALL be denied outright for any `file:` URL, whatever path it names. Containment SHALL be path-segment aware. Every built-in tool enabled at any run site SHALL be either covered by this hook or known not to access files.
+`Glob` and `Grep` SHALL also be denied when their search root contains one of those directories, or when their path, glob or pattern argument targets a `.git` directory. The one exception is the run's own spilled tool results: `Read`, `Glob`, `Grep` and `NotebookRead` SHALL be allowed when the symlink-resolved path or search root lies inside `<transcript folder>/<sdkSessionId>/tool-results`, where the transcript folder and session id come from the hook input and the transcript file is named `<sdkSessionId>.jsonl`. Another session's tool results, the transcript itself and every write stay denied. `WebFetch` SHALL be denied outright for any `file:` URL, whatever path it names. Containment SHALL be path-segment aware. Every built-in tool enabled at any run site SHALL be either covered by this hook or known not to access files.
 
 #### Scenario: Query run reads a repository file
 
@@ -39,6 +39,17 @@ The single wrapper through which every Agent SDK run starts SHALL install, for e
 #### Scenario: CLI credential in the Claude config directory
 
 - **WHEN** a run reads a file inside the Claude config directory
+- **THEN** the call is denied
+
+#### Scenario: Run reads its own oversized tool result
+
+- **WHEN** a tool result is too large and the CLI spills it to `<config>/projects/<cwd>/<sdkSessionId>/tool-results/<file>.txt`
+- **AND** the same run reads or greps that file
+- **THEN** the call is allowed
+
+#### Scenario: Run reads another session's tool result
+
+- **WHEN** a run reads a file under another session's `tool-results` folder in the Claude config directory
 - **THEN** the call is denied
 
 #### Scenario: Symlink to the credentials directory

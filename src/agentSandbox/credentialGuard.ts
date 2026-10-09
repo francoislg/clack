@@ -3,7 +3,7 @@ import type {
   HookInput,
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
-import { isAbsolute, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
   canonicalize,
@@ -58,6 +58,20 @@ type SearchTarget = { kind: "search"; root: string; globs: string[] };
 type Target = FileTarget | SearchTarget | { kind: "deny" } | { kind: "allow" };
 
 const GLOB_CHARS = /[*?[\]{}]/;
+const SDK_SESSION_ID = /^[A-Za-z0-9-]+$/;
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "NotebookRead"]);
+
+/**
+ * The folder where the CLI spills this run's oversized tool results: beside the run's own
+ * transcript (`<projects>/<cwd>/<sessionId>.jsonl` → `<projects>/<cwd>/<sessionId>/tool-results`).
+ * Null when the hook input doesn't have that shape, so nothing is opened up.
+ */
+function ownToolResultsDir(input: HookInput): string | null {
+  const { session_id: sessionId, transcript_path: transcript } = input;
+  if (!SDK_SESSION_ID.test(sessionId) || !isAbsolute(transcript)) return null;
+  if (basename(transcript) !== `${sessionId}.jsonl`) return null;
+  return join(dirname(transcript), sessionId, "tool-results");
+}
 
 function segments(path: string): string[] {
   return path.split(/[\\/]+/).filter(Boolean);
@@ -147,7 +161,9 @@ function deny(): HookJSONOutput {
  * PreToolUse hook matcher that keeps the built-in file tools away from credentials: the
  * protected roots, `/proc`, `/dev/fd` and any `.git/config`. Paths are resolved against the
  * run's cwd and symlink-resolved before comparison. Glob/Grep are also denied when their
- * search root contains a protected root, or when they target a `.git` directory.
+ * search root contains a protected root, or when they target a `.git` directory. The read
+ * tools may open the run's own spilled tool results (`ownToolResultsDir`), never another
+ * session's.
  */
 export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbackMatcher {
   const deps = opts.deps ?? defaultContainmentDeps;
@@ -160,9 +176,17 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
     return resolved.flat();
   }
 
-  async function isDenied(target: FileTarget | SearchTarget): Promise<boolean> {
+  async function isOwnToolResult(canonical: string, ownDir: string): Promise<boolean> {
+    return isWithinOrEqual(canonical, await canonicalize(ownDir, deps));
+  }
+
+  async function isDenied(
+    target: FileTarget | SearchTarget,
+    ownResultsDir: string | null,
+  ): Promise<boolean> {
     const raw = target.kind === "file" ? target.path : target.root;
     const canonical = await canonicalize(raw, deps);
+    if (ownResultsDir && (await isOwnToolResult(canonical, ownResultsDir))) return false;
     const protectedRoots = await canonicalRoots();
     const candidates = [raw, canonical];
 
@@ -186,8 +210,11 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
         const target = extractTarget(input.tool_name, input.tool_input, input.cwd);
         if (target.kind === "allow") return { continue: true };
         if (target.kind === "deny") return deny();
+        const ownResultsDir = READ_ONLY_TOOLS.has(input.tool_name)
+          ? ownToolResultsDir(input)
+          : null;
         try {
-          return (await isDenied(target)) ? deny() : { continue: true };
+          return (await isDenied(target, ownResultsDir)) ? deny() : { continue: true };
         } catch {
           return deny();
         }
