@@ -42,9 +42,26 @@ scripts/gce-fetch-session.sh '<slack-permalink>'
 
 This pulls just the matching Q&A session, worker session (if any), and the corresponding SDK JSONL into `data/.debug-sessions/<channelId>-<threadTs>/`. It's non-destructive and won't touch your real `./data/`. The script handles `?thread_ts=` parsing and SDK JSONL discovery for you. Read files from the resulting `data/.debug-sessions/<id>/` path for the rest of this skill.
 
+> **Error-report DM links**
+>
+> When Clack hits an error it DMs the owner an error report, and writes `data/error-reports/<sessionId>-<ms>.json` within a few seconds of that DM. A permalink to the DM (`/archives/D0EXAMPLE/p…`) points at the notification, not the conversation, so no session matches its channel. The fetch script then matches the link's ts against the error-report filenames (closest report within ±10 s), reads its `sessionId`, and fetches that session plus the report itself (`data/error-reports/…` in the output dir). It prints the report that resolved the link.
+>
+> The DM also shows the session id under "Session ID". Fetch it directly with:
+>
+> ```
+> scripts/gce-fetch-session.sh --session <sessionId>
+> ```
+>
+> Output goes to `data/.debug-sessions/<sessionId>/`. Worker sessions and the SDK JSONL are found from the session's own `context.json` either way.
+
+> **When the fetch reports `NO_MATCH`**
+>
+> - If the link is to Clack's error-report DM and no report was within ±10 s (or the report's session dir is gone), copy the session id from the DM's "Session ID" field and use `--session <sessionId>`.
+> - Otherwise the session may be a channelless plugin session (below).
+
 > **Channelless plugin sessions (cron)**
 >
-> If the fetch script reports `NO_MATCH`, do NOT assume Clack never engaged. Plugin cron jobs (casual-talk, trivia, etc.) that post via `deliver_to` or `post_to` create **channelless sessions** filed under `channelless-<jobId>-...-plugin-<name>-<createdAtMs>` directories, keyed by jobId not by `<channelId>-<threadTs>`. The fetch script only matches `<channelId>-*` prefixes, so it can't see those.
+> If the fetch script reports `NO_MATCH`, do NOT assume Clack never engaged. Plugin cron jobs (casual-talk, trivia, etc.) that post via `deliver_to` or `post_to` create **channelless sessions** filed under `channelless-<jobId>-...-plugin-<name>-<createdAtMs>` directories, keyed by jobId not by `<channelId>-<threadTs>`. The fetch script's link matching only covers `<channelId>-*` prefixes and error reports, so it can't see those (`--session <dirName>` fetches one once you know its directory name).
 >
 > **Reliable fallback:** SSH to the GCE instance and grep all `context.json` files for the thread root ts:
 >
