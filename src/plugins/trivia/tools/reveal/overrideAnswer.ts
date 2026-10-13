@@ -5,7 +5,14 @@ import { defaultGetGames, type GetGamesFn } from "../../core/configBridge.js";
 import { requireWritableGame } from "../../core/gamesRegistry.js";
 import { reprocessThenRepaintHint } from "../../core/refreshHint.js";
 import { isTeamOwnerKey, teamNameFromOwnerKey } from "../../answering/teamKey.js";
-import type { TriviaDataLayer } from "../../core/types.js";
+import { selectAnsweringStrategy } from "../../answering/select.js";
+import type { MachineVerdict, SubmittedAnswer, TriviaDataLayer } from "../../core/types.js";
+
+/** The verdict fields an answer row and a team slot share. */
+type VerdictRecord = Pick<
+  SubmittedAnswer,
+  "correct" | "judgeReason" | "judgeExplanation" | "originalVerdict"
+>;
 
 /**
  * The machine verdict to preserve before an override. Captured ONCE (a prior
@@ -13,17 +20,35 @@ import type { TriviaDataLayer } from "../../core/types.js";
  * true original and `restore` works. Shared by the individual-row and team-slot
  * paths — both carry the same verdict fields.
  */
-function captureOriginalVerdict(record: {
-  originalVerdict?: { correct: boolean; judgeReason?: string };
-  correct?: boolean;
-  judgeReason?: string;
-}): { correct: boolean; judgeReason?: string } {
+function captureOriginalVerdict(record: VerdictRecord): MachineVerdict {
   return (
     record.originalVerdict ?? {
       correct: record.correct ?? false,
       ...(record.judgeReason !== undefined ? { judgeReason: record.judgeReason } : {}),
+      ...(record.judgeExplanation !== undefined
+        ? { judgeExplanation: record.judgeExplanation }
+        : {}),
     }
   );
+}
+
+/** Verdict fields written by an override: the admin's reason replaces the judge's. */
+function overriddenVerdict(
+  correct: boolean | undefined,
+  reason: string | undefined,
+  original: MachineVerdict,
+) {
+  return { correct, judgeReason: reason, judgeExplanation: undefined, originalVerdict: original };
+}
+
+/** Verdict fields written by a restore: the captured machine verdict, lock dropped. */
+function restoredVerdict(original: MachineVerdict) {
+  return {
+    correct: original.correct,
+    judgeReason: original.judgeReason,
+    judgeExplanation: original.judgeExplanation,
+    originalVerdict: undefined,
+  };
 }
 
 const DESCRIPTION = `Hand-correct the verdict on ONE player's answer to a trivia question, or restore a previously-corrected answer to its machine verdict. Admin-only.
@@ -102,6 +127,8 @@ export function createOverrideAnswerTool(
       }
 
       const refreshHint = reprocessThenRepaintHint(args.questionId);
+      let record: VerdictRecord;
+      let notOverridden: string;
 
       // Shared-buzzer: a `team:<name>` key addresses the team's slot, not an
       // individual row. Same override/restore semantics, targeting team-answers.json.
@@ -124,79 +151,48 @@ export function createOverrideAnswerTool(
             `Team "${teamName}" has not answered question "${args.questionId}" — there is no slot to override.`,
           );
         }
-        if (isRestore) {
-          if (slot.originalVerdict === undefined) {
-            return errorResult("This team answer has not been overridden — nothing to restore.");
-          }
-          await scoped.upsertTeamAnswer({
-            ...slot,
-            correct: slot.originalVerdict.correct,
-            judgeReason: slot.originalVerdict.judgeReason,
-            originalVerdict: undefined,
-          });
-          return textResult({
-            action: "restored",
-            game: args.game,
-            questionId: args.questionId,
-            userId: args.userId,
-            correct: slot.originalVerdict.correct,
-            refreshHint,
-          });
-        }
-        const teamOriginal = captureOriginalVerdict(slot);
-        await scoped.upsertTeamAnswer({
-          ...slot,
-          correct: args.correct,
-          judgeReason: args.reason,
-          originalVerdict: teamOriginal,
-        });
-        return textResult({
-          action: "overridden",
-          game: args.game,
-          questionId: args.questionId,
-          userId: args.userId,
-          correct: args.correct,
-          originalVerdict: teamOriginal,
-          refreshHint,
-        });
-      }
-
-      const answers = await scoped.loadAnswers();
-      const row = answers.find((a) => a.userId === args.userId && a.questionId === args.questionId);
-      if (!row) {
-        return errorResult(
-          `No answer from <@${args.userId}> on question "${args.questionId}" was found.`,
+        record = slot;
+        notOverridden = "This team answer has not been overridden — nothing to restore.";
+      } else {
+        const answers = await scoped.loadAnswers();
+        const row = answers.find(
+          (a) => a.userId === args.userId && a.questionId === args.questionId,
         );
+        if (!row) {
+          return errorResult(
+            `No answer from <@${args.userId}> on question "${args.questionId}" was found.`,
+          );
+        }
+        record = row;
+        notOverridden = "This answer has not been overridden — nothing to restore.";
       }
 
+      const strategy = selectAnsweringStrategy(question, scoped, data);
       if (isRestore) {
-        if (row.originalVerdict === undefined) {
-          return errorResult("This answer has not been overridden — nothing to restore.");
+        if (record.originalVerdict === undefined) {
+          return errorResult(notOverridden);
         }
-        await scoped.updateAnswer(args.userId, args.questionId, {
-          correct: row.originalVerdict.correct,
-          judgeReason: row.originalVerdict.judgeReason,
-          originalVerdict: undefined,
-        });
+        await strategy.applyVerdict(
+          args.userId,
+          args.questionId,
+          restoredVerdict(record.originalVerdict),
+        );
         return textResult({
           action: "restored",
           game: args.game,
           questionId: args.questionId,
           userId: args.userId,
-          correct: row.originalVerdict.correct,
+          correct: record.originalVerdict.correct,
           refreshHint,
         });
       }
 
-      const originalVerdict = row.originalVerdict ?? {
-        correct: row.correct ?? false,
-        ...(row.judgeReason !== undefined ? { judgeReason: row.judgeReason } : {}),
-      };
-      await scoped.updateAnswer(args.userId, args.questionId, {
-        correct: args.correct,
-        judgeReason: args.reason,
-        originalVerdict,
-      });
+      const originalVerdict = captureOriginalVerdict(record);
+      await strategy.applyVerdict(
+        args.userId,
+        args.questionId,
+        overriddenVerdict(args.correct, args.reason, originalVerdict),
+      );
       return textResult({
         action: "overridden",
         game: args.game,

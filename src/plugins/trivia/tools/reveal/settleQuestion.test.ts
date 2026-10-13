@@ -183,6 +183,8 @@ describe("settle_question — invalidate", () => {
       questionId: "p1",
       answer: false,
       correct: false,
+      judgeReason: "clue-fails",
+      judgeExplanation: "E1",
       timestamp: 2,
     });
 
@@ -207,6 +209,53 @@ describe("settle_question — invalidate", () => {
       answers.every((a) => a.correct === undefined),
       "verdicts cleared",
     );
+    assert.ok(
+      answers.every((a) => !("judgeReason" in a) && !("judgeExplanation" in a)),
+      "judge reasons cleared with the verdicts",
+    );
+  });
+
+  it("clears a shared-buzzer team slot's verdict on a byTeam question", async () => {
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(
+      makePrediction({
+        questionType: "fact",
+        answersFormat: "freeform",
+        freeformAnswerShape: "name",
+        expectedAnswer: "Lleida",
+        resolved: undefined,
+        answeringType: "byTeam",
+        teamsStamp: { teams: [{ name: "Red", userIds: ["U1", "U2"] }] },
+      }),
+    );
+    await scoped.upsertTeamAnswer({
+      teamName: "Red",
+      questionId: "p1",
+      answerText: "Lleida",
+      correct: false,
+      judgeReason: "clue-fails",
+      judgeExplanation: "E1",
+      lastAnsweredBy: "U2",
+      timestamp: 500,
+    });
+
+    const tool = createSettleQuestionTool(data, fixtureGetGames);
+    const res = parseToolResult(
+      await tool.handler(
+        args({ questionId: "p1", invalidate: true, invalidatedReason: "bad question" }),
+        SESSION,
+      ),
+    );
+    assert.equal(res.invalidated, true);
+    assert.equal(res.cleared, 1);
+
+    const slot = (await scoped.loadTeamAnswers()).find(
+      (s) => s.teamName === "Red" && s.questionId === "p1",
+    );
+    assert.ok(slot);
+    assert.equal(slot.correct, undefined);
+    assert.equal("judgeReason" in slot, false);
+    assert.equal("judgeExplanation" in slot, false);
   });
 
   it("requires a reason", async () => {

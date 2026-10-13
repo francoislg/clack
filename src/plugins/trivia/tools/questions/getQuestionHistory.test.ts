@@ -441,6 +441,33 @@ describe("get_question_history — shared-buzzer team slots", () => {
     });
   });
 
+  it("surfaces a team slot's judgeReason and judgeExplanation", async () => {
+    await data.forGame(FIXTURE_GAME_NAME).upsertTeamAnswer({
+      teamName: "Red",
+      questionId: "q42",
+      answerText: "Lleida",
+      correct: false,
+      judgeReason: "clue-fails",
+      judgeExplanation: "E1",
+      lastAnsweredBy: "U1",
+      timestamp: 500,
+    });
+    const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
+
+    const parsed = parseToolResult(
+      await tool.handler({ game: FIXTURE_GAME_NAME, questionId: "q42" }, SESSION),
+    );
+    assert.deepEqual(parsed.teamAnswers[0], {
+      ownerKey: "team:Red",
+      teamName: "Red",
+      lastAnsweredBy: "U1",
+      answerText: "Lleida",
+      correct: false,
+      judgeReason: "clue-fails",
+      judgeExplanation: "E1",
+    });
+  });
+
   it("omits teamAnswers when the question has no team slots", async () => {
     const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
     const parsed = parseToolResult(

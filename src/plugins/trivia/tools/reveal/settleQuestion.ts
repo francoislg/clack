@@ -5,17 +5,21 @@ import { defaultGetGames, type GetGamesFn } from "../../core/configBridge.js";
 import { requireWritableGame } from "../../core/gamesRegistry.js";
 import { getAnswerTypeHandler } from "../../answerTypes/registry.js";
 import { repaintHint, reprocessThenRepaintHint } from "../../core/refreshHint.js";
-import { createIndividualAnswering } from "../../answering/individual.js";
+import { selectAnsweringStrategy } from "../../answering/select.js";
 import type { AnsweringStrategy } from "../../answering/types.js";
 import type { TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
 
-// Drops `correct` verdicts so the next compute_answers rescores from scratch; raw picks kept.
+// Drops verdicts (and the judge's reason for them) so the next compute_answers rescores from scratch; raw picks kept.
 async function clearVerdicts(strategy: AnsweringStrategy, questionId: string): Promise<number> {
   const rows = await strategy.getFinalAnswers(questionId);
   let cleared = 0;
   for (const row of rows) {
     if (row.correct === undefined) continue;
-    await strategy.applyVerdict(row.userId, questionId, { correct: undefined });
+    await strategy.applyVerdict(row.userId, questionId, {
+      correct: undefined,
+      judgeReason: undefined,
+      judgeExplanation: undefined,
+    });
     cleared++;
   }
   return cleared;
@@ -106,12 +110,12 @@ export function createSettleQuestionTool(
       }
 
       const scoped = data.forGame(args.game);
-      const strategy = createIndividualAnswering(scoped, data);
       const questions = await scoped.loadQuestions();
       const question = questions.find((q) => q.id === args.questionId);
       if (question === undefined) {
         return errorResult(`questionId "${args.questionId}" not found in game "${args.game}".`);
       }
+      const strategy = selectAnsweringStrategy(question, scoped, data);
 
       const resolvedAt = Date.now();
 

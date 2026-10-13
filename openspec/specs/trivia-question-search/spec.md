@@ -584,18 +584,18 @@ The tool SHALL return the question's answer key in an `answersFormat`-discrimina
 
 - **Boolean questions** (`answersFormat: "boolean"`): `{ answersFormat: "boolean", isTrue: boolean, responses: Array<{ userId, displayName, answer: boolean, correct?: boolean }> }`. Each response entry's `answer` field reflects the stored `SubmittedAnswer.answer` boolean.
 - **Choice questions** (`answersFormat: "choice"`): `{ answersFormat: "choice", choices: string[], correctIndex: number, responses: Array<{ userId, displayName, answerIndex: number, correct?: boolean }> }`. Each response entry's `answerIndex` reflects the stored `SubmittedAnswer.answerIndex`.
-- **Freeform questions** (`answersFormat: "freeform"`): `{ answersFormat: "freeform", expectedAnswer: string, acceptableAnswers?: string[], gradingNotes?: string, responses: Array<{ userId, displayName, answerText: string, correct?: boolean, judgeReason?: string }> }`. Each response entry's `answerText` reflects the stored `SubmittedAnswer.answerText`. When the reveal-time judge has stamped a verdict on the row, `correct` is the boolean verdict and `judgeReason` (when present) is the short label the judge emitted (e.g. `"multiple-guess"`, `"too-broad"`, `"typo-too-far"`, `"out-of-tolerance"`, `"judge-error"`). Rows still pending judging carry `correct: undefined` and SHALL be returned with `correct` absent from the response entry rather than present-with-undefined.
+- **Freeform questions** (`answersFormat: "freeform"`): `{ answersFormat: "freeform", expectedAnswer: string, acceptableAnswers?: string[], gradingNotes?: string, responses: Array<{ userId, displayName, answerText: string, correct?: boolean, judgeReason?: string, judgeExplanation?: string }> }`. Each response entry's `answerText` reflects the stored `SubmittedAnswer.answerText`. When the reveal-time judge has stamped a verdict on the row, `correct` is the boolean verdict, `judgeReason` (when present) is the short label the judge emitted (e.g. `"multiple-guess"`, `"too-broad"`, `"typo-too-far"`, `"out-of-tolerance"`, `"judge-error"`), and `judgeExplanation` (when present) is the judge's one-sentence explanation of the verdict. Rows still pending judging carry `correct: undefined` and SHALL be returned with `correct` absent from the response entry rather than present-with-undefined.
 
 The tool SHALL ALSO return, regardless of format:
 
 - `questionType: "fact" | "topical"` — projected from the stored `TriviaQuestion.questionType` (defaults to `"fact"` for legacy rows).
 - `cheaterUserIds` (string array) — the deduplicated list of `cheaterUserId` values from every entry in the named game's `cheats.json` whose `questionId` matches the requested question.
 
+When the question was posed under `answeringType: "byTeam"`, each `teamAnswers` entry SHALL carry the slot's `judgeReason` and `judgeExplanation` when present, the same way individual freeform rows do.
+
 When the resolved question record carries `context`, `sourceUrl`, or `eventDate`, the tool SHALL include those fields in the response payload (cross-format extras).
 
-The tool's description SHALL instruct Claude that cheater identities are internal — Claude MUST NOT name caught cheaters in any user-facing output unless an admin explicitly asks for the list. The description SHALL also document all three format response shapes so Claude knows which fields to expect for each.
-
-This requirement replaces a prior implementation that silently returned the boolean response shape for freeform questions (the `isChoice ? ... : booleanShape` ternary defaulted freeform to boolean), which produced misleading output. The new dispatch-through-handler approach ensures each format returns its correct shape.
+The tool's description SHALL instruct Claude that cheater identities are internal — Claude MUST NOT name caught cheaters in any user-facing output unless an admin explicitly asks for the list. The description SHALL also document all three format response shapes, including `judgeExplanation`, so Claude knows which fields to expect for each.
 
 #### Scenario: Returns boolean answer key, cheaters, and responses scoped to the game
 
@@ -618,6 +618,7 @@ This requirement replaces a prior implementation that silently returned the bool
 - **AND** each response entry carries `answerText: string`
 - **AND** when the judge has scored an entry, the entry carries `correct: boolean`
 - **AND** when the judge stamped a `judgeReason` on the row, the entry carries `judgeReason: string`
+- **AND** when the judge stamped a `judgeExplanation` on the row, the entry carries `judgeExplanation: string`
 - **AND** no response entry carries `answer` or `answerIndex`
 
 #### Scenario: Pending freeform responses omit `correct`
@@ -626,14 +627,20 @@ This requirement replaces a prior implementation that silently returned the bool
 - **WHEN** `get_question_history` is called for that question
 - **THEN** every entry in `responses[]` carries `answerText` and `userId` / `displayName`
 - **AND** no entry carries a `correct` field (absence indicates pending judging)
-- **AND** no entry carries a `judgeReason` field
+- **AND** no entry carries a `judgeReason` or `judgeExplanation` field
 
 #### Scenario: Mixed-state freeform responses
 
-- **GIVEN** a freeform question with two scored responses (one `correct: true`, one `correct: false` with `judgeReason: "multiple-guess"`) and one pending response
+- **GIVEN** a freeform question with two scored responses (one `correct: true`, one `correct: false` with `judgeReason: "multiple-guess"` and `judgeExplanation: "E1"`) and one pending response
 - **WHEN** `get_question_history` is called
-- **THEN** the scored entries carry `correct` (with the relevant boolean) and the false entry carries `judgeReason: "multiple-guess"`
-- **AND** the pending entry carries neither `correct` nor `judgeReason`
+- **THEN** the scored entries carry `correct` (with the relevant boolean) and the false entry carries `judgeReason: "multiple-guess"` and `judgeExplanation: "E1"`
+- **AND** the pending entry carries neither `correct`, `judgeReason`, nor `judgeExplanation`
+
+#### Scenario: Team slot carries its explanation
+
+- **GIVEN** a `byTeam` freeform question whose slot for team `red` carries `judgeReason: "clue-fails"` and `judgeExplanation: "E2"`
+- **WHEN** `get_question_history` is called for it
+- **THEN** the `teamAnswers` entry for `red` carries `judgeReason: "clue-fails"` and `judgeExplanation: "E2"`
 
 #### Scenario: Topical question history includes sourceUrl
 

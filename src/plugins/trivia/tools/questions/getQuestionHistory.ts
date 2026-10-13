@@ -27,7 +27,7 @@ The \`correct\` field on a response is OPTIONAL. Absence means the row is a pend
 submission waiting on reveal-time judging — those rows are not yet scored and should not be counted
 toward correctness statistics. Boolean and choice answers always carry a synchronous \`correct\` boolean.
 For freeform rows, \`judgeReason\` (when present) is the short label the reveal-time judge emitted
-("multiple-guess", "too-broad", "typo-too-far", "out-of-tolerance", "materially-different").`;
+("multiple-guess", "too-broad", "typo-too-far", "out-of-tolerance", "materially-different"). \`judgeExplanation\` (when present) is the judge's one-sentence explanation of that verdict — use it when someone contests a result.`;
 
 export function createGetQuestionHistoryTool(
   data: TriviaDataLayer,
@@ -111,6 +111,7 @@ export function createGetQuestionHistoryTool(
           ...(s.answerText !== undefined ? { answerText: s.answerText } : {}),
           ...(s.correct !== undefined ? { correct: s.correct } : {}),
           ...(s.judgeReason !== undefined ? { judgeReason: s.judgeReason } : {}),
+          ...(s.judgeExplanation !== undefined ? { judgeExplanation: s.judgeExplanation } : {}),
         }));
       }
 

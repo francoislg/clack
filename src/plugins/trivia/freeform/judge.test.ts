@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   buildSingleJudgePrompt,
@@ -6,6 +6,7 @@ import {
   EVALUATE_JUDGE_MODEL,
   judgeAnswer,
   judgeSubmissions,
+  MAX_JUDGE_EXPLANATION_LENGTH,
   parseSingleVerdict,
   type JudgeSubmission,
 } from "./judge.js";
@@ -89,6 +90,17 @@ describe("buildSingleJudgePrompt", () => {
 });
 
 describe("buildSingleJudgePrompt — judgeLeniency presets", () => {
+  it("asks for an explanation under the default and evaluate presets", () => {
+    for (const question of [makeQuestion({}), makeQuestion({ judgeLeniency: "evaluate" })]) {
+      const { system } = buildSingleJudgePrompt(question, "x");
+      assert.ok(
+        system.includes(
+          `ALWAYS include "explanation": ONE sentence (at most ${MAX_JUDGE_EXPLANATION_LENGTH} characters)`,
+        ),
+      );
+    }
+  });
+
   it("defaults to strict-with-typos (typo + loose-writing tolerance) when unstamped", () => {
     const { system } = buildSingleJudgePrompt(makeQuestion({}), "x");
     assert.ok(/Matching forgiveness/i.test(system));
@@ -350,6 +362,28 @@ describe("parseSingleVerdict", () => {
     assert.throws(() => parseSingleVerdict(JSON.stringify({ reason: "x" })));
     assert.throws(() => parseSingleVerdict(JSON.stringify({ correct: "yes" })));
   });
+
+  it("keeps a non-empty explanation", () => {
+    const v = parseSingleVerdict(
+      JSON.stringify({ correct: true, explanation: "Matches the expected answer Paris." }),
+    );
+    assert.deepEqual(v, { correct: true, explanation: "Matches the expected answer Paris." });
+  });
+
+  it("truncates an over-long explanation to the cap", () => {
+    assert.equal(MAX_JUDGE_EXPLANATION_LENGTH, 200);
+    const v = parseSingleVerdict(JSON.stringify({ correct: false, explanation: "x".repeat(260) }));
+    assert.equal(v.explanation?.length, 200);
+  });
+
+  it("ignores a missing, empty, whitespace-only, or non-string explanation", () => {
+    for (const explanation of [undefined, "", "   ", 42]) {
+      const v = parseSingleVerdict(JSON.stringify({ correct: true, explanation }));
+      assert.equal(v.correct, true);
+      assert.equal(v.explanation, undefined);
+      assert.equal("explanation" in v, false);
+    }
+  });
 });
 
 describe("judgeAnswer", () => {
@@ -369,6 +403,13 @@ describe("judgeAnswer", () => {
     const v = await judgeAnswer(ask, makeQuestion({}), "London", { maxAttempts: 4 });
     assert.equal(v.correct, false);
     assert.equal(v.reason, "materially-different");
+  });
+
+  it("resolves on the first call when the response omits the explanation", async () => {
+    const ask = mockAskClaude(JSON.stringify({ correct: false, reason: "materially-different" }));
+    const v = await judgeAnswer(ask, makeQuestion({}), "London");
+    expect(ask).toHaveBeenCalledTimes(1);
+    assert.deepEqual(v, { correct: false, reason: "materially-different" });
   });
 
   it("throws after exhausting the re-ask budget (never silently scores)", async () => {
@@ -504,7 +545,8 @@ describe("judgeAnswer — judgeInstructions", () => {
 
 describe("judgeSubmissions — one verdict per distinct answer", () => {
   it("judges a same-answer pair with one call and shares the verdict", async () => {
-    const ask = mockAskClaude(JSON.stringify({ correct: false, reason: "materially-different" }));
+    const verdict = { correct: false, reason: "materially-different", explanation: "E1" };
+    const ask = mockAskClaude(JSON.stringify(verdict));
     const judged = await judgeSubmissions(ask, makeQuestion({}), [
       { userId: "U1", answerText: "the debt" },
       { userId: "U2", answerText: "The  Debt " },
@@ -514,8 +556,8 @@ describe("judgeSubmissions — one verdict per distinct answer", () => {
     assert.deepEqual(
       judged.map((j) => [j.submission.userId, j.verdict]),
       [
-        ["U1", { correct: false, reason: "materially-different" }],
-        ["U2", { correct: false, reason: "materially-different" }],
+        ["U1", verdict],
+        ["U2", verdict],
       ],
     );
   });

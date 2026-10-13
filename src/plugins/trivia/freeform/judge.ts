@@ -25,6 +25,8 @@ export interface JudgeVerdict {
    * `evaluate` preset accepts an answer outside the answer key.
    */
   reason?: string;
+  /** One sentence naming the clue, rule, or key match that decided the verdict (model verdicts only). */
+  explanation?: string;
 }
 
 /** One submission paired with its verdict, or `null` when the judge could not produce one. */
@@ -47,6 +49,9 @@ export const DEFAULT_JUDGE_MODEL = "haiku";
 
 /** Re-ask budget: how many times to call the judge for ONE answer before giving up. */
 export const JUDGE_MAX_ATTEMPTS = 4;
+
+/** Cap on the length of a judge verdict's one-sentence `explanation`. */
+export const MAX_JUDGE_EXPLANATION_LENGTH = 200;
 
 /** Cap on concurrent judge calls when judging a question's submissions. */
 export const JUDGE_CONCURRENCY = 6;
@@ -160,17 +165,21 @@ const SHAPE_RULES: Record<TriviaFreeformAnswerShape, string> = {
   other: OTHER_RULES,
 };
 
-const OUTPUT_RULES = `Output STRICT JSON only — no prose, no explanation, no markdown fences. EXACTLY this shape:
-{"correct": true, "reason": "<short label>"}
-- "correct" MUST be a boolean (true or false).
-- Include a short "reason" label ONLY when correct is false (e.g. "multiple-guess", "too-broad", "typo-too-far", "out-of-tolerance", "materially-different"). Omit "reason" when correct is true.`;
+const EXPLANATION_RULE = `- ALWAYS include "explanation": ONE sentence (at most ${MAX_JUDGE_EXPLANATION_LENGTH} characters) naming the clue, rule, or key match that decided the verdict — for accepted and rejected answers alike.`;
 
-const EVALUATE_OUTPUT_RULES = `Output STRICT JSON only — no prose, no explanation, no markdown fences. EXACTLY this shape:
-{"correct": true, "reason": "<short label>"}
+const OUTPUT_RULES = `Output STRICT JSON only — no prose outside the JSON, no markdown fences. EXACTLY this shape:
+{"correct": true, "reason": "<short label>", "explanation": "<one sentence>"}
+- "correct" MUST be a boolean (true or false).
+- Include a short "reason" label ONLY when correct is false (e.g. "multiple-guess", "too-broad", "typo-too-far", "out-of-tolerance", "materially-different"). Omit "reason" when correct is true.
+${EXPLANATION_RULE}`;
+
+const EVALUATE_OUTPUT_RULES = `Output STRICT JSON only — no prose outside the JSON, no markdown fences. EXACTLY this shape:
+{"correct": true, "reason": "<short label>", "explanation": "<one sentence>"}
 - "correct" MUST be a boolean (true or false).
 - When correct is false, include a short "reason" label (e.g. "multiple-guess", "too-broad", "typo-too-far", "out-of-tolerance", "clue-fails", "stretch").
 - When correct is true through the ALTERNATE SOLVE test (the answer is NOT a key match), include "reason": "alternate-solve".
-- When correct is true through a KEY MATCH, omit "reason".`;
+- When correct is true through a KEY MATCH, omit "reason".
+${EXPLANATION_RULE}`;
 
 const JUDGE_INSTRUCTIONS_HEADING = "Judge instructions (from the game admin):";
 
@@ -289,7 +298,10 @@ export function buildSingleJudgePrompt(
 
 /**
  * Parse a single-verdict JSON response. Throws when the response is not a clean
- * `{ correct: boolean }` object — the caller re-asks the judge on a throw.
+ * `{ correct: boolean }` object — the caller re-asks the judge on a throw. The
+ * `explanation` is optional: a non-empty string is kept (trimmed, capped at
+ * `MAX_JUDGE_EXPLANATION_LENGTH`); a missing or malformed one is ignored and never
+ * causes a re-ask.
  */
 export function parseSingleVerdict(text: string): JudgeVerdict {
   const trimmed = stripCodeFence(text.trim());
@@ -297,12 +309,15 @@ export function parseSingleVerdict(text: string): JudgeVerdict {
   if (parsed === null || typeof parsed !== "object") {
     throw new Error("Judge response is not an object");
   }
-  const obj = parsed as { correct?: unknown; reason?: unknown };
+  const obj = parsed as { correct?: unknown; reason?: unknown; explanation?: unknown };
   if (typeof obj.correct !== "boolean") {
     throw new Error("Judge response missing boolean 'correct'");
   }
   const verdict: JudgeVerdict = { correct: obj.correct };
   if (typeof obj.reason === "string" && obj.reason.length > 0) verdict.reason = obj.reason;
+  if (typeof obj.explanation === "string" && obj.explanation.trim().length > 0) {
+    verdict.explanation = obj.explanation.trim().slice(0, MAX_JUDGE_EXPLANATION_LENGTH);
+  }
   return verdict;
 }
 

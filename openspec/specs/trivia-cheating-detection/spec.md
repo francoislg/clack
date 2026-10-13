@@ -3,9 +3,7 @@
 ## Purpose
 
 Records and reports cheating attempts in the Trivia game. A `save_cheating` MCP tool persists each report to a per-game log under `data/plugins/trivia/games/<name>/cheats.json` and increments a cumulative per-user counter on the global `users.json`, then signals the caller (Claude) to DM the configured owner. Detection itself is driven by the `trivia-check` instruction, loaded into every session's system prompt.
-
 ## Requirements
-
 ### Requirement: Save Cheating Tool
 
 The Trivia plugin SHALL expose a `save_cheating` MCP tool that records a cheat attempt against a user within a specified game, increments the user's global cheat counter, and signals the caller to notify the owner.
@@ -291,3 +289,19 @@ The owner DM produced as a side effect of `save_cheating` is not affected by thi
 - **WHEN** `save_cheating` records a cheat
 - **THEN** the deployment owner DM is delivered as before
 - **AND** no role gate on read tooling is applied to that DM (it is a server-initiated message, not a tool result)
+
+### Requirement: Trivia-Check Instruction Carries Contest Guidance
+
+The `trivia-check` instruction SHALL include the contest-guidance text defined by `trivia-verdict-contests`, verbatim, so a contest raised outside a posted question's own thread (an @mention on the reveal post or elsewhere) is handled the same way as one raised inside it. The contest guidance SHALL NOT be treated as cheating detection: contesting a revealed verdict is never answer-fishing and SHALL NOT lead to `save_cheating`.
+
+#### Scenario: Instruction embeds the shared contest guidance
+
+- **WHEN** the trivia plugin registers the `trivia-check` instruction
+- **THEN** its content contains the contest-guidance text exactly as it appears in the posted-question thread `creationContext`
+
+#### Scenario: Contesting a revealed verdict is not cheating
+
+- **GIVEN** a revealed trivia question
+- **WHEN** a player @mentions Clack to contest their verdict on it
+- **THEN** Clack evaluates the contest and does not call `save_cheating` for that message
+

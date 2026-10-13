@@ -1,6 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
+  getTriviaCheckInstruction,
   getTriviaManagementDescription,
   TRIVIA_MANAGEMENT_INSTRUCTION,
   TRIVIA_CHECK_INSTRUCTION,
@@ -10,7 +11,23 @@ import {
   CLARIFICATION_CHEATING_EXAMPLE,
   DUPLICATE_INQUIRY_GUIDANCE,
   NO_SPOILER_CONFIRMATION,
+  CONTEST_GUIDANCE,
 } from "./triviaCheckInstruction.js";
+
+describe("contested-verdict guidance", () => {
+  it("is carried by the trivia-check instruction with and without seasons", () => {
+    assert.ok(getTriviaCheckInstruction(false).includes(CONTEST_GUIDANCE));
+    assert.ok(getTriviaCheckInstruction(true).includes(CONTEST_GUIDANCE));
+  });
+
+  it("is carried by the pending-question context", () => {
+    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(CONTEST_GUIDANCE));
+  });
+
+  it("no longer tells the pending-question context to stop all answer-related help after reveal", () => {
+    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes("stop providing answer-related help"));
+  });
+});
 
 describe("duplicate-question inquiry carve-out", () => {
   it("is carried by both the trivia-check instruction and the pending-question context", () => {

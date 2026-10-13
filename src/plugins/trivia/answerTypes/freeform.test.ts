@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { freeformAnswerHandler } from "./freeform.js";
 import { judgeSubmissions } from "../freeform/judge.js";
@@ -467,6 +467,62 @@ describe("freeformAnswerHandler", () => {
       const q = (await deps.scoped.loadQuestions()).find((x) => x.id === question.id);
       assert.equal(q?.processedAt, undefined);
     });
+
+    it("writes the verdict's explanation as judgeExplanation", async () => {
+      const deps = makeDeps();
+      const question = makeQuestion();
+      await deps.scoped.saveQuestion(question);
+      await deps.scoped.saveAnswer({
+        userId: "U1",
+        questionId: question.id,
+        answerText: "Lyon",
+        timestamp: 100,
+      });
+      vi.mocked(judgeSubmissions).mockResolvedValueOnce([
+        {
+          submission: { userId: "U1", answerText: "Lyon" },
+          verdict: {
+            correct: false,
+            reason: "wrong-city",
+            explanation: "Lyon is not the capital of France.",
+          },
+        },
+      ]);
+      const applyVerdict = vi.spyOn(deps.strategy, "applyVerdict");
+
+      await freeformAnswerHandler.processReveal(question, deps);
+
+      expect(applyVerdict).toHaveBeenCalledWith("U1", question.id, {
+        correct: false,
+        judgeReason: "wrong-city",
+        judgeExplanation: "Lyon is not the capital of France.",
+      });
+    });
+
+    it("writes judgeExplanation: undefined when the verdict has no explanation (clears a stale one)", async () => {
+      const deps = makeDeps("", { isReprocessMode: true });
+      const question = makeQuestion();
+      await deps.scoped.saveQuestion(question);
+      await deps.scoped.saveAnswer({
+        userId: "U1",
+        questionId: question.id,
+        answerText: "Lyon",
+        correct: false,
+        judgeExplanation: "stale explanation",
+        timestamp: 100,
+      });
+      vi.mocked(judgeSubmissions).mockResolvedValueOnce([
+        { submission: { userId: "U1", answerText: "Lyon" }, verdict: { correct: true } },
+      ]);
+      const applyVerdict = vi.spyOn(deps.strategy, "applyVerdict");
+
+      await freeformAnswerHandler.processReveal(question, deps);
+
+      expect(applyVerdict).toHaveBeenCalledTimes(1);
+      const patch = applyVerdict.mock.calls[0][2];
+      assert.ok("judgeExplanation" in patch);
+      assert.equal(patch.judgeExplanation, undefined);
+    });
   });
 
   describe("projectReveal — alternate solves", () => {
@@ -597,6 +653,32 @@ describe("freeformAnswerHandler", () => {
       assert.ok(result.ok);
       assert.deepEqual(result.entry.voters, { revealResponses: "no", reactions: [] });
       assert.equal(JSON.stringify(result).includes("alternateSolve"), false);
+    });
+
+    it("never projects judgeExplanation onto a voter", async () => {
+      const deps = makeDeps();
+      const question = riddle({ revealResponses: "yes" });
+      await deps.scoped.saveQuestion(question);
+      await deps.scoped.saveAnswer({
+        userId: "U1",
+        questionId: question.id,
+        answerText: "Credit",
+        correct: true,
+        judgeReason: "alternate-solve",
+        judgeExplanation: "Taking credit makes the debt grow.",
+        timestamp: 1,
+      });
+
+      const result = await freeformAnswerHandler.projectReveal(question, deps);
+      assert.ok(result.ok);
+      assert.deepEqual(result.entry.voters, {
+        revealResponses: "yes",
+        correct: [{ userId: "U1", displayName: "U1", answerText: "Credit", alternateSolve: true }],
+        incorrect: [],
+        noAnswer: [],
+        reactions: [],
+      });
+      assert.equal(JSON.stringify(result).includes("judgeExplanation"), false);
     });
   });
 
@@ -768,6 +850,7 @@ describe("freeformAnswerHandler", () => {
       answerText: string;
       correct?: boolean;
       judgeReason?: string;
+      judgeExplanation?: string;
     }
     interface FreeformHistoryResult {
       answersFormat: "freeform";
@@ -833,6 +916,29 @@ describe("freeformAnswerHandler", () => {
       assert.equal(result.responses[0].answerText, "Paris");
       assert.equal(result.responses[0].correct, undefined);
       assert.equal(result.responses[0].judgeReason, undefined);
+    });
+
+    it("includes judgeExplanation on a row that has it and omits the key on a row without it", () => {
+      const q = makeQuestion();
+      const result = freeformAnswerHandler.buildHistoryResult(
+        q,
+        [
+          {
+            userId: "U1",
+            questionId: q.id,
+            answerText: "Lyon",
+            correct: false,
+            judgeReason: "wrong-city",
+            judgeExplanation: "Lyon is not the capital of France.",
+            timestamp: 1,
+          },
+          { userId: "U2", questionId: q.id, answerText: "Paris", correct: true, timestamp: 2 },
+        ],
+        new Map(),
+      );
+      assert.ok(isFreeformHistoryResult(result));
+      assert.equal(result.responses[0].judgeExplanation, "Lyon is not the capital of France.");
+      assert.equal("judgeExplanation" in result.responses[1], false);
     });
 
     it("omits acceptableAnswers and gradingNotes when absent on the question", () => {

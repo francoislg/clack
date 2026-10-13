@@ -295,6 +295,79 @@ describe("override_answer tool", () => {
     assert.match(body.error, /nothing to restore/);
     assert.equal((await findRow(data))?.correct, false, "row unchanged");
   });
+
+  describe("judgeExplanation", () => {
+    const MACHINE = { correct: false, judgeReason: "clue-fails", judgeExplanation: "E1" };
+
+    async function override(data: FakeTriviaDataLayer, correct: boolean, reason: string) {
+      await createOverrideAnswerTool(data, fixtureGetGames).handler(
+        {
+          game: FIXTURE_GAME_NAME,
+          questionId: "q1",
+          userId: "U1",
+          correct,
+          reason,
+          restore: undefined,
+        },
+        SESSION,
+      );
+    }
+
+    it("an override clears the explanation and captures it in originalVerdict", async () => {
+      const { sdk } = createFakeSdk();
+      primeTriviaConfig(sdk);
+      const { dataLayer: data } = createTriviaDataLayer(sdk);
+      await seedRevealedAnswer(data, MACHINE);
+
+      await override(data, true, "manual");
+
+      const row = await findRow(data);
+      assert.ok(row);
+      assert.equal("judgeExplanation" in row, false, "explanation cleared");
+      assert.deepEqual(row.originalVerdict, MACHINE);
+    });
+
+    it("a second override keeps the original explanation", async () => {
+      const { sdk } = createFakeSdk();
+      primeTriviaConfig(sdk);
+      const { dataLayer: data } = createTriviaDataLayer(sdk);
+      await seedRevealedAnswer(data, MACHINE);
+
+      await override(data, true, "manual A");
+      await override(data, false, "manual B");
+
+      const row = await findRow(data);
+      assert.equal(row?.originalVerdict?.judgeExplanation, "E1");
+      assert.deepEqual(row?.originalVerdict, MACHINE);
+    });
+
+    it("restore brings the explanation back and drops originalVerdict", async () => {
+      const { sdk } = createFakeSdk();
+      primeTriviaConfig(sdk);
+      const { dataLayer: data } = createTriviaDataLayer(sdk);
+      await seedRevealedAnswer(data, MACHINE);
+
+      await override(data, true, "manual");
+      await createOverrideAnswerTool(data, fixtureGetGames).handler(
+        {
+          game: FIXTURE_GAME_NAME,
+          questionId: "q1",
+          userId: "U1",
+          correct: undefined,
+          reason: undefined,
+          restore: true,
+        },
+        SESSION,
+      );
+
+      const row = await findRow(data);
+      assert.ok(row);
+      assert.equal(row.correct, false);
+      assert.equal(row.judgeReason, "clue-fails");
+      assert.equal(row.judgeExplanation, "E1");
+      assert.equal("originalVerdict" in row, false);
+    });
+  });
 });
 
 const ROSTER = [{ name: "Red", userIds: ["U1", "U2"] }];
@@ -436,5 +509,72 @@ describe("override_answer tool — shared-buzzer team slots", () => {
       ),
     );
     assert.match(body.error, /has not answered/);
+  });
+
+  it("captures, clears, and restores a team slot's judgeExplanation", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(byTeamQuestion());
+    await scoped.upsertTeamAnswer({
+      teamName: "Red",
+      questionId: "q1",
+      answerText: "Lleida",
+      correct: false,
+      judgeReason: "clue-fails",
+      judgeExplanation: "E1",
+      lastAnsweredBy: "U2",
+      timestamp: 500,
+    });
+    const tool = createOverrideAnswerTool(data, fixtureGetGames);
+    const machine = { correct: false, judgeReason: "clue-fails", judgeExplanation: "E1" };
+
+    await tool.handler(
+      {
+        game: FIXTURE_GAME_NAME,
+        questionId: "q1",
+        userId: "team:Red",
+        correct: true,
+        reason: "manual A",
+        restore: undefined,
+      },
+      SESSION,
+    );
+    const overridden = await findSlot(data);
+    assert.ok(overridden);
+    assert.equal("judgeExplanation" in overridden, false, "explanation cleared");
+    assert.deepEqual(overridden.originalVerdict, machine);
+
+    await tool.handler(
+      {
+        game: FIXTURE_GAME_NAME,
+        questionId: "q1",
+        userId: "team:Red",
+        correct: false,
+        reason: "manual B",
+        restore: undefined,
+      },
+      SESSION,
+    );
+    assert.deepEqual((await findSlot(data))?.originalVerdict, machine);
+
+    await tool.handler(
+      {
+        game: FIXTURE_GAME_NAME,
+        questionId: "q1",
+        userId: "team:Red",
+        correct: undefined,
+        reason: undefined,
+        restore: true,
+      },
+      SESSION,
+    );
+    const restored = await findSlot(data);
+    assert.ok(restored);
+    assert.equal(restored.correct, false);
+    assert.equal(restored.judgeReason, "clue-fails");
+    assert.equal(restored.judgeExplanation, "E1");
+    assert.equal("originalVerdict" in restored, false);
   });
 });

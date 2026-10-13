@@ -107,7 +107,7 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
     '`{ type: "freeform", expectedAnswer, acceptableAnswers?, gradingNotes? }` for freeform questions.',
   reprocessReStampAxes: ["revealResponses", "judgeLeniency"],
   historyResultShapeDescription:
-    'Freeform: `{ answersFormat: "freeform", questionType, expectedAnswer, acceptableAnswers?, gradingNotes?, cheaterUserIds, responses: Array<{ userId, displayName, answerText, correct?, judgeReason? }> }`',
+    'Freeform: `{ answersFormat: "freeform", questionType, expectedAnswer, acceptableAnswers?, gradingNotes?, cheaterUserIds, responses: Array<{ userId, displayName, answerText, correct?, judgeReason?, judgeExplanation? }> }`',
 
   appendActionsBlock(
     blocks: SlackBlocks,
@@ -274,11 +274,13 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
         unjudgedCount++;
         continue;
       }
-      // Always write judgeReason so a re-judge overwrites any stale prior reason
-      // (undefined clears it); on a fresh judge with no reason this is a no-op.
+      // Always write judgeReason and judgeExplanation so a re-judge overwrites any
+      // stale prior values (undefined clears them); on a fresh judge with neither
+      // this is a no-op.
       await deps.strategy.applyVerdict(submission.userId, question.id, {
         correct: verdict.correct,
         judgeReason: verdict.reason,
+        judgeExplanation: verdict.explanation,
       });
     }
 
@@ -361,6 +363,7 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
         answerText: string;
         correct?: boolean;
         judgeReason?: string;
+        judgeExplanation?: string;
       } = {
         userId: a.userId,
         displayName: users.get(a.userId)?.displayName ?? a.userId,
@@ -368,6 +371,7 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
       };
       if (a.correct !== undefined) entry.correct = a.correct;
       if (a.judgeReason !== undefined) entry.judgeReason = a.judgeReason;
+      if (a.judgeExplanation !== undefined) entry.judgeExplanation = a.judgeExplanation;
       return entry;
     });
     const out: { [k: string]: JsonValue } = {

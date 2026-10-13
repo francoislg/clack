@@ -357,15 +357,28 @@ export interface SubmittedAnswer {
    */
   judgeReason?: string;
   /**
+   * The reveal-time judge's one-sentence explanation of a freeform verdict (the
+   * clue, rule, or key match that decided it). Absent on boolean/choice rows,
+   * exact matches, overridden rows, and rows whose judge returned none.
+   */
+  judgeExplanation?: string;
+  /**
    * The machine verdict captured the first time an admin overrode this row via
    * `override_answer` — captured once so subsequent overrides never lose the
    * original (enables `restore`). Its PRESENCE is the reprocess lock: a row with
    * `originalVerdict` set is skipped by reveal re-derivation but still projected
    * with its stored verdict. Absent = machine-judged.
    */
-  originalVerdict?: { correct: boolean; judgeReason?: string };
+  originalVerdict?: MachineVerdict;
   timestamp: number;
   season?: string;
+}
+
+/** A judged verdict as `override_answer` snapshots it before the first manual override. */
+export interface MachineVerdict {
+  correct: boolean;
+  judgeReason?: string;
+  judgeExplanation?: string;
 }
 
 export interface CheatReport {
@@ -400,8 +413,10 @@ export interface TeamAnswerSlot {
   correct?: boolean;
   /** Echoed freeform judge reason, same as `SubmittedAnswer.judgeReason`. */
   judgeReason?: string;
+  /** Echoed freeform judge explanation, same as `SubmittedAnswer.judgeExplanation`. */
+  judgeExplanation?: string;
   /** Machine verdict captured on first `override_answer`, same as `SubmittedAnswer.originalVerdict`. */
-  originalVerdict?: { correct: boolean; judgeReason?: string };
+  originalVerdict?: MachineVerdict;
   /** Audit: the member whose click currently holds the slot (never rendered on-card). */
   lastAnsweredBy: string;
   timestamp: number;
