@@ -6,9 +6,18 @@ When trivia questions are revealed, the plugin SHALL statically edit each questi
 ## Requirements
 ### Requirement: Static reveal edit of the original question message
 
-The static reveal edit of a question's original Slack message SHALL be performed by the `refresh_question_cards` tool (`trivia-card-projection`), not by the answer-compute tool. When `refresh_question_cards` projects a question, it SHALL edit that question's original Slack message exactly once (`chat.update`) into a final, static state. The edit SHALL be rebuilt deterministically from the question's stored `postedBlocks` (never from the message's current Slack state) so that repeated edits cannot accumulate stale blocks. The edit is a snapshot of current file state and SHALL be re-runnable: re-projecting after `answers.json` changes reconciles the card to the new state.
+The static reveal edit of a question's original Slack message SHALL be performed by the `refresh_question_cards` tool (`trivia-card-projection`): each projection SHALL edit the message exactly once (`chat.update`) into a final, static state rebuilt deterministically from the question's stored `postedBlocks`. The rebuilt message SHALL preserve the original card body and remove the answer-actions block.
 
-The rebuilt message SHALL preserve the original card body, SHALL remove the answer-actions block, SHALL append a static results footer, and SHALL append a single "See your answer" button.
+#### Scenario: Answer compute does not edit the card
+
+- **WHEN** the answer-compute tool runs
+- **THEN** it does not perform the reveal edit; only `refresh_question_cards` does
+
+#### Scenario: Re-projection reconciles the card
+
+- **GIVEN** a question card already edited at reveal
+- **WHEN** `answers.json` changes and `refresh_question_cards` re-projects the question
+- **THEN** the card is reconciled to the new state, the edit being a re-runnable snapshot of current file state
 
 #### Scenario: Original card body is preserved
 
@@ -18,8 +27,9 @@ The rebuilt message SHALL preserve the original card body, SHALL remove the answ
 #### Scenario: Rebuild is from postedBlocks, not current Slack state
 
 - **WHEN** the reveal edit runs
-- **THEN** the new block array is derived from the stored `postedBlocks` plus the appended results footer and button
+- **THEN** the new block array is derived from the stored `postedBlocks` plus the appended static results footer and single "See your answer" button
 - **AND** any live "Answered: …" roster footer or divider previously appended by live-phase edits is not carried over
+- **AND** the message's current Slack state is never used, so repeated edits cannot accumulate stale blocks
 
 #### Scenario: Legacy question without postedBlocks skips the edit
 
@@ -142,7 +152,7 @@ Every user-facing string introduced by the reveal cards — the "See your answer
 
 ### Requirement: Reveal footer renders team names when teams mode is on
 
-When the reveal payload carries team-grouped voter buckets, the reveal footer SHALL render team names in place of member names (free agents still rendered individually via `renderPlayerRef`, honoring the stamped `tagPlayers`). Team names are plain text and never Slack mentions. The footer never prints freeform answer texts (in individual mode either) — under `revealResponses: "yes"` on freeform questions, member answer texts SHALL instead be carried UNATTRIBUTED on the team's payload bucket entry (`teamVoters.*Teams[].answerTexts`), where the Claude-authored narrative quotes them under the team name.
+When the reveal payload carries team-grouped voter buckets, the reveal footer SHALL render team names in place of member names (free agents still rendered individually via `renderPlayerRef`, honoring the stamped `tagPlayers`). Team names are plain text and never Slack mentions. The footer never prints freeform answer texts (in individual mode either).
 
 #### Scenario: Footer shows team plus free agent
 
@@ -153,6 +163,7 @@ When the reveal payload carries team-grouped voter buckets, the reveal footer SH
 
 - **WHEN** a freeform question with `revealResponses: "yes"` reveals with teams mode on and two Red members typed answers
 - **THEN** the payload's team bucket entry carries both texts with no mapping back to which member typed which, and the narrative quotes them under "Red"
+- **AND** the texts are carried UNATTRIBUTED in `teamVoters.*Teams[].answerTexts` instead of the footer, and the Claude-authored narrative quotes them under the team name
 
 #### Scenario: Live roster stays individual
 

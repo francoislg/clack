@@ -6,14 +6,17 @@ How Clack responds when a player contests how a revealed trivia question was sco
 ## Requirements
 ### Requirement: Contest Guidance Text
 
-The Trivia plugin SHALL define one contest-guidance text, shared verbatim by the `trivia-check` instruction and the posted-question thread `creationContext`, that governs how Clack responds when a player disputes a revealed verdict (e.g. "I'm contesting", "why did you refuse my answer", "that should count"). The text SHALL direct Clack to:
+The Trivia plugin SHALL define one contest-guidance text, shared verbatim by the `trivia-check` instruction and the posted-question thread `creationContext`, that governs how Clack responds when a player disputes a revealed verdict. The text SHALL direct Clack to treat the reveal-time verdict as one judgment, not the only valid one, and evaluate the contest on its own merits.
 
-1. Treat the reveal-time verdict as one judgment, not the only valid one, and evaluate the contest on its own merits.
-2. Re-check the contested answer against the question as stated. When the question's `judgeLeniency` is `"evaluate"`, test whether the answer satisfies EVERY clue of the question; under the other presets, test whether it is the expected answer expressed differently.
-3. Use the judge's stored `judgeReason` and `judgeExplanation` when a tool returns them, and never invent the judge's grounds or cite a rule, note, or leniency setting that is not in the question record. When no explanation is available, reason from the question and its answer key only.
-4. When the player has a valid point, say so plainly. Weigh the argument, not how many times it is repeated, and when it disagrees, explain once rather than re-arguing across turns.
-5. When `override_answer` is among its available tools, offer to apply the correction — `override_answer` for one player's freeform verdict, `settle_question` for a wrong boolean/choice key — and apply it once the requester confirms. When it is not available, tell the player it thinks they are right (when it does) and that a trivia admin can override the result.
-6. Never apply a correction without that confirmation.
+#### Scenario: Dispute phrasings engage the guidance
+- **WHEN** a player writes "I'm contesting", "why did you refuse my answer", or "that should count" about a revealed verdict
+- **THEN** Clack responds under the contest-guidance text
+
+#### Scenario: Contested answer is re-checked against the question
+- **WHEN** a player contests a revealed verdict
+- **THEN** Clack re-checks the contested answer against the question as stated
+- **AND** when the question's `judgeLeniency` is `"evaluate"`, it tests whether the answer satisfies EVERY clue of the question
+- **AND** under the other presets, it tests whether the answer is the expected answer expressed differently
 
 #### Scenario: Valid contest is conceded
 
@@ -50,4 +53,31 @@ The Trivia plugin SHALL define one contest-guidance text, shared verbatim by the
 - **GIVEN** an answer row with `judgeReason: "clue-fails"` and no `judgeExplanation`
 - **WHEN** Clack explains why the answer was rejected
 - **THEN** it reasons from the question and its answer key and does not attribute an unstated reason to the judge
+
+### Requirement: Contest Guidance Grounds Explanations in the Judge's Record
+
+The contest-guidance text SHALL direct Clack to use the judge's stored `judgeReason` and `judgeExplanation` when a tool returns them, and never invent the judge's grounds or cite a rule, note, or leniency setting that is not in the question record. When no explanation is available, Clack SHALL reason from the question and its answer key only.
+
+#### Scenario: Stored explanation is used
+- **GIVEN** a tool returns an answer row carrying `judgeReason` and `judgeExplanation`
+- **WHEN** Clack explains the verdict
+- **THEN** it uses those stored values and cites no rule, note, or leniency setting absent from the question record
+
+### Requirement: Contest Guidance Concedes and Explains Once
+
+The contest-guidance text SHALL direct Clack, when the player has a valid point, to say so plainly. It SHALL weigh the argument, not how many times it is repeated, and when it disagrees, explain once rather than re-arguing across turns.
+
+#### Scenario: Repetition does not change the outcome
+- **GIVEN** Clack disagrees with a contest
+- **WHEN** the player repeats the same argument several times
+- **THEN** Clack weighs the argument rather than the repetition and does not re-argue its explanation across turns
+
+### Requirement: Contest Guidance Routes Corrections
+
+The contest-guidance text SHALL direct Clack, when `override_answer` is among its available tools, to offer the correction — `override_answer` for one player's freeform verdict, `settle_question` for a wrong boolean/choice key — and apply it once the requester confirms. When it is not available, Clack SHALL tell the player it thinks they are right (when it does) and that a trivia admin can override the result.
+
+#### Scenario: No correction without confirmation
+- **GIVEN** a session in which `override_answer` is available and Clack agrees with a contest
+- **WHEN** the requester has not confirmed the offered correction
+- **THEN** Clack applies neither `override_answer` nor `settle_question`
 

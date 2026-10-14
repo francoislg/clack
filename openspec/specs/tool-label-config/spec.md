@@ -45,17 +45,15 @@ The tool-mapping loader SHALL expose each plugin's tool mappings under a `Resolv
 
 ### Requirement: Tool Mapping Config File Format
 
-The system SHALL load tool label mappings from JSON config files in `tool_mapping/` directories. Each file represents one MCP server (filename = server name, e.g., `github.json` for `mcp__github__*` tools). The special `_builtins.json` handles non-MCP tools with no `mcp__` prefix.
+The system SHALL load tool label mappings from JSON config files in `tool_mapping/` directories. Each file represents one MCP server (filename = server name, e.g., `github.json` for `mcp__github__*` tools). The special `_builtins.json` handles non-MCP tools with no `mcp__` prefix. Each config file SHALL support the fields `tools`, `default`, `hidden`, `group`, `maxDetails`, `groups`, and `extract`.
 
-Each config file SHALL support the following fields:
+#### Scenario: Config field shapes
 
-- `tools`: `Record<string, string | { label: string; group?: string; itemDetail?: string; link?: string }>` — per-tool label templates
-- `default`: fallback label template for tools not listed in `tools`
-- `hidden`: `string[]` — tool names excluded from task cards (label resolves to null)
-- `group`: shorthand for single-group files — all tools share one group with this value as the title
-- `maxDetails`: optional `number` — when the file uses the `group` shorthand, caps the number of detail lines rendered for that group's task card
-- `groups`: `Record<string, string | { title: string; maxDetails?: number }>` — group key to display title mapping for multi-group files; values may be a plain title string (legacy form) or an object carrying a per-group `maxDetails` override
-- `extract`: `Record<string, { from: string; pattern?: string }>` — virtual args derived from real args via aliasing or regex extraction
+- **WHEN** a tool mapping config file is loaded
+- **THEN** `tools` is `Record<string, string | { label: string; group?: string; itemDetail?: string; link?: string }>` — per-tool label templates; `default` is the fallback label template for tools not listed in `tools`; `hidden` is `string[]` — tool names excluded from task cards (label resolves to null)
+- **AND** `group` is the shorthand for single-group files — all tools share one group with this value as the title; `maxDetails` is an optional `number` that, when the file uses the `group` shorthand, caps the number of detail lines rendered for that group's task card
+- **AND** `groups` is `Record<string, string | { title: string; maxDetails?: number }>` — group key to display title mapping for multi-group files, whose values may be a plain title string (legacy form) or an object carrying a per-group `maxDetails` override
+- **AND** `extract` is `Record<string, { from: string; pattern?: string }>` — virtual args derived from real args via aliasing or regex extraction
 
 #### Scenario: Simple config with static labels
 
@@ -362,16 +360,7 @@ The system SHALL support dot-notated arg paths in template placeholders for acce
 
 ### Requirement: Per-Tool Args Enricher Hook
 
-The tool-mapping loader SHALL expose a process-global registry that lets call-site code register a synchronous arg-enricher function for a fully-qualified MCP tool name (e.g. `"mcp__clack__cancel_scheduled_message"`). Registered enrichers SHALL run on the tool's args before `applyArgConfigs` interpolates the label template, allowing the loader to surface synthetic args (e.g. `name` looked up from external state by `id`) that Claude did not directly pass to the tool.
-
-The hook SHALL be:
-
-- **Synchronous.** Enricher functions accept `(args: ToolArgs) => ToolArgs` and SHALL NOT perform async I/O.
-- **Composable.** Multiple enrichers MAY be registered for the same tool name and SHALL run in registration order; each enricher receives the output of the previous one.
-- **Defensive.** When an enricher throws, the system SHALL log a warning and fall back to the un-enriched args; label generation SHALL NOT crash.
-- **Idempotent on registration.** Registering the same function for the same tool name twice SHALL produce a single registration.
-
-A test-only escape hatch `clearArgEnrichers()` SHALL be available to reset the registry between unit tests.
+The tool-mapping loader SHALL expose a process-global registry that lets call-site code register a synchronous arg-enricher function for a fully-qualified MCP tool name (e.g. `"mcp__clack__cancel_scheduled_message"`). Registered enrichers SHALL run on the tool's args before `applyArgConfigs` interpolates the label template, surfacing synthetic args (e.g. `name` looked up from external state by `id`) that Claude did not directly pass to the tool.
 
 #### Scenario: Registered enricher augments args before interpolation
 
@@ -393,12 +382,7 @@ A test-only escape hatch `clearArgEnrichers()` SHALL be available to reset the r
 - **WHEN** the tool fires with any args
 - **THEN** the label is generated from the un-enriched args
 - **AND** a warning is logged
-
-#### Scenario: Multiple enrichers compose in registration order
-
-- **GIVEN** two enrichers registered for `"mcp__clack__cancel_scheduled_message"`: the first adds `{ name }`, the second adds `{ extra }`
-- **WHEN** the tool fires with `{ id: "abc" }`
-- **THEN** the args passed to label interpolation contain both `name` and `extra`
+- **AND** label generation does not crash
 
 #### Scenario: clearArgEnrichers resets the registry
 
@@ -406,3 +390,20 @@ A test-only escape hatch `clearArgEnrichers()` SHALL be available to reset the r
 - **WHEN** `clearArgEnrichers()` is called
 - **AND** the tool fires
 - **THEN** the args reach the interpolator unchanged
+- **AND** `clearArgEnrichers()` is a test-only escape hatch for resetting the registry between unit tests
+
+### Requirement: Arg Enricher Hook Properties
+
+Enricher functions SHALL be synchronous, with the signature `(args: ToolArgs) => ToolArgs`, and SHALL NOT perform async I/O. Multiple enrichers MAY be registered for the same tool name and SHALL run in registration order, each receiving the output of the previous one. Registering the same function for the same tool name twice SHALL produce a single registration.
+
+#### Scenario: Multiple enrichers compose in registration order
+
+- **GIVEN** two enrichers registered for `"mcp__clack__cancel_scheduled_message"`: the first adds `{ name }`, the second adds `{ extra }`
+- **WHEN** the tool fires with `{ id: "abc" }`
+- **THEN** the args passed to label interpolation contain both `name` and `extra`
+
+#### Scenario: Duplicate registration is idempotent
+
+- **GIVEN** the same enricher function registered twice for the same tool name
+- **WHEN** the tool fires
+- **THEN** the enricher runs once

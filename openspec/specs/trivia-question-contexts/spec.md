@@ -8,14 +8,7 @@ Adds an optional `contexts` (lens) axis to trivia question generation. When conf
 
 ### Requirement: contexts configuration axis
 
-The system SHALL accept an optional `contexts` configuration field at three cascade tiers: `config.trivia.contexts`, `SeasonEntry.contexts`, and `SeasonFormatSlot.contexts`. The value SHALL be an array of `{ name: string; weight?: number }` entries, where:
-
-- `name` MUST be a string (possibly empty — the empty string is a first-class value meaning "no specific lean").
-- `weight`, when present, MUST be a positive number; when absent, defaults to `1`.
-- The array MUST contain at least one entry when present.
-- Within a single `contexts` array, all `name` values MUST be unique (whitespace-trimmed, case-sensitive).
-
-Resolution priority on each `get_ideas` call SHALL be: slot → season → config. When no tier provides `contexts`, the system SHALL treat the contexts axis as absent (no `contextPriority` is rolled or returned).
+The system SHALL accept an optional `contexts` field at three cascade tiers — `config.trivia.contexts`, `SeasonEntry.contexts`, and `SeasonFormatSlot.contexts` — as a non-empty array of `{ name: string; weight?: number }` entries whose `name` values MUST be unique (whitespace-trimmed, case-sensitive) and whose `weight` MUST be positive, defaulting to `1`. Each `get_ideas` call SHALL resolve it slot → season → config.
 
 #### Scenario: contexts absent at every tier
 
@@ -46,6 +39,13 @@ Resolution priority on each `get_ideas` call SHALL be: slot → season → confi
 - **GIVEN** `contexts: [{ name: "Local", weight: 3 }, { name: "", weight: 1 }]`
 - **WHEN** `get_ideas` is called
 - **THEN** `contextPriority` contains both `"Local"` and `""` in some order
+- **AND** the empty string is a first-class `name` value meaning "no specific lean"
+
+#### Scenario: Absent weight defaults to 1
+
+- **GIVEN** `contexts: [{ name: "A" }, { name: "B", weight: 1 }]`
+- **WHEN** `get_ideas` is called many times
+- **THEN** `"A"` and `"B"` each lead `contextPriority` approximately half of the time
 
 #### Scenario: Empty contexts array rejected
 
@@ -67,7 +67,7 @@ Resolution priority on each `get_ideas` call SHALL be: slot → season → confi
 
 ### Requirement: contextPriority is a weighted-random ordered priority list
 
-When `contexts` is resolved at any cascade tier on a `get_ideas` call, the system SHALL produce `contextPriority: string[]` by performing weighted random sampling without replacement of the resolved contexts. Each call SHALL freshly roll the order — there SHALL be no caching across calls. The result SHALL be a permutation of every resolved context's `name`. Probability of a context appearing at index 0 SHALL be proportional to its weight relative to total weight of remaining contexts at each step.
+When `contexts` is resolved at any cascade tier on a `get_ideas` call, the system SHALL produce `contextPriority: string[]`, a permutation of every resolved context's `name`, by weighted random sampling without replacement: at each step a context's probability of being picked SHALL be proportional to its weight relative to the total weight of the remaining contexts. Each call SHALL freshly roll the order, with no caching across calls.
 
 #### Scenario: Order varies across calls
 
@@ -88,18 +88,21 @@ When `contexts` is resolved at any cascade tier on a `get_ideas` call, the syste
 
 ### Requirement: Prompt instructs Claude to descend the priority list
 
-The scheduled question-posting prompt SHALL instruct Claude to:
-
-1. Treat `contextPriority[0]` as the preferred lens and use it as the slant when drafting the question (the question text should reflect or be informed by that lens).
-2. When the current lens yields no usable question (topical: no recent newsworthy event; fact: no interesting angle within that lens), descend to `contextPriority[1]`, then `[2]`, etc.
-3. The empty-string entry, when reached, indicates "no specific lean" — Claude generates without applying a lens to the statement.
-4. The priority list is exhaustively tried; only after every entry has been attempted (including the empty-string entry if present) does the prompt instruct Claude to re-call `get_ideas`.
+The scheduled question-posting prompt SHALL instruct Claude to treat `contextPriority[0]` as the preferred lens and use it as the slant when drafting the question, to descend to `contextPriority[1]`, then `[2]`, etc. when the current lens yields no usable question, and to re-call `get_ideas` only after every entry has been attempted (including the empty-string entry if present).
 
 #### Scenario: Prompt requires using contextPriority[0] first
 
 - **GIVEN** `contextPriority: ["Local", "International", ""]`
 - **WHEN** the prompt branches
 - **THEN** the prompt instructs Claude to attempt the question with `"Local"` as the lens first
+- **AND** the question text should reflect or be informed by that lens
+
+#### Scenario: Unusable lens descends to the next entry
+
+- **GIVEN** `contextPriority: ["Local", "International", ""]`
+- **WHEN** `"Local"` yields no usable question (topical: no recent newsworthy event; fact: no interesting angle within that lens)
+- **THEN** the prompt instructs Claude to try `"International"` next, then `""`
+- **AND** only after all three are attempted does the prompt instruct Claude to re-call `get_ideas`
 
 #### Scenario: Empty-string lens means no slant
 
@@ -115,12 +118,7 @@ The scheduled question-posting prompt SHALL instruct Claude to:
 
 ### Requirement: save_question stores and validates the used context
 
-The `save_question` MCP tool SHALL accept an optional `context: string` argument indicating which lens (from `contextPriority`) was used to write the question. When provided, the tool SHALL validate that:
-
-- The value is a string (the empty string is a valid value).
-- When non-empty, the value MUST appear in the active `contexts` resolved for the current question's slot/season/config (case-sensitive match against the `name` field of any entry).
-
-When `context` is an empty string OR is not provided, the tool SHALL omit the `context` field on the persisted record. When `context` is a non-empty string that passes validation, the tool SHALL persist `context: string` on the question record.
+The `save_question` MCP tool SHALL accept an optional `context: string` argument naming the lens (from `contextPriority`) used to write the question. A non-empty value MUST appear in the active `contexts` resolved for the current question's slot/season/config (case-sensitive match against any entry's `name`) and SHALL be persisted as `context: string` on the question record; an empty or absent value SHALL leave `context` off the record.
 
 #### Scenario: Valid non-empty context stored
 

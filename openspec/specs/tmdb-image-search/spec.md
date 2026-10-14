@@ -7,13 +7,18 @@ Free-key TMDB MCP tools for visual trivia: `find_movie` / `find_tv` resolve a qu
 
 ### Requirement: Three MCP tools — one per TMDB content kind
 
-The plugin SHALL expose three MCP tools on its always-on default server:
+The plugin SHALL expose three MCP tools on its always-on default server: `find_movie` (searches movies, returns a textless backdrop scene still), `find_tv` (searches TV series, returns a textless backdrop scene still), and `find_person` (searches people — actors / crew — and returns a profile headshot). Each tool SHALL accept one required argument `query: string`.
 
-- `find_movie` — searches movies, returns a textless backdrop (scene still).
-- `find_tv` — searches TV series, returns a textless backdrop (scene still).
-- `find_person` — searches people (actors / crew), returns a profile headshot.
+#### Scenario: Query bounds are checked in-handler
 
-Each tool SHALL accept one required argument `query: string` (non-blank — a whitespace-only query counts as empty — and ≤ 200 characters after trimming; violations SHALL be rejected in-handler with a structured error, never a schema-level throw). Each tool's DESCRIPTION SHALL state its category fit (e.g. `find_movie` → "Best for the Movies category") so trivia's prompt — which discovers image sources by description, not by tool name — routes by the rolled category. Tool names are NOT load-bearing.
+- **WHEN** a tool receives a `query` that is blank (a whitespace-only query counts as empty) or longer than 200 characters after trimming
+- **THEN** it is rejected in-handler with a structured error, never a schema-level throw
+
+#### Scenario: Descriptions state the category fit
+
+- **WHEN** Claude reads the tool descriptions
+- **THEN** each DESCRIPTION states its category fit (e.g. `find_movie` → "Best for the Movies category"), so trivia's prompt — which discovers image sources by description, not by tool name — routes by the rolled category
+- **AND** tool names are NOT load-bearing
 
 #### Scenario: Movies category routes to find_movie
 
@@ -40,15 +45,16 @@ Each tool SHALL accept one required argument `query: string` (non-blank — a wh
 
 ### Requirement: Textless backdrops for movies and TV — no poster fallback
 
-`find_movie` and `find_tv` SHALL return a **textless backdrop** (a scene still with no language tag), resolved as follows:
+`find_movie` and `find_tv` SHALL return a **textless backdrop** (a scene still with no language tag). The tools SHALL NOT return a poster, and SHALL NOT fall back to a poster when no textless backdrop exists — a poster carries the title and would spoil a "guess the title/series" question.
 
-1. Search the relevant endpoint; select a candidate result per the result-selection requirement.
-2. GET `/{movie|tv}/{id}/images?include_image_language=null` and read `backdrops[]`.
-3. Select the backdrop with the highest `vote_average` (ties broken by array order).
-4. If `backdrops[]` is empty but the search result's `backdrop_path` is non-null, use `backdrop_path`.
-5. If neither yields a backdrop, treat the candidate as unusable and advance to the next candidate (per the result-selection requirement); if no candidate yields a backdrop, return `{ kind: "notFound" }`.
+#### Scenario: Backdrop resolution steps
 
-The tools SHALL NOT return a poster, and SHALL NOT fall back to a poster when no textless backdrop exists — a poster carries the title and would spoil a "guess the title/series" question.
+- **WHEN** `find_movie` or `find_tv` resolves a backdrop
+- **THEN** it searches the relevant endpoint and selects a candidate result per the result-selection requirement
+- **AND** it GETs `/{movie|tv}/{id}/images?include_image_language=null` and reads `backdrops[]`
+- **AND** it selects the backdrop with the highest `vote_average` (ties broken by array order)
+- **AND** if `backdrops[]` is empty but the search result's `backdrop_path` is non-null, it uses `backdrop_path`
+- **AND** if neither yields a backdrop, it treats the candidate as unusable and advances to the next candidate (per the result-selection requirement); if no candidate yields a backdrop, it returns `{ kind: "notFound" }`
 
 #### Scenario: Movie backdrop selected by highest vote
 
@@ -93,12 +99,13 @@ The tools SHALL NOT return a poster, and SHALL NOT fall back to a poster when no
 
 ### Requirement: Multimodal data-mode return per the visual-questions contract
 
-On success, each tool SHALL return a multimodal MCP tool result containing:
+On success, each tool SHALL return a multimodal MCP tool result containing an **image content block** in data mode and a **text content block** with JSON metadata. `imageUrl` SHALL be the full TMDB CDN URL of the same image whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks (unsupported by MCP `CallToolResult`).
 
-1. An **image content block** in data mode: `{ "type": "image", "data": "<base64 of the downloaded TMDB CDN image>", "mimeType": "image/<jpeg|png|webp>" }` (MIME detected via `Content-Type`, fallback `image/jpeg`).
-2. A **text content block** with JSON metadata: `{ "source": "tmdb", "subjectId": "<namespaced>", "title": "<canonical title>", "imageUrl": "<TMDB CDN URL>", "license": "CC BY-NC 4.0", "attribution": "Data and images via TMDB (themoviedb.org)", "format": "data" }`.
+#### Scenario: Content block shapes
 
-`imageUrl` SHALL be the full TMDB CDN URL of the same image whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks (unsupported by MCP `CallToolResult`).
+- **WHEN** a tool succeeds
+- **THEN** the image block is `{ "type": "image", "data": "<base64 of the downloaded TMDB CDN image>", "mimeType": "image/<jpeg|png|webp>" }` (MIME detected via `Content-Type`, fallback `image/jpeg`)
+- **AND** the text block is `{ "source": "tmdb", "subjectId": "<namespaced>", "title": "<canonical title>", "imageUrl": "<TMDB CDN URL>", "license": "CC BY-NC 4.0", "attribution": "Data and images via TMDB (themoviedb.org)", "format": "data" }`
 
 #### Scenario: Successful movie lookup is multimodal
 
@@ -137,12 +144,18 @@ The plugin SHALL NOT use `original` and SHALL NOT expose size as a tool argument
 
 ### Requirement: Result selection — first usable result, bounded candidate budget
 
-Each tool SHALL iterate `results[]` in TMDB rank order, capped at index 10:
+Each tool SHALL iterate `results[]` in TMDB rank order, capped at index 10. When no usable result is found within the cap/budget, the tool SHALL return `{ kind: "notFound" }`. When the search returns zero results, the tool SHALL return `{ kind: "notFound" }`.
 
-- `find_movie` / `find_tv`: attempt the textless-backdrop resolution (per its requirement) on a candidate result. If a candidate yields no backdrop, advance to the next. The plugin SHALL attempt the `/images` hop on at most the first 3 candidate results before giving up; when all 3 yield no backdrop, the tool SHALL return `{ kind: "notFound" }` without evaluating further results (the index-10 cap binds only when the search returns fewer usable candidates).
-- `find_person`: skip results with null `profile_path`; the first with a profile wins.
+#### Scenario: Movie/TV candidate budget
 
-When no usable result is found within the cap/budget, the tool SHALL return `{ kind: "notFound" }`. When the search returns zero results, the tool SHALL return `{ kind: "notFound" }`.
+- **WHEN** `find_movie` / `find_tv` iterate candidates
+- **THEN** each candidate gets the textless-backdrop resolution (per its requirement), and a candidate with no backdrop advances to the next
+- **AND** the `/images` hop is attempted on at most the first 3 candidate results; when all 3 yield no backdrop, the tool returns `{ kind: "notFound" }` without evaluating further results (the index-10 cap binds only when the search returns fewer usable candidates)
+
+#### Scenario: Person selection
+
+- **WHEN** `find_person` iterates
+- **THEN** it skips results with null `profile_path` and the first with a profile wins
 
 #### Scenario: First candidate has no backdrop — second candidate used
 
@@ -158,7 +171,17 @@ When no usable result is found within the cap/budget, the tool SHALL return `{ k
 
 ### Requirement: keyMissing returned when the token is unset
 
-The plugin SHALL load successfully when no TMDB token is configured. It SHALL read the token from `process.env.TMDB_READ_TOKEN` (set in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below)) and SHALL NOT import core config. When the token is unset/blank, every tool call SHALL return `{ kind: "keyMissing", message: "<message naming TMDB_READ_TOKEN / <secure>/auth/.env>" }` without making any HTTP request. The plugin SHALL NOT throw, fail to load, or log errors when the token is unset.
+The plugin SHALL load successfully when no TMDB token is configured. It SHALL read the token from `process.env.TMDB_READ_TOKEN` and SHALL NOT import core config. When the token is unset/blank, every tool call SHALL return `{ kind: "keyMissing", message: "<message naming TMDB_READ_TOKEN / <secure>/auth/.env>" }` without making any HTTP request.
+
+#### Scenario: Token location
+
+- **WHEN** an operator configures the token
+- **THEN** `TMDB_READ_TOKEN` is set in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` above)
+
+#### Scenario: Unset token is silent
+
+- **WHEN** the token is unset
+- **THEN** the plugin does not throw, fail to load, or log errors
 
 #### Scenario: No token — keyMissing returned
 
@@ -192,17 +215,21 @@ The plugin SHALL authenticate with TMDB using `Authorization: Bearer <token>` (t
 
 ### Requirement: Structured error returns on failure
 
-The plugin SHALL return a structured error (matching the visual-questions `SourceError` shape) on every failure mode and SHALL NOT throw out of any tool call:
+The plugin SHALL return a structured error (matching the visual-questions `SourceError` shape) on every failure mode and SHALL NOT throw out of any tool call. Each failure mode SHALL map to one of `keyMissing`, `notFound`, `rateLimit`, `network`, `tooLarge`, `unsupportedFormat`, or `unknown`.
 
-- `keyMissing` — token unset.
-- `notFound` — zero results, no usable image within the cap/budget, or a blank/oversized query.
-- `rateLimit` — 429 on initial and on one bounded retry.
-- `network` — 5xx (after one retry), timeout, connection failure, or a CDN download failure.
-- `tooLarge` — downloaded image exceeds the 5 MB cap.
-- `unsupportedFormat` — the CDN returns an SVG or a non-image Content-Type.
-- `unknown` — 200 with valid JSON but a missing/malformed `results` (or `backdrops`) field.
+#### Scenario: Failure modes map to error kinds
 
-"Bounded retry" means exactly one retry per failed request (429 → one ~1s jittered retry; 5xx → one ~500ms jittered retry). Timeouts and connection failures are not retried.
+- **WHEN** a tool call fails
+- **THEN** `keyMissing` covers token unset, and `notFound` covers zero results, no usable image within the cap/budget, or a blank/oversized query
+- **AND** `rateLimit` covers 429 on initial and on one bounded retry, and `network` covers 5xx (after one retry), timeout, connection failure, or a CDN download failure
+- **AND** `tooLarge` covers a downloaded image exceeding the 5 MB cap, and `unsupportedFormat` covers the CDN returning an SVG or a non-image Content-Type
+- **AND** `unknown` covers 200 with valid JSON but a missing/malformed `results` (or `backdrops`) field
+
+#### Scenario: Bounded retry
+
+- **WHEN** a request fails with a retryable status
+- **THEN** "bounded retry" means exactly one retry per failed request (429 → one ~1s jittered retry; 5xx → one ~500ms jittered retry)
+- **AND** timeouts and connection failures are not retried
 
 #### Scenario: 429 retry exhaustion — rateLimit
 

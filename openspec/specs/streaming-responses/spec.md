@@ -8,9 +8,7 @@ Manage Slack chat streams for Claude queries, displaying real-time tool call pro
 
 ### Requirement: Stream Lifecycle
 
-The system SHALL manage a Slack chat stream for each Claude query, using `chat.startStream` to begin, `chat.appendStream` to send task updates, and `chat.stopStream` to finalize the response with the answer and action buttons. The streamer SHALL also expose the message timestamp for post-delivery operations such as deletion. The streamer SHALL transparently rotate to a new chat stream **only reactively** — when `appendStream` fails with a recoverable error code (see the Reactive Stream Rollover requirement). There is no scheduled/preemptive rotation. Under the `streamThenUpdate` task-card transport the card instead moves onto `chat.update` edits of the same message (see the Task-Card Transport requirement), and rollover applies only when that message's `ts` is not yet known. Reactive rollover is unbounded: the streamer enters failed state only when rollover is not attempted (non-recoverable code, `stopped_by_user`) or when the new stream itself fails to open.
-
-A stream MAY be started in **deferred** mode (see the `deferred-progress-surface` capability). In deferred mode `start()` SHALL construct the chat-stream handle but SHALL NOT append the initial thinking task, so no Slack message is created until the stream commits. A successful `start()` therefore does not imply that a Slack message exists.
+The system SHALL manage a Slack chat stream for each Claude query, using `chat.startStream` to begin, `chat.appendStream` to send task updates, and `chat.stopStream` to finalize the response with the answer and action buttons. The streamer SHALL also expose the message timestamp for post-delivery operations such as deletion. A stream MAY be started in **deferred** mode (see the `deferred-progress-surface` capability).
 
 #### Scenario: Stream started on query begin
 
@@ -23,7 +21,8 @@ A stream MAY be started in **deferred** mode (see the `deferred-progress-surface
 - **WHEN** a Claude query begins processing with a deferred stream
 - **THEN** the system constructs the chat-stream handle
 - **AND** does NOT append the initial thinking task
-- **AND** no Slack message exists for the stream
+- **AND** no Slack message exists for the stream until it commits
+- **AND** the successful `start()` therefore does not imply that a Slack message exists
 
 #### Scenario: Message timestamp captured on first append
 
@@ -111,9 +110,36 @@ A stream MAY be started in **deferred** mode (see the `deferred-progress-surface
 - **AND** the thinking indicator and all task cards across every block disappear from Slack
 - **AND** when `getAllMessageTss()` returns an empty array (a deferred stream that never committed), no `chat.delete` call is made
 
+### Requirement: Stream Rotation Is Reactive Only
+
+The streamer SHALL transparently rotate to a new chat stream **only reactively** — when `appendStream` fails with a recoverable error code (see the Reactive Stream Rollover requirement); there is no scheduled/preemptive rotation. Under the `streamThenUpdate` transport the card SHALL instead move onto `chat.update` edits of the same message (see Task-Card Transport), with rollover only while that message's `ts` is unknown.
+
+#### Scenario: No preemptive rotation
+
+- **WHEN** a chat stream has been open for any length of time and no append has failed with a recoverable code
+- **THEN** the streamer does not rotate to a new chat stream
+
+#### Scenario: Failed state only when rollover is skipped or its open fails
+
+- **WHEN** an append fails and reactive rollover runs
+- **THEN** rollover is unbounded
+- **AND** the streamer enters failed state only when rollover is not attempted (non-recoverable code, `stopped_by_user`) or when the new stream itself fails to open
+
 ### Requirement: Reactive Stream Rollover
 
-When an `appendStream` call fails with a recoverable Slack error code (`message_not_in_streaming_state` or `message_not_found`) under the default `stream` task-card transport (or under `streamThenUpdate` before the card's message `ts` is known), the system SHALL open a new chat stream in the same channel and thread to continue posting task cards. Reactive rollover is **unbounded** — there is no cap on the number of rollovers per `SlackStreamer` instance; a long-running task may open as many continuation blocks as Slack expiries require. Rollover is guarded so that a single expired stream produces exactly one rollover (see the Stream Generation Guard requirement). The new stream SHALL act as a clean continuation: no internal stream state (open groups, task mappings, active-task tracking) carries over to the new block, and the thinking-finalized flag SHALL be reset so the thinking task title can be updated independently on the new block. In-flight task tracking SHALL be re-emitted on the new block so that subsequent `tool_end` events for tasks that were running when rotation occurred are not silently dropped. The system SHALL retain a per-instance ordered list of every `messageTs` the streamer has opened so that callers that need to clean up the streamer's footprint (skip, cancel, top-level repost) can reach every block.
+When an `appendStream` call fails with a recoverable Slack error code (`message_not_in_streaming_state` or `message_not_found`) under the default `stream` task-card transport (or under `streamThenUpdate` before the card's message `ts` is known), the system SHALL open a new chat stream in the same channel and thread to continue posting task cards, as a clean continuation of the old one.
+
+#### Scenario: Rollover is unbounded and single per expiry
+
+- **WHEN** Slack expires streams repeatedly during a long-running task
+- **THEN** there is no cap on the number of rollovers per `SlackStreamer` instance, and the task may open as many continuation blocks as Slack expiries require
+- **AND** rollover is guarded so that a single expired stream produces exactly one rollover (see the Stream Generation Guard requirement)
+
+#### Scenario: Every opened block remains reachable
+
+- **WHEN** a streamer has rolled over one or more times
+- **THEN** the system retains a per-instance ordered list of every `messageTs` the streamer has opened
+- **AND** callers that need to clean up the streamer's footprint (skip, cancel, top-level repost) can reach every block
 
 #### Scenario: Recoverable failure triggers reactive rollover
 
@@ -136,14 +162,14 @@ When an `appendStream` call fails with a recoverable Slack error code (`message_
 
 - **WHEN** a reactive rollover succeeds and a new chat stream is opened
 - **THEN** the first append against the new stream SHALL be a `task_update` chunk targeting the thinking task id with `in_progress` status and title `"Continuing previous stream…"`
-- **AND** the `thinkingFinalized` flag SHALL be reset so that the title can subsequently follow the existing lifecycle (matches current tool when a tool starts, reverts to the default thinking title when tools idle)
+- **AND** the `thinkingFinalized` flag SHALL be reset so the thinking task title can be updated independently on the new block and can subsequently follow the existing lifecycle (matches current tool when a tool starts, reverts to the default thinking title when tools idle)
 
 #### Scenario: Stream-local state is cleared and in-flight tasks re-emitted on reactive rollover
 
 - **WHEN** a reactive rollover begins
 - **THEN** the system SHALL snapshot every entry in `activeTasks` and the corresponding `taskLabels` value before clearing
 - **AND** on the prior block, every snapshotted in-flight task SHALL be marked `complete` via a final `task_update` append (silently swallowed if it fails — the block is about to be abandoned)
-- **AND** the `openGroup`, `taskSlack`, `taskLabels`, and `activeTasks` collections SHALL be cleared
+- **AND** the `openGroup`, `taskSlack`, `taskLabels`, and `activeTasks` collections SHALL be cleared, so no internal stream state (open groups, task mappings, active-task tracking) carries over to the new block
 - **AND** `lastEventAt` and `lastKeepaliveTickAt` SHALL be reset to the current time
 - **AND** the previous block's `messageTs` SHALL be appended to the per-instance message timestamp list
 - **AND** the current `messageTs` SHALL be cleared so that the first append on the new stream captures the new stream's ts
@@ -165,7 +191,7 @@ When an `appendStream` call fails with a recoverable Slack error code (`message_
 
 - **WHEN** a `tool_end` event arrives for a taskId that was in-flight at rollover time and was re-emitted on the new block
 - **THEN** `handleEvent` SHALL find the slackId in the new block's `taskSlack`
-- **AND** SHALL mark the re-emitted task `complete` on the new block as normal
+- **AND** SHALL mark the re-emitted task `complete` on the new block as normal, so `tool_end` events for tasks running when rotation occurred are not silently dropped
 
 #### Scenario: tool_start in the new block opens a fresh task card
 
@@ -204,7 +230,7 @@ When `appendStream` fails with `stopped_by_user`, the system SHALL recognize the
 
 ### Requirement: All-Blocks Message Timestamp Accessor
 
-The `SlackStreamer` SHALL expose a public method `getAllMessageTss(): string[]` that returns every `messageTs` the streamer has opened, in chronological order (oldest first). Callers that need to delete the streamer's full footprint (skip, cancel, top-level repost) SHALL iterate this list and call `chat.delete` for each ts. The existing `getMessageTs(): string | undefined` accessor SHALL continue to return the latest block's ts (where the final answer is rendered), which is also the only ts when no rollover occurred.
+The `SlackStreamer` SHALL expose a public method `getAllMessageTss(): string[]` that returns every `messageTs` the streamer has opened, in chronological order (oldest first). The `getMessageTs(): string | undefined` accessor SHALL return the latest block's ts (where the final answer is rendered), which is also the only ts when no rollover occurred.
 
 #### Scenario: getAllMessageTss returns one ts when no rollover happened
 
@@ -224,15 +250,13 @@ The `SlackStreamer` SHALL expose a public method `getAllMessageTss(): string[]` 
 
 #### Scenario: Skip/cancel/top-level callers iterate getAllMessageTss
 
-- **WHEN** `handleSkip`, `handleCancellation`, or `postTopLevel` (in `handlerResponse.ts`) needs to remove the streamer's messages
+- **WHEN** `handleSkip`, `handleCancellation`, or `postTopLevel` (in `handlerResponse.ts`) — or any caller deleting the streamer's full footprint (skip, cancel, top-level repost) — needs to remove the streamer's messages
 - **THEN** the caller SHALL iterate `getAllMessageTss()` and call `chat.delete` for each ts
 - **AND** an individual `chat.delete` failure SHALL NOT halt iteration — the remaining tss SHALL still be attempted, with each failure logged at `warn` level
 
 ### Requirement: Stream Keepalive
 
-The system SHALL periodically send keepalive appends to prevent Slack from expiring the chat stream during idle periods. Keepalive content SHALL target every currently in-progress task that has been running for at least a visible-progress threshold, updating the task's title with a live elapsed-time suffix and appending incremental content to the task's details field to ensure Slack registers the update as activity.
-
-The keepalive timer SHALL NOT run while a deferred stream is uncommitted, since a keepalive append would create the very message deferral withholds. It SHALL start when the stream commits. Once running, keepalive behaves identically for a committed deferred stream and a non-deferred stream.
+The system SHALL periodically send keepalive appends to prevent Slack from expiring the chat stream during idle periods. Keepalive content SHALL target every in-progress task running for at least a visible-progress threshold, adding a live elapsed-time suffix to its title and incremental content to its details field. The keepalive timer SHALL NOT run while a deferred stream is uncommitted, and SHALL start when the stream commits.
 
 #### Scenario: Keepalive timer started after stream starts
 
@@ -243,12 +267,13 @@ The keepalive timer SHALL NOT run while a deferred stream is uncommitted, since 
 
 - **WHEN** a deferred stream has started but not committed
 - **THEN** no keepalive timer is running
-- **AND** no keepalive append is emitted regardless of elapsed time
+- **AND** no keepalive append is emitted regardless of elapsed time, since a keepalive append would create the very message deferral withholds
 
 #### Scenario: Keepalive starts on commit
 
 - **WHEN** a deferred stream commits and opens its card
 - **THEN** the periodic keepalive timer is started at the same fixed interval
+- **AND** once running, keepalive behaves identically for a committed deferred stream and a non-deferred stream
 
 #### Scenario: Per-task tracking of in-progress work
 
@@ -263,7 +288,7 @@ The keepalive timer SHALL NOT run while a deferred stream is uncommitted, since 
 
 - **WHEN** the keepalive timer fires and an in-progress task has been running for at least 30 seconds
 - **THEN** the system appends a `task_update` chunk for that task containing a `title` with the current base title plus a ` :stopwatch: {elapsed}` suffix (where `{elapsed}` is formatted as `45s`, `1m 5s`, etc.)
-- **AND** the chunk contains a `details` field appending `" ."` (or `"\n ."` on the first decoration tick for that task) to accumulate a visible dot trail
+- **AND** the chunk contains a `details` field appending `" ."` (or `"\n ."` on the first decoration tick for that task) to accumulate a visible dot trail, ensuring Slack registers the update as activity
 
 #### Scenario: Fast tasks not decorated
 
@@ -321,7 +346,7 @@ The keepalive timer SHALL NOT run while a deferred stream is uncommitted, since 
 
 ### Requirement: Tool Call Progress
 
-The system SHALL display Claude's tool calls as task cards within a plan block, updated in real-time as tools execute. Consecutive same-group tool calls collapse into a single task card; the header title increments a `(<count>)` suffix on every call, and each call appends a detail line below the header up to the group's resolved `maxDetails` cap. The first call that exceeds the cap (i.e. call number `maxDetails + 1`) SHALL append a single `…` overflow marker line in place of its detail. Every subsequent same-group call SHALL continue to advance the header count but SHALL NOT append any further detail line — the marker is emitted exactly once per group, regardless of how many calls overflow the cap. When `maxDetails` is `0`, no detail lines (including the marker) are emitted at all.
+The system SHALL display Claude's tool calls as task cards within a plan block, updated in real-time as tools execute. Consecutive same-group tool calls SHALL collapse into a single task card whose header title increments a `(<count>)` suffix on every call, each call appending a detail line below the header up to the group's resolved `maxDetails` cap.
 
 #### Scenario: Thinking task lifecycle
 
@@ -368,13 +393,13 @@ The system SHALL display Claude's tool calls as task cards within a plan block, 
 
 - **WHEN** a seventh, eighth, or later tool joins the same open group whose cap has already been marked
 - **THEN** the system SHALL NOT append any additional detail line for those calls
-- **AND** the marker SHALL remain a single `…` entry — it is NOT emitted again per call
+- **AND** the marker SHALL remain a single `…` entry — it is emitted exactly once per group, NOT again per call, regardless of how many calls overflow the cap
 - **AND** the header count SHALL continue to advance with each call
 
 #### Scenario: Cap of zero produces a header-only task card
 
 - **WHEN** a group is opened with a resolved `maxDetails` of `0`
-- **THEN** the task card SHALL be created with the group's title and no detail lines (no `…` marker either)
+- **THEN** the task card SHALL be created with the group's title and no detail lines at all (no `…` marker either)
 - **AND** subsequent calls in the group SHALL increment only the header count
 
 #### Scenario: Re-emission of grouped details respects the cap
@@ -532,12 +557,16 @@ The system SHALL support a `silentThinking` mode in `executeAndDeliver` that byp
 
 ### Requirement: Stream Generation Guard
 
-The `SlackStreamer` SHALL track a monotonically increasing `generation` counter that identifies the current chat stream. The counter SHALL be incremented immediately after each successful chat stream open (both at `start()` and on every successful reactive rollover), after `this.chatStreamer` has been reassigned to the new stream — so any append that observes the new generation also observes the new stream handle. Each `append()` SHALL snapshot the current generation before issuing its API call. On a recoverable append failure, the streamer SHALL roll over only if the snapshotted generation still equals the current generation; otherwise the stream has already been rolled over by a sibling append and the failing append SHALL NOT trigger a second rollover — it SHALL instead replay onto the current stream, or return without appending and without error if the filtered replay list is empty. The generation compare covers the window AFTER a rollover has completed; a single-flight in-flight-rollover guard covers the window DURING a rollover (a sibling failing while `openChatStream` is still awaiting SHALL await the same in-flight rollover and then replay, never start a second one). Together they guarantee that a single expired stream — which causes every in-flight fire-and-forget append (events and keepalive) to reject — produces exactly one rollover and exactly one new block.
+The `SlackStreamer` SHALL track a monotonically increasing `generation` counter identifying the current chat stream, incremented right after each successful stream open (at `start()` and on each successful reactive rollover), after `this.chatStreamer` is reassigned to the new stream — so any append observing the new generation also observes the new stream handle. Each `append()` SHALL snapshot the current generation before issuing its API call.
 
 #### Scenario: Generation bumped on each successful stream open
 
 - **WHEN** a chat stream is opened successfully at `start()` or during a rollover
 - **THEN** the `generation` counter SHALL increment by 1 after the open succeeds
+
+### Requirement: Rollover Only From the Live Generation
+
+On a recoverable append failure, the streamer SHALL roll over only if the snapshotted generation still equals the current generation; otherwise the stream has already been rolled over by a sibling append, and the failing append SHALL NOT trigger a second rollover — it SHALL instead replay onto the current stream, or return without appending and without error if the filtered replay list is empty.
 
 #### Scenario: First failing append from the live generation rolls over
 
@@ -554,6 +583,16 @@ The `SlackStreamer` SHALL track a monotonically increasing `generation` counter 
 - **AND** SHALL instead replay the failing chunks (excluding any thinking-task-id chunk) onto the current stream, or drop them if the replay list is empty
 - **AND** the `reactiveRolloverCount` SHALL NOT increment for this append
 
+### Requirement: Single-Flight Rollover Guard
+
+The generation compare SHALL cover the window AFTER a rollover has completed, and a single-flight in-flight-rollover guard SHALL cover the window DURING a rollover. Together they SHALL guarantee that a single expired stream — which causes every in-flight fire-and-forget append (events and keepalive) to reject — produces exactly one rollover and exactly one new block.
+
+#### Scenario: Sibling failing during a rollover awaits it
+
+- **WHEN** a sibling append fails while `openChatStream` is still awaiting for an in-flight rollover
+- **THEN** the sibling awaits the same in-flight rollover and then replays
+- **AND** it never starts a second rollover
+
 #### Scenario: Concurrent expiry rejections collapse to one rollover
 
 - **WHEN** a stream expires and multiple in-flight fire-and-forget appends (e.g. a keepalive tick plus one or more tool-event appends) all reject with a recoverable code in the same window
@@ -563,7 +602,7 @@ The `SlackStreamer` SHALL track a monotonically increasing `generation` counter 
 
 ### Requirement: Task-Card Transport
 
-The system SHALL select how the task card reaches Slack from `config.streaming.taskCardTransport` (fail-fast zod; `"stream"` or `"streamThenUpdate"`; absent → `"stream"`). `"stream"` SHALL behave exactly as the Stream Lifecycle and Reactive Stream Rollover requirements describe. Under `"streamThenUpdate"` the streamer SHALL keep a projection of every task card it has sent (title and status replaced per update, details appended) and SHALL move the card off the chat stream onto `chat.update` edits of the same message, rendered as one Block Kit `plan` block of `task_card` entries (at most 50: the thinking row plus the 49 most recent). The move is a **handover**: it happens at most once per streamer, never opens a second message, and after it every task update, keepalive tick, and the final answer is a `chat.update` of that message.
+The system SHALL select how the task card reaches Slack from `config.streaming.taskCardTransport` (fail-fast zod; `"stream"` or `"streamThenUpdate"`; absent → `"stream"`). `"stream"` SHALL behave exactly as the Stream Lifecycle and Reactive Stream Rollover requirements describe. Under `"streamThenUpdate"` the streamer SHALL move the card off the chat stream onto `chat.update` edits of the same message (a **handover**).
 
 #### Scenario: Timed handover before Slack seals the stream
 
@@ -594,3 +633,17 @@ The system SHALL select how the task card reaches Slack from `config.streaming.t
 - **WHEN** `taskCardTransport` is absent or `"stream"`
 - **THEN** the streamer SHALL NOT schedule a handover and SHALL NOT call `chat.update` for the card
 - **AND** a recoverable append failure SHALL roll over per the Reactive Stream Rollover requirement
+
+### Requirement: Task-Card Projection and Handover
+
+Under `"streamThenUpdate"` the streamer SHALL keep a projection of every task card it has sent (title and status replaced per update, details appended), rendered after handover as one Block Kit `plan` block of `task_card` entries (at most 50: the thinking row plus the 49 most recent). The handover SHALL happen at most once per streamer and SHALL never open a second message.
+
+#### Scenario: Everything after the handover edits the same message
+
+- **WHEN** the handover has happened
+- **THEN** every task update, keepalive tick, and the final answer is a `chat.update` of that message
+
+#### Scenario: Projection keeps the thinking row and the most recent cards
+
+- **WHEN** more than 49 task cards besides the thinking row have been sent
+- **THEN** the rendered `plan` block holds at most 50 `task_card` entries: the thinking row plus the 49 most recent

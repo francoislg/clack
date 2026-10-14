@@ -1,11 +1,17 @@
 # trivia-answering-strategy Specification
 
 ## Purpose
-TBD - created by archiving change refactor-trivia-answering-strategy. Update Purpose after archive.
+Covers the trivia `AnsweringStrategy` abstraction for answer-slot ownership: its interface, the `IndividualAnswering` implementation, routing of answer writes and verdict flips through the strategy, the scoring-view vs audit-view classification of answer reads, and per-question, stamp-driven strategy selection.
 ## Requirements
 ### Requirement: AnsweringStrategy interface owns answer-slot ownership
 
-The trivia plugin SHALL define an `AnsweringStrategy` interface (in `src/plugins/trivia/answering/`) that is the single abstraction for answer-slot ownership and persistence, exposing: `getCurrentAnswerFor(userId, questionId)`, `answer(userId, questionId, patch, opts)`, `getFinalAnswers(questionId)`, `getAllScoredAnswers()`, `applyVerdict(ownerKey, questionId, patch)`, and `ownerLabel(ownerKey, deps)`. Consumers MUST NOT branch on an answering mode; ownership-specific behavior lives in the strategy implementation (the `AnswerTypeHandler` rule, applied to the ownership axis).
+The trivia plugin SHALL define an `AnsweringStrategy` interface (in `src/plugins/trivia/answering/`) that is the single abstraction for answer-slot ownership and persistence. Consumers MUST NOT branch on an answering mode; ownership-specific behavior lives in the strategy implementation (the `AnswerTypeHandler` rule, applied to the ownership axis).
+
+#### Scenario: Interface members
+
+- **WHEN** a consumer holds an `AnsweringStrategy`
+- **THEN** it exposes `getCurrentAnswerFor(userId, questionId)`, `answer(userId, questionId, patch, opts)`, `getFinalAnswers(questionId)`, and `getAllScoredAnswers()`
+- **AND** it exposes `applyVerdict(ownerKey, questionId, patch)` and `ownerLabel(ownerKey, deps)`
 
 #### Scenario: Consumers resolve ownership through the strategy
 
@@ -52,7 +58,13 @@ The shared clickable vote installer AND freeform's modal-submit persistence SHAL
 
 ### Requirement: Read sites are classified scoring-view or audit-view
 
-Every answer read site SHALL be classified exactly once: **scoring-view** consumers (leaderboard, round summary, reveal buckets, live roster, `retrieve_scores`, settle re-derivation) read through the strategy's projection methods; **audit-view** consumers (`override_answer`, `get_question_history`, cheat flagging/`remove_cheat`, the "See your answer" modal) read raw rows from the data layer directly. A guard test SHALL enforce that scoring-view files do not call `loadAnswers()` directly, with the audit-view files as an explicit allowlist.
+Every answer read site SHALL be classified exactly once as **scoring-view** (reads through the strategy's projection methods) or **audit-view** (reads raw rows from the data layer directly). A guard test SHALL enforce that scoring-view files do not call `loadAnswers()` directly, with the audit-view files as an explicit allowlist.
+
+#### Scenario: Read-site classification
+
+- **WHEN** answer read sites are classified
+- **THEN** the scoring-view consumers are the leaderboard, round summary, reveal buckets, live roster, `retrieve_scores`, and settle re-derivation
+- **AND** the audit-view consumers are `override_answer`, `get_question_history`, cheat flagging/`remove_cheat`, and the "See your answer" modal
 
 #### Scenario: Audit tools keep raw-row access
 

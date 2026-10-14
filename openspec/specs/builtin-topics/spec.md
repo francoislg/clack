@@ -1,7 +1,7 @@
 # builtin-topics Specification
 
 ## Purpose
-TBD - created by archiving change optional-baseline-topics. Update Purpose after archive.
+Covers the instruction topics Clack ships built in, starting with `response-rendering`: its topic-gated Slack rendering guidance, automatic attachment by trigger type, the instructions-only catalog entry for mid-session attach, and the thin baseline submit-response contract stub.
 ## Requirements
 ### Requirement: Built-In `response-rendering` Topic
 
@@ -18,7 +18,7 @@ The system SHALL ship a built-in topic `response-rendering` at `data/default_con
 
 ### Requirement: Auto-Attach By Trigger Type
 
-The system SHALL automatically pre-attach `response-rendering` at session start for every interactive trigger type: `directMessages`, `mentions`, `reactions`, `autoRespond`, `threadReply`, and `channelReply`. Sessions with trigger type `scheduled` SHALL pre-attach only the topics declared on the firing cron job (`CronJob.attachedTopics`). The trigger→topic mapping SHALL be a core constant, not operator-configurable. Auto-attached topics SHALL be merged (deduplicated) with any caller-supplied pre-attached topics. Worker mode is unaffected (it does not load the instruction cascade).
+The system SHALL automatically pre-attach `response-rendering` at session start for every interactive trigger type: `directMessages`, `mentions`, `reactions`, `autoRespond`, `threadReply`, and `channelReply`. Sessions with trigger type `scheduled` SHALL pre-attach only the topics declared on the firing cron job (`CronJob.attachedTopics`). The trigger→topic mapping SHALL be a core constant, not operator-configurable.
 
 #### Scenario: Interactive trigger gets the topic automatically
 - **WHEN** a session is created for a DM, mention, reaction, auto-respond, or thread-reply trigger

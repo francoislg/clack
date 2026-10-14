@@ -87,7 +87,13 @@ The reminder SHALL DM only users who satisfy all of: (a) are known trivia player
 
 ### Requirement: Reminder Delivery Tool
 
-The trivia plugin SHALL expose a cron-only `remind_unplayed` tool that computes the audience per the audience rules and DMs each recipient the reminder text via `sdk.dmUser`. The tool SHALL accept the reminder message text (composed by Claude in the workspace language) and SHALL return the number of recipients reminded. The tool SHALL be included in the reminder spec's `requiredTools`; the reminder cron prompt SHALL instruct Claude to compose a short, friendly, localized reminder and call the tool without naming or mentioning specific users.
+The trivia plugin SHALL expose a cron-only `remind_unplayed` tool that computes the audience per the audience rules and DMs each recipient the reminder text via `sdk.dmUser`. The tool SHALL accept the reminder message text (composed by Claude in the workspace language) and SHALL return the number of recipients reminded. The tool SHALL be included in the reminder spec's `requiredTools`.
+
+#### Scenario: Reminder prompt asks for an anonymous message
+
+- **WHEN** the reminder cron prompt runs
+- **THEN** it instructs Claude to compose a short, friendly, localized reminder
+- **AND** to call `remind_unplayed` without naming or mentioning specific users
 
 #### Scenario: Tool sends to computed audience
 

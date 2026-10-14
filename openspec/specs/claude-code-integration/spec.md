@@ -1,7 +1,7 @@
 # claude-code-integration Specification
 
 ## Purpose
-TBD - created by archiving change add-slack-reaction-bot. Update Purpose after archive.
+Covers how Clack runs Claude Code: subprocess invocation and filesystem permissions, response style, multi-repository awareness, session continuation, output capture, autonomous change execution with MCP servers and PR templates, utility queries through `clackQuery`, skill-plugin filtering, and the startup baseline token smoke test.
 ## Requirements
 ### Requirement: Claude Code Subprocess Invocation
 The system SHALL use the Claude Agent SDK for answer generation requests via the `clackSession` wrapper function. The `askClaude()` function now supports session resumption across turns and an `onEvent` callback for real-time streaming of tool call progress.
@@ -349,7 +349,7 @@ The session orchestrator SHALL filter the list of skill plugins passed to the Cl
 
 ### Requirement: Startup Baseline Token Smoke Test
 
-The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, and log each query's initial `cache_creation_input_tokens`. This provides continuous, in-production visibility into the baseline prompt size — a regression tripwire for changes that silently re-inflate the baseline (e.g., a new always-on MCP, a new eager skill plugin, a large topical file accidentally moved back to the baseline cascade).
+The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, and log each query's initial `cache_creation_input_tokens`.
 
 #### Scenario: Startup logs baseline token count per role
 
@@ -360,6 +360,7 @@ The system SHALL, at bot startup, launch a small asynchronous Claude query per r
 - **AND** each query is capped at `maxTurns: 1` and a short wall-clock timeout (e.g., 60s) so a slow MCP spawn never blocks the main event loop
 - **AND** the `cache_creation_input_tokens` from the first assistant turn is logged at `info` level along with the role, in a single structured line (e.g. `baseline.tokens role=user tokens=18452`)
 - **AND** the smoke test runs fire-and-forget — failures log a warning but never block startup
+- **AND** the logged counts provide continuous, in-production visibility into the baseline prompt size — a regression tripwire for changes that silently re-inflate the baseline (e.g., a new always-on MCP, a new eager skill plugin, a large topical file accidentally moved back to the baseline cascade)
 
 #### Scenario: Lazy-tagged skill pack excluded from baseline
 

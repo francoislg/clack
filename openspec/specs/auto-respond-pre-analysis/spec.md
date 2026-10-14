@@ -6,24 +6,30 @@ Lightweight Claude-based semantic filtering step for auto-respond rules. Evaluat
 
 ### Requirement: Level-Keyed Classifier Policy
 
-The pre-analysis classifier (`runPreAnalysis`) SHALL accept the session's attention level and select a POLICY block that governs the lean and tie-breakers, while keeping the shared scaffolding (direct-address override, thread-tone assessment, temporal-proximity signal, output format) identical across levels. The `"low"` policy SHALL reproduce the prior conservative behavior verbatim. The `"medium"` policy SHALL lean toward responding when a message is plausibly relevant. The `"high"` policy SHALL respond to nearly everything, skipping only unmistakable other-user side-talk. The `"stop"` verdict SHALL be offered to the classifier ONLY under the `"low"` policy. The `"always"` level SHALL NOT call the classifier at all (handled by the `attention-level` capability's short-circuit).
+The pre-analysis classifier (`runPreAnalysis`) SHALL accept the session's attention level and select a POLICY block that governs the lean and tie-breakers, while keeping the shared scaffolding (direct-address override, thread-tone assessment, temporal-proximity signal, output format) identical across levels. The `"stop"` verdict SHALL be offered ONLY under the `"low"` policy. The `"always"` level SHALL NOT call the classifier at all.
+
+#### Scenario: Always level never reaches the classifier
+
+- **WHEN** a session's level is `"always"`
+- **THEN** the classifier is not called, handled by the `attention-level` capability's short-circuit
 
 #### Scenario: Low policy preserves conservative behavior
 
 - **WHEN** `runPreAnalysis` runs with level `"low"`
 - **THEN** the policy defaults to `"skip"`, prefers skip over respond, and prefers skip over stop
 - **AND** the verdict space is `respond | skip | stop`
+- **AND** the `"low"` policy reproduces the prior conservative behavior verbatim
 
 #### Scenario: Medium policy leans toward respond
 
 - **WHEN** `runPreAnalysis` runs with level `"medium"`
-- **THEN** the policy responds when the message is plausibly relevant to the thread or the bot's last answer
+- **THEN** the policy leans toward responding, responding when the message is plausibly relevant to the thread or the bot's last answer
 - **AND** the verdict space is `respond | skip` (no `stop`)
 
 #### Scenario: High policy responds to nearly everything
 
 - **WHEN** `runPreAnalysis` runs with level `"high"`
-- **THEN** the policy responds unless the message is unmistakable other-user side-talk
+- **THEN** the policy responds to nearly everything, skipping only unmistakable other-user side-talk
 - **AND** the verdict space is `respond | skip` (no `stop`)
 
 #### Scenario: Stop reserved to the low policy
@@ -79,7 +85,7 @@ The system SHALL support an optional pre-analysis step for auto-respond rules th
 
 ### Requirement: Direct-Address Override
 
-The pre-analysis classifier SHALL treat a message that addresses the bot by name in plain text, or that is an imperative or question only meaningful when aimed at the bot, as DIRECTED AT THE BOT. A directed message SHALL NOT resolve to `"skip"`; its verdict SHALL instead follow the message's intent among the engaged verdicts. This override SHALL take priority over thread-tone assessment. The override applies to both the tri-state gate (`runPreAnalysis`) and the active-run gate (`runActiveRunPreAnalysis`).
+The pre-analysis classifier SHALL treat a message that addresses the bot by name in plain text, or that is an imperative or question only meaningful when aimed at the bot, as DIRECTED AT THE BOT. A directed message SHALL NOT resolve to `"skip"`. This override SHALL take priority over thread-tone assessment and SHALL apply to both the tri-state gate (`runPreAnalysis`) and the active-run gate.
 
 #### Scenario: By-name request resolves to respond
 
@@ -96,7 +102,7 @@ The pre-analysis classifier SHALL treat a message that addresses the bot by name
 #### Scenario: Directed message is never skipped
 
 - **WHEN** a message is determined to be directed at the bot (by-name or bot-only imperative/question)
-- **THEN** the classifier returns one of the engaged verdicts (`"respond"` or `"stop"`)
+- **THEN** the classifier returns one of the engaged verdicts (`"respond"` or `"stop"`), following the message's intent
 - **AND** never returns `"skip"`
 
 #### Scenario: Active-run gate treats directed follow-up as append
@@ -140,7 +146,7 @@ The pre-analysis classifier SHALL receive the elapsed time since the bot's most 
 
 ### Requirement: Thread Reply Pre-Analysis
 
-The system SHALL run pre-analysis on thread replies in threads with engaged sessions (`attentionLevel !== "off"`), using thread history as context and a level-keyed policy (see "Level-Keyed Classifier Policy"). When a reply has no text but contains image uploads, the system SHALL synthesize a textual image-metadata placeholder and run pre-analysis normally. The `"stop"` verdict SHALL be reachable ONLY when the session level is `"low"`, and SHALL be reserved for explicit sign-offs or a clear topic change with no bot involvement across several messages; a serious/technical thread tone or a thread merely going quiet SHALL NOT by itself produce `"stop"`. A session at level `"always"` SHALL skip pre-analysis entirely and proceed to `processMessage()`.
+The system SHALL run pre-analysis on thread replies in threads with engaged sessions (`attentionLevel !== "off"`), using thread history as context and a level-keyed policy (see "Level-Keyed Classifier Policy"). The `"stop"` verdict SHALL be reachable ONLY when the session level is `"low"`, and SHALL be reserved for explicit sign-offs or a clear topic change with no bot involvement across several messages.
 
 #### Scenario: Thread reply passes pre-analysis
 
@@ -156,7 +162,7 @@ The system SHALL run pre-analysis on thread replies in threads with engaged sess
 #### Scenario: Always level skips pre-analysis
 
 - **WHEN** a non-bot message arrives in a thread whose session has `attentionLevel === "always"`
-- **THEN** the system does NOT make a pre-analysis call
+- **THEN** the system does NOT make a pre-analysis call (it skips pre-analysis entirely)
 - **AND** proceeds directly to `processMessage()`
 
 #### Scenario: Thread reply rejected by pre-analysis
@@ -179,7 +185,7 @@ The system SHALL run pre-analysis on thread replies in threads with engaged sess
 - **WHEN** a message arrives in a thread with an engaged session
 - **AND** the message has empty or undefined text
 - **AND** the message contains one or more supported image uploads
-- **THEN** the system synthesizes a pre-analysis message text of the form `[image: <filename> (file_id: <id>)]` for each image, joined on newlines, matching the prompt builder's attachment format
+- **THEN** the system synthesizes a textual image-metadata placeholder as the pre-analysis message text, of the form `[image: <filename> (file_id: <id>)]` for each image, joined on newlines, matching the prompt builder's attachment format
 - **AND** runs pre-analysis with that synthesized text as the message, using the normal thread history and context
 - **AND** respects the verdict allowed by the session level
 
@@ -281,11 +287,16 @@ The system SHALL persist every autoRespond pre-analysis verdict that leads to a 
 
 ### Requirement: Channel Continuation Pre-Analysis
 
-The system SHALL provide a channel-continuation pre-analysis variant, alongside the standard and active-run variants, used exclusively by ephemeral channel-conversation rules. Its prompt SHALL treat unrelatedness as the default prior (the question is "is this message part of the conversation the bot's post started?"), SHALL include the anchor post's text verbatim, the recent channel history, the message author, and the elapsed time since the bot's last message in the channel, and SHALL return `respond`, `skip`, or `stop` keyed by the rule's current attention level.
+The system SHALL provide a channel-continuation pre-analysis variant, alongside the standard and active-run variants, used exclusively by ephemeral channel-conversation rules. Its prompt SHALL treat unrelatedness as the default prior and SHALL include the anchor post's text verbatim; the classifier SHALL return `respond`, `skip`, or `stop` keyed by the rule's current attention level.
 
 #### Scenario: Flipped prior versus thread gate
 - **WHEN** the channel-continuation variant evaluates a message that merely appears in the same channel without engaging the anchor topic
 - **THEN** the verdict is `skip` (unrelated is the default in a channel), whereas the thread gate would lean toward relatedness for the same ambiguity
+- **AND** the question the prompt asks is "is this message part of the conversation the bot's post started?"
+
+#### Scenario: Prompt inputs
+- **WHEN** the channel-continuation prompt is built
+- **THEN** it includes the anchor post's text verbatim, the recent channel history, the message author, and the elapsed time since the bot's last message in the channel
 
 #### Scenario: Elapsed time as a decaying lean
 - **WHEN** a message arrives shortly after the bot's channel post
@@ -302,24 +313,26 @@ The system SHALL provide a channel-continuation pre-analysis variant, alongside 
 
 ### Requirement: Seeded creationContext Reaches The Judge
 
-When the pre-analysis classifier runs for a message in a conversation that Clack itself seeded — a thread engaged via the `engaged-thread-registration` primitive, or a top-level channel post tracked by an ephemeral channel-conversation rule — the system SHALL include that conversation's `creationContext` in the classifier's context, in addition to the existing shared/thread context.
+When the pre-analysis classifier runs for a message in a conversation that Clack itself seeded — a thread engaged via the `engaged-thread-registration` primitive, or a top-level channel post tracked by an ephemeral channel-conversation rule — the system SHALL include that conversation's `creationContext` in the classifier's context. The `creationContext` SHALL be supplied as additional CONTEXT, not as an instruction that overrides the verdict.
 
-- For the thread-reply path, the `creationContext` SHALL come from the seeded session's dedicated `creationContext` field.
-- For the top-level ephemeral-conversation path, the `creationContext` SHALL come from the ephemeral rule's `creationContext` field.
+#### Scenario: creationContext does not override the verdict policy
 
-The `creationContext` SHALL be supplied to the classifier as additional CONTEXT, not as an instruction that overrides the verdict: the existing direct-address, thread-tone, and temporal-proximity policy SHALL continue to govern the `respond | skip | stop` decision. When no `creationContext` is present, the classifier's context SHALL be unchanged from today.
+- **GIVEN** a seeded conversation with a `creationContext`
+- **WHEN** the classifier decides `respond | skip | stop`
+- **THEN** the existing direct-address, thread-tone, and temporal-proximity policy continues to govern the decision
+- **AND** the `creationContext` is added to the existing shared/thread context, not substituted for it
 
 #### Scenario: Thread judge receives the seeded session's creationContext
 
 - **GIVEN** a thread engaged with `attentionLevel: "high"` and `creationContext: "You posted a riddle; nudge, never reveal the answer."`
 - **WHEN** a human reply triggers the thread-reply pre-analysis gate
-- **THEN** the classifier call's context includes that `creationContext`
+- **THEN** the classifier call's context includes that `creationContext`, taken from the seeded session's dedicated `creationContext` field
 
 #### Scenario: Top-level judge receives the ephemeral rule's creationContext
 
 - **GIVEN** an ephemeral channel-conversation rule carrying a `creationContext`
 - **WHEN** a channel message triggers the ephemeral-conversation pre-analysis gate
-- **THEN** the classifier call's context includes that `creationContext`
+- **THEN** the classifier call's context includes that `creationContext`, taken from the ephemeral rule's `creationContext` field
 
 #### Scenario: Absent creationContext leaves the judge unchanged
 

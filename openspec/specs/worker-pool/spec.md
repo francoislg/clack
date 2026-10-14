@@ -377,7 +377,13 @@ The system SHALL verify that a selected idle worker's folder exists on disk befo
 
 ### Requirement: Worker-pool state loading is schema-driven
 
-`workers/persistence.ts` SHALL parse `workers.json` against a zod schema (`WorkersState` with `version`, `workers[]`; `PersistedWorker` with enum `status` and ISO-date `lastUsedAt`/`createdAt` transformed to `Date`) instead of the hand-rolled `isObject`/`isStatus`/`isPersistedWorker`/`isWorkersState` type guards. Graceful degradation SHALL be preserved: on parse failure the loader logs a warning and returns an empty pool (it MUST NOT throw), and a valid file MUST parse to the identical in-memory shape including `Date` coercion.
+`workers/persistence.ts` SHALL parse `workers.json` against a zod schema (`WorkersState` with `version`, `workers[]`; `PersistedWorker` with enum `status` and ISO-date `lastUsedAt`/`createdAt` transformed to `Date`). On parse failure the loader SHALL log a warning and return an empty pool (it MUST NOT throw), and a valid file MUST parse to the identical in-memory shape including `Date` coercion.
+
+#### Scenario: Schema replaces hand-rolled guards
+
+- **WHEN** the loader validates `workers.json`
+- **THEN** it uses the zod schema instead of the hand-rolled `isObject`/`isStatus`/`isPersistedWorker`/`isWorkersState` type guards
+- **AND** graceful degradation is preserved
 
 #### Scenario: Corrupt state degrades, does not throw
 
@@ -410,13 +416,14 @@ The system SHALL verify that a selected idle worker's folder exists on disk befo
 
 ### Requirement: Resume-from-Remote-Branch Acquire
 
-The system SHALL support an acquire mode that re-adopts an existing remote branch (a pull request's head) without resetting it to the default branch. When this mode is requested and the branch is not already on a warm worker, the system SHALL fetch the remote branch and check it out from its remote head (`git fetch origin <branch>` then `git checkout -B <branch> origin/<branch>`), preserving the branch's existing commits, and SHALL run the idempotent install step before claiming the worker. This mode SHALL NOT replace the default fresh-branch acquire (`git checkout -B <branch> origin/<defaultBranch>`); it is selected explicitly for continuation of an existing PR.
+The system SHALL support an acquire mode, selected explicitly for continuation of an existing PR, that re-adopts an existing remote branch (a pull request's head) without resetting it to the default branch. When the branch is not already on a warm worker, the system SHALL fetch the remote branch, check it out from its remote head preserving its commits, and run the idempotent install step before claiming the worker.
 
 #### Scenario: Cold PR branch is re-adopted intact
 
 - **GIVEN** a pull request branch whose worktree was previously reclaimed (no warm worker has it)
 - **WHEN** acquire is called in resume-from-remote-branch mode for that branch
 - **THEN** an idle worker is selected and the branch is checked out from `origin/<branch>` (its remote head)
+- **AND** the checkout runs `git fetch origin <branch>` then `git checkout -B <branch> origin/<branch>`
 - **AND** the branch's existing commits are preserved (no reset to the default branch)
 - **AND** the idempotent install step runs before the worker is claimed
 

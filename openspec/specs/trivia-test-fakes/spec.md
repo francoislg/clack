@@ -106,7 +106,13 @@ A collaborator in a trivia test SHALL be either a canonical fake from the plugin
 
 ### Requirement: A faked stateful collaborator runs the real implementation
 
-A stateful collaborator is one that owns persisted state but carries no domain-decision logic; the trivia data layer is the instance governed here. Where such a collaborator's production implementation can be driven against faked I/O, the canonical fake SHALL drive that real implementation rather than reimplement its behavior. The trivia data layer fake SHALL construct `createSdkDataLayer` over the sdk fake's in-memory store. No second implementation of `TriviaDataLayer` SHALL exist in test code.
+Where a stateful collaborator's production implementation can be driven against faked I/O, the canonical fake SHALL drive that real implementation rather than reimplement its behavior. The trivia data layer fake SHALL construct `createSdkDataLayer` over the sdk fake's in-memory store. No second implementation of `TriviaDataLayer` SHALL exist in test code.
+
+#### Scenario: What counts as a stateful collaborator
+
+- **WHEN** a collaborator owns persisted state but carries no domain-decision logic
+- **THEN** it is a stateful collaborator
+- **AND** the trivia data layer is the instance governed here
 
 #### Scenario: Default behavior is production's
 
@@ -172,7 +178,13 @@ The data layer fake SHALL accept the sdk fake as its argument, mirroring the pro
 
 ### Requirement: Test scope is determined by substrate, not by helper
 
-A unit test and an integration test SHALL use the same fakes and differ only in what they stub: a unit test stubs whatever its claim depends on and asserts the unit; an integration test stubs nothing and exercises the real flow. A test file whose name asserts integration scope SHALL NOT run against a reimplementation of a collaborator. Enforcement is structural where possible — once the reimplementation is removed there is nothing to violate the rule with, and the guard test rejects hand-rolled stand-ins; the stubbing discipline itself is a documented convention in CLAUDE.md's Test Conventions, verified in review.
+A unit test and an integration test SHALL use the same fakes and differ only in what they stub: a unit test stubs whatever its claim depends on and asserts the unit; an integration test stubs nothing and exercises the real flow. A test file whose name asserts integration scope SHALL NOT run against a reimplementation of a collaborator.
+
+#### Scenario: How the rule is enforced
+
+- **WHEN** the rule is enforced
+- **THEN** enforcement is structural where possible — once the reimplementation is removed there is nothing to violate the rule with, and the guard test rejects hand-rolled stand-ins
+- **AND** the stubbing discipline itself is a documented convention in CLAUDE.md's Test Conventions, verified in review
 
 #### Scenario: An integration test exercises real behavior
 

@@ -6,9 +6,7 @@ The trivia plugin's optional question pre-staging workflow. When a game is confi
 ## Requirements
 ### Requirement: Optional prep cron on TriviaGame
 
-The Trivia plugin SHALL accept an optional `prepCron: string` field on `TriviaGame`. When present, the field SHALL be a valid cron expression evaluated in the game's declared `timezone`. When absent, the game SHALL retain today's two-cron behavior (question + reveal only).
-
-The parser SHALL validate `prepCron` via the existing cron-expression validator. Malformed values SHALL be dropped at parse time with a logged warning naming the offending value; the game SHALL still load with no prep cron emitted.
+The Trivia plugin SHALL accept an optional `prepCron: string` field on `TriviaGame`. When present, the field SHALL be a valid cron expression evaluated in the game's declared `timezone`, validated by the parser via the existing cron-expression validator. When absent, the game SHALL keep the two-cron behavior (question + reveal only).
 
 #### Scenario: Game with prepCron emits three cron specs
 
@@ -34,6 +32,7 @@ The parser SHALL validate `prepCron` via the existing cron-expression validator.
 - **THEN** the `prepCron` field is dropped from the parsed result
 - **AND** a structured warning is logged naming the game and the offending value
 - **AND** the game still loads with the other fields preserved, emitting two specs (no prep)
+- **AND** the drop happens at parse time
 
 #### Scenario: skipDates propagate to the prep spec
 
@@ -55,13 +54,16 @@ The prep cron spec SHALL be channelless (`channel` field omitted on the `CronJob
 
 ### Requirement: Prep prompt is gen-only and self-validates completeness
 
-The PREP_QUESTIONS_INSTRUCTIONS prompt SHALL instruct Claude to:
+The PREP_QUESTIONS_INSTRUCTIONS prompt SHALL instruct Claude to inspect the current staged pool, determine the active format, generate and save a question for each slot index not already represented in the pool, re-check that every slot index is covered, and terminate with `submit_response({ skip_response: true })`. The prompt SHALL NOT instruct Claude to build any Block Kit blocks and SHALL NOT reference `post_questions`.
 
-1. Call `find_previous_questions({ games: ["<game>"], seasons: ["current"], posted: false, match: "all" })` to inspect the current staged pool.
-2. Determine the active format (slot count and per-slot labels) via a `get_ideas({ slot: 0 })` call.
-3. For each slot index in `[0..slotCount-1]` whose slot index is NOT already represented in the staged pool, run the standard per-slot generation flow (FACT-BOOLEAN, FACT-CHOICE, FACT-FREEFORM, TOPICAL-BOOLEAN, TOPICAL-CHOICE, or TOPICAL-FREEFORM as rolled by `get_ideas` for that slot) and persist via `save_question`.
-4. After all slots are filled, re-call `find_previous_questions({ ..., posted: false })` to confirm every slot index in `[0..slotCount-1]` is now covered.
-5. Terminate with `submit_response({ skip_response: true })`. The prompt SHALL NOT instruct Claude to build any Block Kit blocks and SHALL NOT reference `post_questions`.
+#### Scenario: Prep prompt steps
+
+- **WHEN** Claude follows the PREP prompt
+- **THEN** it (1) calls `find_previous_questions({ games: ["<game>"], seasons: ["current"], posted: false, match: "all" })` to inspect the current staged pool
+- **AND** (2) determines the active format (slot count and per-slot labels) via a `get_ideas({ slot: 0 })` call
+- **AND** (3) for each slot index in `[0..slotCount-1]` whose slot index is NOT already represented in the staged pool, runs the standard per-slot generation flow (FACT-BOOLEAN, FACT-CHOICE, FACT-FREEFORM, TOPICAL-BOOLEAN, TOPICAL-CHOICE, or TOPICAL-FREEFORM as rolled by `get_ideas` for that slot) and persists via `save_question`
+- **AND** (4) after all slots are filled, re-calls `find_previous_questions({ ..., posted: false })` to confirm every slot index in `[0..slotCount-1]` is now covered
+- **AND** (5) terminates with `submit_response({ skip_response: true })`
 
 #### Scenario: Prep recognizes already-filled slots
 
@@ -82,9 +84,13 @@ The PREP_QUESTIONS_INSTRUCTIONS prompt SHALL instruct Claude to:
 
 ### Requirement: Inline-generation fallback at post time
 
-The POST_QUESTIONS_INSTRUCTIONS prompt SHALL include an inline-generation fallback for any format slot that has no staged question at post-cron fire time. When the staged pool query returns fewer questions than the format's slot count, Claude SHALL generate the missing slots inline (per the same FACT/CHOICE/TOPICAL/FREEFORM matrix used at PREP) before assembling and posting the message.
+The POST_QUESTIONS_INSTRUCTIONS prompt SHALL include an inline-generation fallback for any format slot that has no staged question at post-cron fire time: when the staged pool query returns fewer questions than the format's slot count, Claude SHALL generate the missing slots inline (per the same FACT/CHOICE/TOPICAL/FREEFORM matrix used at PREP) before assembling and posting the message.
 
-The same prompt SHALL drive the question cron regardless of whether the game has `prepCron` configured — when `prepCron` is absent, the staged pool query naturally returns nothing and the inline-gen branch covers every slot, replicating today's gen-and-post behavior.
+#### Scenario: Same prompt drives the question cron with or without prepCron
+
+- **WHEN** the question cron fires for a game, whether or not it has `prepCron` configured
+- **THEN** the same POST_QUESTIONS_INSTRUCTIONS prompt drives it
+- **AND** when `prepCron` is absent, the staged pool query naturally returns nothing and the inline-gen branch covers every slot, replicating the plain gen-and-post behavior
 
 #### Scenario: Post falls back to inline generation when prep is incomplete
 
@@ -130,9 +136,18 @@ Stranded staged questions belonging to a closed season SHALL remain on disk unto
 
 ### Requirement: Prep cron required-tools list is the always-run discovery pair
 
-The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of exactly `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"]` — the two read-only discovery calls the prep prompt makes on every run (the staged-pool check and the idea roll). It SHALL NOT include `mcp__trivia__save_question`: a prep fire whose pool is already full correctly generates nothing, so `save_question` is called zero times and gating on it would force the run to fabricate a question. It SHALL NOT include `mcp__trivia__post_questions`.
+The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of exactly `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"]` — the two read-only discovery calls the prep prompt makes on every run (the staged-pool check and the idea roll). It SHALL NOT include `mcp__trivia__save_question` or `mcp__trivia__post_questions`.
 
-The prep run's inability to post a Slack message is enforced structurally by the channelless cron declaration (which restricts `submit_response` to `{ skip_response: true }`), NOT by the `requiredTools` list — `requiredTools` is the must-call gate and does not restrict which tools are available to the run.
+#### Scenario: Why save_question is not required
+
+- **WHEN** a prep fire's pool is already full
+- **THEN** it correctly generates nothing, so `save_question` is called zero times; gating on it would force the run to fabricate a question
+
+#### Scenario: Posting is blocked structurally, not by requiredTools
+
+- **WHEN** a prep run executes
+- **THEN** its inability to post a Slack message is enforced structurally by the channelless cron declaration (which restricts `submit_response` to `{ skip_response: true }`), NOT by the `requiredTools` list
+- **AND** `requiredTools` is the must-call gate and does not restrict which tools are available to the run
 
 #### Scenario: Prep required-tools list excludes save_question and post_questions
 

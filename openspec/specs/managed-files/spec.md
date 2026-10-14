@@ -8,7 +8,7 @@ Clack-owned transient output files: the managed roots they live in, the one crea
 
 ### Requirement: Managed roots
 
-The system SHALL maintain a registry of managed roots — the only folders in which it creates, tags, or deletes transient output files. The `downloads` root (`data/downloads/`) SHALL always be registered; the `recordings` root SHALL be registered whenever `config.tester.recordingsDir` is configured — whether or not the tester is currently enabled, so disabling the tester doesn't leave existing recordings unswept. Every managed-file operation SHALL resolve paths through symlinks and refuse any path whose real location is outside a registered root. State, sessions, worktrees, backups, and repositories SHALL NOT be managed roots.
+The system SHALL maintain a registry of managed roots — the only folders in which it creates, tags, or deletes transient output files. The `downloads` root (`data/downloads/`) SHALL always be registered; the `recordings` root SHALL be registered whenever `config.tester.recordingsDir` is configured. Every managed-file operation SHALL resolve paths through symlinks and refuse any path whose real location is outside a registered root.
 
 #### Scenario: Path inside a root
 
@@ -24,6 +24,12 @@ The system SHALL maintain a registry of managed roots — the only folders in wh
 
 - **WHEN** the tester was used and is then disabled, with `config.tester.recordingsDir` still configured
 - **THEN** `recordings` stays a managed root and existing recordings keep aging out under its windows
+- **AND** the `recordings` root is registered whether or not the tester is currently enabled, so disabling the tester doesn't leave existing recordings unswept
+
+#### Scenario: Runtime folders are never managed roots
+
+- **WHEN** the managed-root registry is built
+- **THEN** state, sessions, worktrees, backups, and repositories are NOT managed roots
 
 #### Scenario: No recordings folder configured
 
@@ -60,7 +66,7 @@ Each query session SHALL have its own folder `data/downloads/<sessionId>/`, crea
 
 ### Requirement: Centralized file creation
 
-Every internal tool that produces a transient output file — core tools and plugins alike — SHALL create it through the managed-files API: `createFile` (write bytes) or `reservePath` (obtain a path for an external process such as ffmpeg to write). Both SHALL place the file inside a managed root under the caller's owner folder, reduce the requested name to a basename, avoid overwriting an existing file (numeric suffix), and record a ledger entry with `createdAt` at creation. Plugins SHALL use `sdk.files.create` / `sdk.files.reservePath`, owned by `plugin:<pluginName>` in the `downloads` root.
+Every internal tool that produces a transient output file — core tools and plugins alike — SHALL create it through the managed-files API: `createFile` (write bytes) or `reservePath` (obtain a path for an external process such as ffmpeg to write). Both SHALL place the file inside a managed root under the caller's owner folder, reduce the requested name to a basename, never overwrite, and record a ledger entry with `createdAt` at creation.
 
 #### Scenario: Core tool creates a file
 
@@ -91,6 +97,7 @@ Every internal tool that produces a transient output file — core tools and plu
 
 - **WHEN** a plugin calls `sdk.files.create("chart.png", data)`
 - **THEN** the file is written under `data/downloads/plugin:<pluginName>/` and tagged with owner `plugin:<pluginName>`
+- **AND** plugins create and reserve files only through `sdk.files.create` / `sdk.files.reservePath`, owned by `plugin:<pluginName>` in the `downloads` root
 
 ### Requirement: File ledger
 
@@ -122,7 +129,18 @@ A file in a managed root with no ledger entry (written by an external process �
 
 ### Requirement: Retention sweep
 
-The system SHALL sweep every managed root once a day at local midnight and once at boot. A file that was uploaded SHALL be deleted once `keepUploaded` has passed since `uploadedAt`; a file never uploaded SHALL be deleted once `keepUnuploaded` has passed since `createdAt`. Files of an owner with a live run SHALL NOT be deleted in that sweep. Ledger entries whose file no longer exists SHALL be dropped, and empty owner folders removed. Each deletion SHALL be logged. Windows SHALL be configurable per root through an optional fail-fast config block, defaulting to downloads 7 days / 24 hours and recordings 14 days / 24 hours (uploaded / never uploaded).
+The system SHALL sweep every managed root once a day at local midnight and once at boot. A file that was uploaded SHALL be deleted once `keepUploaded` has passed since `uploadedAt`; a file never uploaded SHALL be deleted once `keepUnuploaded` has passed since `createdAt`. Files of an owner with a live run SHALL NOT be deleted in that sweep. Windows SHALL be configurable per root through an optional fail-fast config block.
+
+#### Scenario: Default windows
+
+- **WHEN** the retention config block is absent
+- **THEN** the windows default to downloads 7 days / 24 hours and recordings 14 days / 24 hours (uploaded / never uploaded)
+
+#### Scenario: Sweep housekeeping
+
+- **WHEN** the sweep runs
+- **THEN** ledger entries whose file no longer exists are dropped and empty owner folders are removed
+- **AND** each deletion is logged
 
 #### Scenario: Uploaded export past its window
 

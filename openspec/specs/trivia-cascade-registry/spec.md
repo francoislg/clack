@@ -1,21 +1,11 @@
 # trivia-cascade-registry Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-cascade-registry-and-explain. Update Purpose after archive.
+Defines the trivia plugin's cascade registry: the single `CascadeAxes` definition, the compile-time exhaustive `AXIS_REGISTRY`, and the one `resolveCascade` path that resolves every axis across the `seasonSlot → seasonPhase → season → gameSlot → game → workspace` tiers. It also covers the `explain_cascade` audit tool and the game-base / season-override slot model.
 ## Requirements
 ### Requirement: Single CascadeAxes definition is the source of truth
 
 The Trivia plugin SHALL define every cascading axis exactly once in a `CascadeAxes` interface (`src/plugins/trivia/core/cascadeAxes.ts`). Every cascade tier type — `TriviaGame`, `SeasonEntry`, `SeasonFormatSlot`, `PhaseSlice`, and `TriviaConfig` (the workspace tier) — SHALL extend `CascadeAxes` so that all tiers share the identical axis field set keyed by `keyof CascadeAxes`.
-
-**Membership rule.** A field SHALL be a `CascadeAxes` member if and only if it resolves through the **per-question cascade** — i.e. it participates in the slot/phase/season tiers, not merely game+workspace. The 17 members are: the weighted axes (`answersFormat`, `questionType`, `promptMedium`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`), the flat axes (`hint`, `judgeLeniency`, `choices`, `choiceEmojiStyle`, `points`), the string axes (`instructions`, `additionalInstructions`, `judgeInstructions`), and the post-time axes (`liveAnswersVisible`, `revealResponses`). Membership is independent of WHEN the axis is consumed: `liveAnswersVisible` and `revealResponses` are resolved at post time (`core/liveAnswersResolver.ts`, `core/revealResponsesResolver.ts`) but are first-wins cascades and SHALL be members; `choices` is a `{ min, max }` first-wins bound consumed by both the `get_ideas` choice-count roll and `save_question` length validation; `judgeInstructions` is resolved at reveal time for the freeform judge.
-
-`CascadeAxes` SHALL NOT contain:
-
-- plain identity fields (`name`, `channel`, cron expressions, `timezone`, `enabled`);
-- the **structural-special** cascading fields `format`, `categories`, and `theme`, which keep bespoke cascade semantics (slot composition, category-pool resolution, narrative-label resolution);
-- **`allTimeRow`**, which resolves only `game → workspace → default` and never touches the per-question (slot/phase/season) tiers — by the membership rule it is a per-game setting, not a cascade axis.
-
-All excluded fields are already audited via `list_games` / `list_seasons`. These exclusions are deliberate and enumerated so the boundary is explicit, not a silent gap. A member may be set at only a subset of the per-question tiers; absent tiers read as `undefined` and the generic walker skips them.
 
 #### Scenario: Every tier exposes the same axis keys
 
@@ -44,6 +34,49 @@ All excluded fields are already audited via `list_games` / `list_seasons`. These
 - **WHEN** `judgeInstructions` is read on a slot, phase, season, game, or workspace tier object
 - **THEN** it is accessible by the `keyof CascadeAxes` key `judgeInstructions` on that tier
 
+### Requirement: CascadeAxes membership follows the per-question cascade
+
+A field SHALL be a `CascadeAxes` member if and only if it resolves through the **per-question cascade** — i.e. it participates in the slot/phase/season tiers, not merely game+workspace. Membership is independent of WHEN the axis is consumed. A member may be set at only a subset of the per-question tiers; absent tiers read as `undefined` and the generic walker skips them.
+
+#### Scenario: The 17 members
+
+- **WHEN** the `CascadeAxes` members are enumerated
+- **THEN** they are the weighted axes (`answersFormat`, `questionType`, `promptMedium`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`)
+- **AND** the flat axes (`hint`, `judgeLeniency`, `choices`, `choiceEmojiStyle`, `points`)
+- **AND** the string axes (`instructions`, `additionalInstructions`, `judgeInstructions`)
+- **AND** the post-time axes (`liveAnswersVisible`, `revealResponses`)
+
+#### Scenario: Post-time axes are members
+
+- **WHEN** `liveAnswersVisible` and `revealResponses` are resolved at post time (`core/liveAnswersResolver.ts`, `core/revealResponsesResolver.ts`)
+- **THEN** they are still first-wins cascades and SHALL be members
+
+#### Scenario: choices and judgeInstructions consumers
+
+- **WHEN** the `choices` and `judgeInstructions` members are consumed
+- **THEN** `choices` is a `{ min, max }` first-wins bound consumed by both the `get_ideas` choice-count roll and `save_question` length validation
+- **AND** `judgeInstructions` is resolved at reveal time for the freeform judge
+
+### Requirement: CascadeAxes excludes identity, structural-special and per-game fields
+
+`CascadeAxes` SHALL NOT contain plain identity fields, the **structural-special** cascading fields `format`, `categories`, and `theme`, or **`allTimeRow`**. These exclusions are deliberate and enumerated so the boundary is explicit, not a silent gap. All excluded fields are already audited via `list_games` / `list_seasons`.
+
+#### Scenario: Identity fields are excluded
+
+- **WHEN** `name`, `channel`, cron expressions, `timezone`, or `enabled` is declared on a tier
+- **THEN** it is not a `CascadeAxes` member
+
+#### Scenario: Structural-special fields keep bespoke semantics
+
+- **WHEN** `format`, `categories`, or `theme` is resolved
+- **THEN** it keeps bespoke cascade semantics (slot composition, category-pool resolution, narrative-label resolution)
+
+#### Scenario: allTimeRow is a per-game setting
+
+- **WHEN** `allTimeRow` is resolved
+- **THEN** it resolves only `game → workspace → default` and never touches the per-question (slot/phase/season) tiers
+- **AND** by the membership rule it is a per-game setting, not a cascade axis
+
 ### Requirement: Axis registry is compile-time exhaustive
 
 The plugin SHALL maintain a single `AXIS_REGISTRY` declared with `satisfies Record<keyof CascadeAxes, AxisDef>`. Each registry entry SHALL carry at minimum the axis `kind` (`"first-wins"` or `"custom"`) and its built-in `default` value. Adding a field to `CascadeAxes` without a corresponding `AXIS_REGISTRY` entry SHALL fail TypeScript compilation (`npx tsc`).
@@ -62,9 +95,19 @@ The plugin SHALL maintain a single `AXIS_REGISTRY` declared with `satisfies Reco
 
 ### Requirement: Generic cascade resolver reports value and winning tier
 
-The plugin SHALL provide a generic `resolveCascade(key, ctx)` function that walks the fixed order **`seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`**, returns the first-defined value, and reports the **winning tier** plus the per-tier ladder. The slot tier is split into two concrete tiers: `gameSlot` (from `game.format.questions[i]`) is the authoritative per-question **base**, and `seasonSlot` (the season's per-slot override for index `i`) is the **override** that wins over it. The `seasonPhase` tier is the season's active duration-chained phase slice, and sits below `seasonSlot` so a slot-set axis is pinned against phase movement. `buildCascadeContext` SHALL populate `ctx.gameSlot`, `ctx.seasonSlot`, and `ctx.seasonPhase`; none is re-derived from `season.format` or from the current time inside any resolver.
+The plugin SHALL provide a generic `resolveCascade(key, ctx)` that walks the fixed order `seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`, returns the first-defined value, and reports the winning tier plus the per-tier ladder. `buildCascadeContext` SHALL populate `ctx.gameSlot`, `ctx.seasonSlot`, and `ctx.seasonPhase`; none is re-derived from `season.format` or from the current time inside any resolver.
 
-The same `resolveCascade` function SHALL be the single resolution path used by **`get_ideas` (including the `freeformAnswerShape` roll), `save_question`, `post_questions`, `process_reveal_answers`, and every audit surface (`explain_cascade`)**. No consumer SHALL call a per-axis legacy resolver. Therefore the resolved value and its provenance are computed by one code path for generation, validation, posting, reveal, and audit alike.
+#### Scenario: Slot tier splits into a game base and a season override
+
+- **WHEN** `buildCascadeContext` builds the slot tiers for slot index `i`
+- **THEN** `gameSlot` comes from `game.format.questions[i]` and is the authoritative per-question **base**
+- **AND** `seasonSlot` is the season's per-slot override for index `i` and is the **override** that wins over it
+
+#### Scenario: Phase tier is the season's active phase slice
+
+- **WHEN** `buildCascadeContext` builds the `seasonPhase` tier
+- **THEN** it is the season's active duration-chained phase slice
+- **AND** it sits below `seasonSlot` so a slot-set axis is pinned against phase movement
 
 #### Scenario: First-defined tier wins and is reported
 
@@ -96,6 +139,10 @@ The same `resolveCascade` function SHALL be the single resolution path used by *
 - **THEN** `resolveCascade` returns the registry `default`
 - **AND** reports `tier: "default"`
 
+### Requirement: resolveCascade is the single resolution path for every consumer
+
+The same `resolveCascade` function SHALL be the single resolution path used by **`get_ideas` (including the `freeformAnswerShape` roll), `save_question`, `post_questions`, `process_reveal_answers`, and every audit surface (`explain_cascade`)**. No consumer SHALL call a per-axis legacy resolver. Therefore the resolved value and its provenance are computed by one code path for generation, validation, posting, reveal, and audit alike.
+
 #### Scenario: Generation and audit agree (generation axes)
 
 - **WHEN** `get_ideas` rolls an axis and `explain_cascade` reports the same `(game, slot)` axis
@@ -114,16 +161,15 @@ The same `resolveCascade` function SHALL be the single resolution path used by *
 
 ### Requirement: Custom-resolution axes remain registry-enforced
 
-Axes whose resolution is not pure first-defined-tier-wins SHALL be declared in `AXIS_REGISTRY` with `kind: "custom"` and a bespoke resolver that returns the same `{ value, tier, ladder }` shape. The compiler SHALL still require their presence in the registry. The custom axes are:
+Axes whose resolution is not pure first-defined-tier-wins SHALL be declared in `AXIS_REGISTRY` with `kind: "custom"` and a bespoke resolver that returns the same `{ value, tier, ladder }` shape. The compiler SHALL still require their presence in the registry. The custom axes are `difficulty`, `difficultyRatio`, `additionalInstructions`, and `judgeInstructions`.
 
-- `difficulty` — merges per-field within a tier and is keyed by `answersFormat`.
-- `difficultyRatio` — keyed by `answersFormat`.
-- `additionalInstructions` — **cumulative**: it concatenates every contributing tier's value rather than selecting one.
-- `judgeInstructions` — **cumulative**, through the same concatenation implementation as `additionalInstructions`.
+#### Scenario: Each custom axis has its own resolution rule
 
-A custom resolver SHALL compute its `value` from the same context tier objects (`ctx.seasonSlot`, `ctx.seasonPhase`, `ctx.season`, `ctx.gameSlot`, `ctx.game`, `ctx.config`) that its `ladder` iterates — so the returned `value` and the reported `tier`/`ladder` can never disagree. No custom resolver SHALL re-derive the slot from `season.format`, and no custom resolver SHALL hand-enumerate the tier list: the broadest-first walk used by the per-field merge SHALL be derived from `CASCADE_TIER_ORDER` so a new tier cannot be silently skipped.
-
-Because a custom axis can draw its result from more than one tier, the `tier` field SHALL report `"merged"` when the resolved value was assembled from more than one tier, and the single contributing tier otherwise. When `"merged"` is reported, the `ladder` SHALL show which tier supplied each part. The `CascadeTier` type SHALL include `"merged"`, `"seasonSlot"`, `"seasonPhase"`, and `"gameSlot"`.
+- **WHEN** a custom axis is resolved
+- **THEN** `difficulty` merges per-field within a tier and is keyed by `answersFormat`
+- **AND** `difficultyRatio` is keyed by `answersFormat`
+- **AND** `additionalInstructions` is **cumulative**: it concatenates every contributing tier's value rather than selecting one
+- **AND** `judgeInstructions` is **cumulative**, through the same concatenation implementation as `additionalInstructions`
 
 #### Scenario: difficulty stays compiler-required
 
@@ -154,9 +200,34 @@ Because a custom axis can draw its result from more than one tier, the `tier` fi
 - **THEN** it returns both segments, tier-labeled, with `tier: "merged"`
 - **AND** the `ladder` identifies which tier supplied each segment
 
+### Requirement: Custom resolvers read the tiers their ladder reports
+
+A custom resolver SHALL compute its `value` from the same context tier objects (`ctx.seasonSlot`, `ctx.seasonPhase`, `ctx.season`, `ctx.gameSlot`, `ctx.game`, `ctx.config`) that its `ladder` iterates — so the returned `value` and the reported `tier`/`ladder` can never disagree. No custom resolver SHALL re-derive the slot from `season.format`.
+
+#### Scenario: Custom resolvers derive their tier walk from CASCADE_TIER_ORDER
+
+- **WHEN** a custom resolver's per-field merge walks the tiers broadest-first
+- **THEN** that walk is derived from `CASCADE_TIER_ORDER` and no custom resolver hand-enumerates the tier list
+- **AND** a new tier cannot be silently skipped
+
+### Requirement: Custom resolvers report merged provenance
+
+Because a custom axis can draw its result from more than one tier, the `tier` field SHALL report `"merged"` when the resolved value was assembled from more than one tier, and the single contributing tier otherwise. When `"merged"` is reported, the `ladder` SHALL show which tier supplied each part.
+
+#### Scenario: CascadeTier includes merged and the split tiers
+
+- **WHEN** the `CascadeTier` type is inspected
+- **THEN** it includes `"merged"`, `"seasonSlot"`, `"seasonPhase"`, and `"gameSlot"`
+
 ### Requirement: Cascade resolution has a single implementation
 
-The plugin SHALL resolve every cascade axis through `resolveCascade` and SHALL NOT retain any parallel per-axis resolver. As part of this change the legacy resolvers `resolveAnswersFormat`, `resolveQuestionType`, `resolvePromptMedium`, `resolveFreeformAnswerShape`, `resolveContexts`, `resolveJudgeLeniency`, `resolveHintConfig`, `resolveInstructions`, and `resolveAdditionalInstructions` SHALL be removed, and the slot-re-deriving bodies of `resolveDifficultyRanges` / `resolveDifficultyRatio` SHALL be folded into the custom resolvers — no standalone resolver that re-derives the slot from `season.format` SHALL remain. `resolveEffectiveFormat` is retained solely for format count/structure and slot-list sourcing, never for axis resolution.
+The plugin SHALL resolve every cascade axis through `resolveCascade` and SHALL NOT retain any parallel per-axis resolver; no standalone resolver that re-derives the slot from `season.format` SHALL remain. `resolveEffectiveFormat` is retained solely for format count/structure and slot-list sourcing, never for axis resolution.
+
+#### Scenario: Named legacy resolvers are absent
+
+- **WHEN** the trivia `domain/` is inspected
+- **THEN** the legacy resolvers `resolveAnswersFormat`, `resolveQuestionType`, `resolvePromptMedium`, `resolveFreeformAnswerShape`, `resolveContexts`, `resolveJudgeLeniency`, `resolveHintConfig`, `resolveInstructions`, and `resolveAdditionalInstructions` are removed
+- **AND** the slot-re-deriving bodies of `resolveDifficultyRanges` / `resolveDifficultyRatio` are folded into the custom resolvers
 
 #### Scenario: No legacy per-axis resolver remains
 
@@ -171,7 +242,18 @@ The plugin SHALL resolve every cascade axis through `resolveCascade` and SHALL N
 
 ### Requirement: explain_cascade audit tool
 
-The plugin SHALL expose an `explain_cascade` MCP tool gated to the `member` role (matching `list_games`) on the always-on default server. It SHALL accept a required `game` argument, an optional `slot` argument (slot index within the effective format), and an optional `answersFormat` argument. For the resolved coordinate it SHALL return, for every axis in `AXIS_REGISTRY`, the final resolved `value`, the winning `tier`, and the per-tier `ladder`. For the `answersFormat`-dependent axes (`difficulty`, `difficultyRatio`), the tool SHALL render their resolution for every `answersFormat` value by default, or for the single supplied `answersFormat` when the argument is given. The tool's descriptions and results SHALL remain English (VIA-CLAUDE path).
+The plugin SHALL expose an `explain_cascade` MCP tool gated to the `member` role (matching `list_games`) on the always-on default server. It SHALL accept a required `game` argument, an optional `slot` argument (slot index within the effective format), and an optional `answersFormat` argument. For the resolved coordinate it SHALL return, for every axis in `AXIS_REGISTRY`, the final resolved `value`, the winning `tier`, and the per-tier `ladder`.
+
+#### Scenario: answersFormat-dependent axes render per format
+
+- **WHEN** `explain_cascade` reports the `answersFormat`-dependent axes (`difficulty`, `difficultyRatio`)
+- **THEN** it renders their resolution for every `answersFormat` value by default
+- **AND** for the single supplied `answersFormat` when the argument is given
+
+#### Scenario: Tool text stays English
+
+- **WHEN** the tool's descriptions and results are produced
+- **THEN** they remain English (VIA-CLAUDE path)
 
 #### Scenario: Explain at slot level
 
@@ -205,7 +287,7 @@ The plugin SHALL expose an `explain_cascade` MCP tool gated to the `member` role
 
 ### Requirement: Parser axis set matches CascadeAxes
 
-The config parser's accepted cascading-axis key set SHALL be tied to `keyof CascadeAxes` via a structural parity test. The plugin parses `CascadeAxes` members through more than one path — the weighted axes flow through `parseTriviaAxisBag`, while the flat axes (`hint`, `judgeLeniency`) and string axes (`instructions`, `additionalInstructions`) are parsed directly in `parseTriviaGames` / season / workspace parsing. The parity test SHALL assert that the **union** of all `CascadeAxes`-member keys the parser accepts (across every parse path) equals `keyof CascadeAxes`, so a member cannot be added to a tier without also being parseable and registry-listed, regardless of which parse path handles it.
+The config parser's accepted cascading-axis key set SHALL be tied to `keyof CascadeAxes` via a structural parity test. The parity test SHALL assert that the **union** of all `CascadeAxes`-member keys the parser accepts (across every parse path) equals `keyof CascadeAxes`, so a member cannot be added to a tier without also being parseable and registry-listed, regardless of which parse path handles it.
 
 #### Scenario: Parser parity is asserted across all parse paths
 
@@ -213,11 +295,27 @@ The config parser's accepted cascading-axis key set SHALL be tied to `keyof Casc
 - **THEN** a structural test asserts the union of parser-accepted axis keys (weighted bag + directly-parsed flat/string axes) equals `keyof CascadeAxes`
 - **AND** the test fails if an axis exists on `CascadeAxes` that no parse path accepts
 
+#### Scenario: Members are parsed through more than one path
+
+- **WHEN** the plugin parses `CascadeAxes` members
+- **THEN** the weighted axes flow through `parseTriviaAxisBag`
+- **AND** the flat axes (`hint`, `judgeLeniency`) and string axes (`instructions`, `additionalInstructions`) are parsed directly in `parseTriviaGames` / season / workspace parsing
+
 ### Requirement: Resolution outcomes follow the game-base / season-override model
 
-The cascade SHALL resolve the slot tier as **game-base, season-override**: a game's `format` slot is the authoritative per-question base, and a season layers sparse overrides on top (`seasonSlot` wins over `gameSlot`). A game-format slot's axis overrides SHALL take effect during generation (`get_ideas`) and validation (`save_question`) whether or not a season is active. Characterization tests over a representative matrix (seasons on/off, game format present/absent, season overrides present/absent, overrides at each tier) SHALL assert this model and SHALL include the previously-broken case: a game-format slot with overrides and NO active season resolves to the game slot's values, not the registry defaults.
+The cascade SHALL resolve the slot tier as **game-base, season-override**: a game's `format` slot is the authoritative per-question base, and a season layers sparse overrides on top (`seasonSlot` wins over `gameSlot`). A game-format slot's axis overrides SHALL take effect during generation (`get_ideas`) and validation (`save_question`) whether or not a season is active.
 
-This requirement SUPERSEDES the prior "refactor preserves all outcomes" requirement: the game-base/season-override model deliberately changes resolved outcomes for the case where a game defines a format (previously its slot overrides were dropped).
+#### Scenario: Characterization tests assert the model
+
+- **WHEN** the test suite runs
+- **THEN** characterization tests over a representative matrix (seasons on/off, game format present/absent, season overrides present/absent, overrides at each tier) assert this model
+- **AND** they include the case where a game-format slot with overrides and NO active season resolves to the game slot's values, not the registry defaults
+
+#### Scenario: Game-format slot overrides change resolved outcomes
+
+- **WHEN** a game defines a format with slot overrides
+- **THEN** the game-base/season-override model applies those overrides, never drops them
+- **AND** this requirement takes precedence over any requirement that resolution outcomes stay unchanged for that case
 
 #### Scenario: Game-format slot override is honored with no active season
 
@@ -233,7 +331,14 @@ This requirement SUPERSEDES the prior "refactor preserves all outcomes" requirem
 
 ### Requirement: Project documentation describes the unified cascade
 
-The project's `CLAUDE.md` "Trivia cascade registry" section SHALL document the cascade as the 7-tier walk **`seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`** (six concrete tiers plus the built-in default) under the game-base / season-override model, and SHALL describe season `slotOverrides`, the `seasonPhase` tier's duration-chained selection and its placement below `seasonSlot`, and the single-resolution-path guarantee across all five consumers (`get_ideas`, `save_question`, `post_questions`, `process_reveal_answers`, `explain_cascade`). It SHALL NOT retain the prior description of the slot tier reading the "effective format" (`season.format ?? game.format`).
+The project's `CLAUDE.md` "Trivia cascade registry" section SHALL document the cascade as the 7-tier walk **`seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`** (six concrete tiers plus the built-in default) under the game-base / season-override model. It SHALL NOT describe the slot tier as reading the "effective format" (`season.format ?? game.format`).
+
+#### Scenario: Documentation covers slot overrides, phases and the single path
+
+- **WHEN** `CLAUDE.md`'s trivia cascade section is read
+- **THEN** it describes season `slotOverrides`
+- **AND** the `seasonPhase` tier's duration-chained selection and its placement below `seasonSlot`
+- **AND** the single-resolution-path guarantee across all five consumers (`get_ideas`, `save_question`, `post_questions`, `process_reveal_answers`, `explain_cascade`)
 
 #### Scenario: Documentation matches the implemented model
 
@@ -245,7 +350,11 @@ The project's `CLAUDE.md` "Trivia cascade registry" section SHALL document the c
 
 `CASCADE_TIER_ORDER` SHALL be the only enumeration of the concrete cascade tiers. Every walk over tiers — the generic first-wins walker, the custom resolvers' broadest-first merge, and the `additionalInstructions` tier labels — SHALL derive its order from that constant rather than hand-listing tiers. Any per-tier lookup table SHALL be typed `Record<ConcreteTier, …>` so an unlisted tier is a compile error.
 
-This closes the gap that a hand-written tier array creates: a new tier that a resolver forgets would otherwise resolve correctly for first-wins axes while being silently skipped for `difficulty` and `difficultyRatio`.
+#### Scenario: No hand-written tier array can skip a tier
+
+- **WHEN** a new tier is added
+- **THEN** no resolver walks a hand-written tier array that forgets it
+- **AND** the tier is never resolved for first-wins axes while being silently skipped for `difficulty` and `difficultyRatio`
 
 #### Scenario: Adding a tier cannot be silently skipped
 

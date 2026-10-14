@@ -5,7 +5,13 @@ Query tool that searches persisted Q&A session history, enabling Claude to recov
 ## Requirements
 ### Requirement: Find Recent Interactions Tool
 
-The system SHALL provide a `find_recent_interactions` query tool that searches persisted Q&A session history so Claude can recover context from prior interactions. The tool returns a lightweight summary per session derived from the session's `trigger` metadata and `messages[]` log; full transcripts are retrieved separately via `find_session_transcript`. The tool's top-level result is an object projected to the sections the caller requested via the `include` parameter (see the "Result projection via include sections" requirement); the entries section — when present — is an array of the per-session summaries described below.
+The system SHALL provide a `find_recent_interactions` query tool that searches persisted Q&A session history so Claude can recover context from prior interactions, returning a lightweight summary per session derived from the session's `trigger` metadata and `messages[]` log. Full transcripts SHALL be retrieved separately via `find_session_transcript`.
+
+#### Scenario: Top-level result is projected by include
+
+- **WHEN** `find_recent_interactions` returns
+- **THEN** its top-level result is an object projected to the sections the caller requested via the `include` parameter (see the "Result projection via include sections" requirement)
+- **AND** the entries section, when present, is an array of the per-session summaries described in "Result format"
 
 #### Scenario: Returns sessions matching keywords
 
@@ -117,24 +123,21 @@ The system SHALL accept an optional `since` parameter on `find_recent_interactio
 
 ### Requirement: Result projection via include sections
 
-The system SHALL accept an optional `include` parameter on `find_recent_interactions` — an array whose values are drawn from `"entries"` and `"usage"`, defaulting to `["entries"]`. An empty or absent `include` SHALL be treated as `["entries"]` so the tool never returns a contentless object. The tool SHALL return a single object containing exactly the requested sections and no others:
+The system SHALL accept an optional `include` parameter on `find_recent_interactions` — an array whose values are drawn from `"entries"` and `"usage"`, defaulting to `["entries"]`. An empty or absent `include` SHALL be treated as `["entries"]` so the tool never returns a contentless object. The tool SHALL return a single object containing exactly the requested sections and no others.
 
-- `"entries"` → an `entries` array of the per-session summaries (subject to `limit`/`offset` pagination and all active filters).
-- `"usage"` → a `totalUsage` object aggregating the `usage` of every session that matches ALL active filters (the full matched set, not only the paginated page). "Matches all filters" includes `since`, so a window-scoped query reflects only in-window usage. The aggregate SHALL sum `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, and `costUsd`, treating sessions without a `usage` field as contributing zero. When the matched set is empty, `totalUsage` SHALL still be present with every component equal to `0`.
+#### Scenario: Entries section is paginated and filtered
 
-`totalUsage` SHALL additionally carry two server-computed fields so callers never do arithmetic or formatting on the components:
-
-- `totalTokens` — the sum of `inputTokens`, `outputTokens`, `cacheReadTokens`, and `cacheCreationTokens`.
-- `summary` — a human-readable string of the form `~$<costUsd to 2 decimals> · <totalTokens> tokens (<cacheReadTokens> cached)`. Token counts below 1,000 SHALL render as plain integers; counts of 1,000 or more SHALL render with three significant digits and a `K` (thousands) or `M` (millions) suffix; a value that would round to 1000 in its unit SHALL move up to the next suffix (999,999 → `1.00M`). The `(<cacheReadTokens> cached)` part SHALL be omitted when `cacheReadTokens` is `0`.
-
-Requesting `"usage"` without `"entries"` SHALL compute and return `totalUsage` alone and SHALL NOT load, summarize, or return any entry payloads — yielding a bounded, fixed-size result regardless of how many sessions matched or how large their prompts are. This is the supported way to tally usage over a window without risking the tool-result size cap.
+- **WHEN** `"entries"` is in `include`
+- **THEN** the result carries an `entries` array of the per-session summaries
+- **AND** the array is subject to `limit`/`offset` pagination and all active filters
 
 #### Scenario: Usage-only projection returns a bounded aggregate
 
 - **WHEN** Claude calls `find_recent_interactions` with `include: ["usage"]`
 - **THEN** the result is an object containing `totalUsage` and NO `entries` field
 - **AND** `totalUsage` sums the usage of every session matching the active filters (including `since`), independent of `limit`/`offset`
-- **AND** no per-session entry summaries are computed or returned, so the payload size is independent of the matched-set size
+- **AND** no entry payloads are loaded, summarized, or returned, so the result is bounded and fixed-size regardless of how many sessions matched or how large their prompts are
+- **AND** this is the supported way to tally usage over a window without risking the tool-result size cap
 
 #### Scenario: Entries-only projection is the default
 
@@ -183,4 +186,29 @@ Requesting `"usage"` without `"entries"` SHALL compute and return `totalUsage` a
 
 - **WHEN** the matched sessions sum to 12,300 total tokens (none cache reads) and cost 0.003
 - **THEN** `totalUsage.summary` is `~$0.00 · 12.3K tokens`
+
+### Requirement: Usage aggregate covers the full matched set
+
+When `"usage"` is in `include`, the tool SHALL return a `totalUsage` object summing `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, and `costUsd` over every session that matches ALL active filters (the full matched set, not only the paginated page), treating sessions without a `usage` field as contributing zero. When the matched set is empty, `totalUsage` SHALL still be present with every component equal to `0`.
+
+#### Scenario: Window-scoped usage reflects only in-window sessions
+
+- **WHEN** Claude calls `find_recent_interactions` with `since` and `"usage"` in `include`
+- **THEN** "matches all filters" includes `since`, so `totalUsage` reflects only in-window usage
+
+### Requirement: Usage aggregate carries a token total and a formatted summary
+
+`totalUsage` SHALL carry two server-computed fields so callers never do arithmetic or formatting on the components: `totalTokens`, the sum of `inputTokens`, `outputTokens`, `cacheReadTokens`, and `cacheCreationTokens`; and `summary`, a human-readable string of the form `~$<costUsd to 2 decimals> · <totalTokens> tokens (<cacheReadTokens> cached)`.
+
+#### Scenario: Token counts render compactly
+
+- **WHEN** `summary` renders a token count
+- **THEN** counts below 1,000 render as plain integers
+- **AND** counts of 1,000 or more render with three significant digits and a `K` (thousands) or `M` (millions) suffix
+- **AND** a value that would round to 1000 in its unit moves up to the next suffix (999,999 → `1.00M`)
+
+#### Scenario: Cached part omitted without cache reads
+
+- **WHEN** `cacheReadTokens` is `0`
+- **THEN** `summary` omits the `(<cacheReadTokens> cached)` part
 

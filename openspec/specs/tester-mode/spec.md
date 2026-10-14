@@ -1,7 +1,7 @@
 # tester-mode Specification
 
 ## Purpose
-TBD - created by archiving change add-tester-worker-mode. Update Purpose after archive.
+Tester mode lets dev+ users ask Clack to test a PR or branch: a reduced-privilege worker acquires a worktree, boots and seeds the app, drives it through the Playwright MCP, and uploads a recording to the Slack thread. It covers the opt-in config, the `run_test` intent, the read-only toolbelt, teardown, timeouts, concurrency, and the deliverable gate.
 ## Requirements
 ### Requirement: Tester feature is opt-in and inert by default
 
@@ -25,10 +25,6 @@ The tester feature SHALL be disabled unless `config.tester.enabled` is `true`. W
 ### Requirement: Test requests are staged via a run_test action intent
 
 When the feature is enabled, Claude SHALL detect a test request (e.g. "test this PR") and stage a test intent via a `run_test` action tool that mirrors `propose_change`. The tool SHALL be available only to dev+ users. The staged intent SHALL identify the target repository and the branch/PR to test.
-
-The tool SHALL accept an optional `new_branch: boolean` argument. When `new_branch` is `true`, the staged intent SHALL carry `resumeRemoteBranch: false`, so the run creates a fresh throwaway branch off the repository's default branch instead of resuming an existing remote branch. When `new_branch` is omitted or `false`, the staged intent SHALL carry `resumeRemoteBranch: true`, preserving existing behavior exactly. The tool description SHALL instruct Claude to use `new_branch: true` when the user asks to test or record current behavior (no PR in play) and to name the branch a throwaway slug (e.g. `test/record-feature-x`). The protected-branch guard SHALL apply in both modes.
-
-The `test_focus` argument's description SHALL steer content by provenance: it SHALL instruct Claude to describe WHAT to exercise (flows, pages, behaviors) and to include details the user stated in the conversation (the tester cannot see the Slack thread), and it SHALL instruct Claude NOT to copy boot/setup knowledge obtained from recalled memories into the field — the tester receives learned setup notes directly through prompt injection, where they remain advisory and self-correcting, whereas `test_focus` lands in the operator-authoritative request description.
 
 #### Scenario: Dev user requests a test in a thread
 
@@ -72,9 +68,29 @@ The `test_focus` argument's description SHALL steer content by provenance: it SH
 - **WHEN** Claude stages the test
 - **THEN** that user-stated instruction is included in `test_focus`, provenance — not content type — being the exclusion criterion
 
+### Requirement: run_test new_branch chooses a fresh or resumed branch
+
+`run_test` SHALL accept an optional `new_branch: boolean` argument. When it is `true`, the staged intent SHALL carry `resumeRemoteBranch: false`, so the run creates a fresh throwaway branch off the repository's default branch instead of resuming an existing remote branch; when omitted or `false`, the intent SHALL carry `resumeRemoteBranch: true`. The protected-branch guard SHALL apply in both modes.
+
+#### Scenario: Tool description steers new_branch use
+
+- **WHEN** Claude reads the `run_test` tool description
+- **THEN** it is instructed to use `new_branch: true` when the user asks to test or record current behavior (no PR in play)
+- **AND** to name the branch a throwaway slug (e.g. `test/record-feature-x`)
+
+### Requirement: run_test test_focus is steered by provenance
+
+The `test_focus` argument's description SHALL instruct Claude to describe WHAT to exercise (flows, pages, behaviors) and to include details the user stated in the conversation, and SHALL instruct Claude NOT to copy boot/setup knowledge obtained from recalled memories into the field.
+
+#### Scenario: Why provenance decides what goes into test_focus
+
+- **WHEN** Claude composes `test_focus`
+- **THEN** user-stated details belong there because the tester cannot see the Slack thread
+- **AND** recalled setup notes stay out because the tester receives them directly through prompt injection, where they remain advisory and self-correcting, whereas `test_focus` lands in the operator-authoritative request description
+
 ### Requirement: Tester acquires a worktree on the target branch
 
-A tester run SHALL acquire a worktree on the target branch, reusing existing worktree provisioning (branch checkout, unique ports, `.env`, install step). When the staged intent carries `resumeRemoteBranch: true` (the default), it SHALL check the branch out from its own remote head using the existing cold-PR resume path so the PR's commits are preserved, and a missing remote branch SHALL fail the run rather than clobber any branch. When the staged intent carries `resumeRemoteBranch: false` (staged via `new_branch: true`), it SHALL create the branch fresh from `origin/<default>` using the existing fresh-branch acquire path.
+A tester run SHALL acquire a worktree on the target branch, reusing worktree provisioning (branch checkout, unique ports, `.env`, install step). With `resumeRemoteBranch: true` (the default) it SHALL check the branch out from its own remote head via the cold-PR resume path, preserving the PR's commits; with `resumeRemoteBranch: false` (staged via `new_branch: true`) it SHALL create it from `origin/<default>` via the fresh-branch acquire path.
 
 #### Scenario: Branch exists on the remote
 
@@ -85,6 +101,7 @@ A tester run SHALL acquire a worktree on the target branch, reusing existing wor
 
 - **WHEN** the target branch does not exist on the remote and the intent carries `resumeRemoteBranch: true`
 - **THEN** the run fails with a clear error and no worktree or branch is modified
+- **AND** no branch is clobbered
 
 #### Scenario: Fresh branch off the default branch
 
@@ -93,7 +110,13 @@ A tester run SHALL acquire a worktree on the target branch, reusing existing wor
 
 ### Requirement: Tester toolbelt is strictly less privileged than a worker
 
-The tester execution mode SHALL expose a distinct, gated tool set that omits all code-mutating and PR-mutating worker tools (`git_push`, `ensure_pr`, `merge_pr`, `close_pr`). Git access within a tester run SHALL be read-only: read operations (log, diff, status) remain available via Bash, while mutations are blocked — no authenticated push remote is refreshed for the run and the worker Bash guard rejects mutating git commands. The tester toolbelt SHALL include `report_status` and `record_and_upload`, and the official Playwright MCP SHALL be attached for the run as the browser-driving surface.
+The tester execution mode SHALL expose a distinct, gated tool set that omits all code-mutating and PR-mutating worker tools (`git_push`, `ensure_pr`, `merge_pr`, `close_pr`). It SHALL include `report_status` and `record_and_upload`, with the official Playwright MCP attached for the run as the browser-driving surface. Git access within a tester run SHALL be read-only.
+
+#### Scenario: Git stays read-only in tester mode
+
+- **WHEN** a tester run uses git
+- **THEN** read operations (log, diff, status) remain available via Bash
+- **AND** mutations are blocked: no authenticated push remote is refreshed for the run and the worker Bash guard rejects mutating git commands
 
 #### Scenario: PR-mutating tools absent in tester mode
 
@@ -200,7 +223,12 @@ A tester run whose SDK query ends successfully WITHOUT having called `record_and
 
 ### Requirement: Corrective resume, then loud failure
 
-On a tripped deliverable gate, the harness SHALL resume the same SDK session once (via the existing `resumeSessionId` mechanism), with the same toolbelt and MCP servers, a reduced timeout (the smaller of 15 minutes and the configured tester timeout), and a corrective prompt instructing Claude to finish now — close the browser session, deliver the recording that exists via `record_and_upload`, and narrate via `report_status`. App-process teardown MUST NOT occur between the initial run and the corrective resume. If the resume cannot restore the original session (resume-fallback to a fresh session, surfaced by the SDK wrapper's explicit fallback signal — session-id comparison is unreliable because a successful resume may mint a new id) or the resumed turn ALSO ends without a deliverable tool call, the run SHALL fail with an error message that reaches the Slack thread and explains that the run ended without delivering a recording or status report — a gated tester run MUST never end silently. On a surfaced fallback the harness SHALL also abort the fresh-session run rather than let the context-free corrective prompt execute.
+On a tripped deliverable gate, the harness SHALL resume the same SDK session once (via the existing `resumeSessionId` mechanism), with the same toolbelt and MCP servers, a reduced timeout (the smaller of 15 minutes and the configured tester timeout), and a corrective prompt instructing Claude to finish now — close the browser session, deliver the recording that exists via `record_and_upload`, and narrate via `report_status`.
+
+#### Scenario: App stays up between the initial run and the resume
+
+- **WHEN** the gate trips and the corrective resume starts
+- **THEN** no app-process teardown has occurred between the initial run and the corrective resume
 
 #### Scenario: Corrective resume delivers
 
@@ -221,4 +249,15 @@ On a tripped deliverable gate, the harness SHALL resume the same SDK session onc
 
 - **WHEN** a corrective resume has already been attempted for a run
 - **THEN** no further resumes are attempted regardless of outcome
+
+### Requirement: A gated tester run never ends silently
+
+If the corrective resume cannot restore the original session, or the resumed turn ALSO ends without a deliverable tool call, the run SHALL fail with an error message that reaches the Slack thread and explains that the run ended without delivering a recording or status report. A gated tester run MUST never end silently.
+
+#### Scenario: Resume fallback is detected from the wrapper's signal
+
+- **WHEN** the resume falls back to a fresh session
+- **THEN** the harness detects it from the SDK wrapper's explicit fallback signal, not by session-id comparison, which is unreliable because a successful resume may mint a new id
+- **AND** the harness aborts the fresh-session run rather than let the context-free corrective prompt execute
+- **AND** the run fails with the error message posted to the thread
 

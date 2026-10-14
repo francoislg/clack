@@ -1,7 +1,7 @@
 # slack-reaction-trigger Specification
 
 ## Purpose
-TBD - created by archiving change add-slack-reaction-bot. Update Purpose after archive.
+Covers emoji reactions as triggers: the answer reaction (with thread context and image-only messages), the dev-gated work-mode reaction that biases Claude toward proposing a change, and the configurable stop reaction that cancels in-flight work and disengages the thread.
 ## Requirements
 ### Requirement: Reaction Detection
 The system SHALL listen for configurable emoji reactions and initiate answer generation. When a matching reaction is detected, the system SHALL start a streaming response in the target determined by user preference (DM channel or channel thread).

@@ -1,15 +1,11 @@
 # trivia-season-phases Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-season-phases. Update Purpose after archive.
+Trivia season phases: ordered, duration-chained `PhaseSlice` windows that let a season vary question-shaping cascade axes over its run, the `seasonPhase` cascade tier, the phase stamp on question records, and the admin surfaces that render the derived phase windows.
 ## Requirements
 ### Requirement: PhaseSlice is a temporal axis bag
 
-The Trivia plugin SHALL define a `PhaseSlice` type that `extends CascadeAxes` and adds exactly four own fields: a required `slug`, and optional `days`, `theme`, and `categories`. It is the temporal twin of `SeasonFormatSlot` (the positional axis bag) — the same axis surface, selected by time rather than by index.
-
-`slug` MUST be non-empty kebab-case, validated by the same `validateSeasonSlug` rule that season slugs use, and MUST be unique within a season's `phases` array. `days`, when present, MUST be a positive integer. `theme`, when present, MUST be non-empty after trim, and SHALL be trimmed before storing. `categories`, when present, MUST be a non-empty array of strings and SHALL be deduped (preserving first-occurrence order) at write and load time rather than rejected for containing duplicates — matching the game-tier `categories` policy.
-
-`PhaseSlice` SHALL NOT carry `format`, `slotOverrides`, or any scoring-identity field (`teams`, `teamsEnabled`, `teamsFinaleIndividuals`, `teamsScoring`, `answeringType`, `perfectRoundsAward`, `allTimeRow`). A phase changes what questions are *like*; it never changes what a round *is* or how it is *scored*.
+The Trivia plugin SHALL define a `PhaseSlice` type that `extends CascadeAxes` and adds exactly four own fields: a required `slug`, and optional `days`, `theme`, and `categories`. It is the temporal twin of `SeasonFormatSlot` (the positional axis bag) — the same axis surface, selected by time rather than by index. `PhaseSlice` SHALL NOT carry `format`, `slotOverrides`, or any scoring-identity field.
 
 #### Scenario: Every cascade axis is settable on a phase
 
@@ -22,6 +18,7 @@ The Trivia plugin SHALL define a `PhaseSlice` type that `extends CascadeAxes` an
 - **WHEN** `upsert_season` is called with a `phases` entry declaring `format`, `slotOverrides`, `teams`, `teamsEnabled`, `teamsFinaleIndividuals`, `teamsScoring`, `answeringType`, `perfectRoundsAward`, or `allTimeRow`
 - **THEN** the tool rejects the write naming the offending field
 - **AND** the season on disk is unmodified
+- **AND** the scoring-identity fields are exactly `teams`, `teamsEnabled`, `teamsFinaleIndividuals`, `teamsScoring`, `answeringType`, `perfectRoundsAward`, and `allTimeRow`, because a phase changes what questions are *like*; it never changes what a round *is* or how it is *scored*
 
 #### Scenario: File loader drops a structural or scoring field without dropping the slice
 
@@ -52,13 +49,29 @@ The Trivia plugin SHALL define a `PhaseSlice` type that `extends CascadeAxes` an
 - **THEN** the write is rejected naming that slice's slug
 - **AND** a `categories` array containing duplicates is stored deduped, preserving first-occurrence order
 
+### Requirement: PhaseSlice field validation
+
+`slug` MUST be non-empty kebab-case, validated by `validateSeasonSlug`, and unique within a season's `phases`. `days`, when present, MUST be a positive integer. `theme`, when present, MUST be non-empty after trim and SHALL be trimmed before storing. `categories`, when present, MUST be a non-empty array of strings and SHALL be deduped (first-occurrence order) at write and load time rather than rejected for duplicates.
+
+#### Scenario: Phase slug follows the season-slug rule
+
+- **WHEN** a `phases` entry declares a `slug` that `validateSeasonSlug` rejects (empty or not kebab-case)
+- **THEN** the write is rejected naming that slug, by the same `validateSeasonSlug` rule season slugs use
+
+#### Scenario: Duplicate phase categories are deduped on load
+
+- **GIVEN** an on-disk `seasons.json` whose phase declares `categories` with duplicates
+- **WHEN** the file is loaded
+- **THEN** the categories are deduped preserving first-occurrence order, not rejected — matching the game-tier `categories` policy
+
 ### Requirement: Phases are duration-chained from the season start
 
-A `SeasonEntry` MAY carry an optional ordered `phases: PhaseSlice[]`. Slice windows SHALL be **derived**, never stored: slice 0 begins at `season.startedAt`, and slice *n* begins where slice *n−1* ended. Each slice's end is its start plus `days` days.
+A `SeasonEntry` MAY carry an optional ordered `phases: PhaseSlice[]`, which MUST contain at least one slice when present. Slice windows SHALL be **derived**, never stored: slice 0 begins at `season.startedAt`, slice *n* begins where slice *n−1* ended, each ending at its start plus `days` days. The **final** slice MUST omit `days` and SHALL run open-ended to the season's end (`endedAt ?? expectedEndAt`). Every non-final slice MUST declare `days`.
 
-The **final** slice MUST omit `days` and SHALL run open-ended to the season's end (`endedAt ?? expectedEndAt`). Every non-final slice MUST declare `days`. Because windows chain, overlap is impossible by construction and no interval-overlap validation SHALL be performed on phases.
+#### Scenario: No overlap validation on phases
 
-A `phases` array, when present, MUST contain at least one slice.
+- **WHEN** a `phases` array is written or loaded
+- **THEN** no interval-overlap validation is performed, because chained windows make overlap impossible by construction
 
 #### Scenario: Windows chain from the season start
 
@@ -87,7 +100,12 @@ A `phases` array, when present, MUST contain at least one slice.
 
 The plugin SHALL provide a pure selector `(season, now) → PhaseSlice | null` that returns the slice whose derived window contains `now`, using half-open `[start, end)` windows. It SHALL return `null` when the season declares no `phases`, or when `now` falls outside the season's own window.
 
-`buildCascadeContext` SHALL call this selector and populate a new `seasonPhase` field on `CascadeContext`. No other code SHALL derive a phase window — `buildCascadeContext` is the single sourcing point, matching the existing rule for `gameSlot` and `seasonSlot`.
+`buildCascadeContext` SHALL call this selector and populate a `seasonPhase` field on `CascadeContext`.
+
+#### Scenario: buildCascadeContext is the single sourcing point
+
+- **WHEN** any consumer needs the active phase
+- **THEN** it reads `ctx.seasonPhase` from `buildCascadeContext`; no other code derives a phase window, matching the rule for `gameSlot` and `seasonSlot`
 
 #### Scenario: The slice containing now is selected
 
@@ -119,10 +137,6 @@ The plugin SHALL provide a pure selector `(season, now) → PhaseSlice | null` t
 
 The cascade order SHALL be **`seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`**. A phase therefore overrides its own season, but a season's per-slot override wins over the phase.
 
-This placement is what lets a **season slot** pin a value against phase movement: an axis set at `seasonSlot` keeps its value through every phase, while every axis the season slots leave unset is free for the phase to move.
-
-Pinning is a `seasonSlot` capability ONLY. `seasonPhase` outranks `gameSlot`, so an axis set on the GAME format's slot is overridden by an active phase — consistent with the pre-existing rule that `season` already outranks `gameSlot`. An admin who wants a per-slot value to survive escalation MUST express it as a season slot override (`season.slotOverrides[i]`), not on the game format. The game format still supplies the question COUNT and the per-slot base for everything no phase touches.
-
 #### Scenario: Phase overrides the season tier
 
 - **GIVEN** a season sets `difficultyRatio` and its active phase sets a different `difficultyRatio`
@@ -137,6 +151,7 @@ Pinning is a `seasonSlot` capability ONLY. `seasonPhase` outranks `gameSlot`, so
 - **WHEN** `resolveCascade("difficultyRatio", ctx)` runs for slot 0
 - **THEN** the slot's all-easy value wins and the resolution reports `tier: "seasonSlot"`
 - **AND** for a slot that sets no `difficultyRatio`, the phase's all-hard value wins
+- **AND** this placement is what lets a **season slot** pin a value against phase movement: an axis set at `seasonSlot` keeps its value through every phase, while every axis the season slots leave unset is free for the phase to move
 
 #### Scenario: A game-format slot does NOT pin against the phase
 
@@ -155,15 +170,19 @@ Pinning is a `seasonSlot` capability ONLY. `seasonPhase` outranks `gameSlot`, so
 - **AND** the phase's segment is labelled `[Phase]`
 - **AND** the resolution reports `tier: "merged"`
 
+### Requirement: Only season slots pin against phases
+
+Pinning SHALL be a `seasonSlot` capability ONLY. `seasonPhase` outranks `gameSlot`, so an axis set on the GAME format's slot is overridden by an active phase — consistent with `season` outranking `gameSlot`. A per-slot value that must survive escalation MUST be expressed as a season slot override (`season.slotOverrides[i]`), not on the game format.
+
+#### Scenario: Game format still drives count and base
+
+- **GIVEN** a game format with three slots and an active phase that sets only `difficultyRatio`
+- **WHEN** a fire resolves its slots
+- **THEN** the game format still supplies the question COUNT (three) and the per-slot base for every axis the phase does not touch
+
 ### Requirement: Phase slug is stamped on the question record
 
-`save_question` SHALL stamp the resolved phase's `slug` onto the question record as an optional `phase: string` field, parallel to the existing `season` stamp. Absence SHALL mean "no phase tier applied", and SHALL be the state of every record written before this capability existed.
-
-`process_reveal_answers` SHALL reconstruct the phase tier by looking the **stamped** slug up on the season, and SHALL NOT re-select a phase from the current time. When the stamped slug no longer matches any slice on the season (renamed or removed phase), the reveal SHALL resolve with **no phase tier** rather than adopting a different phase's values.
-
-The season the slug is looked up on SHALL be the question's own **stamped** season (`question.season`, resolved via `findSeasonBySlug`), not the season active at reveal time — otherwise a season rollover between post and reveal would place a stamp-correct phase inside a different season's slice list. When the question carries no season stamp, or the stamped slug resolves to no season, the reveal SHALL fall back to the season it uses today (the one active at reveal time), preserving current behavior. This stamped-season binding SHALL apply only to the cascade context; teams, finale detection, and perfect-rounds resolution keep their existing reveal-time season.
-
-`process_reveal_answers` resolves `instructions` / `additionalInstructions` **once per reveal batch**, not per question. The batch's phase tier SHALL be anchored on the **first reveal target's** stamped phase, matching the existing `firstSlotIndex` convention — a batch whose questions carry differing stamps resolves against the first one rather than mixing tiers.
+`save_question` SHALL stamp the resolved phase's `slug` onto the question record as an optional `phase: string` field, parallel to the `season` stamp. Absence SHALL mean "no phase tier applied", and SHALL be the state of every record written before this capability existed. `process_reveal_answers` SHALL reconstruct the phase tier from the **stamped** slug and SHALL NOT re-select a phase from the current time.
 
 #### Scenario: Reveal reads the stamp, not the clock
 
@@ -188,16 +207,48 @@ The season the slug is looked up on SHALL be the question's own **stamped** seas
 
 #### Scenario: A removed phase degrades gracefully
 
-- **GIVEN** a question stamped `phase: "ramp"` and a season whose `phases` no longer contains that slug
+- **GIVEN** a question stamped `phase: "ramp"` and a season whose `phases` no longer contains that slug (renamed or removed phase)
 - **WHEN** `process_reveal_answers` resolves the question
 - **THEN** resolution proceeds with no phase tier
-- **AND** no error is raised and no other slice is substituted
+- **AND** no error is raised and no other slice is substituted — the reveal does not adopt a different phase's values
 
 #### Scenario: No stamp on a phaseless season
 
 - **GIVEN** an active season with no `phases`
 - **WHEN** `save_question` writes a record
 - **THEN** the record carries no `phase` key
+
+### Requirement: Reveal looks the phase up on the question's stamped season
+
+The reveal SHALL look the stamped slug up on the question's own **stamped** season (`question.season`, resolved via `findSeasonBySlug`), not the season active at reveal time. When the question carries no season stamp, or it resolves to no season, the reveal SHALL fall back to the season active at reveal time. This binding SHALL apply only to the cascade context; teams, finale detection, and perfect-rounds resolution keep the reveal-time season.
+
+#### Scenario: Season rollover between post and reveal
+
+- **GIVEN** a season rollover happens between a question's post and its reveal
+- **WHEN** the reveal reconstructs the phase tier
+- **THEN** the stamp-correct phase is taken from the question's stamped season, never placed inside a different season's slice list
+
+#### Scenario: No season stamp falls back to the reveal-time season
+
+- **GIVEN** a question with no `season` stamp, or a stamp that resolves to no season
+- **WHEN** `process_reveal_answers` builds the reveal cascade context
+- **THEN** it uses the season active at reveal time
+
+#### Scenario: Non-cascade reveal logic keeps the reveal-time season
+
+- **GIVEN** a question stamped with a season other than the one active at reveal
+- **WHEN** the reveal resolves teams, finale detection, and perfect-rounds
+- **THEN** those use the season active at reveal time, not the stamped season
+
+### Requirement: Reveal batch anchors the phase on its first target
+
+`process_reveal_answers` SHALL resolve `instructions` / `additionalInstructions` **once per reveal batch**, not per question, with the batch's phase tier anchored on the **first reveal target's** stamped phase, matching the `firstSlotIndex` convention.
+
+#### Scenario: A batch never mixes phase tiers
+
+- **GIVEN** a reveal batch whose questions carry differing `phase` stamps
+- **WHEN** the batch's `instructions` and `additionalInstructions` are resolved
+- **THEN** they are resolved once, against the first target's stamp, rather than mixing tiers
 
 ### Requirement: Derived phase windows are surfaced to admins
 

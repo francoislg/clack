@@ -8,7 +8,7 @@ Define how Clack plugins register interactive Slack surfaces — Bolt action han
 
 ### Requirement: Plugin Action Handler Registration
 
-The Clack plugin SDK SHALL expose `sdk.registerAction(key, handler)` allowing a plugin to register a Slack Bolt action listener owned by that plugin. The SDK SHALL auto-prefix the persisted `action_id` matcher as `plugin:<pluginName>:<key>` so plugin authors never write the prefix themselves. `key` MAY be a literal string (exact-match suffix) or a `RegExp` (suffix pattern). When `key` is a `RegExp`, the effective matcher SHALL be a compiled `RegExp` that begins with the literal prefix and includes the supplied pattern as the suffix.
+The Clack plugin SDK SHALL expose `sdk.registerAction(key, handler)` allowing a plugin to register a Slack Bolt action listener owned by that plugin. The SDK SHALL auto-prefix the persisted `action_id` matcher as `plugin:<pluginName>:<key>` so plugin authors never write the prefix themselves. `key` MAY be a literal string (exact-match suffix) or a `RegExp` (suffix pattern).
 
 #### Scenario: String key registers a literal-suffix action
 
@@ -20,6 +20,7 @@ The Clack plugin SDK SHALL expose `sdk.registerAction(key, handler)` allowing a 
 
 - **WHEN** a plugin named `trivia` calls `sdk.registerAction(/^answer:[a-z0-9-]+$/, handler)`
 - **THEN** the SDK records a handler entry whose matcher accepts any `action_id` matching `/^plugin:trivia:answer:[a-z0-9-]+$/`
+- **AND** the effective matcher is a compiled `RegExp` that begins with the literal prefix and includes the supplied pattern as the suffix
 - **AND** when Slack dispatches a `block_actions` payload with `action_id === "plugin:trivia:answer:q-123"`, the registered `handler` is invoked
 
 #### Scenario: Action handler receives unmodified Bolt context

@@ -14,8 +14,6 @@ The system SHALL recognize internal Slack references with one parser, used by ev
 - a Slack URL whose path is `/files/<user>/<F…>`, `/lists/<team>/<F…>`, `/docs/<team>/<F…>` or `/canvas/<F…>`;
 - a message permalink `/archives/<C…>/p<ts>`, with an optional `thread_ts` query.
 
-Inside Slack's `<url|label>` markup, the parser SHALL read the URL. A List URL's `record_id` query SHALL be kept as the item id.
-
 #### Scenario: Bare file id in a DM
 
 - **WHEN** the message text is `F09SBU6D3FV`
@@ -25,6 +23,7 @@ Inside Slack's `<url|label>` markup, the parser SHALL read the URL. A List URL's
 
 - **WHEN** the text contains `<https://acme.slack.com/lists/T0123/F0456ABC?record_id=Rec789|Groceries>`
 - **THEN** the parser yields one file reference with id `F0456ABC` and item id `Rec789`
+- **AND** inside Slack's `<url|label>` markup the parser SHALL read the URL, and a List URL's `record_id` query SHALL be kept as the item id
 
 #### Scenario: Message permalink
 
@@ -104,13 +103,17 @@ The system SHALL obtain a file's type, name, size and download URL from the same
 
 ### Requirement: One registry of referenced items per run
 
-The system SHALL keep one registry of resolved references per run, keyed by id. At the start of a run it SHALL be filled from three sources:
+The system SHALL keep one registry of resolved references per run, keyed by id. At the start of a run it SHALL be filled from the **current message** (its text and attachments), the session's original trigger message, and every thread-context message. During the run it SHALL also be filled from every message queued onto the run, and from every message that `fetch_slack_message` or `fetch_channel_messages` returns.
 
-- the **current message**: the message that started this run, i.e. the trigger on a session's first run, or the follow-up reply on a later run. Its text and attachments are used.
-- the session's original trigger message;
-- every thread-context message.
+#### Scenario: What the current message is
 
-During the run it SHALL also be filled from every message queued onto the run, and from every message that `fetch_slack_message` or `fetch_channel_messages` returns. Each reference SHALL record whether it came from the current message. When more than one source yields the same id, the reference SHALL be marked as from the current message if any of those sources is the current message. Scheduled triggers SHALL resolve only their attachments, not their prompt text.
+- **WHEN** a run starts
+- **THEN** the current message is the message that started this run: the trigger on a session's first run, or the follow-up reply on a later run
+
+#### Scenario: Scheduled triggers resolve only attachments
+
+- **WHEN** a run starts from a scheduled trigger
+- **THEN** it SHALL resolve only the trigger's attachments, not its prompt text
 
 #### Scenario: A follow-up reply names a List
 
@@ -158,10 +161,16 @@ During the run it SHALL also be filled from every message queued onto the run, a
 
 - **WHEN** an image attached to an earlier message is also named in the current message
 - **THEN** it is registered once, marked as named in the current message
+- **AND** each reference SHALL record whether it came from the current message, and when more than one source yields the same id, the reference SHALL be marked as from the current message if any of those sources is the current message
 
 ### Requirement: Referenced items are listed in the prompt by kind
 
-The system SHALL include a REFERENCED SLACK ITEMS section when the registry holds any reference at the start of the run. Each line SHALL give the kind's label, the item's name, its id, and its reader tool. Items that are too large or inaccessible SHALL keep their own notices. Items named in or attached to the current message SHALL be listed first, under a "named in this message" heading; the remaining items SHALL follow under "earlier in the conversation". The section SHALL instruct Claude to open every current-message item whose kind must be opened before answering. Every other item, including a must-open item from earlier in the conversation, SHALL be read only when the question needs it.
+The system SHALL include a REFERENCED SLACK ITEMS section when the registry holds any reference at the start of the run. Each line SHALL give the kind's label, the item's name, its id, and its reader tool. Items named in or attached to the current message SHALL be listed first, under a "named in this message" heading; the remaining items SHALL follow under "earlier in the conversation".
+
+#### Scenario: Too large or inaccessible items keep their notices
+
+- **WHEN** a listed item is too large or inaccessible
+- **THEN** it SHALL keep its own notice
 
 #### Scenario: A follow-up names a List while the thread holds an earlier canvas
 
@@ -180,6 +189,7 @@ The system SHALL include a REFERENCED SLACK ITEMS section when the registry hold
 - **WHEN** the trigger references a List and attaches an image
 - **THEN** the section lists the List with `read_list` and the image with `view_slack_file`
 - **AND** only the image is required to be opened before answering
+- **AND** the section SHALL instruct Claude to open every current-message item whose kind must be opened before answering, and every other item, including a must-open item from earlier in the conversation, SHALL be read only when the question needs it
 
 #### Scenario: No references
 
@@ -188,7 +198,7 @@ The system SHALL include a REFERENCED SLACK ITEMS section when the registry hold
 
 ### Requirement: Readers resolve their argument and redirect the wrong kind
 
-`view_slack_file`, `read_list`, `get_list_item`, `read_canvas`, `edit_canvas` and `fetch_slack_message` SHALL resolve their reference argument through the same resolver. For `view_slack_file` and `fetch_slack_message`, a registered reference SHALL be used without a call. The List and canvas tools SHALL still run the requester's access check on every call; a registered reference only supplies its kind. An unregistered reference SHALL be resolved with the requester's access check and then registered. A reference of another kind SHALL return an error that names the kind and the tool to use instead.
+`view_slack_file`, `read_list`, `get_list_item`, `read_canvas`, `edit_canvas` and `fetch_slack_message` SHALL resolve their reference argument through the same resolver. An unregistered reference SHALL be resolved with the requester's access check and then registered. A reference of another kind SHALL return an error that names the kind and the tool to use instead.
 
 #### Scenario: A List id passed to view_slack_file
 
@@ -199,6 +209,12 @@ The system SHALL include a REFERENCED SLACK ITEMS section when the registry hold
 
 - **WHEN** `read_canvas` is called with a canvas id already in the registry
 - **THEN** it runs the requester's access check before `canvases.getContent`
+- **AND** the List and canvas tools SHALL run the requester's access check on every call; a registered reference only supplies its kind
+
+#### Scenario: A registered reference needs no call in view_slack_file or fetch_slack_message
+
+- **WHEN** `view_slack_file` or `fetch_slack_message` is called with a reference already in the registry
+- **THEN** the registered reference SHALL be used without a call
 
 #### Scenario: An image id passed to read_canvas
 

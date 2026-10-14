@@ -5,7 +5,12 @@ Lazy-load Claude Code skill plugins on demand via `load_skill` tool, reducing ba
 ## Requirements
 ### Requirement: Skill Plugin Registry in config.json
 
-The system SHALL accept a `skillPlugins` registry in `data/config.json`, keyed by plugin name (the directory name under `data/skill-plugins/`). Each entry SHALL declare `lazyLoad: boolean`; when `lazyLoad: true`, the entry SHALL also declare `description: string` (a human-readable summary rendered in the AVAILABLE SKILL PACKS catalog). The parser SHALL reject non-object entries, non-boolean `lazyLoad`, non-string `description`, and lazy-tagged entries missing a description, at startup. Absent entries SHALL be treated as `lazyLoad: false` (backwards-compatible with pre-lazy behavior). The registry field itself SHALL be optional — configs without it MUST remain valid.
+The system SHALL accept an optional `skillPlugins` registry in `data/config.json`, keyed by plugin name (the directory name under `data/skill-plugins/`). Each entry SHALL declare `lazyLoad: boolean`; when `lazyLoad: true`, the entry SHALL also declare `description: string` (a human-readable summary rendered in the AVAILABLE SKILL PACKS catalog). The parser SHALL reject malformed entries at startup.
+
+#### Scenario: Non-string description rejected
+
+- **WHEN** `config.json` contains `"skillPlugins": { "x": { "lazyLoad": true, "description": 42 } }`
+- **THEN** `loadConfig()` throws at startup, `description` being required to be a string
 
 #### Scenario: Valid registry parses successfully
 
@@ -19,6 +24,7 @@ The system SHALL accept a `skillPlugins` registry in `data/config.json`, keyed b
 - **WHEN** the plugin discovery runs for session setup
 - **THEN** `othersskills` is treated as `lazyLoad: false`
 - **AND** is passed via `--plugin-dir` at session start
+- **AND** the config without the registry field remains valid, and any plugin absent from the registry is treated as `lazyLoad: false` (backwards-compatible with pre-lazy behavior)
 
 #### Scenario: Invalid lazyLoad type rejected
 
@@ -54,11 +60,13 @@ The session orchestrator SHALL filter out plugins whose `skillPlugins[name].lazy
 
 ### Requirement: AVAILABLE SKILL PACKS Catalog in the Prompt
 
-The user prompt builder SHALL render an `AVAILABLE SKILL PACKS` block when at least one lazy-tagged plugin exists in the registry, OR when `userSkills.enabled === true` and at least one enabled user skill exists. Each lazy-pack entry SHALL display the pack name, the operator-supplied description, and a directive instructing Claude to call `list_skill_pack_skills("<pack>")` to browse or `load_skill("<pack>", "<skill>")` to apply a specific skill. When user skills are enabled and present, a "USER SKILLS" subsection SHALL appear listing enabled user skills. The catalog SHALL be skipped entirely when no lazy packs are configured AND either user skills are disabled or no enabled skills exist.
+The user prompt builder SHALL render an `AVAILABLE SKILL PACKS` block when at least one lazy-tagged plugin exists in the registry, OR when `userSkills.enabled === true` and at least one enabled user skill exists, and SHALL skip it entirely otherwise. Each lazy-pack entry SHALL display the pack name, the operator-supplied description, and a directive to browse the pack or load a specific skill.
 
-The catalog (including its USER SKILLS subsection) SHALL additionally be omitted entirely for `scheduled`-trigger sessions fired by a **plugin-managed** cron job (`pluginManaged: true`) — ALL plugin-managed fires (casual-talk, trivia, idler, any future plugin), not a per-plugin list. Sessions for user-created schedules (created via `create_scheduled_message` / the cron tools — their job records carry no `pluginManaged` flag) and all interactive triggers SHALL render the catalog under the existing rules. The firing path SHALL pass the job's `pluginManaged` flag through the scheduled trigger context to the prompt-options supplier — no cron-job lookup at prompt-build time; when the flag is absent from the context the gate SHALL fail open (catalog rendered). The gate SHALL be applied at the prompt-options supplier (omitting the `skillPluginsRegistry` / `userSkills` options), not inside the prompt builder — the builder's absent-options behavior is unchanged. The AVAILABLE INTEGRATIONS catalog is NOT affected by this gate.
+#### Scenario: USER SKILLS subsection appears when present
 
-The gate removes catalog DISCOVERY only: the `load_skill` / `list_skill_pack_skills` tools remain available in gated sessions, so a skill referenced BY NAME in a plugin's instructions (e.g. the idler's fetch-instructions doc) remains loadable.
+- **GIVEN** `userSkills.enabled === true` and at least one enabled user skill exists
+- **WHEN** the catalog renders
+- **THEN** a "USER SKILLS" subsection appears listing enabled user skills
 
 #### Scenario: Catalog rendered when a lazy pack exists
 
@@ -67,6 +75,7 @@ The gate removes catalog DISCOVERY only: the `load_skill` / `list_skill_pack_ski
 - **THEN** the prompt contains a section headed `AVAILABLE SKILL PACKS`
 - **AND** the section lists `- marketingskills — Marketing playbooks: CRO, copywriting, SEO`
 - **AND** the section ends with guidance instructing Claude to call `list_skill_pack_skills` or `load_skill` when a question matches a pack
+- **AND** each lazy-pack entry's directive instructs Claude to call `list_skill_pack_skills("<pack>")` to browse or `load_skill("<pack>", "<skill>")` to apply a specific skill
 
 #### Scenario: Catalog omitted when no lazy packs
 
@@ -101,13 +110,49 @@ The gate removes catalog DISCOVERY only: the `load_skill` / `list_skill_pack_ski
 - **WHEN** Claude calls `load_skill` with that pack/name during the gated session
 - **THEN** the skill loads normally — the gate omitted only the catalog listing, not the skill tools
 
+### Requirement: Catalog omitted for plugin-managed scheduled fires
+
+The catalog (including its USER SKILLS subsection) SHALL be omitted entirely for `scheduled`-trigger sessions fired by a **plugin-managed** cron job (`pluginManaged: true`). Sessions for user-created schedules and all interactive triggers SHALL render the catalog under the existing rules. The AVAILABLE INTEGRATIONS catalog is NOT affected by this gate.
+
+#### Scenario: Gate covers every plugin
+
+- **WHEN** any plugin-managed cron job fires (casual-talk, trivia, idler, any future plugin)
+- **THEN** the catalog is omitted — the gate covers ALL plugin-managed fires, not a per-plugin list
+
+#### Scenario: User-created schedule identified by the missing flag
+
+- **GIVEN** a schedule created via `create_scheduled_message` / the cron tools
+- **WHEN** it fires
+- **THEN** its job record carries no `pluginManaged` flag and the catalog renders under the existing rules
+
+### Requirement: Catalog gate plumbing
+
+The firing path SHALL pass the job's `pluginManaged` flag through the scheduled trigger context to the prompt-options supplier — no cron-job lookup at prompt-build time. The gate SHALL be applied at the prompt-options supplier (omitting the `skillPluginsRegistry` / `userSkills` options), not inside the prompt builder.
+
+#### Scenario: Absent flag fails open
+
+- **GIVEN** a scheduled trigger context without the `pluginManaged` flag
+- **WHEN** the prompt options are supplied
+- **THEN** the gate fails open and the catalog is rendered
+
+#### Scenario: Builder behavior unchanged
+
+- **WHEN** the supplier omits the `skillPluginsRegistry` / `userSkills` options for a gated session
+- **THEN** the prompt builder applies its unchanged absent-options behavior
+
+### Requirement: Catalog gate removes discovery only
+
+The plugin-managed catalog gate SHALL remove catalog DISCOVERY only: the `load_skill` / `list_skill_pack_skills` tools SHALL remain available in gated sessions.
+
+#### Scenario: Skill named in plugin instructions stays loadable
+
+- **GIVEN** a gated session for a plugin whose instructions reference a skill BY NAME (e.g. the idler's fetch-instructions doc)
+- **WHEN** Claude calls `load_skill` or `list_skill_pack_skills`
+- **THEN** the tools are available and the named skill remains loadable
+
 ### Requirement: USER SKILLS Subsection in the Catalog
 
-When `userSkills.enabled === true` and at least one enabled user skill exists under `data/user-skills/`, the user-prompt catalog block SHALL include a "USER SKILLS" subsection beneath the existing pack listing. Each enabled (non-disabled) user skill SHALL render on its own line as `- <slug> — <description>` where `<description>` is the trimmed frontmatter `description` field. The subsection SHALL end with a directive instructing Claude to call `load_skill({ pack: "user-skills", skill: "<slug>" })` to fetch the body. Disabled skills (those with `disabledAt` set in `.meta.json`) SHALL be excluded from the rendering.
-
-The subsection SHALL be alphabetized by slug. If `userSkills.enabled === false` or no enabled user skills exist, the subsection SHALL be omitted entirely (no header, no empty list).
-
-When the `AVAILABLE SKILL PACKS` block would be empty without the user-skills entries (no lazy packs configured but at least one user skill exists), the block header SHALL still render and the "USER SKILLS" subsection SHALL appear directly under it.
+When `userSkills.enabled === true` and at least one enabled user skill exists under `data/user-skills/`, the user-prompt catalog block SHALL include a "USER SKILLS" subsection beneath the existing pack listing, alphabetized by slug, rendering each enabled (non-disabled) user skill on its own line as `- <slug> — <description>`. If `userSkills.enabled === false` or no enabled user skills exist, the subsection SHALL be omitted entirely.
 
 #### Scenario: User skills rendered inline
 
@@ -116,11 +161,12 @@ When the `AVAILABLE SKILL PACKS` block would be empty without the user-skills en
 - **WHEN** the user prompt is built
 - **THEN** the catalog block contains a `USER SKILLS:` subsection
 - **AND** the subsection lists `- copy-improver — <description>` and `- meeting-notes — <description>` (alphabetized)
-- **AND** the subsection ends with a directive mentioning `load_skill({ pack: "user-skills", skill: "<name>" })`
+- **AND** each `<description>` is the trimmed frontmatter `description` field
+- **AND** the subsection ends with a directive mentioning `load_skill({ pack: "user-skills", skill: "<name>" })`, instructing Claude to call it with the skill's slug to fetch the body
 
 #### Scenario: Disabled skills excluded
 
-- **GIVEN** `copy-improver` is enabled and `meeting-notes` has `disabledAt` set
+- **GIVEN** `copy-improver` is enabled and `meeting-notes` has `disabledAt` set in its `.meta.json`
 - **WHEN** the prompt is built
 - **THEN** the subsection lists only `copy-improver`
 - **AND** `meeting-notes` does not appear
@@ -129,14 +175,14 @@ When the `AVAILABLE SKILL PACKS` block would be empty without the user-skills en
 
 - **GIVEN** `userSkills.enabled === true` but `data/user-skills/` is empty (or contains only disabled skills)
 - **WHEN** the prompt is built
-- **THEN** no `USER SKILLS:` subsection is rendered
+- **THEN** no `USER SKILLS:` subsection is rendered (no header, no empty list)
 
 #### Scenario: Subsection omitted when feature disabled
 
 - **GIVEN** `userSkills.enabled === false`
 - **AND** `data/user-skills/` contains enabled skill directories
 - **WHEN** the prompt is built
-- **THEN** no `USER SKILLS:` subsection is rendered
+- **THEN** no `USER SKILLS:` subsection is rendered (no header, no empty list)
 
 #### Scenario: Catalog block header renders for user-skills-only case
 
@@ -156,7 +202,7 @@ When the `AVAILABLE SKILL PACKS` block would be empty without the user-skills en
 
 ### Requirement: list_skill_pack_skills Tool
 
-The `list_skill_pack_skills({ pack })` tool SHALL return the complete list of skills contained in a lazy-tagged plugin, one line per skill, each showing the skill name and its SKILL.md-frontmatter `description`. The tool SHALL reject unknown pack names and non-lazy packs with a clear error. The synthetic `user-skills` pack SHALL also be rejected with a directive pointing Claude to the inline `USER SKILLS:` catalog subsection (the user-skills triggers are already visible in the baseline prompt — no enumeration is needed).
+The `list_skill_pack_skills({ pack })` tool SHALL return the complete list of skills contained in a lazy-tagged plugin, one line per skill, each showing the skill name and its SKILL.md-frontmatter `description`. The tool SHALL reject unknown pack names and non-lazy packs with a clear error. The synthetic `user-skills` pack SHALL also be rejected with a directive pointing Claude to the inline `USER SKILLS:` catalog subsection.
 
 #### Scenario: Successful listing of a lazy pack
 
@@ -171,7 +217,7 @@ The `list_skill_pack_skills({ pack })` tool SHALL return the complete list of sk
 - **GIVEN** `userSkills.enabled === true`
 - **WHEN** Claude calls `list_skill_pack_skills({ pack: "user-skills" })`
 - **THEN** the tool returns an error directing Claude to consult the `USER SKILLS:` subsection of the catalog block already present in the prompt
-- **AND** the tool does NOT enumerate the user-skills
+- **AND** the tool does NOT enumerate the user-skills, since their triggers are already visible in the baseline prompt and no enumeration is needed
 
 #### Scenario: Unknown pack returns error
 
@@ -192,18 +238,14 @@ The `list_skill_pack_skills({ pack })` tool SHALL return the complete list of sk
 
 ### Requirement: load_skill Tool
 
-The `load_skill({ pack, skill })` tool SHALL return the full SKILL.md file contents (frontmatter + body) of the named skill as the tool's text result, prefixed with a short preamble identifying the pack and skill.
-
-For lazy-plugin packs (entries in `skillPlugins` registry with `lazyLoad: true`): repeated calls for the same `(pack, skill)` pair within a session SHALL short-circuit and return a brief "already loaded" message without re-reading the file.
-
-For the synthetic `user-skills` pack (available when `userSkills.enabled === true`): the tool SHALL read from `data/user-skills/<skill>/SKILL.md`, consulting a process-level mtime-keyed cache. Repeat calls SHALL re-check `mtimeMs` and re-read on mismatch so edits propagate within the same session. Disabled skills (those with `disabledAt` in `.meta.json`) SHALL be rejected as "unknown skill". User-skills loads SHALL NOT be appended to `session.loadedSkills` (since the cache handles in-session repeats and we want freshness on mtime change rather than session-level dedup).
+The `load_skill({ pack, skill })` tool SHALL return the full SKILL.md file contents of the named skill as the tool's text result, prefixed with a short preamble identifying the pack and skill. For lazy-plugin packs (entries in `skillPlugins` registry with `lazyLoad: true`), repeated calls for the same `(pack, skill)` pair within a session SHALL short-circuit and return a brief "already loaded" message without re-reading the file.
 
 #### Scenario: First-time load of a lazy-pack skill returns body
 
 - **GIVEN** `marketingskills/skills/ab-test-setup/SKILL.md` exists
 - **WHEN** Claude calls `load_skill({ pack: "marketingskills", skill: "ab-test-setup" })` for the first time this session
 - **THEN** the tool returns text starting with `Loaded skill 'ab-test-setup' from pack 'marketingskills'.`
-- **AND** the returned text contains the full SKILL.md contents
+- **AND** the returned text contains the full SKILL.md contents (frontmatter + body)
 
 #### Scenario: Repeat load of a lazy-pack skill is idempotent
 
@@ -279,6 +321,21 @@ For the synthetic `user-skills` pack (available when `userSkills.enabled === tru
 - **WHEN** Claude calls `load_skill({ pack: "marketingskills", skill: "ab-test-setup" })`
 - **THEN** the tool returns an error identifying the pack/skill pair and the underlying read failure
 - **AND** no entry is appended to `session.loadedSkills`
+
+### Requirement: load_skill for the user-skills pack
+
+For the synthetic `user-skills` pack (available when `userSkills.enabled === true`), `load_skill` SHALL read from `data/user-skills/<skill>/SKILL.md`, consulting a process-level mtime-keyed cache; repeat calls SHALL re-check `mtimeMs` and re-read on mismatch so edits propagate within the same session. User-skills loads SHALL NOT be appended to `session.loadedSkills`.
+
+#### Scenario: User-skills loads are not session-tracked
+
+- **WHEN** `load_skill` succeeds for a `user-skills` skill
+- **THEN** no entry is appended to `session.loadedSkills`, since the cache handles in-session repeats and freshness on mtime change is wanted rather than session-level dedup
+
+#### Scenario: Disabled user skill treated as unknown
+
+- **GIVEN** a user skill with `disabledAt` in its `.meta.json`
+- **WHEN** `load_skill` is called for it in the `user-skills` pack
+- **THEN** it is rejected as "unknown skill"
 
 ### Requirement: Session-Level Load Tracking
 

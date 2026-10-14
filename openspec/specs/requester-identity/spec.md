@@ -58,7 +58,13 @@ The system SHALL resolve requester identity from the CURRENT turn's user, not fr
 
 ### Requirement: Per-Turn Identity in Query Tool Context
 
-The query tool context's `userId` SHALL resolve to the current turn's speaker when one exists, falling back to the session creator only when the turn has no requester (e.g. the `scheduled` trigger). Every query tool that reads the context `userId` as "the user acting now" — attribution (`start_investigation` requester, `follow_thread` `addedBy`, reminder and scheduled-message attribution), ownership stamps (`createdBy`, skill ownership), and caller-scoped privacy checks (`find_session_transcript`, `stop_tracking`, `find_recent_interactions`) — SHALL therefore observe the current speaker on reused multi-user threads.
+The query tool context's `userId` SHALL resolve to the current turn's speaker when one exists, falling back to the session creator only when the turn has no requester (e.g. the `scheduled` trigger). Every query tool that reads the context `userId` as "the user acting now" SHALL therefore observe the current speaker on reused multi-user threads.
+
+#### Scenario: Tools reading the acting user
+
+- **WHEN** a query tool reads the context `userId` as "the user acting now" on a reused multi-user thread
+- **THEN** this covers attribution (`start_investigation` requester, `follow_thread` `addedBy`, reminder and scheduled-message attribution), ownership stamps (`createdBy`, skill ownership), and caller-scoped privacy checks (`find_session_transcript`, `stop_tracking`, `find_recent_interactions`)
+- **AND** each of them observes the current speaker
 
 #### Scenario: Tool attribution names the current speaker on a reused thread
 

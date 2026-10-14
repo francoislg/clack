@@ -53,7 +53,18 @@ The system SHALL allow users to choose how reaction-triggered answers are delive
 
 ### Requirement: Plugin Preferences Fold
 
-The persisted `UserPreferences` object SHALL support an optional `plugins` fold: a record keyed by plugin name whose values are arbitrary JSON objects (each plugin's user-chosen preference slice). The fold lives alongside the core preference fields in `data/state/user-preferences.json` and is written and read as part of the same store. Writing a plugin's slice SHALL merge into (not replace) that user's existing slice for that plugin, and SHALL leave core fields and other plugins' slices untouched. This fold holds user-chosen, modal-surfaced preferences and is distinct from the `sdk.users.data` user-registry namespace, which remains bot-managed extension state.
+The persisted `UserPreferences` object SHALL support an optional `plugins` fold: a record keyed by plugin name whose values are arbitrary JSON objects (each plugin's user-chosen preference slice). Writing a plugin's slice SHALL merge into (not replace) that user's existing slice for that plugin, and SHALL leave core fields and other plugins' slices untouched.
+
+#### Scenario: Fold shares the preferences store
+
+- **WHEN** the `plugins` fold is written or read
+- **THEN** it lives alongside the core preference fields in `data/state/user-preferences.json` and is written and read as part of the same store
+
+#### Scenario: Fold is distinct from the user registry
+
+- **WHEN** a plugin stores per-user state
+- **THEN** the fold holds user-chosen, modal-surfaced preferences
+- **AND** it is distinct from the `sdk.users.data` user-registry namespace, which remains bot-managed extension state
 
 #### Scenario: Plugin slice stored per user per plugin
 
@@ -69,7 +80,13 @@ The persisted `UserPreferences` object SHALL support an optional `plugins` fold:
 
 ### Requirement: User-preferences loading is schema-driven
 
-`userPreferences.ts` SHALL parse the preferences map against a zod schema (`Record<userId, Partial<UserPreferences>>`) instead of a bare `JSON.parse` + type assertion. The deprecated `dmOptOut` field SHALL be accepted (`.optional()`) for backward compatibility but not surfaced into the runtime type. The schema SHALL also accept an optional `plugins` fold (`Record<pluginName, JsonObject>`) parsed permissively: an unknown or malformed individual plugin slice SHALL be preserved or fall back to an empty slice without discarding the rest of the user's preferences. On whole-file parse failure it SHALL return `{}` and per-key defaults SHALL apply on read, exactly as today (log + fallback, never throw).
+`userPreferences.ts` SHALL parse the preferences map against a zod schema (`Record<userId, Partial<UserPreferences>>`) instead of a bare `JSON.parse` + type assertion. On whole-file parse failure it SHALL return `{}` and per-key defaults SHALL apply on read, exactly as today (log + fallback, never throw).
+
+#### Scenario: Schema accepts dmOptOut and the plugins fold
+
+- **WHEN** the schema parses a preferences entry
+- **THEN** the deprecated `dmOptOut` field is accepted (`.optional()`) for backward compatibility but not surfaced into the runtime type
+- **AND** an optional `plugins` fold (`Record<pluginName, JsonObject>`) is parsed permissively: an unknown or malformed individual plugin slice is preserved or falls back to an empty slice without discarding the rest of the user's preferences
 
 #### Scenario: Deprecated dmOptOut is accepted, not surfaced
 

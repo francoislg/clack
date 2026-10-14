@@ -126,12 +126,13 @@ The `ClackSdk` interface SHALL expose a `mcpServer: RegisteredMcpServer` propert
 
 ### Requirement: ClackSdk Exposes `registerMcpServer` Returning a Handle
 
-The `ClackSdk` interface SHALL include a `registerMcpServer(name: string, options: { autoload?: boolean; description: string }): RegisteredMcpServer` method that declares an on-demand named MCP server scoped to the plugin and returns a handle for binding tools and topic instructions to it. The SDK SHALL automatically prefix `name` with the plugin name (`<pluginName>:<name>`) when surfacing the server publicly; `name` itself SHALL NOT contain a colon (the SDK rejects names containing `:` to prevent double-prefixing).
+The `ClackSdk` interface SHALL include a `registerMcpServer(name: string, options: { autoload?: boolean; description: string }): RegisteredMcpServer` method that declares an on-demand named MCP server scoped to the plugin and returns a handle exposing `registerTool` and `addTopicInstruction`. The SDK SHALL automatically prefix `name` with the plugin name (`<pluginName>:<name>`) in its public name; `name` itself SHALL NOT contain a colon.
 
-The returned `RegisteredMcpServer` handle SHALL expose two methods:
+#### Scenario: Handle method signatures
 
-- `registerTool(minRole, toolDef, mappingOrOptions?)` — same signature as `sdk.registerTool` minus any integration option. Binds the tool to this server.
-- `addTopicInstruction(role, filename, content)` — adds a topic instruction whose topic name is the server's full public name (`<pluginName>:<name>`).
+- **WHEN** a plugin holds a `RegisteredMcpServer` handle
+- **THEN** `registerTool(minRole, toolDef, mappingOrOptions?)` has the same signature as `sdk.registerTool` minus any integration option, and binds the tool to this server
+- **AND** `addTopicInstruction(role, filename, content)` adds a topic instruction whose topic name is the server's full public name (`<pluginName>:<name>`)
 
 #### Scenario: Plugin declares an on-demand server and receives a handle
 
@@ -157,7 +158,7 @@ The returned `RegisteredMcpServer` handle SHALL expose two methods:
 
 - **WHEN** a plugin calls `sdk.registerMcpServer("trivia:management", { ... })`
 - **THEN** the call rejects with an error indicating the name must not contain `:`
-- **AND** no server is registered
+- **AND** no server is registered (the rejection prevents double-prefixing)
 
 #### Scenario: registerMcpServer rejects collision with the plugin's default server
 
@@ -172,9 +173,7 @@ The returned `RegisteredMcpServer` handle SHALL expose two methods:
 
 ### Requirement: Plugin MCP Server Membership Gating
 
-The system SHALL filter plugin-registered MCP servers at tool-server assembly time based on `autoload` and `session.attachedIntegrations`. The plugin's implicit default server (`sdk.mcpServer`) is always assembled. On-demand servers registered via `sdk.registerMcpServer(name, { autoload: false, ... })` SHALL be assembled into the SDK's baseline only when `session.attachedIntegrations` contains the server's full public name (`<pluginName>:<name>`). On-demand servers SHALL otherwise be registered with `McpServerManager` so that `attach_integration` can attach them mid-session via the existing `setMcpServers` path.
-
-The per-tool role gate SHALL still apply: a tool registered on a server is included in the assembled catalog only when the user's role meets or exceeds the tool's `minRole`, independently of whether the server is in the baseline.
+The system SHALL filter plugin-registered MCP servers at tool-server assembly time based on `autoload` and `session.attachedIntegrations`. On-demand servers registered via `sdk.registerMcpServer(name, { autoload: false, ... })` SHALL be assembled into the SDK's baseline only when `session.attachedIntegrations` contains the server's full public name (`<pluginName>:<name>`). The per-tool role gate SHALL still apply.
 
 #### Scenario: On-demand server's tools are absent from the baseline when not attached
 
@@ -182,7 +181,7 @@ The per-tool role gate SHALL still apply: a tool registered on a server is inclu
 - **AND** an admin session has `attachedIntegrations: []`
 - **WHEN** the tool server assembles the catalog
 - **THEN** `mcp__<pluginName>_management__foo` is NOT in the returned tool names
-- **AND** the on-demand server's SDK config IS registered with `McpServerManager` for later mid-session attach
+- **AND** the on-demand server's SDK config IS registered with `McpServerManager` so that `attach_integration` can attach it mid-session via the existing `setMcpServers` path
 
 #### Scenario: On-demand server's tools are present in the baseline when attached at session start (resume)
 
@@ -205,6 +204,7 @@ The per-tool role gate SHALL still apply: a tool registered on a server is inclu
 - **AND** a `dev`-role session has `attachedIntegrations: ["<pluginName>:management"]`
 - **WHEN** the tool server assembles the catalog
 - **THEN** the tool is absent (the role gate fails even though the server is attached)
+- **AND** a tool registered on any server is included in the assembled catalog only when the user's role meets or exceeds the tool's `minRole`, whether or not the server is in the baseline
 
 ### Requirement: ClackSdk Interface
 
@@ -434,7 +434,18 @@ The `ClackSdk` interface SHALL include a `watchFile(relativePath: string, callba
 
 ### Requirement: Plugin SDK Single-Turn Claude Call
 
-The Clack plugin SDK SHALL expose `sdk.askClaude(opts)` allowing a plugin to invoke a single-turn Claude API call (Anthropic SDK's `messages.create`) without instantiating its own Anthropic client or managing credentials. `opts` SHALL accept at minimum: `model: string` (a Claude model id, e.g. `"claude-haiku-4-5-20251001"`), `system?: string`, `messages: Array<{ role: "user" | "assistant"; content: string }>`, `max_tokens: number`, and OPTIONAL `temperature: number`. The SDK SHALL return the first content block of the response as `{ text: string; stopReason: string; usage: { inputTokens: number; outputTokens: number } }`. The credential SHALL be the same `ANTHROPIC_API_KEY` already used by the Claude Agent SDK; no new env var is introduced.
+The Clack plugin SDK SHALL expose `sdk.askClaude(opts)` allowing a plugin to invoke a single-turn Claude API call (Anthropic SDK's `messages.create`) without instantiating its own Anthropic client or managing credentials. The SDK SHALL return the first content block of the response as `{ text: string; stopReason: string; usage: { inputTokens: number; outputTokens: number } }`.
+
+#### Scenario: Accepted options
+
+- **WHEN** a plugin builds `opts` for `sdk.askClaude`
+- **THEN** `opts` accepts at minimum `model: string` (a Claude model id, e.g. `"claude-haiku-4-5-20251001"`), `system?: string`, `messages: Array<{ role: "user" | "assistant"; content: string }>`, `max_tokens: number`, and OPTIONAL `temperature: number`
+
+#### Scenario: Shared credential
+
+- **WHEN** `sdk.askClaude` authenticates
+- **THEN** the credential is the same `ANTHROPIC_API_KEY` already used by the Claude Agent SDK
+- **AND** no new env var is introduced
 
 #### Scenario: Plugin invokes a single-turn Claude call
 
@@ -480,12 +491,24 @@ Every plugin SDK helper that posts a Slack message (currently `dmOwner`, and any
 
 ### Requirement: Plugin SDK Localization
 
-The `ClackSdk` SHALL expose two methods that let plugin code render user-facing text in the workspace's configured language without violating the plugin import boundary:
+The `ClackSdk` SHALL expose two methods, `registerDictionary` and `t`, that let plugin code render user-facing text in the workspace's configured language without violating the plugin import boundary. Both methods SHALL be scoped to the calling plugin by the SDK factory's captured `pluginName` — plugin A cannot read or overwrite plugin B's dictionary. The SDK SHALL NOT expose a way to pass the plugin name explicitly.
 
-- `registerDictionary(dictionaries: { en: Record<string, string>; fr?: Record<string, string> }): void` — register the plugin's translation table. The `en` key is REQUIRED and is the authoritative source-of-truth for the plugin's key space. Other supported languages (initially `fr`) MAY be partial; absent keys fall back to the `en` value at lookup time. Calling `registerDictionary` twice on the same plugin's SDK SHALL replace the prior registration (last-write-wins, useful for hot-reload).
-- `t(key: string, vars?: Record<string, string | number>): string` — look up `key` in THIS plugin's registered dictionary against the active workspace language (read from `getConfig().language`, defaulting to `"en"` when unset or unloadable). When `vars` is supplied, every occurrence of `{name}` in the resolved template SHALL be replaced with the stringified value of `vars.name`.
+#### Scenario: registerDictionary contract
 
-Both methods SHALL be scoped to the calling plugin by the SDK factory's captured `pluginName` — plugin A cannot read or overwrite plugin B's dictionary. The SDK SHALL NOT expose a way to pass the plugin name explicitly.
+- **WHEN** a plugin calls `registerDictionary(dictionaries: { en: Record<string, string>; fr?: Record<string, string> }): void` to register its translation table
+- **THEN** the `en` key is REQUIRED and is the authoritative source-of-truth for the plugin's key space
+- **AND** other supported languages (initially `fr`) MAY be partial, with absent keys falling back to the `en` value at lookup time
+
+#### Scenario: Re-registering replaces the dictionary
+
+- **WHEN** a plugin calls `registerDictionary` twice on the same SDK
+- **THEN** the second call replaces the prior registration (last-write-wins, useful for hot-reload)
+
+#### Scenario: t() contract
+
+- **WHEN** a plugin calls `t(key: string, vars?: Record<string, string | number>): string`
+- **THEN** `key` is looked up in THIS plugin's registered dictionary against the active workspace language (read from `getConfig().language`, defaulting to `"en"` when unset or unloadable)
+- **AND** when `vars` is supplied, every occurrence of `{name}` in the resolved template is replaced with the stringified value of `vars.name`
 
 #### Scenario: Plugin reads its own dictionary
 
@@ -537,13 +560,24 @@ Both methods SHALL be scoped to the calling plugin by the SDK factory's captured
 
 ### Requirement: SDK engageThread Method
 
-The plugin SDK (`ClackSdk`) SHALL expose an `engageThread(channel, threadTs, { attentionLevel, creationContext })` method so plugin code that posts via the raw Slack client (e.g. `sdk.getSlackClient().chat.postMessage`) can make the thread it posted into engaged.
+The plugin SDK (`ClackSdk`) SHALL expose an `engageThread(channel, threadTs, { attentionLevel, creationContext })` method so plugin code that posts via the raw Slack client can make the thread it posted into engaged.
 
-`engageThread` SHALL wrap the core engaged-thread-registration primitive: a non-`"off"` `attentionLevel` seeds a discoverable engaged session for `(channel, threadTs)` carrying the level and the optional `creationContext`; `"off"` (or omitted) is a no-op. The `creationContext`, when supplied, SHALL be stored as the seeded session's `creationContext` field and therefore reaches both the pre-analysis judge and the answer turn. This is the ONLY engagement path available to plugins — plugins MUST NOT import core session modules directly (per the plugin hard rules).
+`engageThread` SHALL wrap the core engaged-thread-registration primitive. This is the ONLY engagement path available to plugins — plugins MUST NOT import core session modules directly (per the plugin hard rules).
+
+#### Scenario: Seeded session carries level and context
+
+- **WHEN** a plugin calls `engageThread` with a non-`"off"` `attentionLevel`
+- **THEN** a discoverable engaged session is seeded for `(channel, threadTs)` carrying the level and the optional `creationContext`
+- **AND** a supplied `creationContext` is stored as the seeded session's `creationContext` field and therefore reaches both the pre-analysis judge and the answer turn
+
+#### Scenario: Omitted level is a no-op
+
+- **WHEN** the plugin calls `engageThread` without an `attentionLevel`
+- **THEN** no session is seeded
 
 #### Scenario: Plugin engages a thread it posted into
 
-- **GIVEN** a plugin posted a message to `C1` whose timestamp is `1700000000.000400`
+- **GIVEN** a plugin posted a message to `C1` via the raw Slack client (e.g. `sdk.getSlackClient().chat.postMessage`) whose timestamp is `1700000000.000400`
 - **WHEN** the plugin calls `sdk.engageThread("C1", "1700000000.000400", { attentionLevel: "high", creationContext: "…" })`
 - **THEN** an engaged session is seeded for `(C1, "1700000000.000400")` with `attentionLevel: "high"` and the supplied `creationContext`
 
@@ -582,13 +616,14 @@ The `ClackSdk` interface SHALL expose a `users` accessor giving plugins read acc
 
 ### Requirement: Plugin-Scoped Binary File Read
 
-The `ClackSdk` interface SHALL expose `readFileBuffer(path: string): Promise<Buffer | null>`, a raw-bytes counterpart to `readFile`. The path SHALL resolve relative to the plugin's data directory (`data/plugins/{pluginName}/`) with the same path-traversal and absolute-path protection as `readFile`/`writeFile`. It SHALL return the file's bytes as a `Buffer`, or `null` when the file does not exist. This enables plugins to load binary data assets (e.g. a `.mmdb` database) through the SDK boundary instead of reaching past it with raw `node:fs`.
+The `ClackSdk` interface SHALL expose `readFileBuffer(path: string): Promise<Buffer | null>`, a raw-bytes counterpart to `readFile`. The path SHALL resolve relative to the plugin's data directory (`data/plugins/{pluginName}/`) with the same path-traversal and absolute-path protection as `readFile`/`writeFile`. It SHALL return the file's bytes as a `Buffer`, or `null` when the file does not exist.
 
 #### Scenario: readFileBuffer scoped to plugin data directory
 
 - **WHEN** a plugin calls `sdk.readFileBuffer("dbip-country-lite.mmdb")`
 - **THEN** the SDK resolves the path to `data/plugins/{pluginName}/dbip-country-lite.mmdb`
 - **AND** returns the file content as a `Buffer`
+- **AND** the plugin loads this binary data asset (a `.mmdb` database) through the SDK boundary instead of reaching past it with raw `node:fs`
 
 #### Scenario: readFileBuffer returns null for a missing file
 

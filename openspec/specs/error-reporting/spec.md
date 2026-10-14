@@ -1,7 +1,7 @@
 # error-reporting Specification
 
 ## Purpose
-TBD - created by archiving change add-error-reporting. Update Purpose after archive.
+Covers how Clack captures, stores and reports errors: conversation traces, error sessions kept for debugging, user-facing error display, DM error reports (including migration failures), retries when Slack rejects blocks, and localization of bot-authored error text.
 ## Requirements
 ### Requirement: Conversation Trace Capture
 
@@ -149,15 +149,19 @@ The system SHALL rely on `submit_response`'s native delivery feedback loop for b
 - **WHEN** a well-formed error report is read
 - **THEN** the parsed `ErrorReport` matches the pre-migration result
 
-## ADDED Requirements
-
 ### Requirement: Localized User-Facing Error Messages
 
 All user-visible error messages emitted by Clack's own TypeScript code (not produced by Claude) — including in-stream error text, fallback `chat.postMessage` error blocks, "Try Again" button labels, permission-denied messages, validation-rejection messages, and the headers of error-report DMs — SHALL be sourced from the localization dictionary via the `t()` helper.
 
-Internal diagnostic content within error reports (stack traces, raw error messages from third-party APIs, tool-call dumps, session IDs) SHALL pass through unchanged. These are debugging aids, not user-facing prose.
+#### Scenario: Internal diagnostic content passes through
 
-Claude-generated error analysis text (the narrative produced when Claude is asked to summarize what went wrong for a DM error report) SHALL be written in the configured language because Claude operates under the language directive — no `t()` call is required on that path.
+- **WHEN** an error report carries internal diagnostic content (stack traces, raw error messages from third-party APIs, tool-call dumps, session IDs)
+- **THEN** that content passes through unchanged — these are debugging aids, not user-facing prose
+
+#### Scenario: Claude-generated error analysis needs no t()
+
+- **WHEN** Claude is asked to summarize what went wrong for a DM error report
+- **THEN** the narrative is written in the configured language because Claude operates under the language directive, and no `t()` call is required on that path
 
 #### Scenario: Streamed error message localized
 

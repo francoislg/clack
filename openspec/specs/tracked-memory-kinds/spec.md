@@ -1,11 +1,17 @@
 # tracked-memory-kinds Specification
 
 ## Purpose
-TBD - created by archiving change surface-tracked-memory-kinds. Update Purpose after archive.
+Covers how Clack tells Claude which kinds of things its memory currently tracks, by listing memory-entry namespaces in the system prompt, and the baseline instruction to recall an item's prior context before continuing earlier work.
 ## Requirements
 ### Requirement: System prompt advertises currently-tracked memory kinds
 
-The system SHALL inject into the assembled system prompt a section naming the distinct KINDS of things currently held in memory, derived live from the memory store at prompt-build time (not from a persisted or periodically-written file). A "kind" SHALL be the namespace of an entry `id` — the substring before its first `:` (`clack-pr:pr-4499` → `clack-pr`, `fun:dad-joke-1` → `fun`). Entry ids with no `:` carry no namespace and SHALL be excluded. The section SHALL list the distinct namespaces only (sorted, de-duplicated) — not individual entries and not counts — so that any new namespace a caller remembers under surfaces automatically with no code change. When the store holds no namespaced entries, NO section SHALL be injected (the prompt is unchanged).
+The system SHALL inject into the assembled system prompt a section naming the distinct KINDS of things currently held in memory, derived live from the memory store at prompt-build time (not from a persisted or periodically-written file). A "kind" SHALL be the namespace of an entry `id` — the substring before its first `:`. The section SHALL list the distinct namespaces only (sorted, de-duplicated) — not individual entries and not counts.
+
+#### Scenario: Namespace extraction
+
+- **WHEN** the kind of an entry is derived from its `id`
+- **THEN** `clack-pr:pr-4499` yields `clack-pr` and `fun:dad-joke-1` yields `fun`
+- **AND** entry ids with no `:` carry no namespace and are excluded
 
 #### Scenario: Distinct namespaces are surfaced
 
@@ -19,6 +25,7 @@ The system SHALL inject into the assembled system prompt a section naming the di
 - **GIVEN** a user asks Clack to remember a fact under a brand-new namespace `incident:2026-06-18-outage`
 - **WHEN** a later session assembles its system prompt
 - **THEN** `incident` appears among the tracked kinds
+- **AND** any new namespace a caller remembers under surfaces automatically with no code change
 
 #### Scenario: Ids without a namespace are ignored
 
@@ -30,7 +37,7 @@ The system SHALL inject into the assembled system prompt a section naming the di
 
 - **GIVEN** the memory store holds no namespaced entries
 - **WHEN** the system prompt is assembled
-- **THEN** no tracked-kinds section is injected and the prompt is otherwise unchanged
+- **THEN** no tracked-kinds section is injected and the prompt is unchanged
 
 ### Requirement: Recall before continuing prior work
 

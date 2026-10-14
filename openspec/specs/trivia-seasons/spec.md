@@ -8,7 +8,7 @@ Optional competitive "chapters" for the Trivia plugin, modeled as a **timeline o
 
 `SeasonEntry` SHALL accept an optional `promptMedium?: Record<"text" | "image", number>` field alongside the existing `answersFormat` / `questionType` / `contexts` cascade fields. `SeasonFormatSlot` SHALL accept the same optional `promptMedium` field for per-slot override.
 
-The cascade resolution order SHALL be `slot → season → config → default { text: 1, image: 0 }`, matching the established pattern for other axes. Mid-season mutation SHALL be permitted (same semantics as `answersFormat` and `questionType` — changes take effect on the next question-cron fire).
+The cascade resolution order SHALL be `slot → season → config → default { text: 1, image: 0 }`, matching the established pattern for other axes.
 
 #### Scenario: Season-level promptMedium overrides config
 
@@ -30,6 +30,7 @@ The cascade resolution order SHALL be `slot → season → config → default { 
 - **WHEN** an admin calls `upsert_season` to set `promptMedium: { text: 0, image: 1 }`
 - **AND** the next question-cron fire runs
 - **THEN** `get_ideas` for that fire returns `suggestedPromptMedium: "image"`
+- **AND** mid-season mutation is permitted with the same semantics as `answersFormat` and `questionType` — changes take effect on the next question-cron fire
 
 ### Requirement: upsert_season accepts promptMedium argument
 
@@ -66,16 +67,7 @@ slot.liveAnswersVisible          (highest precedence — within SeasonFormat.que
         → true (default)
 ```
 
-The fields SHALL be parsed by the seasons-state loader and the `upsert_season` MCP tool with the following rules:
-
-- Absence at any tier is valid — the cascade falls through.
-- Non-boolean values SHALL be rejected on `upsert_season` write attempts with a structured error.
-- Explicit `null` on `upsert_season` SHALL clear the field (same convention as `theme`, `answersFormat`, `questionType`, `contexts`, `format`). Omitting the field on UPDATE leaves the existing value intact.
-- Mutation post-`startedAt` is permitted — the cascade resolves at post-time per question, and questions already posted are stamped with the value resolved AT post-time, so mid-season edits do not affect already-posted questions.
-
-`upsert_season`'s return shape SHALL include `hasLiveAnswersVisible: boolean` (true iff the resulting entry has an explicit value).
-
-`list_seasons` SHALL surface per-season `liveAnswersVisible` and per-slot `liveAnswersVisible` when set.
+The fields SHALL be parsed by the seasons-state loader and the `upsert_season` MCP tool; absence at any tier is valid — the cascade falls through.
 
 #### Scenario: Season-level value resolves through cascade
 
@@ -115,12 +107,31 @@ The fields SHALL be parsed by the seasons-state loader and the `upsert_season` M
 - **AND** a user clicks a vote button on `Q1` today
 - **THEN** `Q1`'s roster footer rebuilds in visible mode (per its stamped value)
 - **AND** a NEW question posted today receives the new `false` value
+- **AND** mutation post-`startedAt` is permitted because the cascade resolves at post-time per question and questions already posted are stamped with the value resolved AT post-time
 
 #### Scenario: Slot-level field accepted on upsert_season
 
 - **WHEN** `upsert_season(game, slug, { format: { questions: [{ label: "A", liveAnswersVisible: false }, { label: "B" }] } })` is called
 - **THEN** the season is written with slot 0 carrying `liveAnswersVisible: false` and slot 1 with no override
 - **AND** `list_seasons` shows the slot-0 override but not slot-1
+
+#### Scenario: list_seasons surfaces the season-level value
+
+- **GIVEN** a season with `liveAnswersVisible: false`
+- **WHEN** `list_seasons` is called
+- **THEN** the season's entry includes `liveAnswersVisible: false`
+- **AND** per-slot `liveAnswersVisible` values are surfaced when set
+
+### Requirement: upsert_season writes liveAnswersVisible
+
+On `upsert_season`, a non-boolean `liveAnswersVisible` SHALL be rejected with a structured error; explicit `null` SHALL clear the field (same convention as `theme`, `answersFormat`, `questionType`, `contexts`, `format`); omitting it on UPDATE SHALL leave the existing value intact. The return shape SHALL include `hasLiveAnswersVisible: boolean` (true iff the resulting entry has an explicit value).
+
+#### Scenario: Omitting liveAnswersVisible on update preserves it
+
+- **GIVEN** an existing season with `liveAnswersVisible: false`
+- **WHEN** `upsert_season(game, slug, { expectedEndAt: <T'> })` is called without `liveAnswersVisible`
+- **THEN** the season keeps `liveAnswersVisible: false`
+- **AND** the response carries `hasLiveAnswersVisible: true`
 
 ### Requirement: revealResponses on season and slot
 
@@ -134,16 +145,7 @@ slot.revealResponses          (highest precedence — within SeasonFormat.questi
         → "yes" (default)
 ```
 
-The fields SHALL be parsed by the seasons-state loader and the `upsert_season` MCP tool with the following rules:
-
-- Absence at any tier is valid — the cascade falls through.
-- Values other than the three string literals SHALL be rejected on `upsert_season` write attempts with a structured error.
-- Explicit `null` on `upsert_season` SHALL clear the field. Omitting the field on UPDATE leaves the existing value intact.
-- Mutation post-`startedAt` is permitted — the cascade resolves at post-time per question.
-
-`upsert_season`'s return shape SHALL include `hasRevealResponses: boolean` (true iff the resulting entry has an explicit value).
-
-`list_seasons` SHALL surface per-season `revealResponses` and per-slot `revealResponses` when set.
+The fields SHALL be parsed by the seasons-state loader and the `upsert_season` MCP tool; absence at any tier is valid — the cascade falls through.
 
 #### Scenario: Season-level value resolves through cascade
 
@@ -187,11 +189,33 @@ The fields SHALL be parsed by the seasons-state loader and the `upsert_season` M
 - **THEN** the season is written with slot 0 carrying `revealResponses: "no"` and slot 1 with no override
 - **AND** `list_seasons` shows the slot-0 override but not slot-1
 
+#### Scenario: list_seasons surfaces the season-level revealResponses
+
+- **GIVEN** a season with `revealResponses: "no"`
+- **WHEN** `list_seasons` is called
+- **THEN** the season's entry includes `revealResponses: "no"`
+- **AND** per-slot `revealResponses` values are surfaced when set
+
+#### Scenario: Mid-season revealResponses edit applies at post-time
+
+- **GIVEN** a season that has already started
+- **WHEN** an admin changes its `revealResponses` via `upsert_season`
+- **THEN** the write is permitted and the cascade resolves the new value at post-time for each question posted afterwards
+
+### Requirement: upsert_season writes revealResponses
+
+On `upsert_season`, a `revealResponses` value other than the three string literals SHALL be rejected with a structured error; explicit `null` SHALL clear the field; omitting it on UPDATE SHALL leave the existing value intact. The return shape SHALL include `hasRevealResponses: boolean` (true iff the resulting entry has an explicit value).
+
+#### Scenario: Omitting revealResponses on update preserves it
+
+- **GIVEN** an existing season with `revealResponses: "no"`
+- **WHEN** `upsert_season(game, slug, { expectedEndAt: <T'> })` is called without `revealResponses`
+- **THEN** the season keeps `revealResponses: "no"`
+- **AND** the response carries `hasRevealResponses: true`
+
 ### Requirement: Seasons configuration block
 
-The Trivia plugin SHALL accept an optional `seasons` configuration block at `data/config.json` → `trivia.seasons` with two fields: `enabled` (boolean, default `false`) and `prompt` (string, required when `enabled` is `true`). When `enabled` is `false` or the block is absent, the plugin SHALL behave as it did before this change in every observable respect — no `season` field is written on new records, no per-game `seasons.json` file is created, none of the timeline tools (`check_season_status`, `upsert_season`, `delete_season`, `list_seasons`) appear in any session's MCP catalog, `retrieve_scores` returns only cumulative totals, the reveal leaderboard renders as two rows, and the reveal flow includes no season-finale section.
-
-When `enabled` is `true`, the plugin SHALL load the `prompt` string at startup and pass it into the system prompt context for any session whose tools include `upsert_season`, so Claude has the cadence/style guidance available when deriving a new season's `slug`, `expectedEndAt`, and (when themed) `categories`.
+The Trivia plugin SHALL accept an optional `seasons` configuration block at `data/config.json` → `trivia.seasons` with two fields: `enabled` (boolean, default `false`) and `prompt` (string, required when `enabled` is `true`). When `enabled` is `false` or the block is absent, the plugin SHALL exhibit no seasons behavior in any observable respect.
 
 #### Scenario: Seasons disabled by default
 
@@ -200,6 +224,8 @@ When `enabled` is `true`, the plugin SHALL load the `prompt` string at startup a
 - **AND** no per-game `seasons.json` is created
 - **AND** sessions do not see `check_season_status`, `upsert_season`, `delete_season`, or `list_seasons` in their MCP catalog
 - **AND** the leaderboard table at reveal time renders as two rows (names + scores)
+- **AND** `retrieve_scores` returns only cumulative totals
+- **AND** the reveal flow includes no season-finale section
 
 #### Scenario: Seasons explicitly disabled
 
@@ -218,6 +244,16 @@ When `enabled` is `true`, the plugin SHALL load the `prompt` string at startup a
 - **WHEN** the plugin loads
 - **THEN** `check_season_status`, `upsert_season`, `delete_season`, and `list_seasons` are registered with the MCP catalog
 - **AND** the `prompt` string is available to Claude in sessions that include `upsert_season`
+
+### Requirement: Seasons prompt reaches season-authoring sessions
+
+When `trivia.seasons.enabled` is `true`, the plugin SHALL load the `prompt` string at startup and pass it into the system prompt context for any session whose tools include `upsert_season`, so Claude has the cadence/style guidance available when deriving a new season's `slug`, `expectedEndAt`, and (when themed) `categories`.
+
+#### Scenario: Prompt guides a new season's derivation
+
+- **GIVEN** `trivia.seasons: { enabled: true, prompt: "Every month" }`
+- **WHEN** a session whose tools include `upsert_season` starts
+- **THEN** its system prompt context carries "Every month", loaded at startup
 
 ### Requirement: seasons.json file schema
 
@@ -250,21 +286,45 @@ When `seasons.enabled` is `true`, the Trivia plugin SHALL maintain a `seasons.js
 }
 ```
 
-Invariants (enforced by `upsert_season` at write time, **per game**):
+#### Scenario: Write-time slug and window invariants
 
-1. Slug uniqueness _within this game's `seasons` array_. Two different games MAY use the same slug for their own seasons; the namespaces are independent.
-2. Each entry satisfies `startedAt < (endedAt ?? expectedEndAt)`.
-3. Each entry's `categories` array, **when present**, SHALL be non-empty. The field MAY be absent — an absent field signals cascade-inheritance (slot → game → global). An empty array on disk is NOT a valid representation of "inherit"; readers SHALL treat the field as absent if and only if the JSON key is missing.
-4. No two entries' active windows `[startedAt, endedAt ?? expectedEndAt)` overlap _within the same game_.
-5. When present, each entry's `answersFormat` map SHALL contain only the keys `"boolean"` and `"choice"`, each mapped to a non-negative integer (zero is allowed and means "never roll this format"), AND at least one key SHALL be mapped to a strictly positive value.
-6. When present, each entry's `questionType` map SHALL contain only the keys `"fact"` and `"topical"`, each mapped to a non-negative integer, AND at least one key SHALL be mapped to a strictly positive value.
-7. When present, each entry's `contexts` array SHALL be non-empty; every entry's `name` MUST be a string (empty string allowed); when present, `weight` MUST be a positive number; the array's `name` values MUST be unique.
-8. When present, each entry's `format` SHALL satisfy the invariants in the "Per-season question format" requirement.
-9. When present, each entry's `theme` SHALL be a non-empty trimmed string. An empty-after-trim value SHALL be rejected by `upsert_season` (callers should pass `null` to clear instead).
+- **WHEN** `upsert_season` writes an entry (invariants enforced at write time, **per game**)
+- **THEN** slug uniqueness holds _within this game's `seasons` array_; two different games MAY use the same slug for their own seasons; the namespaces are independent
+- **AND** each entry satisfies `startedAt < (endedAt ?? expectedEndAt)`
+- **AND** no two entries' active windows `[startedAt, endedAt ?? expectedEndAt)` overlap _within the same game_
 
-Per-game `seasons.json` files SHALL be created lazily — when any tool resolves `game = "X"` and finds no `games/X/seasons.json` while `trivia.seasons.enabled` is `true`, the plugin SHALL seed a starter season into that file before continuing. The starter entry's `slug` is `season-YYYY-MM` (current UTC month), `startedAt` is `Date.now()`, and `expectedEndAt` is end-of-current-UTC-month. The starter entry SHALL NOT carry a `categories`, `format`, `answersFormat`, `questionType`, `contexts`, or `theme` field — it inherits its category pool from the cascade (game's per-game `categories`, or the global `categories.json`).
+#### Scenario: Write-time categories invariant
 
-The "current season" of a game at any moment is a _derived_ concept: the unique entry in that game's `seasons.json` where `startedAt <= now < (endedAt ?? expectedEndAt)`, or `null` if `now` falls in a gap between entries.
+- **WHEN** `upsert_season` writes an entry
+- **THEN** each entry's `categories` array, **when present**, SHALL be non-empty
+- **AND** the field MAY be absent — an absent field signals cascade-inheritance (slot → game → global)
+- **AND** an empty array on disk is NOT a valid representation of "inherit"; readers SHALL treat the field as absent if and only if the JSON key is missing
+
+#### Scenario: Write-time weight-map invariants
+
+- **WHEN** `upsert_season` writes an entry
+- **THEN** when present, each entry's `answersFormat` map SHALL contain only the keys `"boolean"` and `"choice"`, each mapped to a non-negative integer (zero is allowed and means "never roll this format"), AND at least one key SHALL be mapped to a strictly positive value
+- **AND** when present, each entry's `questionType` map SHALL contain only the keys `"fact"` and `"topical"`, each mapped to a non-negative integer, AND at least one key SHALL be mapped to a strictly positive value
+
+#### Scenario: Write-time contexts, format, and theme invariants
+
+- **WHEN** `upsert_season` writes an entry
+- **THEN** when present, each entry's `contexts` array SHALL be non-empty; every entry's `name` MUST be a string (empty string allowed); when present, `weight` MUST be a positive number; the array's `name` values MUST be unique
+- **AND** when present, each entry's `format` SHALL satisfy the invariants in the "Per-season question format" requirement
+- **AND** when present, each entry's `theme` SHALL be a non-empty trimmed string; an empty-after-trim value SHALL be rejected by `upsert_season` (callers should pass `null` to clear instead)
+
+#### Scenario: Lazy-seeded starter entry shape
+
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** any tool resolves `game = "X"` and finds no `games/X/seasons.json`
+- **THEN** the plugin SHALL seed a starter season into that file before continuing
+- **AND** the starter entry's `slug` is `season-YYYY-MM` (current UTC month), `startedAt` is `Date.now()`, and `expectedEndAt` is end-of-current-UTC-month
+- **AND** the starter entry SHALL NOT carry a `categories`, `format`, `answersFormat`, `questionType`, `contexts`, or `theme` field — it inherits its category pool from the cascade (game's per-game `categories`, or the global `categories.json`)
+
+#### Scenario: Current season is derived
+
+- **WHEN** a game's "current season" is resolved at any moment
+- **THEN** it is the unique entry in that game's `seasons.json` where `startedAt <= now < (endedAt ?? expectedEndAt)`, or `null` if `now` falls in a gap between entries
 
 #### Scenario: Lazy bootstrap on first per-game tool call
 
@@ -376,88 +436,24 @@ The "current season" of a game at any moment is a _derived_ concept: the unique 
 - **WHEN** any reader resolves the active category pool for `main` during this season
 - **THEN** the resolved pool is `["A", "B", "C"]`
 
-#### Scenario: Same slug allowed across different games
-
-- **GIVEN** `games/main/seasons.json` contains `{ slug: "season-2026-05", ... }`
-- **WHEN** `upsert_season` is called with `game: "sandbox", slug: "season-2026-05", ...`
-- **THEN** the call succeeds; `games/sandbox/seasons.json` gains an entry with the same slug
-- **AND** the two are independent records on independent timelines
-
-#### Scenario: Back-to-back seasons are permitted within a game
-
-- **GIVEN** `games/main/seasons.json` contains `{ slug: "may-2026", expectedEndAt: T }`
-- **WHEN** `upsert_season` is called with `game: "main", slug: "june-2026", startedAt: T, expectedEndAt: T+30days`
-- **THEN** the tool succeeds and the file gains the new entry
-
-#### Scenario: Gap between seasons leaves current null within the game
-
-- **GIVEN** `games/main/seasons.json` contains May with `expectedEndAt: May-31` and June with `startedAt: June-2`
-- **WHEN** `now` is `June-1` (in the gap)
-- **THEN** `findCurrentSeason(games/main/seasons.json, now)` returns `null`
-- **AND** new question/answer/cheat writes to `games/main/*` during this window have no `season` field
-
-#### Scenario: Upsert with existing slug is an UPDATE within a game
-
-- **GIVEN** `games/main/seasons.json` contains an entry with `slug: "summer-2026"`
-- **WHEN** `upsert_season` is called with `game: "main", slug: "summer-2026"` and `startedAt`/`expectedEndAt` provided AS IF creating
-- **THEN** the call is treated as an UPDATE of the existing entry, not as a duplicate-slug error
-- **AND** the existing entry's other fields are updated per the call
-
-#### Scenario: Invalid answersFormat map is rejected
-
-- **WHEN** an entry would be written with `answersFormat: { "boolean": 0, "choice": 0 }` (all-zero weights)
-- **THEN** the write is rejected with an "answersFormat must have at least one positive weight" error
-
-#### Scenario: answersFormat with unknown keys is rejected
-
-- **WHEN** an entry would be written with `answersFormat: { "boolean": 1, "trivia": 1 }` (unknown key)
-- **THEN** the write is rejected with an "answersFormat keys must be 'boolean' or 'choice'" error
-
-#### Scenario: Invalid questionType map is rejected
-
-- **WHEN** an entry would be written with `questionType: { "fact": 0, "topical": 0 }` (all-zero weights)
-- **THEN** the write is rejected with a "questionType must have at least one positive weight" error
-
-#### Scenario: questionType with unknown keys is rejected
-
-- **WHEN** an entry would be written with `questionType: { "fact": 1, "news": 1 }` (unknown key)
-- **THEN** the write is rejected with a "questionType keys must be 'fact' or 'topical'" error
-
-#### Scenario: Empty contexts array is rejected
-
-- **WHEN** an entry would be written with `contexts: []`
-- **THEN** the write is rejected with a "contexts must be non-empty when present" error
-
-#### Scenario: Duplicate context names are rejected
-
-- **WHEN** an entry would be written with `contexts: [{ name: "Local" }, { name: "Local" }]`
-- **THEN** the write is rejected with a "duplicate context name" error
-
-#### Scenario: Invalid format on write rejected
-
-- **WHEN** an entry would be written with `format: { questions: [] }`
-- **THEN** the write is rejected with a "format.questions must be non-empty" error
-
-#### Scenario: Empty-string theme is rejected
-
-- **WHEN** an entry would be written with `theme: ""` or `theme: "   "` (whitespace-only)
-- **THEN** the write is rejected with a "theme must be non-empty" error
-- **AND** the season entry retains its prior `theme` value (or remains theme-less on CREATE)
-
 ### Requirement: check_season_status tool
 
-When `seasons.enabled` is `true`, the Trivia plugin SHALL expose a `check_season_status` MCP tool gated to the `admin` role.
+When `seasons.enabled` is `true`, the Trivia plugin SHALL expose a `check_season_status` MCP tool gated to the `admin` role. The tool SHALL accept a required `game: string` argument, validated against `config.trivia.games[]` per the `trivia-games` capability. The tool's analysis SHALL be scoped exclusively to `data/plugins/trivia/games/<game>/seasons.json` (lazy-seeded if missing).
 
-The tool SHALL accept a required `game: string` argument, validated against `config.trivia.games[]` per the `trivia-games` capability. Read tool — succeeds against `enabled: false` games. The tool's analysis SHALL be scoped exclusively to `data/plugins/trivia/games/<game>/seasons.json` (lazy-seeded if missing).
+#### Scenario: check_season_status succeeds against disabled games
 
-The tool SHALL return:
+- **WHEN** `check_season_status` is called with a `game` whose entry has `enabled: false`
+- **THEN** the call succeeds (read tool)
 
-- `currentSlug` (string | null) — the slug of the game's currently-active season per `findCurrentSeason(games/<game>/seasons.json, now)`, or `null` when `now` falls in a gap.
-- `currentExpectedEndAt` (number | null) — the active season's `expectedEndAt`, or `null` when there is no current season.
-- `isLastFireOfSeason` (boolean) — `true` if and only if there is a current season AND no further cron fire of the trivia reveal schedule (for this game) is scheduled on or before `currentExpectedEndAt` after `now`.
-- `nextSeasonSlug` (string | null) — the slug of the season in this game with the smallest `startedAt` strictly greater than the current's `expectedEndAt`, or `null` if no future season is queued for this game.
-- `nextSeasonStartsAt` (number | null) — the queued season's `startedAt`, or `null`.
-- `isInGap` (boolean) — `true` when `currentSlug` is `null` because `now` falls between two seasons on this game's timeline (or after the last season).
+#### Scenario: check_season_status return fields
+
+- **WHEN** `check_season_status` returns
+- **THEN** `currentSlug` (string | null) is the slug of the game's currently-active season per `findCurrentSeason(games/<game>/seasons.json, now)`, or `null` when `now` falls in a gap
+- **AND** `currentExpectedEndAt` (number | null) is the active season's `expectedEndAt`, or `null` when there is no current season
+- **AND** `isLastFireOfSeason` (boolean) is `true` if and only if there is a current season AND no further cron fire of the trivia reveal schedule (for this game) is scheduled on or before `currentExpectedEndAt` after `now`
+- **AND** `nextSeasonSlug` (string | null) is the slug of the season in this game with the smallest `startedAt` strictly greater than the current's `expectedEndAt`, or `null` if no future season is queued for this game
+- **AND** `nextSeasonStartsAt` (number | null) is the queued season's `startedAt`, or `null`
+- **AND** `isInGap` (boolean) is `true` when `currentSlug` is `null` because `now` falls between two seasons on this game's timeline (or after the last season)
 
 #### Scenario: Mid-season reveal with no queued future season
 
@@ -502,32 +498,63 @@ The tool SHALL return:
 
 ### Requirement: upsert_season tool
 
-When `seasons.enabled` is `true`, the Trivia plugin SHALL expose an `upsert_season` MCP tool gated to the `admin` role that creates a new season or updates an existing one within a specified game.
+When `seasons.enabled` is `true`, the Trivia plugin SHALL expose an `upsert_season` MCP tool gated to the `admin` role that creates a new season or updates an existing one within a specified game. The tool SHALL atomically write the new `games/<game>/seasons.json`.
 
-The tool SHALL accept a required `game: string` argument; the slug SHALL be validated against `config.trivia.games[]` per the `trivia-games` capability (unknown slug → structured "unknown game" error; `enabled: false` entry → structured "game is disabled" error, since upsert is a write).
+#### Scenario: upsert_season game argument
 
-The tool SHALL further accept:
+- **WHEN** `upsert_season` is called
+- **THEN** it SHALL accept a required `game: string` argument; the slug SHALL be validated against `config.trivia.games[]` per the `trivia-games` capability
+- **AND** an unknown slug returns a structured "unknown game" error
+- **AND** an `enabled: false` entry returns a structured "game is disabled" error, since upsert is a write
 
-- `slug` (string, required) — non-empty kebab-case identifier. Treated as immutable: if the slug already exists _within the named game's timeline_, the call is an update of that entry; otherwise the call creates a new entry. Slug renaming is not supported. Slugs may collide with slugs in other games' timelines without issue.
-- `startedAt` (number, optional, unix-ms) — required on CREATE; on UPDATE, modifying it is rejected if the existing entry's `startedAt <= now`.
-- `expectedEndAt` (number, optional, unix-ms) — required on CREATE; on UPDATE, the new value MUST still satisfy `startedAt < (endedAt ?? newExpectedEndAt)`.
-- `endedAt` (number, optional, unix-ms) — sets the actual end time.
-- `categories` (string[], optional) — the season's category pool. Replace-or-baseline semantics on CREATE; ignored on UPDATE.
-- `theme` (string | null, optional) — NEW per-season human-readable narrative label. On CREATE, when provided as a non-empty trimmed string, stored verbatim; omitted leaves the season theme-less. On UPDATE, an object/string value replaces the entry's existing `theme`; explicit `null` clears the field; omission preserves the existing value. Empty / whitespace-only strings are rejected on both CREATE and UPDATE.
-- `answersFormat` (`Record<"boolean" | "choice", number>` | null, optional) — per-season answers-format weights (renamed from `questionTypes`). On CREATE, stored verbatim. On UPDATE, an object value replaces the entry's existing `answersFormat`; explicit `null` clears the field. Mutation post-`startedAt` is permitted.
-- `questionType` (`Record<"fact" | "topical", number>` | null, optional) — NEW per-season fact/topical weights. Same create/update/clear semantics as `answersFormat`. Mutation post-`startedAt` is permitted.
-- `contexts` (`Array<{ name: string; weight?: number }>` | null, optional) — NEW per-season lens weights. Same create/update/clear semantics. Mutation post-`startedAt` is permitted.
-- `format` (`{ questions: Array<{ label?, categories?, answersFormat?, questionType?, contexts? }> }` | null, optional) — per-season question composition with the slot shape extended per the "Per-season question format" requirement. Same create/update/clear semantics.
+#### Scenario: upsert_season slug and window arguments
 
-The tool SHALL:
+- **WHEN** `upsert_season` is called
+- **THEN** it accepts `slug` (string, required) — non-empty kebab-case identifier; treated as immutable: if the slug already exists _within the named game's timeline_, the call is an update of that entry; otherwise the call creates a new entry; slug renaming is not supported; slugs may collide with slugs in other games' timelines without issue
+- **AND** `startedAt` (number, optional, unix-ms) — required on CREATE; on UPDATE, modifying it is rejected if the existing entry's `startedAt <= now`
+- **AND** `expectedEndAt` (number, optional, unix-ms) — required on CREATE; on UPDATE, the new value MUST still satisfy `startedAt < (endedAt ?? newExpectedEndAt)`
+- **AND** `endedAt` (number, optional, unix-ms) — sets the actual end time
 
-1. Validate that `slug` is non-empty kebab-case.
-2. Load the named game's `seasons.json` (initialize from scratch if missing).
-3. If creating: require both `startedAt` and `expectedEndAt`. Categories source — if `categories` arg is provided AND non-empty, use exactly that list (deduped); otherwise copy the global `categories.json`. Reject if the resulting list is empty. Validate `theme` (when provided) is a non-empty trimmed string. Verify no-overlap invariant. Validate `answersFormat`, `questionType`, `contexts`, `format` per their respective invariants.
-4. If updating: load the existing entry, apply the passed fields (omit-to-keep semantics; explicit `null` for `theme` / `answersFormat` / `questionType` / `contexts` / `format` clears the respective field), re-validate, and reject any attempt to mutate `startedAt` of an already-started season.
-5. Atomically write the new `games/<game>/seasons.json`.
+#### Scenario: upsert_season categories argument
 
-Return shape: `{ game, slug, action: "created" | "updated", startedAt, expectedEndAt, endedAt, categoriesCount, hasTheme, hasAnswersFormat, hasQuestionType, hasContexts, hasFormat, slotCount }`. `slotCount` is `format.questions.length` when `hasFormat`, else `0`. `hasTheme` is `true` iff the resulting entry has a non-empty `theme` string.
+- **WHEN** `upsert_season` is called with `categories` (string[], optional)
+- **THEN** it is the season's category pool, with replace-or-baseline semantics on CREATE; ignored on UPDATE
+
+#### Scenario: upsert_season theme argument
+
+- **WHEN** `upsert_season` is called with `theme` (string | null, optional) — a per-season human-readable narrative label
+- **THEN** on CREATE, when provided as a non-empty trimmed string, it is stored verbatim; omitted leaves the season theme-less
+- **AND** on UPDATE, an object/string value replaces the entry's existing `theme`; explicit `null` clears the field; omission preserves the existing value
+- **AND** empty / whitespace-only strings are rejected on both CREATE and UPDATE
+
+#### Scenario: upsert_season axis arguments
+
+- **WHEN** `upsert_season` is called with axis arguments
+- **THEN** `answersFormat` (`Record<"boolean" | "choice", number>` | null, optional) is the per-season answers-format weights (renamed from `questionTypes`); on CREATE, stored verbatim; on UPDATE, an object value replaces the entry's existing `answersFormat`; explicit `null` clears the field; mutation post-`startedAt` is permitted
+- **AND** `questionType` (`Record<"fact" | "topical", number>` | null, optional) is the per-season fact/topical weights, with the same create/update/clear semantics as `answersFormat`; mutation post-`startedAt` is permitted
+- **AND** `contexts` (`Array<{ name: string; weight?: number }>` | null, optional) is the per-season lens weights, with the same create/update/clear semantics; mutation post-`startedAt` is permitted
+- **AND** `format` (`{ questions: Array<{ label?, categories?, answersFormat?, questionType?, contexts? }> }` | null, optional) is the per-season question composition with the slot shape extended per the "Per-season question format" requirement, with the same create/update/clear semantics
+
+#### Scenario: upsert_season create flow
+
+- **WHEN** `upsert_season` creates an entry
+- **THEN** it SHALL validate that `slug` is non-empty kebab-case and load the named game's `seasons.json` (initialize from scratch if missing)
+- **AND** require both `startedAt` and `expectedEndAt`
+- **AND** source categories — if `categories` arg is provided AND non-empty, use exactly that list (deduped); otherwise copy the global `categories.json`; reject if the resulting list is empty
+- **AND** validate `theme` (when provided) is a non-empty trimmed string, verify the no-overlap invariant, and validate `answersFormat`, `questionType`, `contexts`, `format` per their respective invariants
+
+#### Scenario: upsert_season update flow
+
+- **WHEN** `upsert_season` updates an entry
+- **THEN** it SHALL validate that `slug` is non-empty kebab-case and load the named game's `seasons.json`
+- **AND** load the existing entry, apply the passed fields (omit-to-keep semantics; explicit `null` for `theme` / `answersFormat` / `questionType` / `contexts` / `format` clears the respective field), re-validate, and reject any attempt to mutate `startedAt` of an already-started season
+
+#### Scenario: upsert_season return shape
+
+- **WHEN** `upsert_season` succeeds
+- **THEN** it returns `{ game, slug, action: "created" | "updated", startedAt, expectedEndAt, endedAt, categoriesCount, hasTheme, hasAnswersFormat, hasQuestionType, hasContexts, hasFormat, slotCount }`
+- **AND** `slotCount` is `format.questions.length` when `hasFormat`, else `0`
+- **AND** `hasTheme` is `true` iff the resulting entry has a non-empty `theme` string
 
 #### Scenario: Create a future season with format
 
@@ -720,17 +747,19 @@ Return shape: `{ game, slug, action: "created" | "updated", startedAt, expectedE
 
 When `seasons.enabled` is `true`, the Trivia plugin SHALL expose a `delete_season` MCP tool gated to the `admin` role that removes an entry from a specified game's seasons timeline.
 
-The tool SHALL accept:
+#### Scenario: delete_season arguments
 
-- `game` (string, required) — the game slug; validated against `config.trivia.games[]`. Unknown → "unknown game" error; disabled → "game is disabled" error (write tool).
-- `slug` (string, required) — the slug of the season to delete within the named game.
+- **WHEN** `delete_season` is called
+- **THEN** it SHALL accept `game` (string, required) — the game slug; validated against `config.trivia.games[]`; unknown → "unknown game" error; disabled → "game is disabled" error (write tool)
+- **AND** `slug` (string, required) — the slug of the season to delete within the named game
 
-The tool SHALL:
+#### Scenario: delete_season validation and removal
 
-1. Reject the call if `slug` does not match any entry in the named game's `seasons.json` (404-style error).
-2. Reject the call if the named entry's `startedAt <= now` (past and current seasons are immutable historical records).
-3. Reject the call if the named entry is the only entry in the named game's timeline.
-4. Otherwise, remove the named entry from `games/<game>/seasons.json#seasons`.
+- **WHEN** `delete_season` processes a call
+- **THEN** it SHALL reject the call if `slug` does not match any entry in the named game's `seasons.json` (404-style error)
+- **AND** reject the call if the named entry's `startedAt <= now` (past and current seasons are immutable historical records)
+- **AND** reject the call if the named entry is the only entry in the named game's timeline
+- **AND** otherwise remove the named entry from `games/<game>/seasons.json#seasons`
 
 #### Scenario: Delete a not-yet-started future season
 
@@ -768,11 +797,7 @@ The tool SHALL:
 
 ### Requirement: list_seasons tool
 
-When `seasons.enabled` is `true`, the Trivia plugin SHALL expose a `list_seasons` MCP tool gated to the `admin` role that returns every entry on a specified game's timeline with full details, including each season's explicitly-set axis configuration so admins can audit the cascade without reading the seasons.json file by hand.
-
-The tool SHALL accept a required `game: string` argument validated against `config.trivia.games[]`. Read tool — succeeds against `enabled: false` games. The tool's analysis SHALL be scoped exclusively to `data/plugins/trivia/games/<game>/seasons.json` (lazy-seeded if missing).
-
-The return shape SHALL be:
+When `seasons.enabled` is `true`, the Trivia plugin SHALL expose a `list_seasons` MCP tool gated to the `admin` role that returns every entry on a specified game's timeline with full details, including each season's explicitly-set axis configuration so admins can audit the cascade without reading the seasons.json file by hand. The return shape SHALL be:
 
 ```
 {
@@ -808,15 +833,37 @@ The return shape SHALL be:
 }
 ```
 
-The `status` field is derived per entry against `Date.now()`:
+#### Scenario: list_seasons game argument
 
-- `"future"` when `startedAt > now`
-- `"past"` when `(endedAt ?? expectedEndAt) <= now`
-- `"current"` otherwise
+- **WHEN** `list_seasons` is called
+- **THEN** it SHALL accept a required `game: string` argument validated against `config.trivia.games[]`
+- **AND** as a read tool it succeeds against `enabled: false` games
+- **AND** its analysis SHALL be scoped exclusively to `data/plugins/trivia/games/<game>/seasons.json` (lazy-seeded if missing)
 
-The `theme`, `answersFormat`, `questionType`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`, and `format` fields SHALL be present on a season entry IF AND ONLY IF the season's stored record carries an explicit value for that field. Absent fields signal that the season relies on the next tier of the cascade (workspace defaults or built-in fallback). Slot entries inside `format.questions` follow the same rule — each slot-tier field is present only when the slot literally set it.
+#### Scenario: Status is derived per entry
 
-Entries SHALL be returned in their stored order. The full `categories` array is included for every entry. The tool's description SHALL explicitly state the cascade rule (slot → season → workspace → built-in default) and point Claude at `list_games` for the workspace tier, so the response can be reasoned about without out-of-band knowledge.
+- **WHEN** `list_seasons` computes the `status` field of an entry against `Date.now()`
+- **THEN** it is `"future"` when `startedAt > now`
+- **AND** `"past"` when `(endedAt ?? expectedEndAt) <= now`
+- **AND** `"current"` otherwise
+
+#### Scenario: Axis fields are present only when explicitly set
+
+- **WHEN** `list_seasons` returns a season entry
+- **THEN** the `theme`, `answersFormat`, `questionType`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`, and `format` fields SHALL be present IF AND ONLY IF the season's stored record carries an explicit value for that field
+- **AND** absent fields signal that the season relies on the next tier of the cascade (workspace defaults or built-in fallback)
+- **AND** slot entries inside `format.questions` follow the same rule — each slot-tier field is present only when the slot literally set it
+
+#### Scenario: Entries keep stored order and full categories
+
+- **WHEN** `list_seasons` returns entries
+- **THEN** entries SHALL be returned in their stored order
+- **AND** the full `categories` array is included for every entry
+
+#### Scenario: Tool description states the cascade rule
+
+- **WHEN** the `list_seasons` tool description is read
+- **THEN** it SHALL explicitly state the cascade rule (slot → season → workspace → built-in default) and point Claude at `list_games` for the workspace tier, so the response can be reasoned about without out-of-band knowledge
 
 #### Scenario: Returns every timeline entry for the named game with status flags
 
@@ -874,13 +921,31 @@ Entries SHALL be returned in their stored order. The full `categories` array is 
 
 When `seasons.enabled` is `true` AND `findCurrentSeason(games/<game>/seasons.json, now)` returns a season, the Trivia plugin SHALL stamp `season: <currentSlug>` onto every newly-written record in that game's `questions.json`, `answers.json`, and `cheats.json`. The `season` value SHALL be captured at the moment of write, so a record stamped during one season remains tagged with that slug even after the season has rolled over.
 
-When the active season has a `format`, the Trivia plugin SHALL additionally stamp `slot: { index: number, label?: string }` onto every newly-written record in that game's `questions.json`. The `index` SHALL be the slot index supplied to `save_question`. The `label` SHALL be snapshotted from `format.questions[index].label` at write time (omitted when the slot has no label). The `slot` field SHALL NOT be present on `answers.json` or `cheats.json` records — those records carry game-level participation, not slot-level.
+#### Scenario: Slot stamping on question records
 
-When the active season has no `format`, no `slot` field SHALL be present on any new record.
+- **GIVEN** the active season has a `format`
+- **WHEN** a new record is written to that game's `questions.json`
+- **THEN** the Trivia plugin SHALL additionally stamp `slot: { index: number, label?: string }` onto it
+- **AND** the `index` SHALL be the slot index supplied to `save_question`
+- **AND** the `label` SHALL be snapshotted from `format.questions[index].label` at write time (omitted when the slot has no label)
+- **AND** the `slot` field SHALL NOT be present on `answers.json` or `cheats.json` records — those records carry game-level participation, not slot-level
 
-When `findCurrentSeason` returns `null` (timeline gap) for the game's timeline, new records in that game's files SHALL NOT carry a `season` field. Slot stamping is also suppressed in this case (no active season ⇒ no active format).
+#### Scenario: No slot without a format
 
-The global `users.json` and `categories.json` SHALL NOT carry a `season` field — users and categories span seasons by design.
+- **GIVEN** the active season has no `format`
+- **WHEN** any new record is written
+- **THEN** no `slot` field SHALL be present on it
+
+#### Scenario: Writes during a gap carry no season or slot
+
+- **WHEN** `findCurrentSeason` returns `null` (timeline gap) for the game's timeline
+- **THEN** new records in that game's files SHALL NOT carry a `season` field
+- **AND** slot stamping is also suppressed (no active season ⇒ no active format)
+
+#### Scenario: Global files carry no season
+
+- **WHEN** the global `users.json` and `categories.json` are written
+- **THEN** they SHALL NOT carry a `season` field — users and categories span seasons by design
 
 #### Scenario: save_question stamps season from the named game's timeline
 
@@ -947,28 +1012,13 @@ format: {
 }
 ```
 
-Invariants:
-
-1. `format.questions` MUST be a non-empty array.
-2. Each slot's `label`, when present, MUST be a non-empty string after trim.
-3. Each slot's `categories`, when present, MUST be a non-empty array of strings (deduped, preserving first-occurrence order).
-4. Each slot's `answersFormat`, when present, MUST contain only the keys `"boolean"` and `"choice"`, each mapped to a non-negative integer, AND at least one key MUST be mapped to a strictly positive value.
-5. Each slot's `questionType`, when present, MUST contain only the keys `"fact"` and `"topical"`, with the same positive-weight invariant.
-6. Each slot's `contexts`, when present, MUST be a non-empty array with the same name/weight invariants as the season-level `contexts`.
-7. All slot fields are optional individually; an entirely empty slot (`{}`) is permitted and means "use season defaults for everything".
-8. `format.flexible`, when present, MUST be a boolean. When absent it reads as `false`. The same field is accepted identically on a game-tier `format`.
-
-Resolution for a question-cron fire SHALL follow the cascade: `season.format → game.format → (single-question fallback)`. The first present tier wins as a whole (including its `flexible` value). When neither the season nor the game provides a `format`, the cron fire SHALL post a single question rolled from the season's `categories`, `answersFormat`, `questionType`, and `contexts`.
-
-When the resolved `format` is NOT flexible (`flexible` absent or `false`), each question-cron fire SHALL post `format.questions.length` questions (one per slot, in array order). The same applies when the game's `format` is present and the season's is absent — the game's slot count drives the fire's posted count.
-
-When the resolved `format` has `flexible: true`, each question-cron fire SHALL post a PREFIX of the slots — between `0` and `format.questions.length` questions inclusive, filled in array order — with the count chosen during generation by available material. Posting fewer than `questions.length` (including zero, which skips the day) is valid. Slot definitions and `save_question` index validation (`[0, questions.length)`) are unchanged.
+Resolution for a question-cron fire SHALL follow the cascade: `season.format → game.format → (single-question fallback)`. The first present tier wins as a whole (including its `flexible` value).
 
 #### Scenario: No season format and no game format behaves as pre-format
 
 - **GIVEN** a season entry with no `format` field and a game entry with no `format` field
 - **WHEN** the question cron fires
-- **THEN** a single question is posted using the resolved `categories`, `answersFormat`, `questionType`, and `contexts`
+- **THEN** a single question is posted, rolled from the season's resolved `categories`, `answersFormat`, `questionType`, and `contexts`
 
 #### Scenario: Season with format posts one question per slot
 
@@ -1043,19 +1093,61 @@ When the resolved `format` has `flexible: true`, each question-cron fire SHALL p
 - **WHEN** `upsert_season` is called with `format: { questions: [{}] }`
 - **THEN** the call succeeds; the slot inherits all defaults from the season at posting time
 
+### Requirement: Season format invariants
+
+A season `format` SHALL satisfy: `format.questions` MUST be a non-empty array; every slot field is optional and an empty slot (`{}`) means "use season defaults for everything"; a slot `label`, when present, MUST be non-empty after trim; slot `categories`, when present, MUST be a non-empty array of strings, deduped preserving first-occurrence order; `format.flexible`, when present, MUST be a boolean, reading as `false` when absent.
+
+#### Scenario: Slot answersFormat keys and weights
+
+- **WHEN** a slot's `answersFormat` is present
+- **THEN** it MUST contain only the keys `"boolean"` and `"choice"`, each mapped to a non-negative integer
+- **AND** at least one key MUST be mapped to a strictly positive value
+
+#### Scenario: Slot questionType keys and weights
+
+- **WHEN** a slot's `questionType` is present
+- **THEN** it MUST contain only the keys `"fact"` and `"topical"`, each mapped to a non-negative integer, with at least one strictly positive value
+
+#### Scenario: Slot contexts follow the season-level invariants
+
+- **WHEN** a slot's `contexts` is present
+- **THEN** it MUST be a non-empty array with the same name/weight invariants as the season-level `contexts`
+
+#### Scenario: Blank slot label rejected
+
+- **WHEN** `upsert_season` is called with `format: { questions: [{ label: "   " }] }`
+- **THEN** the call is rejected
+
+#### Scenario: Slot categories deduped
+
+- **WHEN** a slot declares `categories: ["History", "Science", "History"]`
+- **THEN** the stored slot carries `categories: ["History", "Science"]`
+
+#### Scenario: Game-tier format accepts flexible identically
+
+- **WHEN** a game-tier `format` declares `flexible`
+- **THEN** it is accepted and validated identically to a season-tier `format.flexible`
+
+### Requirement: Slots posted per question-cron fire
+
+When the resolved `format` is NOT flexible (`flexible` absent or `false`), each question-cron fire SHALL post `format.questions.length` questions (one per slot, in array order), whether the format comes from the season or the game. When it has `flexible: true`, each fire SHALL post a PREFIX of the slots — between `0` and `format.questions.length` questions inclusive, in array order — with the count chosen during generation by available material.
+
+#### Scenario: Flexible format keeps slot definitions and indexing
+
+- **GIVEN** a resolved `format` with `flexible: true`
+- **WHEN** a fire posts fewer than `questions.length` questions (including zero, which skips the day)
+- **THEN** the fire is valid
+- **AND** slot definitions and `save_question` index validation (`[0, questions.length)`) are the same as for a non-flexible format
+
+#### Scenario: Game slot count drives the fire
+
+- **GIVEN** the game's `format` is present, non-flexible, and the season's is absent
+- **WHEN** the question cron fires
+- **THEN** the game's slot count drives the fire's posted count
+
 ### Requirement: save_question slot binding
 
-When the active season has a `format` OR the game has a `format` (with season absent), the `save_question` MCP tool SHALL require a `slot: { index: number, label?: string }` argument. The tool SHALL:
-
-1. Reject the call with a structured "slot required" error if `slot` is omitted.
-2. Reject the call with a structured "slot index out of range" error if `slot.index` is not in `[0, format.questions.length)` where `format` is the effective format from the `season.format → game.format` cascade.
-3. Resolve the slot's effective `answersFormat` via the cascade `slot.answersFormat ?? season.answersFormat ?? game.answersFormat ?? config.trivia.answersFormat` and reject the call with an "answers format not permitted by slot" error if the question's actual `answersFormat` value is not in the slot's permitted set (weight > 0).
-4. Resolve the slot's effective `questionType` via the cascade `slot.questionType ?? season.questionType ?? game.questionType ?? config.trivia.questionType` and reject the call with a "question type not permitted by slot" error if the question's actual `questionType` value is not in the slot's permitted set (weight > 0).
-5. Resolve the slot's effective `categories` via the cascade `slot.categories ?? season.categories ?? game.categories` and reject the call with a "category not in slot pool" error if the question's `category` is not in that resolved pool. When none of the three tiers supplies categories, the global `categories.json` is the active pool.
-6. Resolve the slot's effective `contexts` via the cascade `slot.contexts ?? season.contexts ?? game.contexts ?? config.trivia.contexts` (may be absent) and reject the call with a "context not in slot lens list" error if a non-empty `context` argument is provided but does not appear in the resolved contexts list.
-7. Snapshot `slot: { index, label }` onto the saved question record where `label` is taken from the resolved `format.questions[index].label` at the moment of write.
-
-When neither the active season nor the game has a `format`, the `save_question` tool SHALL reject any `slot` argument with a structured "no active format" error.
+When the active season has a `format` OR the game has a `format` (with season absent), `save_question` SHALL require a `slot: { index: number, label?: string }` argument, rejecting an omitted `slot` with a structured "slot required" error and a `slot.index` outside `[0, format.questions.length)` with a "slot index out of range" error. When neither has a `format`, it SHALL reject any `slot` argument with a structured "no active format" error.
 
 #### Scenario: Save with valid slot succeeds and snapshots label
 
@@ -1079,6 +1171,7 @@ When neither the active season nor the game has a `format`, the `save_question` 
 
 - **WHEN** `save_question` is called with `slot: { index: 99 }` and the effective format has 2 slots
 - **THEN** the call is rejected with a "slot index out of range" error
+- **AND** the effective format is the one resolved by the `season.format → game.format` cascade
 
 #### Scenario: Answers format not permitted by slot
 
@@ -1110,21 +1203,41 @@ When neither the active season nor the game has a `format`, the `save_question` 
 - **WHEN** `save_question` is called with any `slot` argument
 - **THEN** the call is rejected with a "no active format" error
 
+### Requirement: save_question validates the question against its slot
+
+`save_question` SHALL resolve the slot's effective `answersFormat`, `questionType`, `categories`, and `contexts`, rejecting a question whose `answersFormat` or `questionType` has weight 0 there ("answers format not permitted by slot" / "question type not permitted by slot"), whose `category` is outside the pool ("category not in slot pool"), or whose non-empty `context` is not listed ("context not in slot lens list").
+
+#### Scenario: Slot axis cascades
+
+- **WHEN** `save_question` resolves a slot's effective axes
+- **THEN** `answersFormat` resolves via `slot.answersFormat ?? season.answersFormat ?? game.answersFormat ?? config.trivia.answersFormat`
+- **AND** `questionType` resolves via `slot.questionType ?? season.questionType ?? game.questionType ?? config.trivia.questionType`
+- **AND** `categories` resolves via `slot.categories ?? season.categories ?? game.categories`, with the global `categories.json` as the active pool when none of the three tiers supplies categories
+- **AND** `contexts` resolves via `slot.contexts ?? season.contexts ?? game.contexts ?? config.trivia.contexts` and may be absent
+
+#### Scenario: Permitted set is weight above zero
+
+- **WHEN** the question's actual `answersFormat` or `questionType` value has weight > 0 in the slot's resolved map
+- **THEN** that value is in the slot's permitted set and passes this check
+
+### Requirement: save_question snapshots the slot label
+
+`save_question` SHALL snapshot `slot: { index, label }` onto the saved question record, with `label` taken from the resolved `format.questions[index].label` at the moment of write.
+
+#### Scenario: Label read from the resolved format at write
+
+- **GIVEN** the effective format's slot 0 has `label: "GK 1"`
+- **WHEN** `save_question` succeeds with `slot: { index: 0 }`
+- **THEN** the saved record carries `slot: { index: 0, label: "GK 1" }`
+
 ### Requirement: Lazy per-game season bootstrap
 
-Per-game seasons bootstrap SHALL happen lazily on first use of a game's `seasons.json` rather than at plugin-load time. The previous plugin-load-time bootstrap (which created `data/plugins/trivia/seasons.json` once) is removed.
+Per-game seasons bootstrap SHALL happen lazily on first use of a game's `seasons.json` rather than at plugin-load time. When any tool resolves a `game` argument AND `trivia.seasons.enabled` is `true` AND the named game's `data/plugins/trivia/games/<game>/seasons.json` is missing, the plugin SHALL seed that file with exactly one entry.
 
-The lazy bootstrap is a FALLBACK safety net, not the primary creation path. A game created through `upsert_game` while `trivia.seasons.enabled` is `true` SHALL have its first season written from the required `initialSeason` argument at creation time (see the `trivia-games` capability), so its `seasons.json` already exists and the lazy bootstrap never fires for it. The lazy bootstrap exists to cover games that acquire a `seasons.json` by some other route — games added by hand-editing `config.trivia.games[]`, or pre-existing games from before this requirement — so that no per-game tool ever observes a seasons-enabled game with a null current season.
+#### Scenario: No plugin-load-time bootstrap
 
-When any tool resolves a `game` argument AND `trivia.seasons.enabled` is `true` AND the named game's `data/plugins/trivia/games/<game>/seasons.json` is missing, the plugin SHALL seed that file with exactly one entry whose:
-
-- `slug` is computed deterministically as `season-YYYY-MM` based on the current UTC month.
-- `startedAt` is `Date.now()`.
-- `expectedEndAt` is end-of-current-UTC-month.
-
-The seeded entry SHALL NOT carry a `categories`, `format`, `theme`, or any axis field — it inherits its category pool and every axis from the cascade (game tier, else the global `categories.json` / built-in defaults), consistent with the seasons.json file-schema requirement.
-
-Pre-migration data moved into the per-game directory layout by migration 019 (whether the destination is `legacy-<channel>`, an existing config entry, or the fallback `initialgame`) is NOT backfilled with a `season` field — those entries remain untagged and contribute to all-time totals only.
+- **WHEN** the plugin loads with `trivia.seasons.enabled` `true`
+- **THEN** no plugin-load-time bootstrap creates `data/plugins/trivia/seasons.json`
 
 #### Scenario: First per-game tool call seeds seasons.json for a config-edited game
 
@@ -1155,26 +1268,43 @@ Pre-migration data moved into the per-game directory layout by migration 019 (wh
 - **AND** `games/initialgame/seasons.json` is seeded on first tool call with `game: "initialgame"`
 - **WHEN** any tool reads the migrated entries in `games/initialgame/questions.json`
 - **THEN** the migrated entries continue to have no `season` field
+- **AND** this holds whatever migration 019's destination was (`legacy-<channel>`, an existing config entry, or the fallback `initialgame`): those entries are NOT backfilled with a `season` field and contribute to all-time totals only
+
+### Requirement: Lazy-seeded season entry shape
+
+The lazily seeded entry SHALL have `slug` computed deterministically as `season-YYYY-MM` from the current UTC month, `startedAt` of `Date.now()`, and `expectedEndAt` of end-of-current-UTC-month. It SHALL NOT carry `categories`, `format`, `theme`, or any axis field — it inherits its category pool and every axis from the cascade (game tier, else the global `categories.json` / built-in defaults).
+
+#### Scenario: Seeded entry dates and slug
+
+- **GIVEN** the current UTC month is 2026-10
+- **WHEN** the lazy bootstrap seeds a game's `seasons.json`
+- **THEN** the single entry has `slug: "season-2026-10"`, `startedAt` equal to `Date.now()`, and `expectedEndAt` at the end of October 2026 UTC
+
+#### Scenario: Seeded entry inherits everything from the cascade
+
+- **WHEN** the lazy bootstrap seeds an entry
+- **THEN** the entry carries no `categories`, `format`, `theme`, or axis field, consistent with the seasons.json file-schema requirement
+
+### Requirement: Lazy bootstrap is a fallback
+
+The lazy bootstrap SHALL be a FALLBACK safety net, not the primary creation path. A game created through `upsert_game` while `trivia.seasons.enabled` is `true` SHALL have its first season written from the required `initialSeason` argument at creation time (see the `trivia-games` capability), so its `seasons.json` already exists and the lazy bootstrap never fires for it.
+
+#### Scenario: Fallback covers games created by other routes
+
+- **GIVEN** a game that acquires a `seasons.json` by a route other than `upsert_game` — added by hand-editing `config.trivia.games[]`, or a game that pre-exists this requirement
+- **WHEN** a per-game tool resolves that game while `trivia.seasons.enabled` is `true`
+- **THEN** the lazy bootstrap ensures the tool never observes a seasons-enabled game with a null current season
 
 ### Requirement: trivia-check instruction advertises games and timeline management
 
-The `trivia-check` instruction registered by the Trivia plugin SHALL include guidance directing Claude that:
-
-1. Every per-game trivia tool requires a `game: string` argument.
-2. In reactive sessions (DM / mention / reaction), Claude SHALL resolve the game from the channel via the channel-inference helper (or its conceptual equivalent — checking `config.trivia.games[]` for an entry whose `channel` matches the session's channel ID).
-3. Claude MAY call `list_games` to discover available games.
-4. The plugin's user-facing output SHALL NOT mention `game` slugs to end-users unless an admin explicitly asks; the slug is an internal coordination token between Claude and the tools.
-
-When `seasons.enabled` is `true`, the instruction SHALL additionally include guidance for the season-management tools (`upsert_season(game, ...)`, `delete_season(game, slug)`, `list_seasons(game)`, `add_categories({ game, target: "<slug>" })`, `remove_categories({ game, target: "<slug>" })`), the rule that `categories` on `upsert_season` REPLACES the baseline (for themed seasons), and the semantic that each game's timeline is independent.
-
-When `seasons.enabled` is `false`, the instruction SHALL NOT include the season-tool guidance.
+The `trivia-check` instruction registered by the Trivia plugin SHALL direct Claude that every per-game trivia tool requires a `game: string` argument; that in reactive sessions (DM / mention / reaction) Claude SHALL resolve the game from the channel; that Claude MAY call `list_games`; and that user-facing output SHALL NOT mention `game` slugs unless an admin explicitly asks. When `seasons.enabled` is `false`, it SHALL omit season-tool guidance.
 
 #### Scenario: Instruction includes game-arg guidance
 
 - **WHEN** a session loads the `trivia-check` instruction
 - **THEN** the resolved instruction text references the `game` argument required by per-game tools
-- **AND** the resolved text directs Claude to use channel inference (or `list_games`) to determine the game in reactive sessions
-- **AND** the resolved text directs Claude not to surface the slug to end-users
+- **AND** the resolved text directs Claude to use channel inference (or `list_games`, to discover available games) to determine the game in reactive sessions — the channel-inference helper, or its conceptual equivalent of checking `config.trivia.games[]` for an entry whose `channel` matches the session's channel ID
+- **AND** the resolved text directs Claude not to surface the slug to end-users, since the slug is an internal coordination token between Claude and the tools
 
 #### Scenario: Instruction includes timeline guidance when seasons enabled
 
@@ -1190,24 +1320,20 @@ When `seasons.enabled` is `false`, the instruction SHALL NOT include the season-
 - **WHEN** a session loads the `trivia-check` instruction
 - **THEN** the resolved instruction text does NOT reference any timeline tools
 
+### Requirement: trivia-check season-management guidance
+
+When `seasons.enabled` is `true`, `trivia-check` SHALL also include guidance for the season-management tools (`upsert_season(game, ...)`, `delete_season(game, slug)`, `list_seasons(game)`, `add_categories({ game, target: "<slug>" })`, `remove_categories({ game, target: "<slug>" })`), the rule that `categories` on `upsert_season` REPLACES the baseline (for themed seasons), and the semantic that each game's timeline is independent.
+
+#### Scenario: Category tools and replace rule are covered
+
+- **GIVEN** `seasons.enabled` is `true`
+- **WHEN** a session loads the `trivia-check` instruction
+- **THEN** the resolved text covers `add_categories` and `remove_categories` with a `game` and season-slug `target`
+- **AND** it states that `categories` on `upsert_season` REPLACES the baseline for themed seasons
+
 ### Requirement: difficultyRatio axis at season and slot tiers
 
-A season's stored record (`SeasonEntry` in `seasons.json`) and a slot's stored record (`format.questions[i]`) SHALL each accept an optional `difficultyRatio?: TriviaDifficultyRatioConfig` field (per-format keyed map of `{ easy, medium, hard }` weights — same shape as `config.trivia.difficultyRatio` per the `trivia-games` capability).
-
-The `upsert_season` MCP tool SHALL accept `difficultyRatio` as an optional argument with the same create / update / clear semantics as the other axis fields (`answersFormat`, `questionType`, `contexts`, `freeformAnswerShape`):
-
-- On CREATE, when provided, stored verbatim after validation.
-- On UPDATE, an object value replaces the entry's existing `difficultyRatio`; explicit `null` clears the field; omission preserves the existing value.
-- Mid-season mutation is permitted.
-
-Slots inside `format.questions` SHALL likewise accept `difficultyRatio` as an optional per-slot field on `upsert_season` calls. Slot-tier `difficultyRatio` SHALL win over season-tier when both are set.
-
-The `list_seasons` tool's return shape SHALL include `difficultyRatio?: TriviaDifficultyRatioConfig` on each season entry AND on each slot inside `format.questions`. The field SHALL be present IF AND ONLY IF the corresponding stored record carries an explicit value.
-
-Validation invariants (enforced by `upsert_season`):
-
-- Each per-format inner weight map (the `{ easy, medium, hard }`) SHALL contain only non-negative integers and SHALL have at least one strictly positive entry.
-- Unknown keys at either level (formats other than `boolean` / `choice` / `freeform`; buckets other than `easy` / `medium` / `hard`) SHALL be rejected with a structured error.
+A season's stored record (`SeasonEntry` in `seasons.json`) and a slot's stored record (`format.questions[i]`) SHALL each accept an optional `difficultyRatio?: TriviaDifficultyRatioConfig` field (per-format keyed map of `{ easy, medium, hard }` weights — same shape as `config.trivia.difficultyRatio` per the `trivia-games` capability). Slot-tier `difficultyRatio` SHALL win over season-tier when both are set.
 
 #### Scenario: Create a season with difficultyRatio
 
@@ -1252,6 +1378,40 @@ Validation invariants (enforced by `upsert_season`):
 - **WHEN** `list_seasons` is invoked
 - **THEN** that entry has no `difficultyRatio` field in the response
 
+### Requirement: upsert_season writes difficultyRatio
+
+`upsert_season` SHALL accept `difficultyRatio` as an optional argument at the season level and on each slot inside `format.questions`, with the same create / update / clear semantics as `answersFormat`, `questionType`, `contexts`, and `freeformAnswerShape`: on CREATE it is stored verbatim after validation; on UPDATE an object replaces the existing value, explicit `null` clears it, and omission preserves it. Mid-season mutation SHALL be permitted.
+
+#### Scenario: Omitting difficultyRatio on update preserves it
+
+- **GIVEN** a season with `difficultyRatio: { boolean: { easy: 1, medium: 1, hard: 1 } }`
+- **WHEN** `upsert_season(game: "main", slug, { expectedEndAt: <T'> })` is called without `difficultyRatio`
+- **THEN** the entry keeps its `difficultyRatio` unchanged
+
+### Requirement: difficultyRatio validation on upsert_season
+
+`upsert_season` SHALL reject with a structured error a `difficultyRatio` whose per-format inner `{ easy, medium, hard }` map holds anything other than non-negative integers or has no strictly positive entry, or that carries unknown keys at either level (formats other than `boolean` / `choice` / `freeform`; buckets other than `easy` / `medium` / `hard`).
+
+#### Scenario: Unknown format key rejected
+
+- **WHEN** `upsert_season` is called with `difficultyRatio: { trueFalse: { easy: 1, medium: 1, hard: 1 } }`
+- **THEN** the call returns a structured validation error
+
+#### Scenario: Negative weight rejected
+
+- **WHEN** `upsert_season` is called with `difficultyRatio: { choice: { easy: -1, medium: 1, hard: 1 } }`
+- **THEN** the call returns a structured validation error
+
+### Requirement: list_seasons surfaces difficultyRatio
+
+The `list_seasons` return shape SHALL include `difficultyRatio?: TriviaDifficultyRatioConfig` on each season entry AND on each slot inside `format.questions`, present IF AND ONLY IF the corresponding stored record carries an explicit value.
+
+#### Scenario: Season-level difficultyRatio surfaced
+
+- **GIVEN** a season entry with `difficultyRatio: { boolean: { easy: 5, medium: 3, hard: 1 } }`
+- **WHEN** `list_seasons` is invoked
+- **THEN** that entry carries `difficultyRatio: { boolean: { easy: 5, medium: 3, hard: 1 } }`
+
 ### Requirement: Per-season and per-slot `revealResponses` accept `"just-winners"`
 
 The optional `revealResponses` field on `SeasonEntry` and on each slot entry within `SeasonFormat.questions[]` SHALL accept `"just-winners"` in addition to `"no"`, `"just-correctness"`, and `"yes"`. These values participate in the existing `slot → season → game → workspace → "yes"` cascade resolved at `post_questions` time. The `upsert_season` tool SHALL validate and persist the value, and `list_seasons` SHALL surface per-season and per-slot `"just-winners"` when set.
@@ -1270,16 +1430,13 @@ The optional `revealResponses` field on `SeasonEntry` and on each slot entry wit
 
 ### Requirement: Seasons leaderboard row composition (normal reveals)
 
-When the `process_reveal_answers` payload includes a `seasonStatus` field (seasons enabled AND a current season exists) AND `seasonStatus.isLastFireOfSeason` is `false`, the reveal leaderboard `table` SHALL be composed additively from these rows, top to bottom:
+When the `process_reveal_answers` payload includes a `seasonStatus` field (seasons enabled AND a current season exists) AND `seasonStatus.isLastFireOfSeason` is `false`, the reveal leaderboard `table` SHALL hold, in order: a names-header row; a `This Round` row when `roundSummary` is present; an ALWAYS-present `Current Season` anchor row; and an `All Time` row IF AND ONLY IF `seasonStatus.hasPriorSeasons` and `showAllTimeRow` are both `true`.
 
-- A names-header row: empty top-left label cell (a single space `" "`, never `""`), then one `displayName` cell per player column (no medals).
-- A `This Round` row — present whenever `roundSummary` is present (see `trivia-scheduled-prompts` → "Reveal table leads with This Round").
-- A `Current Season` row — ALWAYS present (the anchor row), each cell `String(currentSeasonCorrect)`.
-- An `All Time` row — present IF AND ONLY IF `seasonStatus.hasPriorSeasons` is `true` AND `showAllTimeRow` is `true` (see "process_reveal_answers resolves allTimeRow"), each cell `String(totalCorrect)`.
+#### Scenario: Row rules cross-reference their sources
 
-When `seasonStatus.hasPriorSeasons` is `false` (only one season has had activity), the `All Time` row SHALL be omitted and the `Current Season` row SHALL still render with its `"Current Season"` label — replacing the prior unlabeled two-row form for the single-season case.
-
-Player columns SHALL include only leaderboard entries with current-season participation (`currentSeasonCorrect > 0` OR `currentSeasonAnswered > 0`); the column order SHALL be the single shared order defined by `trivia-scheduled-prompts` (by `This Round` when present, else by `currentSeasonCorrect` descending). Any player appearing in `roundSummary.perPlayer` necessarily satisfies this inclusion rule — their this-round answer is stamped with the current season, so `currentSeasonAnswered > 0` — therefore the `This Round` source set is always a subset of the column set and never introduces a column the season rows lack. Medals on the `Current Season` and `All Time` rows SHALL follow the unified dense-rank rule, assigned per row independently. `column_settings` SHALL carry one `{ "align": "center" }` entry per column (label column + each player column).
+- **WHEN** the normal-reveal leaderboard is composed
+- **THEN** the `This Round` row follows `trivia-scheduled-prompts` → "Reveal table leads with This Round"
+- **AND** `showAllTimeRow` is the value resolved per "process_reveal_answers resolves allTimeRow"
 
 #### Scenario: Multi-season normal reveal with All Time shown
 
@@ -1297,7 +1454,7 @@ Player columns SHALL include only leaderboard entries with current-season partic
 
 #### Scenario: Single-season reveal labels the anchor row "Current Season"
 
-- **GIVEN** `seasonStatus.hasPriorSeasons` is `false` and `isLastFireOfSeason` is `false`
+- **GIVEN** `seasonStatus.hasPriorSeasons` is `false` (only one season has had activity) and `isLastFireOfSeason` is `false`
 - **WHEN** the reveal renders the leaderboard
 - **THEN** the table contains a `Current Season` labeled row and no `All Time` row
 - **AND** the prior unlabeled two-row single-season form is not used
@@ -1308,15 +1465,40 @@ Player columns SHALL include only leaderboard entries with current-season partic
 - **WHEN** the reveal renders the leaderboard
 - **THEN** that player does not appear as a column
 
+### Requirement: Seasons leaderboard cells, medals, and alignment
+
+The names-header row SHALL have an empty top-left label cell (a single space `" "`, never `""`), then one `displayName` cell per player column, no medals. `Current Season` cells SHALL be `String(currentSeasonCorrect)` and `All Time` cells `String(totalCorrect)`; medals on those rows SHALL follow the unified dense-rank rule, per row. `column_settings` SHALL carry one `{ "align": "center" }` entry per column (label column + each player column).
+
+#### Scenario: Medals ranked per row
+
+- **GIVEN** a player first on `Current Season` but second on `All Time`
+- **WHEN** the leaderboard renders
+- **THEN** each row's medals are assigned independently, by the dense-rank rule on that row's own values
+
+### Requirement: Seasons leaderboard player columns
+
+Player columns SHALL include only leaderboard entries with current-season participation (`currentSeasonCorrect > 0` OR `currentSeasonAnswered > 0`), in the single shared order defined by `trivia-scheduled-prompts` (by `This Round` when present, else by `currentSeasonCorrect` descending).
+
+#### Scenario: This Round never adds a column
+
+- **GIVEN** a player appearing in `roundSummary.perPlayer`
+- **WHEN** the columns are built
+- **THEN** that player satisfies the inclusion rule, since their this-round answer is stamped with the current season (`currentSeasonAnswered > 0`)
+- **AND** the `This Round` source set is therefore always a subset of the column set and never introduces a column the season rows lack
+
+#### Scenario: Columns ordered by currentSeasonCorrect without a round summary
+
+- **GIVEN** no `roundSummary` in the payload
+- **WHEN** the columns are built
+- **THEN** they are ordered by `currentSeasonCorrect` descending
+
 ### Requirement: process_reveal_answers resolves allTimeRow into showAllTimeRow
 
-When seasons are enabled and a current season exists, `process_reveal_answers` SHALL resolve the `allTimeRow` axis (cascade `game → workspace → "end-of-season-only"`, see `trivia-games`) and compute a boolean `showAllTimeRow` that it includes in the returned payload:
+When seasons are enabled and a current season exists, `process_reveal_answers` SHALL resolve the `allTimeRow` axis (cascade `game → workspace → "end-of-season-only"`, see `trivia-games`) and include a boolean `showAllTimeRow` in its payload:
 
 - `allTimeRow === "always"` → `showAllTimeRow = true`.
 - `allTimeRow === "never"` → `showAllTimeRow = false`.
 - `allTimeRow === "end-of-season-only"` → `showAllTimeRow = seasonStatus.isLastFireOfSeason`.
-
-When `showAllTimeRow` is absent from the payload (e.g. older payloads, or seasons disabled), the renderer SHALL treat it as `true` for backward compatibility. `showAllTimeRow` governs BOTH the normal-reveal `All Time` row and the finale All-Time table; the All-Time surface additionally requires `seasonStatus.hasPriorSeasons === true`. Both `hasPriorSeasons` and `isLastFireOfSeason` SHALL reflect the timeline state as of reveal start — i.e. BEFORE the in-tool season-end rollover — so the All-Time gate is decided against the season that is closing, not any continuation season created during the same call.
 
 #### Scenario: end-of-season-only resolves on last fire
 
@@ -1336,21 +1518,31 @@ When `showAllTimeRow` is absent from the payload (e.g. older payloads, or season
 - **WHEN** `process_reveal_answers` builds its payload
 - **THEN** `showAllTimeRow` is `false` regardless of `isLastFireOfSeason`
 
+### Requirement: showAllTimeRow gates every All-Time surface
+
+When `showAllTimeRow` is absent from the payload (e.g. older payloads, or seasons disabled), the renderer SHALL treat it as `true` for backward compatibility. `showAllTimeRow` SHALL govern BOTH the normal-reveal `All Time` row and the finale All-Time table; the All-Time surface additionally requires `seasonStatus.hasPriorSeasons === true`.
+
+#### Scenario: Gate reads the pre-rollover timeline
+
+- **GIVEN** a reveal on the season's last fire whose in-tool season-end rollover creates a continuation season
+- **WHEN** `hasPriorSeasons` and `isLastFireOfSeason` are computed
+- **THEN** both reflect the timeline state as of reveal start, BEFORE the rollover
+- **AND** the All-Time gate is decided against the season that is closing, not the continuation season created during the same call
+
+#### Scenario: Absent showAllTimeRow renders All Time
+
+- **GIVEN** a payload with no `showAllTimeRow` and `seasonStatus.hasPriorSeasons === true`
+- **WHEN** the renderer builds the leaderboard
+- **THEN** it treats `showAllTimeRow` as `true` and renders the All-Time surface
+
 ### Requirement: Season-finale reveal layout
 
-When `seasons.enabled` is `true` AND `seasonStatus.isLastFireOfSeason` is `true`, the reveal flow SHALL render a dedicated finale layout in place of the normal leaderboard table, in this order:
+When `seasons.enabled` is `true` AND `seasonStatus.isLastFireOfSeason` is `true`, the reveal flow SHALL render a dedicated finale layout in place of the normal leaderboard table, in this order: the round's per-question verdict blocks (as in any reveal), a **Season Winners** section, a one-line **participation tail**, an **All-Time table** when gated in, and a closer line. Otherwise no finale layout SHALL be rendered.
 
-1. The per-question verdict blocks for the round just revealed (as in any reveal).
-2. A **Season Winners** section introduced by a transition line (e.g. "And now, the season's winners!"). It SHALL present the final current-season standings as a vertical ranked list: the top three DISTINCT `currentSeasonCorrect` values rendered as `🥇 First place`, `🥈 Second place`, `🥉 Third place` lines (players tied on a value SHALL share that place and medal), each line naming the player(s) and their points (`currentSeasonCorrect`). The place labels (`First place` / `Second place` / `Third place`) SHALL be sourced from the trivia i18n dictionary and rendered in the configured language — they SHALL NOT be fixed English literals; the medal glyphs and `String(...)` point values are language-neutral.
-3. A one-line **participation tail** listing every remaining participant (below the podium) with their points, comma-separated; the player(s) at the 4th distinct value SHALL carry the `🎀` ribbon. Players with zero current-season participation SHALL be omitted. The tail's label (e.g. `Participation:`) SHALL be sourced from the trivia i18n dictionary and rendered in the configured language.
-4. An **All-Time table** — rendered IF AND ONLY IF `seasonStatus.hasPriorSeasons` is `true` AND `showAllTimeRow` is `true` — introduced by a transition line (e.g. "And the all-time leaderboard:"). It SHALL be a Slack `table` with a names-header row and an `All Time` row of `String(totalCorrect)`, columns ordered by `totalCorrect` descending, with medals following the unified dense-rank rule. The `All Time` row label SHALL be the configured-language dictionary value (per "Reveal leaderboard labels are localized via the trivia dictionary"). When the gate fails (single season, or `allTimeRow` hides it), the All-Time table SHALL be omitted.
-5. A closer line. When the `end_season` result did NOT carry `gameDisabled: true`, the closer is the season-handoff style (e.g. "Thanks for playing, see you next season!") and SHALL NOT preview the next season's slug, even when the result carried `newSeasonStarted`. When the `end_season` result carried `gameDisabled: true` (the game wound down via `disableAfterRound`), the closer SHALL be a series wrap — the chapter closes for good, with NO "see you next season" and NO next-season preview.
+#### Scenario: Normal reveal renders no finale
 
-"pts" SHALL mean `currentSeasonCorrect` — no separate scoring concept is introduced. Season-end close (stamping `endedAt` on the closing season and resolving the successor policy — promote a queued season, create a continuation, or wind the game down) SHALL be performed by the renderer flow calling `end_season` after `compute_answers` (which reports `seasonStatus` but performs no rollover, per `trivia-reveal-processor`); the renderer SHALL NOT call `upsert_season` as a follow-up. The close outcome SHALL be reported in the `end_season` result (`seasonClosed`, optional `newSeasonStarted`, optional `gameDisabled`) for informational use.
-
-The transition and closer lines (steps 2, 4, 5) are free prose authored by Claude and SHALL continue to be translated via the LANGUAGE directive; only the fixed structural labels (place labels, participation label, `All Time` row label) are pre-localized from the dictionary. When the configured language is English the dictionary values equal the prior literals, so finale output is byte-identical to the pre-change behavior.
-
-When `seasonStatus.isLastFireOfSeason` is `false` (or `seasonStatus` is absent), no finale layout is rendered and the normal leaderboard table (per "Seasons leaderboard row composition") is used.
+- **WHEN** `seasonStatus.isLastFireOfSeason` is `false` or `seasonStatus` is absent
+- **THEN** no finale layout is rendered and the normal leaderboard table (per "Seasons leaderboard row composition") is used
 
 #### Scenario: Finale renders podium, participation tail, and all-time table
 
@@ -1374,19 +1566,87 @@ When `seasonStatus.isLastFireOfSeason` is `false` (or `seasonStatus` is absent),
 - **WHEN** the finale layout is built
 - **THEN** the podium place labels render in French (e.g. `Première place`, `Deuxième place`, `Troisième place`) sourced from the dictionary
 
+### Requirement: Finale Season Winners podium
+
+The Season Winners section SHALL be introduced by a transition line (e.g. "And now, the season's winners!") and present the final current-season standings as a vertical ranked list: the top three DISTINCT `currentSeasonCorrect` values rendered as `🥇 First place`, `🥈 Second place`, `🥉 Third place` lines, each naming the player(s) and their points (`currentSeasonCorrect`). Players tied on a value SHALL share that place and medal.
+
+#### Scenario: Tied players share a podium place
+
+- **GIVEN** two players tied on the highest `currentSeasonCorrect`
+- **WHEN** the podium renders
+- **THEN** both appear on the `🥇 First place` line, and the next distinct value takes `🥈 Second place`
+
+### Requirement: Finale participation tail
+
+The participation tail SHALL list, on one line and comma-separated, every remaining participant below the podium with their points; the player(s) at the 4th distinct value SHALL carry the `🎀` ribbon, and players with zero current-season participation SHALL be omitted.
+
+#### Scenario: Zero-participation players left out of the tail
+
+- **GIVEN** a player with no current-season participation
+- **WHEN** the participation tail renders
+- **THEN** that player is not listed
+
+### Requirement: Finale All-Time table
+
+The finale All-Time table SHALL render IF AND ONLY IF `seasonStatus.hasPriorSeasons` is `true` AND `showAllTimeRow` is `true`, introduced by a transition line (e.g. "And the all-time leaderboard:"). It SHALL be a Slack `table` with a names-header row and an `All Time` row of `String(totalCorrect)`, columns ordered by `totalCorrect` descending, with medals following the unified dense-rank rule.
+
+#### Scenario: All-Time table omitted when the gate fails
+
+- **WHEN** the finale runs for a single season, or `allTimeRow` hides it
+- **THEN** the All-Time table is omitted
+
+### Requirement: Finale closer line
+
+When the `end_season` result did NOT carry `gameDisabled: true`, the finale closer SHALL be the season-handoff style (e.g. "Thanks for playing, see you next season!") and SHALL NOT preview the next season's slug, even when the result carried `newSeasonStarted`. When it carried `gameDisabled: true` (the game wound down via `disableAfterRound`), the closer SHALL be a series wrap with NO "see you next season" and NO next-season preview.
+
+#### Scenario: Series wrap closes the chapter for good
+
+- **GIVEN** the `end_season` result carried `gameDisabled: true`
+- **WHEN** the closer is written
+- **THEN** it closes the chapter for good
+
+### Requirement: Finale season close goes through end_season
+
+"pts" SHALL mean `currentSeasonCorrect` — no separate scoring concept. The renderer flow SHALL perform season-end close by calling `end_season` after `compute_answers`, and SHALL NOT call `upsert_season` as a follow-up. The close outcome SHALL be reported in the `end_season` result (`seasonClosed`, optional `newSeasonStarted`, optional `gameDisabled`) for informational use.
+
+#### Scenario: end_season stamps and resolves the successor
+
+- **WHEN** the renderer calls `end_season` on the finale
+- **THEN** it stamps `endedAt` on the closing season and resolves the successor policy — promote a queued season, create a continuation, or wind the game down
+- **AND** `compute_answers` reports `seasonStatus` but performs no rollover, per `trivia-reveal-processor`
+
+### Requirement: Finale labels are localized
+
+The podium place labels (`First place` / `Second place` / `Third place`), the participation-tail label (e.g. `Participation:`), and the All-Time table's `All Time` row label SHALL be sourced from the trivia i18n dictionary and rendered in the configured language, never as fixed English literals. Transition and closer lines are free prose authored by Claude and SHALL be translated via the LANGUAGE directive.
+
+#### Scenario: Language-neutral parts and the English case
+
+- **WHEN** the finale is built
+- **THEN** medal glyphs and `String(...)` point values are language-neutral, and the `All Time` label follows "Reveal leaderboard labels are localized via the trivia dictionary"
+- **AND** only the fixed structural labels (place labels, participation label, `All Time` row label) are pre-localized from the dictionary
+- **AND** when the configured language is English the dictionary values equal the prior literals, so finale output is byte-identical to the pre-change behavior
+
 ### Requirement: Apply-to-current-season clears the override
 
-When an admin confirms that a shadowed game edit should take effect in the current season, the resolution SHALL CLEAR the season's override(s) for the confirmed field(s) (`upsert_season(slug, { <field>: null, ... })`) so they fall through to the new game value, rather than copying the game value into the season. This keeps the season holding only genuine season-specific deltas and prevents the season from silently drifting from the game on subsequent game edits. When multiple fields are shadowed, all the admin-confirmed fields MAY be cleared in a single `upsert_season` call. The clear SHALL only happen on explicit admin confirmation and SHALL target the season that is current at apply time; if the season has since ended, been deleted, or changed, the standard `upsert_season` validation applies (the clear errors or no-ops rather than mutating the wrong season).
+When an admin confirms that a shadowed game edit should take effect in the current season, the resolution SHALL CLEAR the season's override(s) for the confirmed field(s) (`upsert_season(slug, { <field>: null, ... })`) so they fall through to the new game value, rather than copying the game value into the season. The clear SHALL only happen on explicit admin confirmation and SHALL target the season that is current at apply time.
 
 #### Scenario: Confirmed apply clears the season override
 
 - **WHEN** `upsert_game` reports `answersFormat` shadowed by the active season and the admin confirms "yes, apply to this season too"
 - **THEN** Claude calls `upsert_season(slug, { answersFormat: null })`, and the next resolution for that season returns the game's value at tier `game`
+- **AND** the season keeps holding only genuine season-specific deltas, so it does not silently drift from the game on subsequent game edits
+
+#### Scenario: Season changed before apply
+
+- **GIVEN** the season that was current has since ended, been deleted, or changed
+- **WHEN** the clear is applied
+- **THEN** the standard `upsert_season` validation applies: the clear errors or no-ops rather than mutating the wrong season
 
 #### Scenario: Multiple shadowed fields clear together
 
 - **WHEN** `upsert_game` reports both `answersFormat` and `format` shadowed and the admin confirms applying both
 - **THEN** Claude clears both in one call — `upsert_season(slug, { answersFormat: null, format: null })`
+- **AND** clearing all the admin-confirmed fields in a single `upsert_season` call is permitted, not required
 
 #### Scenario: Declining leaves the season override intact
 
@@ -1409,11 +1669,7 @@ The "omit to inherit from the game / global cascade" principle SHALL apply to EV
 
 ### Requirement: Season per-slot overrides via sparse slotOverrides map
 
-A season MAY carry an optional `slotOverrides` map — `{ [slotIndex: number]: PartialSlotAxes }` — expressing per-slot field overrides layered over the game format's slots. When present, it SHALL be resolved as the `seasonSlot` tier of the cascade. Each value is a partial bag of the same per-question cascade axes a `SeasonFormatSlot` can carry (`answersFormat`, `questionType`, `promptMedium`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`, `hint`, `judgeLeniency`, `instructions`, `additionalInstructions`, `liveAnswersVisible`, `revealResponses`, plus `categories`/`label`). The map is the `seasonSlot` tier in the cascade (`seasonSlot → season → gameSlot → game → workspace → default`): for slot index `i`, `slotOverrides[i]` overrides `game.format.questions[i]` field-by-field; fields the override leaves unset inherit the game slot.
-
-`slotOverrides` SHALL be **count-decoupled**: it changes only the addressed slots' fields and never the number of questions a fire posts. The question count remains `game.format.questions.length` (or 1 when the game has no format). A season changes the count only by declaring its own structural `format`.
-
-A season SHALL NOT set both `slotOverrides` and a structural `format`; the parser SHALL reject a season that sets both (v1 mutual exclusivity). The values in `slotOverrides` SHALL be validated by the same per-axis validators used for a `SeasonFormatSlot`.
+A season MAY carry an optional `slotOverrides` map — `{ [slotIndex: number]: PartialSlotAxes }` — of per-slot field overrides layered over the game format's slots, which SHALL resolve as the `seasonSlot` tier of the cascade (`seasonSlot → season → gameSlot → game → workspace → default`): for slot index `i`, `slotOverrides[i]` overrides `game.format.questions[i]` field-by-field; fields the override leaves unset inherit the game slot.
 
 #### Scenario: Override a single slot field without restating the list
 
@@ -1450,6 +1706,31 @@ A season SHALL NOT set both `slotOverrides` and a structural `format`; the parse
 - **WHEN** `list_seasons` reports a season carrying `slotOverrides`
 - **THEN** the response includes the per-slot override map so an admin can audit it without rolling
 
+### Requirement: slotOverrides values
+
+Each `slotOverrides` value SHALL be a partial bag of the same per-question cascade axes a `SeasonFormatSlot` can carry (`answersFormat`, `questionType`, `promptMedium`, `freeformAnswerShape`, `contexts`, `difficulty`, `difficultyRatio`, `hint`, `judgeLeniency`, `instructions`, `additionalInstructions`, `liveAnswersVisible`, `revealResponses`, plus `categories`/`label`), validated by the same per-axis validators used for a `SeasonFormatSlot`.
+
+#### Scenario: Invalid override value rejected like a slot value
+
+- **WHEN** `upsert_season` is called with `slotOverrides: [{ slot: 0, overrides: { answersFormat: { boolean: 0, choice: 0 } } }]`
+- **THEN** the call is rejected by the same `answersFormat` validator a `SeasonFormatSlot` uses
+
+### Requirement: slotOverrides is count-decoupled and exclusive with format
+
+`slotOverrides` SHALL be **count-decoupled**: it changes only the addressed slots' fields and never the number of questions a fire posts, which remains `game.format.questions.length` (or 1 when the game has no format). A season SHALL change the count only by declaring its own structural `format`, and SHALL NOT set both `slotOverrides` and a structural `format`; the parser SHALL reject a season that sets both (v1 mutual exclusivity).
+
+#### Scenario: Game without format still posts one question
+
+- **GIVEN** a game with no `format` and a season with `slotOverrides: { "0": { questionType: { topical: 1 } } }`
+- **WHEN** the question cron fires
+- **THEN** one question is posted
+
+#### Scenario: Parser rejects a season with both
+
+- **GIVEN** a season entry that sets both `slotOverrides` and `format`
+- **WHEN** the season is parsed
+- **THEN** it is rejected for violating the mutual exclusivity
+
 ### Requirement: Season config validation is schema-driven
 
 Validation of season config (`SeasonEntry` axis fields, `SeasonFormatSlot` slots, `format`, `slotOverrides`, and per-season `categories`/`theme`/`instructions`) SHALL reuse the same rich zod schemas that validate the game tier — shape and semantics in one definition per concept, with no parallel hand-rolled validator layer. The `upsert_season` tool path SHALL validate against these schemas via `safeParse` rather than calling separate `validate*` functions after zod.
@@ -1461,16 +1742,27 @@ Validation of season config (`SeasonEntry` axis fields, `SeasonFormatSlot` slots
 
 ### Requirement: zod-to-Result formatter is a shared SDK-layer leaf
 
-A dependency-free SDK-layer leaf module (`src/plugins/zodResult.ts`, importing only `zod`) SHALL export `zodErrorToResult(error, fieldLabel)` returning the canonical `Result<T>` shape, and it SHALL be the single formatter used to turn a `ZodError` into a labeled `{ ok: false; error }`. It SHALL be importable by both plugins and bot core, so downstream config-validation changes reuse it rather than redefining it. The duplicate trivia `Result<T>` / `ValidateResult<T>` declarations SHALL be removed in favor of importing it.
+A dependency-free SDK-layer leaf module (`src/plugins/zodResult.ts`, importing only `zod`) SHALL export `zodErrorToResult(error, fieldLabel)` returning the canonical `Result<T>` shape, and it SHALL be the single formatter used to turn a `ZodError` into a labeled `{ ok: false; error }`. It SHALL be importable by both plugins and bot core.
 
 #### Scenario: One Result type across trivia config
 
 - **WHEN** trivia config code returns a validation result
 - **THEN** it uses the single `Result<T>` imported from `src/plugins/zodResult.ts`, and no trivia module redeclares its own `Result`/`ValidateResult` alias
 
+#### Scenario: Downstream config validation reuses the formatter
+
+- **WHEN** plugin or bot-core config validation formats a `ZodError`
+- **THEN** it imports `zodErrorToResult` rather than redefining a formatter
+
 ### Requirement: Season close stamps the effective teams roster and scoring mode
 
-When a season ends (via `end_season` or the season-end path), and teams mode was effectively ON for the game, the system SHALL stamp the effective roster and effective `teamsScoring` onto the ending `SeasonEntry` in `seasons.json` as a single `teamsStamp: { teams, teamsScoring }` object — DISTINCT from the season-TIER config fields (`SeasonEntry.teams` etc. are one cascade tier's input; the stamp is the resolved output frozen for history, so a season-tier roster on an ended season where teams mode was OFF is never mistaken for team history). Ended seasons SHALL be scored from their stamp, immune to later config edits; the live season SHALL always be scored from live effective config. `teamsStamp` is OPTIONAL on `SeasonEntry` (graceful reader — legacy rows simply carry no team history). The stamp SHALL be written on the wind-down branch too (`disableAfterRound` games close their season like any other).
+When a season ends (via `end_season` or the season-end path), and teams mode was effectively ON for the game, the system SHALL stamp the effective roster and effective `teamsScoring` onto the ending `SeasonEntry` in `seasons.json` as a single `teamsStamp: { teams, teamsScoring }` object. Ended seasons SHALL be scored from their stamp, immune to later config edits; the live season SHALL always be scored from live effective config.
+
+#### Scenario: Stamp is distinct from season-tier config
+
+- **GIVEN** an ended season carrying a season-tier roster (`SeasonEntry.teams`) where teams mode was OFF
+- **WHEN** team history is read
+- **THEN** that roster is not mistaken for team history, because `SeasonEntry.teams` etc. are one cascade tier's input while `teamsStamp` is the resolved output frozen for history
 
 #### Scenario: Stamp written at close when teams were on
 
@@ -1481,7 +1773,7 @@ When a season ends (via `end_season` or the season-end path), and teams mode was
 
 - **GIVEN** a game with `disableAfterRound: true` and effective `teamsEnabled: true`
 - **WHEN** `end_season` closes the season through the wind-down branch (no successor created, game disabled)
-- **THEN** the ending `SeasonEntry` persists the effective roster and scoring mode as of close time, same as a normal close
+- **THEN** the ending `SeasonEntry` persists the effective roster and scoring mode as of close time, same as a normal close (`disableAfterRound` games close their season like any other)
 
 #### Scenario: No stamp when teams were off
 
@@ -1497,28 +1789,29 @@ When a season ends (via `end_season` or the season-end path), and teams mode was
 
 - **WHEN** `seasons.json` contains entries without stamped teams fields
 - **THEN** they load without error and contribute no team history
+- **AND** `teamsStamp` is OPTIONAL on `SeasonEntry` (graceful reader)
 
 ### Requirement: seasons.json is read through a permissive schema carrying optional phases
 
-`loadSeasonsState` currently returns an unvalidated `JSON.parse` cast, so there is no per-field drop mechanism to extend. This capability SHALL introduce a **permissive** zod schema for `SeasonsState` / `SeasonEntry` — modelled on the `ParseIssue`-accumulating pattern in `core/configParsers/games.ts` — and route `loadSeasonsState` through it. The schema SHALL accept an optional `phases: PhaseSlice[]` on each season entry.
+`loadSeasonsState` SHALL parse `seasons.json` through a **permissive** zod schema for `SeasonsState` / `SeasonEntry`, modelled on the `ParseIssue`-accumulating pattern in `core/configParsers/games.ts`, that accepts an optional `phases: PhaseSlice[]` on each season entry. The reader is **graceful**: it SHALL model legacy and optional on-disk fields, SHALL NOT be `.strict()`, and on a mismatch SHALL log and fall back rather than discard real state.
 
-The reader is **graceful** (persisted state), so it SHALL model legacy and optional on-disk fields, SHALL NOT be `.strict()`, and on a mismatch SHALL log and fall back to the existing value rather than discarding real state. Concretely: a malformed `phases` value SHALL drop only the `phases` field with a logged issue naming the season slug, leaving the rest of the entry intact — it SHALL NOT discard the season or any other season in the file.
+#### Scenario: Loader validates instead of casting
 
-A well-typed `phases` array that violates a phase **domain invariant** (duplicate slug, a non-final slice missing `days`, a final slice declaring `days`) SHALL likewise drop the whole `phases` field for that season — not the individual slice — because a partially-applied chain would silently shift every subsequent slice's window. Individual unknown or disallowed **fields** on an otherwise-valid slice drop field-by-field.
-
-Absence of `phases` SHALL be the state of every existing season on disk and SHALL resolve identically to the pre-phase cascade. No migration SHALL be required.
+- **WHEN** `loadSeasonsState` reads `seasons.json`
+- **THEN** it routes the content through the permissive schema, not an unvalidated `JSON.parse` cast, giving it a per-field drop mechanism
 
 #### Scenario: Existing seasons parse unchanged
 
 - **GIVEN** a `seasons.json` written before this capability
 - **WHEN** the file is loaded
 - **THEN** every season parses with no `phases` field and no logged issue
+- **AND** absence of `phases` resolves identically to the pre-phase cascade, with no migration required
 
 #### Scenario: Malformed phases drop without losing the season
 
 - **GIVEN** a season whose `phases` is a string instead of an array
 - **WHEN** the file is loaded
-- **THEN** the season survives with no `phases` field
+- **THEN** the season survives with no `phases` field, the rest of the entry intact
 - **AND** a logged issue names the season's slug and the `phases` field
 
 #### Scenario: Invariant-violating phases drop the whole array
@@ -1534,11 +1827,25 @@ Absence of `phases` SHALL be the state of every existing season on disk and SHAL
 - **WHEN** the file is loaded
 - **THEN** the other two seasons parse with their `phases` intact
 
+### Requirement: Phase loading drops by invariant and by field
+
+A well-typed `phases` array that violates a phase **domain invariant** (duplicate slug, a non-final slice missing `days`, a final slice declaring `days`) SHALL drop the whole `phases` field for that season — not the individual slice — because a partially-applied chain would silently shift every subsequent slice's window. Individual unknown or disallowed **fields** on an otherwise-valid slice SHALL drop field-by-field.
+
+#### Scenario: Final slice declaring days drops the array
+
+- **GIVEN** a season whose last phase slice declares `days`
+- **WHEN** the file is loaded
+- **THEN** the season survives with no `phases` field
+
+#### Scenario: Disallowed field drops alone
+
+- **GIVEN** a season whose valid phase slice carries a disallowed field such as `format`
+- **WHEN** the file is loaded
+- **THEN** only that field is dropped and the slice and the rest of `phases` survive
+
 ### Requirement: upsert_season writes phases
 
 `upsert_season` SHALL accept an optional `phases` argument following the tool family's omit-to-keep / null-to-clear convention: omitting it leaves any existing phases untouched, passing `null` clears them, and passing an array replaces them wholesale. The strict tool path SHALL validate the array against the same schema the lenient file loader uses, rejecting the write with a message naming the offending slice.
-
-Phases MAY be edited mid-season. Because resolution is stamped per question, an edit SHALL affect only questions written after it — already-posed questions keep the phase they were stamped with.
 
 #### Scenario: Phases are replaced wholesale
 
@@ -1571,6 +1878,7 @@ Phases MAY be edited mid-season. Because resolution is stamped per question, an 
 - **WHEN** an admin calls `upsert_season` shortening `warmup` or removing it entirely
 - **THEN** Q1 keeps its `warmup` stamp, and its reveal resolves through the phase it was posed under (or through no phase tier if the slice was removed)
 - **AND** a question written after the edit resolves against the updated `phases`
+- **AND** the mid-season edit is permitted: because resolution is stamped per question, it affects only questions written after it
 
 ### Requirement: list_seasons surfaces the derived phase timeline
 

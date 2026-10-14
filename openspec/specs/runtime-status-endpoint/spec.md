@@ -1,7 +1,7 @@
 # runtime-status-endpoint Specification
 
 ## Purpose
-TBD - created by archiving change add-runtime-status-endpoint. Update Purpose after archive.
+Covers the loopback-only HTTP status server and its `GET /status` snapshot, which reports live in-flight query runs, executing Changes-Workflow runs, a `busy` flag, and the process lifecycle state, without ever blocking startup or Slack connectivity.
 ## Requirements
 ### Requirement: Runtime Status HTTP Server
 
@@ -27,12 +27,7 @@ The system SHALL run an HTTP server, separate from the Slack Socket Mode connect
 
 ### Requirement: GET /status Snapshot
 
-The status server SHALL respond to `GET /status` with a JSON body computed live at request time (no cached or background-refreshed state). The body SHALL include the process `version`, `uptimeSec`, an `activeRuns` object, a `workers` object, a convenience `busy` boolean, and a lifecycle `state` field.
-
-- `activeRuns` SHALL contain `count` and a `runs` array; each run entry SHALL include `channel`, `thread`, `status`, and `ageMs`.
-- `workers` SHALL report in-flight Changes-Workflow runs in a mode-independent way: an `active` count of changes whose Claude run handle is currently executing (`status === "running"`), and a `changes` array with per-change `{ repo, branch, status, ageMs }`. A change that exists but is not currently executing Claude (e.g. awaiting follow-ups after its PR was created) SHALL NOT be counted in `active`. When the reusable worker pool is in use, the per-repo pool busy/idle breakdown MAY additionally be surfaced; it SHALL NOT be the source of the `active` count (the pool snapshot is empty in disposable mode).
-- `busy` SHALL be `true` when `activeRuns.count > 0` OR `workers.active > 0`, and `false` otherwise.
-- `state` SHALL be `"running"` under normal operation and `"draining"` once the process has begun a graceful-shutdown drain. The `state` field SHALL NOT affect the meaning of `busy`, `activeRuns`, or `workers`.
+The status server SHALL respond to `GET /status` with a JSON body computed live at request time (no cached or background-refreshed state), including the process `version`, `uptimeSec`, an `activeRuns` object (`count` plus a `runs` array whose entries include `channel`, `thread`, `status`, and `ageMs`), a `workers` object, a convenience `busy` boolean (`true` when `activeRuns.count > 0` OR `workers.active > 0`, `false` otherwise), and a lifecycle `state` field.
 
 #### Scenario: Idle bot reports not busy
 
@@ -82,4 +77,25 @@ The status server SHALL respond to `GET /status` with a JSON body computed live 
 - **AND** `GET /status` is requested
 - **THEN** the response has `state == "draining"`
 - **AND** `busy`, `activeRuns`, and `workers` continue to reflect the live in-flight work
+
+### Requirement: Status workers count only executing changes
+
+The `workers` object SHALL report in-flight Changes-Workflow runs in a mode-independent way: an `active` count of changes whose Claude run handle is currently executing (`status === "running"`), and a `changes` array with per-change `{ repo, branch, status, ageMs }`. A change that exists but is not currently executing Claude (e.g. awaiting follow-ups after its PR was created) SHALL NOT be counted in `active`.
+
+#### Scenario: Pool breakdown never drives the active count
+
+- **GIVEN** the reusable worker pool is in use
+- **WHEN** `GET /status` is requested
+- **THEN** the per-repo pool busy/idle breakdown MAY additionally be surfaced
+- **AND** it is NOT the source of `workers.active`, since the pool snapshot is empty in disposable mode
+
+### Requirement: Status state reports the process lifecycle
+
+The `state` field SHALL be `"running"` under normal operation and `"draining"` once the process has begun a graceful-shutdown drain. It SHALL NOT affect the meaning of `busy`, `activeRuns`, or `workers`.
+
+#### Scenario: Draining leaves busy semantics unchanged
+
+- **GIVEN** the process is draining with no in-flight work
+- **WHEN** `GET /status` is requested
+- **THEN** the response has `state == "draining"` and `busy == false`
 

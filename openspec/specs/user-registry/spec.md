@@ -1,11 +1,20 @@
 # user-registry Specification
 
 ## Purpose
-TBD - created by archiving change centralize-plugin-user-registry. Update Purpose after archive.
+A durable registry of Slack user identities at `data/state/users.json`, populated through core user resolution with lazy display-name refresh, carrying core attributes such as GitHub login and alternate names, and exposed to plugins through `sdk.users` with per-plugin namespaces and serialized writes.
 ## Requirements
 ### Requirement: Persisted User Registry
 
-The system SHALL maintain a durable user registry persisted at `data/state/users.json`, keyed by Slack `userId`, holding core identity fields plus a per-plugin namespace bag. Each record SHALL contain `userId`, `displayName`, a core-owned `lastFetched` timestamp (epoch millis of the last successful Slack resolution), OPTIONAL Slack-sourced core fields `username` and `avatarUrl` (the member's Slack handle and profile image, backfilled by the full-roster sync), an OPTIONAL core-owned `github` object (`{ username: string }`) holding the user's mapped GitHub login, an OPTIONAL core-owned `otherNames` array of alternate name strings (human-authored aliases used for user search), and an optional `plugins` object mapping plugin name to that plugin's namespaced data. The `github`, `otherNames`, `username`, and `avatarUrl` fields SHALL be first-class core attributes, NOT stored under the `plugins` namespace bag. The record schema SHALL remain a graceful (permissive) reader: records without any of `username`, `avatarUrl`, `github`, or `otherNames` SHALL load unchanged, and a malformed value for any of these SHALL be logged and treated as absent for that field without failing the record or wiping the registry.
+The system SHALL maintain a durable user registry persisted at `data/state/users.json`, keyed by Slack `userId`, holding core identity fields plus a per-plugin namespace bag. The `github`, `otherNames`, `username`, and `avatarUrl` fields SHALL be first-class core attributes, NOT stored under the `plugins` namespace bag. The record schema SHALL remain a graceful (permissive) reader.
+
+#### Scenario: Record fields
+
+- **WHEN** a registry record is stored
+- **THEN** it contains `userId`, `displayName`, and a core-owned `lastFetched` timestamp (epoch millis of the last successful Slack resolution)
+- **AND** OPTIONAL Slack-sourced core fields `username` and `avatarUrl` (the member's Slack handle and profile image, backfilled by the full-roster sync)
+- **AND** an OPTIONAL core-owned `github` object (`{ username: string }`) holding the user's mapped GitHub login
+- **AND** an OPTIONAL core-owned `otherNames` array of alternate name strings (human-authored aliases used for user search)
+- **AND** an optional `plugins` object mapping plugin name to that plugin's namespaced data
 
 #### Scenario: Record persisted on first resolution
 
@@ -164,12 +173,13 @@ The system SHALL provide a serialized write-through mutator that sets or clears 
 
 ### Requirement: Other-Names Write-Through
 
-The system SHALL provide a serialized write-through mutator that adds and/or removes entries in a user's core `otherNames` array without disturbing other core fields or plugin namespaces. The mutator SHALL normalize entries (trim surrounding whitespace, drop empty strings, and deduplicate case-insensitively) and SHALL preserve insertion order of surviving entries. Removing an entry SHALL match case-insensitively. When the resulting array is empty, the `otherNames` field SHALL be omitted from the record rather than stored as an empty array. The mutation SHALL go through the registry's serialized write chain so concurrent edits do not lose updates, and SHALL create a placeholder record for an unknown user.
+The system SHALL provide a serialized write-through mutator that adds and/or removes entries in a user's core `otherNames` array without disturbing other core fields or plugin namespaces. The mutator SHALL normalize entries (trim surrounding whitespace, drop empty strings, and deduplicate case-insensitively). The mutation SHALL go through the registry's serialized write chain so concurrent edits do not lose updates.
 
 #### Scenario: Add appends normalized, deduplicated names
 
 - **WHEN** the mutator adds `["Liz", " liz ", "Elizabeth"]` to a record with no `otherNames`
 - **THEN** the record's `otherNames` becomes `["Liz", "Elizabeth"]` (trimmed, case-insensitively deduped)
+- **AND** surviving entries keep their insertion order
 - **AND** other core fields and plugin namespaces are preserved
 
 #### Scenario: Remove deletes case-insensitively
@@ -180,7 +190,7 @@ The system SHALL provide a serialized write-through mutator that adds and/or rem
 #### Scenario: Emptying otherNames omits the field
 
 - **WHEN** the mutator removes the last remaining entry from `otherNames`
-- **THEN** the `otherNames` field is omitted from the record
+- **THEN** the `otherNames` field is omitted from the record rather than stored as an empty array
 - **AND** the remaining core and plugin fields are preserved
 
 #### Scenario: Concurrent otherNames writes are serialized

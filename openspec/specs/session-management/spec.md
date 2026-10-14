@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change add-slack-reaction-bot. Update Purpose after archive.
+Defines the lifecycle of Q&A sessions tied to Slack threads: creation and identification, the persisted conversation log and thread-context delta tracking, storage, restoration and age-based eviction, the in-memory thread-to-session index, and session-scoped state such as active change execution, channel posts and followed threads.
 
 ## Requirements
 
@@ -398,7 +398,13 @@ The system SHALL support sessions with a synthetic user identity for auto-respon
 
 ### Requirement: Followed threads on the session
 
-`SessionContext` SHALL support an optional `followedThreads` array persisted in `context.json`, each entry carrying `{ channel, threadTs, mode: "follow" | "followAndInteract", lastInjectedTs, pendingCount, addedBy }`. `addedBy` records the Slack user who added the thread (the reactor/requester at bootstrap, or the caller of `follow_thread`) and is surfaced by `list_followed_threads` and the investigation delivery context. Sessions without the field SHALL behave exactly as before (no follows, no read-time migration). Investigation rounds SHALL resume the session's Claude context via the existing `sdkSessionId` mechanism, with drained side-thread deltas injected into the turn's context.
+`SessionContext` SHALL support an optional `followedThreads` array persisted in `context.json`, each entry carrying `{ channel, threadTs, mode: "follow" | "followAndInteract", lastInjectedTs, pendingCount, addedBy }`. Sessions without the field SHALL behave exactly as before (no follows, no read-time migration). Investigation rounds SHALL resume the session's Claude context via the existing `sdkSessionId` mechanism.
+
+#### Scenario: addedBy records who added the thread
+
+- **WHEN** a thread is added to `followedThreads`
+- **THEN** `addedBy` records the Slack user who added it (the reactor/requester at bootstrap, or the caller of `follow_thread`)
+- **AND** `addedBy` is surfaced by `list_followed_threads` and the investigation delivery context
 
 #### Scenario: Field persisted across restarts
 
@@ -415,3 +421,4 @@ The system SHALL support sessions with a synthetic user identity for auto-respon
 - **WHEN** an investigation round runs on a session with a stored `sdkSessionId`
 - **THEN** the Claude conversation resumes from prior context
 - **AND** the injected deltas appear as new turn context, not as a fresh conversation
+- **AND** those deltas are the drained side-thread deltas, injected into the turn's context

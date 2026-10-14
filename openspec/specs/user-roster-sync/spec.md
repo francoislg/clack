@@ -8,7 +8,13 @@ Periodic full-workspace `users.list` sync that keeps the persisted user registry
 
 ### Requirement: Full-Roster Sync Into The Registry
 
-The system SHALL provide a `syncRoster` primitive that fetches the entire Slack workspace member list via the paginated `users.list` API and upserts every real member into the persisted user registry (`data/state/users.json`). A "real member" is a member that is not deleted, not a bot, and not `USLACKBOT`. For each real member the sync SHALL write only the Slack-sourced core fields — `username`, `displayName`, and `avatarUrl` — and SHALL create a record for a member that has no existing registry record. The sync SHALL route its writes through the registry's serialized single-writer chain.
+The system SHALL provide a `syncRoster` primitive that fetches the entire Slack workspace member list via the paginated `users.list` API and upserts every real member (a member that is not deleted, not a bot, and not `USLACKBOT`) into the persisted user registry (`data/state/users.json`). The sync SHALL route its writes through the registry's serialized single-writer chain.
+
+#### Scenario: Sync writes only Slack-sourced core fields
+
+- **WHEN** `syncRoster` upserts a real member
+- **THEN** it writes only the Slack-sourced core fields — `username`, `displayName`, and `avatarUrl`
+- **AND** it creates a record for a member that has no existing registry record
 
 #### Scenario: Sync upserts every real member
 
@@ -48,13 +54,13 @@ The full-roster sync SHALL NOT overwrite or clear any human-authored field on an
 
 ### Requirement: TTL-Gated Lazy Sync Trigger
 
-The system SHALL track a roster-sync freshness marker, distinct from any per-record `lastFetched`, and SHALL trigger `syncRoster` lazily when `find_user` is invoked and the marker is older than the roster-sync TTL (or absent). A cold-start trigger — when the registry holds no synced roster data — SHALL be awaited so the first search is not empty; a stale-but-warm trigger SHALL run in the background while the current registry is served. Concurrent triggers SHALL coalesce into at most one in-flight sync. The full-roster sync SHALL NOT bump per-record `lastFetched`.
+The system SHALL track a roster-sync freshness marker, distinct from any per-record `lastFetched`, and SHALL trigger `syncRoster` lazily when `find_user` is invoked and the marker is older than the roster-sync TTL (or absent). A cold-start trigger SHALL be awaited and a stale-but-warm trigger SHALL run in the background while the current registry is served. The full-roster sync SHALL NOT bump per-record `lastFetched`.
 
 #### Scenario: Cold start awaits the first sync
 
-- **WHEN** `find_user` is called and the roster-sync marker is absent
+- **WHEN** `find_user` is called and the roster-sync marker is absent (the registry holds no synced roster data)
 - **THEN** the system runs `syncRoster` to completion before computing matches
-- **AND** the search results reflect the freshly synced roster
+- **AND** the search results reflect the freshly synced roster, so the first search is not empty
 
 #### Scenario: Stale warm sync runs in the background
 
@@ -71,7 +77,7 @@ The system SHALL track a roster-sync freshness marker, distinct from any per-rec
 #### Scenario: Concurrent triggers coalesce
 
 - **WHEN** two `find_user` calls both observe a stale marker concurrently
-- **THEN** at most one `syncRoster` runs
+- **THEN** the triggers coalesce and at most one `syncRoster` is in flight
 - **AND** the marker is refreshed once on completion
 
 #### Scenario: Sync does not disturb display-name freshness

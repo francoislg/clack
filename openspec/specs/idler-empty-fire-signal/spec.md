@@ -7,7 +7,18 @@ The idler SHALL observe and track consecutive empty work fires, using a window-k
 
 ### Requirement: Breaker state file with graceful reader
 
-The idler SHALL persist a machine-readable empty-fire record at `data/plugins/idler/breaker.json` (plugin-scoped I/O via `sdk.readFile`/`sdk.writeFile`) with the shape `{ windowKey: string, consecutiveEmpty: number, pendingAsync: string[] }`. The reader SHALL be graceful per persisted-state convention: an absent or invalid file yields the zero state `{ windowKey: "", consecutiveEmpty: 0, pendingAsync: [] }` and never throws. The `pendingAsync` field SHALL be present in every write (this change always writes `[]`); it is the forward contract consumed by the night circuit breaker, declared now so the file shape never migrates.
+The idler SHALL persist a machine-readable empty-fire record at `data/plugins/idler/breaker.json` with the shape `{ windowKey: string, consecutiveEmpty: number, pendingAsync: string[] }`. The reader SHALL be graceful per persisted-state convention: an absent or invalid file yields the zero state `{ windowKey: "", consecutiveEmpty: 0, pendingAsync: [] }` and never throws. The `pendingAsync` field SHALL be present in every write.
+
+#### Scenario: Plugin-scoped I/O
+
+- **WHEN** the breaker state is read or written
+- **THEN** the I/O goes through the plugin-scoped `sdk.readFile`/`sdk.writeFile`
+
+#### Scenario: pendingAsync is always written
+
+- **WHEN** the breaker state is written with no pending async triggers
+- **THEN** the file carries `pendingAsync: []`
+- **AND** the field is the contract consumed by the night circuit breaker, part of the file shape so the shape never migrates
 
 #### Scenario: Absent file reads as zero state
 
@@ -22,7 +33,7 @@ The idler SHALL persist a machine-readable empty-fire record at `data/plugins/id
 
 ### Requirement: Window-keyed consecutive-empty counter
 
-The empty-fire counter SHALL be keyed by `windowKey` — the YYYY-MM-DD date, rendered in the work window's timezone, of the day the current work window OPENED. For an overnight window (`start > end`), fires at hours before `end` SHALL key to the previous calendar day. Recording an empty fire SHALL compare the stored `windowKey` against the current one: on a match, `consecutiveEmpty` increments by 1; on a mismatch, the state resets to `{ windowKey: current, consecutiveEmpty: 1, pendingAsync: [] }` — a new window's first empty fire counts as 1, and stale prior-night state never leaks forward. When `pendingAsync` is non-empty at recording time, an empty record SHALL NOT increment the counter — it freezes (without resetting), because the fire found nothing but the idler's own async output is still expected.
+The empty-fire counter SHALL be keyed by `windowKey` — the YYYY-MM-DD date, rendered in the work window's timezone, of the day the current work window OPENED. Recording an empty fire SHALL compare the stored `windowKey` against the current one: on a match, `consecutiveEmpty` increments by 1; on a mismatch, the state resets to `{ windowKey: current, consecutiveEmpty: 1, pendingAsync: [] }`.
 
 #### Scenario: Same-window empty fires accumulate
 
@@ -35,18 +46,21 @@ The empty-fire counter SHALL be keyed by `windowKey` — the YYYY-MM-DD date, re
 - **GIVEN** stored state from a previous window day
 - **WHEN** an empty fire is recorded in a newly-opened window
 - **THEN** the state becomes `{ windowKey: <new date>, consecutiveEmpty: 1, pendingAsync: [] }`
+- **AND** a new window's first empty fire counts as 1, and stale prior-night state never leaks forward
 
 #### Scenario: Post-midnight fire keys to the window's opening date
 
 - **GIVEN** an overnight work window `18 → 9`
 - **WHEN** an empty fire is recorded at 02:00 local time on 2026-08-25
 - **THEN** its `windowKey` is `2026-08-24` — the date the window opened
+- **AND** in general, for an overnight window (`start > end`), fires at hours before `end` key to the previous calendar day
 
 #### Scenario: Pending async freezes the counter
 
 - **GIVEN** stored state `{ consecutiveEmpty: 1, pendingAsync: ["org/repo#123"] }` for the current window
 - **WHEN** an empty fire is recorded
 - **THEN** `consecutiveEmpty` remains 1 — neither incremented nor reset
+- **AND** whenever `pendingAsync` is non-empty at recording time, an empty record does not increment the counter: it freezes because the fire found nothing but the idler's own async output is still expected
 
 ### Requirement: Work fire records the empty outcome
 
@@ -110,7 +124,13 @@ When `stopAfterEmptyRounds > 0`, the `list_top_ideas` result SHALL include a `ni
 
 ### Requirement: Async triggers register as pending work
 
-`record_fire_outcome` SHALL accept `outcome: "empty" | "async-triggered"`; `"async-triggered"` REQUIRES an `asyncKey` (a stable trigger identity such as `"org/repo#123"`) and adds it to `pendingAsync` with set semantics (no duplicates). Recording an async trigger SHALL NOT increment `consecutiveEmpty`. `pendingAsync` SHALL be cleared by (a) the code-level productive reset — a productive fire means the async loop advanced — and (b) window rollover, so a trigger whose output never arrives blocks the breaker for at most one night.
+`record_fire_outcome` SHALL accept `outcome: "empty" | "async-triggered"`; `"async-triggered"` REQUIRES an `asyncKey` (a stable trigger identity such as `"org/repo#123"`) and adds it to `pendingAsync` with set semantics (no duplicates). Recording an async trigger SHALL NOT increment `consecutiveEmpty`. `pendingAsync` SHALL be cleared by (a) the code-level productive reset and (b) window rollover.
+
+#### Scenario: Window rollover clears pending async
+
+- **GIVEN** `pendingAsync` holds a trigger whose output never arrived
+- **WHEN** an empty fire is recorded in a newly-opened window
+- **THEN** `pendingAsync` is cleared, so such a trigger blocks the breaker for at most one night
 
 #### Scenario: Posting a review trigger registers pending async
 
@@ -129,6 +149,7 @@ When `stopAfterEmptyRounds > 0`, the `list_top_ideas` result SHALL include a `ni
 - **GIVEN** `pendingAsync` is non-empty
 - **WHEN** `record_activity` is called with a resetting kind (e.g. `comments_addressed`)
 - **THEN** `consecutiveEmpty` becomes 0 and `pendingAsync` becomes empty
+- **AND** the clear reflects that a productive fire means the async loop advanced
 
 ### Requirement: Sync-discovered work lifts the breaker in code
 

@@ -508,16 +508,6 @@ interface SkipDate {
 
 The matcher SHALL format the comparison time in `job.timezone` as both `YYYY-MM-DD` and `MM-DD` and SHALL match an entry whose `date` equals either representation. First match wins.
 
-A skipped fire SHALL:
-
-- Update `lastRunAt` to the matched run time (preventing same-minute double-fire).
-- Append a `runs[]` entry with `status: "skipped"` (no `responseTs`).
-- Log an `info` line identifying the job and the matched label (e.g. `Cron job <id> skipped by skipDates (Christmas)`).
-- Honor `oneShot` deletion semantics the same as a `skipConditions` skip — a skipped off-day still counts as the one-shot's chance to fire.
-- NOT invoke `processMessage` (no Claude session is created).
-
-`skipDates` SHALL be evaluated BEFORE `skipConditions`. When both are set and a `skipDates` entry matches, the `skipConditions` path is never reached.
-
 #### Scenario: skipDates field is optional
 
 - **GIVEN** a `CronJob` with no `skipDates` field
@@ -528,10 +518,10 @@ A skipped fire SHALL:
 
 - **GIVEN** a `CronJob` with `timezone: "America/New_York"` and `skipDates: [{ date: "2026-12-25", label: "Christmas" }]`
 - **WHEN** the scheduler fires the job at `2026-12-25T09:00 America/New_York`
-- **THEN** `processMessage` is NOT called
-- **AND** the job's `lastRunAt` is set to the fire time
+- **THEN** `processMessage` is NOT called (no Claude session is created)
+- **AND** the job's `lastRunAt` is set to the fire time (the matched run time, preventing same-minute double-fire)
 - **AND** a `runs[]` entry is appended with `status: "skipped"` and no `responseTs`
-- **AND** an info log mentions the matched label `"Christmas"`
+- **AND** an `info` log line identifies the job and the matched label `"Christmas"` (e.g. `Cron job <id> skipped by skipDates (Christmas)`)
 
 #### Scenario: Recurring MM-DD match skips
 
@@ -557,6 +547,7 @@ A skipped fire SHALL:
 - **WHEN** the scheduler fires it on December 25 in `job.timezone`
 - **THEN** the run is skipped via the `skipDates` gate
 - **AND** no Claude session is opened (the `skipConditions` evaluation never runs)
+- **AND** `skipDates` SHALL be evaluated BEFORE `skipConditions`
 
 #### Scenario: One-shot job skipped on an off-day is still deleted
 
@@ -564,6 +555,7 @@ A skipped fire SHALL:
 - **WHEN** the scheduler fires it on December 25
 - **THEN** the run is recorded as `status: "skipped"`
 - **AND** the job is deleted from storage (mirroring the existing one-shot-skipped behavior for `skipConditions`)
+- **AND** a skipped off-day still counts as the one-shot's chance to fire
 
 #### Scenario: Replay respects skipDates against the replay date
 
@@ -658,8 +650,6 @@ The cron job CRUD operations (`createCronJob`, `updateJob`) SHALL accept and per
 
 The `CronJob` data model SHALL include an optional `name?: string` field carrying a short human-readable label (1-80 characters) describing what the schedule does. The field SHALL be decorative: it SHALL NOT be used as a lookup key, SHALL NOT be required for uniqueness, and SHALL NOT affect cron evaluation, execution, or persistence beyond storage and rendering.
 
-The `CreateCronJobParams` interface SHALL accept an optional `name?: string`. Enforcement of "name is required at create time" SHALL live at the user-facing boundaries — the `create_scheduled_message` tool's zod schema and the Home Tab edit modal — rather than in storage; plugin-managed reconcile call sites can produce nameless jobs when their `CronJobSpec.name` is absent. `createJob` SHALL trim the supplied name and store it only when the trimmed value is non-empty; empty/whitespace-only values SHALL produce a job with `name: undefined`. The `UpdateCronJobParams` interface SHALL accept an optional `name?: string`: `undefined` leaves the field unchanged, empty string after whitespace-trim clears the field. Persisted jobs whose `name` is absent (legacy rows, plugin-managed rows whose plugin has not adopted the field) SHALL load and round-trip unchanged.
-
 #### Scenario: New cron job stores a name
 
 - **GIVEN** `createJob` is called with `name: "Morning PR roundup"` and otherwise-valid parameters
@@ -672,6 +662,7 @@ The `CreateCronJobParams` interface SHALL accept an optional `name?: string`. En
 - **WHEN** `loadJobs()` runs
 - **THEN** the job loads normally with `name === undefined`
 - **AND** no migration is performed
+- **AND** persisted jobs whose `name` is absent (legacy rows, plugin-managed rows whose plugin has not adopted the field) SHALL load and round-trip unchanged
 
 #### Scenario: Update with new name overwrites stored value
 
@@ -690,6 +681,21 @@ The `CreateCronJobParams` interface SHALL accept an optional `name?: string`. En
 - **GIVEN** a persisted job with `name: "Some label"`
 - **WHEN** `updateJob(id, { prompt: "new prompt" })` is called (no `name` key)
 - **THEN** the job's `name` field remains `"Some label"`
+
+### Requirement: Schedule Name Create and Update Parameters
+
+The `CreateCronJobParams` interface SHALL accept an optional `name?: string`; `createJob` SHALL trim the supplied name and store it only when the trimmed value is non-empty, so empty/whitespace-only values produce a job with `name: undefined`. The `UpdateCronJobParams` interface SHALL accept an optional `name?: string`: `undefined` leaves the field unchanged, empty string after whitespace-trim clears the field.
+
+#### Scenario: Whitespace-only name at create stores no name
+
+- **WHEN** `createJob` is called with `name: "   "`
+- **THEN** the created job has `name: undefined`
+
+#### Scenario: Name is required only at user-facing boundaries
+
+- **GIVEN** enforcement of "name is required at create time" SHALL live at the user-facing boundaries — the `create_scheduled_message` tool's zod schema and the Home Tab edit modal — rather than in storage
+- **WHEN** a plugin-managed reconcile call site creates a job whose `CronJobSpec.name` is absent
+- **THEN** the job is created nameless
 
 ### Requirement: Synchronous In-Memory Job Lookup Accessor
 
@@ -830,7 +836,7 @@ When a job carries a non-zero `jitterMinutes`, the Tick-Based Scheduler SHALL sh
 
 ### Requirement: Resilient per-job loading with quarantine
 
-The cron-job loader SHALL validate each persisted job individually, never as an atomic whole-collection parse. A job that fails validation SHALL be preserved (quarantined), never discarded, and SHALL NOT be scheduled. A single invalid job SHALL NOT prevent any other job from loading. Quarantined jobs SHALL be held in a separate `quarantinedJobs` collection; scheduler-facing queries SHALL iterate only the valid `jobs` collection, so a quarantined object is structurally unreachable by the scheduler (no per-job "quarantined" flag is consulted).
+The cron-job loader SHALL validate each persisted job individually, never as an atomic whole-collection parse. A job that fails validation SHALL be preserved (quarantined), never discarded, and SHALL NOT be scheduled. A single invalid job SHALL NOT prevent any other job from loading. Quarantined jobs SHALL be held in a separate `quarantinedJobs` collection.
 
 #### Scenario: One invalid job does not wipe the collection
 
@@ -845,6 +851,7 @@ The cron-job loader SHALL validate each persisted job individually, never as an 
 - **GIVEN** a job is quarantined
 - **WHEN** the scheduler evaluates jobs to run
 - **THEN** the quarantined job is not among the schedulable jobs and never fires
+- **AND** scheduler-facing queries SHALL iterate only the valid `jobs` collection, so a quarantined object is structurally unreachable by the scheduler (no per-job "quarantined" flag is consulted)
 
 ### Requirement: Quarantine survives the persist cycle
 
@@ -912,7 +919,12 @@ Any quarantine of a job, or any persistence freeze, SHALL notify the workspace o
 
 ### Requirement: Universal Redacted Visibility
 
-`list_scheduled_messages` and `get_scheduled_message` SHALL surface ALL channel-targeted jobs to every caller, regardless of role or ownership. For each job, the caller either has full view (admin, job owner, or the job is `editableByAnyone`) or receives a REDACTED projection limited to identity/schedule metadata: `id`, `name`, `channel`, human-readable schedule, `cronExpression`, `enabled`, `oneShot`, `createdBy`, `systemActor`, `plugin`, `editableByAnyone`, `lastRunAt`, `lastRunStatus`, plus `redacted: true`. Redacted projections SHALL NOT include `prompt`, `skipConditions`, `requiredTools`, `attachedTopics`, `submitResponseMode`, `attentionLevel`, or run details. Jobs targeting a DM (channel id starting with `D`) and channelless user-created jobs SHALL remain visible only to their owner and admins — for other callers they do not exist on ANY read path (list omits them; get returns not-found, never redacted metadata). The `includeOtherUsers` argument is removed.
+`list_scheduled_messages` and `get_scheduled_message` SHALL surface ALL channel-targeted jobs to every caller, regardless of role or ownership. For each job, the caller either has full view (admin, job owner, or the job is `editableByAnyone`) or receives a REDACTED projection limited to identity/schedule metadata. DM-targeted and channelless user-created jobs SHALL remain visible only to their owner and admins.
+
+#### Scenario: No includeOtherUsers argument
+
+- **WHEN** the visibility tools' input schemas are inspected
+- **THEN** they carry no `includeOtherUsers` argument
 
 #### Scenario: Non-admin sees another user's job, redacted
 
@@ -936,6 +948,7 @@ Any quarantine of a job, or any persistence freeze, SHALL notify the workspace o
 - **WHEN** a non-admin calls `list_scheduled_messages` and another user has a job targeting a DM (or a channelless user-created job)
 - **THEN** that job does not appear in the result at all (not even redacted)
 - **AND** the job's owner and admins still see it in full
+- **AND** a job is DM-targeted when its channel id starts with `D`, and such jobs do not exist for other callers on ANY read path
 
 #### Scenario: get_scheduled_message on a private-target job returns not-found
 
@@ -948,9 +961,19 @@ Any quarantine of a job, or any persistence freeze, SHALL notify the workspace o
 - **THEN** `list_scheduled_messages` filtered by that channel returns BOTH rows (one full, one redacted)
 - **AND** Claude can distinguish them by `name`, schedule, and `createdBy`
 
+### Requirement: Redacted Projection Fields
+
+The REDACTED projection of a scheduled job SHALL be limited to `id`, `name`, `channel`, human-readable schedule, `cronExpression`, `enabled`, `oneShot`, `createdBy`, `systemActor`, `plugin`, `editableByAnyone`, `lastRunAt`, `lastRunStatus`, plus `redacted: true`. Redacted projections SHALL NOT include `prompt`, `skipConditions`, `requiredTools`, `attachedTopics`, `submitResponseMode`, `attentionLevel`, or run details.
+
+#### Scenario: Redacted row carries metadata only
+
+- **WHEN** a caller without full view receives a job's redacted projection
+- **THEN** the projection carries only the listed identity/schedule metadata plus `redacted: true`
+- **AND** none of `prompt`, `skipConditions`, `requiredTools`, `attachedTopics`, `submitResponseMode`, `attentionLevel`, or run details
+
 ### Requirement: Editable-By-Anyone Shared Jobs
 
-A cron job with `editableByAnyone: true` SHALL be fully visible to every caller (`list_scheduled_messages` full rows, `get_scheduled_message`, `get_scheduled_message_runs`) and editable by every caller (`update_scheduled_message` — content fields AND `enabled` — and `run_scheduled_message_now`). Deletion (`cancel_scheduled_message`) SHALL remain restricted to the job's owner and admins regardless of the flag — the recoverable off-switch for shared jobs is disabling. The flag itself SHALL be settable at creation and toggleable ONLY by the job's owner or an admin. Plugin-managed jobs SHALL reject the flag. Private-target jobs (DM-targeted or channelless user-created) SHALL never carry the flag — the toggle is refused for every caller, admins included, because sharing such a surface is meaningless and would expose a private delivery path.
+A cron job with `editableByAnyone: true` SHALL be fully visible to every caller (`list_scheduled_messages` full rows, `get_scheduled_message`, `get_scheduled_message_runs`) and editable by every caller (`update_scheduled_message` — content fields AND `enabled` — and `run_scheduled_message_now`). Deletion (`cancel_scheduled_message`) SHALL remain restricted to the job's owner and admins regardless of the flag.
 
 #### Scenario: Create a shared job
 
@@ -967,12 +990,14 @@ A cron job with `editableByAnyone: true` SHALL be fully visible to every caller 
 
 - **WHEN** a non-admin who does not own a shared job calls `cancel_scheduled_message` on it
 - **THEN** the deletion is rejected, naming the owner and suggesting disable (`enabled: false`) as the available off-switch
+- **AND** disabling is the recoverable off-switch for shared jobs
 
 #### Scenario: Non-owner cannot toggle the flag
 
 - **WHEN** a non-admin who does not own a shared job passes `editableByAnyone` (true or false) to `update_scheduled_message`
 - **THEN** the flag change is rejected with an error naming the owner/admin requirement
 - **AND** owner and admin callers CAN set or clear it
+- **AND** the flag SHALL be settable at creation and toggleable ONLY by the job's owner or an admin
 
 #### Scenario: Plugin-managed jobs reject the flag
 
@@ -994,15 +1019,28 @@ A cron job with `editableByAnyone: true` SHALL be fully visible to every caller 
 
 - **WHEN** any caller — including an admin — attempts to set `editableByAnyone` on a DM-targeted or channelless personal job (tool arg or edit modal)
 - **THEN** the change is refused (tool: explicit error; modal: the checkbox is not rendered and stale submissions are ignored)
+- **AND** private-target jobs (DM-targeted or channelless user-created) SHALL never carry the flag, because sharing such a surface is meaningless and would expose a private delivery path
 
 ### Requirement: Grouped Home Tab Scheduled-Messages Sections
 
-The Home Tab Scheduled Messages section SHALL list all jobs visible to the viewer under the tool-layer visibility rules, partitioned into up to three viewer-relative subsections rendered in order and omitted when empty: **Shared** (`editableByAnyone` jobs, labeled "Shared"), **Yours** (viewer-owned non-shared jobs), and other users' non-shared jobs (labeled "Non-Accessible" for non-admins, "Other users'" for admins). Non-admin rows in the third subsection SHALL use the redacted projection (name, channel, schedule, owner — no Edit button); other users' DM-targeted and channelless jobs SHALL NOT appear at all. The admin-only plugin-managed subsection is unchanged. All headers/labels are `t()`-sourced with en + fr parity.
+The Home Tab Scheduled Messages section SHALL list all jobs visible to the viewer under the tool-layer visibility rules, partitioned into up to three viewer-relative subsections rendered in order and omitted when empty: **Shared** (`editableByAnyone` jobs, labeled "Shared"), **Yours** (viewer-owned non-shared jobs), and other users' non-shared jobs (labeled "Non-Accessible" for non-admins, "Other users'" for admins).
 
 #### Scenario: Non-admin sees three groups
 
 - **WHEN** a non-admin opens the Home Tab and the registry holds a shared job, their own job, and another user's channel-targeted job
 - **THEN** the section shows "Shared" (with Edit), "Yours" (with Edit), and "Non-Accessible" (redacted row, no Edit) headers in that order
+- **AND** non-admin rows in the third subsection SHALL use the redacted projection (name, channel, schedule, owner — no Edit button)
+
+#### Scenario: Other users' private-target jobs are absent
+
+- **WHEN** the registry holds another user's DM-targeted or channelless job
+- **THEN** that job SHALL NOT appear in the section at all
+
+#### Scenario: Plugin-managed subsection and labels
+
+- **WHEN** the section renders
+- **THEN** the admin-only plugin-managed subsection renders as its own subsection, unaffected by this grouping
+- **AND** all headers/labels are `t()`-sourced with en + fr parity
 
 #### Scenario: Empty groups are omitted
 
@@ -1026,7 +1064,7 @@ The Home Tab Scheduled Messages section SHALL list all jobs visible to the viewe
 
 ### Requirement: Cancellation Names Its Target and Turn-Off Prefers Disable
 
-`cancel_scheduled_message` SHALL return the cancelled job's `name`, `channel`, human-readable schedule, and owner alongside the confirmation. Tool descriptions SHALL instruct Claude to (a) confirm the target by job NAME and owner — never by an ambiguous reference like "this automation" — whenever more than one job targets the channel in scope, and (b) satisfy "turn off" / "stop" / "pause" wording with `update_scheduled_message` `enabled: false` (recoverable), reserving `cancel_scheduled_message` for explicit delete/cancel/remove wording.
+`cancel_scheduled_message` SHALL return the cancelled job's `name`, `channel`, human-readable schedule, and owner alongside the confirmation. Tool descriptions SHALL instruct Claude to (a) confirm the target by job NAME and owner — never by an ambiguous reference like "this automation" — whenever more than one job targets the channel in scope, and (b) satisfy turn-off wording by disabling rather than deleting.
 
 #### Scenario: Cancel result echoes identity
 
@@ -1044,4 +1082,5 @@ The Home Tab Scheduled Messages section SHALL list all jobs visible to the viewe
 - **WHEN** a user says "turn this off" / "stop this" without explicit delete wording
 - **THEN** Claude (per the tool descriptions) disables the job via `update_scheduled_message` `enabled: false` rather than cancelling it
 - **AND** tells the user the job is paused and recoverable
+- **AND** the same applies to "turn off" / "stop" / "pause" wording, with `cancel_scheduled_message` reserved for explicit delete/cancel/remove wording
 

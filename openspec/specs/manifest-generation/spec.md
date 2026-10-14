@@ -98,7 +98,7 @@ The manifest file SHALL be generated locally and MUST NOT be tracked in git.
 
 ### Requirement: Agent DM Manifest Emission
 
-When `directMessages.enabled` is true and `dmType` is `"agent"`, the manifest generator SHALL emit the Agent messaging experience: an `agent_view` feature block with an `agent_description`. It SHALL keep the `assistant:write` scope (still used for `assistant.threads.*` status/title/prompt calls), subscribe `app_home_opened` (already core) and `message.im`, and SHALL NOT subscribe `assistant_thread_started` or `assistant_thread_context_changed`. The `"assistant"` and `"classic"` branches SHALL be unchanged.
+When `directMessages.enabled` is true and `dmType` is `"agent"`, the manifest generator SHALL emit the Agent messaging experience: an `agent_view` feature block with an `agent_description`. It SHALL keep the `assistant:write` scope, subscribe `app_home_opened` (already core) and `message.im`, and SHALL NOT subscribe `assistant_thread_started` or `assistant_thread_context_changed`. The `"assistant"` and `"classic"` branches SHALL be unchanged.
 
 #### Scenario: Agent DM mode emits agent_view
 
@@ -115,7 +115,7 @@ When `directMessages.enabled` is true and `dmType` is `"agent"`, the manifest ge
 #### Scenario: assistant:write scope retained under agent mode
 
 - **WHEN** `dmType` is `"agent"`
-- **THEN** the generated bot scopes include `assistant:write`
+- **THEN** the generated bot scopes include `assistant:write` (still used for `assistant.threads.*` status/title/prompt calls)
 
 #### Scenario: Assistant and classic emission unchanged by the agent branch
 
@@ -124,16 +124,22 @@ When `directMessages.enabled` is true and `dmType` is `"agent"`, the manifest ge
 
 ### Requirement: Conditional investigation scopes
 
-When `config.investigations.enabled` is true, the manifest generator SHALL add exactly the event subscriptions the follow pipeline needs that are not already present from other features, following the `allowPublicSearch` conditional pattern:
+When `config.investigations.enabled` is true, the manifest generator SHALL add exactly the event subscriptions the follow pipeline needs that are not already present from other features, following the `allowPublicSearch` conditional pattern. The generator SHALL NOT request `channels:join` under any configuration. When disabled, the generated manifest SHALL be byte-identical to one generated without the feature.
 
-- Bot events `message.channels` and `message.groups` (followed-thread deltas in public and private channels) — deduplicated against the same events already added by `autoRespond`.
+#### Scenario: Documentation notes the re-upload
 
-The generator SHALL NOT request `channels:join` under any configuration. The read scopes `conversations.replies` needs (`channels:history`, `groups:history`, `channels:read`, `groups:read`) are already in `CORE_SCOPES`, so no additional scopes are required. When disabled, the generated manifest SHALL be byte-identical to one generated without the feature. Documentation SHALL note that enabling requires a manifest re-upload.
+- **WHEN** an operator reads the investigations documentation
+- **THEN** it notes that enabling requires a manifest re-upload
+
+#### Scenario: No additional scopes needed
+
+- **WHEN** the manifest is generated with `investigations.enabled: true`
+- **THEN** no scopes are added, because the read scopes `conversations.replies` needs (`channels:history`, `groups:history`, `channels:read`, `groups:read`) are already in `CORE_SCOPES`
 
 #### Scenario: Enabled adds events
 
 - **WHEN** the manifest is generated with `investigations.enabled: true`
-- **THEN** the bot events include `message.channels` and `message.groups` (with no duplicates when `autoRespond` also added them)
+- **THEN** the bot events include `message.channels` and `message.groups` for followed-thread deltas in public and private channels (with no duplicates when `autoRespond` also added them)
 - **AND** the bot scopes do not include `channels:join`
 
 #### Scenario: Disabled leaves manifest untouched

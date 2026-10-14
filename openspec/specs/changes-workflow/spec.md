@@ -1,7 +1,7 @@
 # changes-workflow Specification
 
 ## Purpose
-TBD - created by archiving change add-dev-change-requests. Update Purpose after archive.
+The Changes Workflow lets dev+ users request code changes from Slack: Claude implements them in a git worktree acquired from the worker pool, pushes a branch, and opens or continues a pull request. It covers configuration and availability per trigger and context, change detection and state, thread follow-up commands (review, update, merge, close, recovery), PR operations, worker visibility and queueing, and localized status messages.
 ## Requirements
 ### Requirement: Changes Workflow Configuration
 
@@ -122,7 +122,7 @@ When continuing a pull request, the workflow SHALL be able to incorporate the PR
 
 ### Requirement: Autonomous Button-less Execution from a Scheduled Context
 
-The Changes Workflow SHALL execute a staged change or continuation triggered from a scheduled (cron) context via `submit_response` with `auto: true`, without a Slack button click, when the actor's role passes the change-tool gate and `changesWorkflow.enabled` is set. Execution SHALL be awaited so the firing job remains in-flight (and is skipped by the scheduler's running-job guard) until the workflow completes, bounding concurrency to one change at a time per cron job (the running-job guard is keyed on the `CronJob` id).
+The Changes Workflow SHALL execute a staged change or continuation triggered from a scheduled (cron) context via `submit_response` with `auto: true`, without a Slack button click, when the actor's role passes the change-tool gate and `changesWorkflow.enabled` is set. Execution SHALL be awaited so the firing job remains in-flight until the workflow completes, bounding concurrency to one change at a time per cron job.
 
 #### Scenario: Auto-executed change from a cron fire
 
@@ -135,21 +135,12 @@ The Changes Workflow SHALL execute a staged change or continuation triggered fro
 
 - **GIVEN** a scheduled change is still executing from a prior fire
 - **WHEN** the next scheduled tick occurs for the same job
-- **THEN** that tick is skipped by the running-job guard, so no second concurrent change starts
-
-## REMOVED Requirements
-
-### Requirement: PR instructions in config
-**Reason**: Replaced by `{repo-name}/changes_instructions.md` convention-based files which follow the two-tier resolution chain and are editable via admin UI.
-**Migration**: Move content from `pullRequestInstructions` (repo config field) or `changesWorkflow.prInstructions` (global config) into `data/default_configuration/{repo-name}_changes_instructions.md` or `data/configuration/{repo-name}_changes_instructions.md`.
-
-### Requirement: Legacy XML-based plan generation
-**Reason**: Replaced by the unified `processMessage` flow with MCP tool-based change proposals (`propose_change` + `auto: true`). The XML parsing path (`generateChangePlan`, `PLAN_GENERATION_PROMPT`, `<change-plan>` regex) is removed entirely.
-**Migration**: No migration needed — the work-mode reaction emoji now routes through `processMessage` with the same tool pipeline as all other triggers.
+- **THEN** that tick is skipped by the scheduler's running-job guard, so no second concurrent change starts
+- **AND** the running-job guard is keyed on the `CronJob` id
 
 ### Requirement: Change Request Detection
 
-The system SHALL detect change request intent via the `propose_change` MCP tool call. The tool SHALL enforce the `clack/{type}/{name}` naming convention when creating a NEW branch, but SHALL skip that convention check when continuing an EXISTING branch (`continue_existing_pr: true`), because the branch already exists and its name is a given. The disposable-model `createWorktree` backstop SHALL mirror this carve-out — skipping its convention check when acquiring in resume-from-remote-branch mode. Regardless of continuation, the tool SHALL refuse a change targeting a protected branch (the repository's default branch, `main`, or `master`).
+The system SHALL detect change request intent via the `propose_change` MCP tool call. The tool SHALL enforce the `clack/{type}/{name}` naming convention when creating a NEW branch and SHALL skip that check when continuing an EXISTING branch (`continue_existing_pr: true`). Regardless of continuation, the tool SHALL refuse a change targeting a protected branch (the repository's default branch, `main`, or `master`).
 
 #### Scenario: Claude-driven detection via tool
 - **GIVEN** `changesWorkflow.enabled` is `true` AND the trigger's changes workflow is enabled
@@ -173,7 +164,7 @@ The system SHALL detect change request intent via the `propose_change` MCP tool 
 
 #### Scenario: Convention skipped when continuing an existing branch
 - **WHEN** Claude calls `propose_change` with `continue_existing_pr: true`
-- **THEN** the tool accepts the branch name without applying the `clack/{type}/{name}` convention check
+- **THEN** the tool accepts the branch name without applying the `clack/{type}/{name}` convention check, because the branch already exists and its name is a given
 - **AND** a branch name that does not match the convention (e.g. `feature/foo`) is accepted
 
 #### Scenario: Relaxed name cannot create a junk branch
@@ -182,8 +173,8 @@ The system SHALL detect change request intent via the `propose_change` MCP tool 
 - **THEN** acquisition fails with `RemoteBranchNotFound` rather than creating a new branch under that name
 
 #### Scenario: Worktree-creation backstop honors continuation
-- **WHEN** `createWorktree` is invoked with `resumeRemoteBranch` true
-- **THEN** it does NOT reject the branch on the `clack/{type}/{name}` convention
+- **WHEN** the disposable-model `createWorktree` backstop is invoked with `resumeRemoteBranch` true (acquiring in resume-from-remote-branch mode)
+- **THEN** it mirrors the `propose_change` carve-out and does NOT reject the branch on the `clack/{type}/{name}` convention
 - **AND** when `resumeRemoteBranch` is false it still refuses to create a worktree on a branch that does not follow the convention
 
 #### Scenario: Protected branch refused even on continuation
@@ -384,7 +375,7 @@ The system SHALL perform all PR operations through the GitHub API using Octokit.
 
 ### Requirement: Worker Visibility
 
-The system SHALL provide real-time visibility into change execution progress.
+The system SHALL provide real-time visibility into change execution progress, including pool state when reusable folders are enabled.
 
 #### Scenario: Session state persistence
 - **WHEN** a change session is created
@@ -425,6 +416,12 @@ The system SHALL provide real-time visibility into change execution progress.
 - **THEN** `state.json` includes `cancelledBy: { userId, reason? }`
 - **AND** `execution.log` records "Cancelled by <userId>: <reason>"
 - **AND** status is set to `"cancelled"` (distinct from `"failed"`)
+
+#### Scenario: Pool state visible when reusable folders enabled
+- **GIVEN** `reusableFolders.enabled` is `true` and the viewer is admin or owner
+- **WHEN** the Home Tab renders
+- **THEN** a "Worker Pool" section is shown listing per-repo slot counts (idle, busy, initializing, quarantined) and queue depth
+- **AND** the disposable-mode Active Workers section is hidden when the pool is enabled
 
 ### Requirement: Cancelled Change Status
 
@@ -521,41 +518,20 @@ The system SHALL inform the user when a change request is enqueued.
 - **THEN** the orchestrator returns `{ success: false, error: <message indicating capacity is full> }`
 - **AND** the Slack response surfaces the error to the user
 
-### Requirement: Worker Visibility
-
-The system SHALL provide real-time visibility into change execution progress, including pool state when reusable folders are enabled.
-
-#### Scenario: Pool state visible when reusable folders enabled
-- **GIVEN** `reusableFolders.enabled` is `true` and the viewer is admin or owner
-- **WHEN** the Home Tab renders
-- **THEN** a "Worker Pool" section is shown listing per-repo slot counts (idle, busy, initializing, quarantined) and queue depth
-- **AND** the disposable-mode Active Workers section is hidden when the pool is enabled
-
-## ADDED Requirements
-
 ### Requirement: Localized Bot-Authored Change Workflow Messages
 
-All user-visible messages posted to Slack by change-workflow code itself (not by Claude through `report_status` or `submit_response`) SHALL be sourced from the localization dictionary via the `t()` helper. This includes:
-
-- The initial "Setting up workspace…" status message posted before Claude begins executing.
-- Cancellation confirmations (e.g. "Cancelled by user").
-- Quarantine notifications sent to the worker's owner via DM (the bot-authored framing of the message; the quarantined-file list passes through verbatim).
-- "PR merged externally" / "PR closed externally" notifications posted by the background monitor.
-- "Active Workers" Home Tab section labels (status, "Cancelled" label, paused/one-time indicators).
-- Idle-release / setup-version-mismatch admin notifications.
-
-Dynamic values (branch name, repo name, PR URL, user mention, ISO timestamps, the description the user originally provided) SHALL pass through verbatim.
+All user-visible messages posted to Slack by change-workflow code itself (not by Claude through `report_status` or `submit_response`) SHALL be sourced from the localization dictionary via the `t()` helper. Dynamic values (branch name, repo name, PR URL, user mention, ISO timestamps, the description the user originally provided) SHALL pass through verbatim.
 
 #### Scenario: Initial workspace setup message localized
 
 - **GIVEN** the configured language is `"fr"`
-- **WHEN** a change workflow starts and the orchestrator posts the initial status message
+- **WHEN** a change workflow starts and the orchestrator posts the initial "Setting up workspace…" status message before Claude begins executing
 - **THEN** the message text is in French via `t()`
 
 #### Scenario: Cancellation confirmation localized
 
 - **GIVEN** the configured language is `"fr"`
-- **WHEN** a worker is cancelled and the cancellation confirmation is posted
+- **WHEN** a worker is cancelled and the cancellation confirmation (e.g. "Cancelled by user") is posted
 - **THEN** the bot-authored framing (e.g. "Cancelled by") is in French via `t()`
 - **AND** the canceller's user mention `<@U…>` passes through verbatim
 
@@ -577,14 +553,19 @@ Dynamic values (branch name, repo name, PR URL, user mention, ISO timestamps, th
 
 - **GIVEN** the configured language is `"fr"`
 - **WHEN** the Home Tab renders the Active Workers section
-- **THEN** the section header, status labels, and "Cancelled" indicator are in French via `t()`
+- **THEN** the section header, status labels, "Cancelled" indicator, and paused/one-time indicators are in French via `t()`
 - **AND** the branch, repo, user mention, description, and PR URL pass through verbatim
+
+#### Scenario: Idle-release and setup-version-mismatch admin notifications localized
+
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** an idle-release or setup-version-mismatch admin notification is posted
+- **THEN** its bot-authored text is in French via `t()`
+- **AND** any ISO timestamps pass through verbatim
 
 ### Requirement: Claude-Authored Change Workflow Narration Honors Language Directive
 
 Text produced by Claude within the change workflow — including `report_status` messages, PR-description content (within Clack's control rather than the user's literal template), commit messages, and any `submit_response` text — SHALL be produced in the configured language because the system prompt path used by change-workflow Claude invocations contains the language directive.
-
-PR templates loaded from `data/default_configuration/{repo}/changes_instructions.md` or repo overrides are operator-authored and are NOT translated by the system; whether their content is in the configured language is the operator's responsibility.
 
 #### Scenario: report_status messages produced in configured language
 
@@ -606,14 +587,11 @@ PR templates loaded from `data/default_configuration/{repo}/changes_instructions
 - **WHEN** the template is loaded and presented to Claude
 - **THEN** the template is NOT translated by the system
 - **AND** the operator is responsible for translating the template if they want a fully French output
+- **AND** the same holds for every operator-authored PR template loaded from `data/default_configuration/{repo}/changes_instructions.md` or repo overrides
 
 ### Requirement: Changes Workflow availability by context visibility
 
 Beyond the per-trigger opt-in for mentions/DMs/reactions, the system SHALL make the Changes Workflow available on the `threadReply`, `autoRespond`, and `scheduled` triggers when global `changesWorkflow.enabled` is `true` AND the context is **visible** AND the acting user has change permission (`canRequestChanges(role)` — dev or higher).
-
-A context is **invisible** when it is a channelless cron dispatch (a synthetic `channelless:<jobId>` channel with no bound Slack channel, per `src/channelless.ts`). In an invisible context the Changes Workflow SHALL be unavailable, and `auto`-execution of change / config / update / skill intents SHALL be suppressed. Channelless `post_to` auto-delivery is unaffected (channelless dispatch depends on it). All other contexts (mentions, DMs, reactions, thread replies, auto-respond replies, and channel-bound scheduled runs) are visible.
-
-For `threadReply`, availability is determined by the replying user's role and the visibility/global rules only — independent of who started the thread or the thread's original trigger type. Thread replies, auto-respond, and scheduled triggers have no per-trigger `changesWorkflow.enabled` config block, so none is consulted for them.
 
 #### Scenario: Dev replies in a visible thread
 - **GIVEN** `changesWorkflow.enabled` is `true` and the context is visible (a real Slack channel)
@@ -627,6 +605,12 @@ For `threadReply`, availability is determined by the replying user's role and th
 - **AND** a thread was started by a non-dev user
 - **WHEN** a dev (or higher) replies in that thread with a clear directive
 - **THEN** availability is based on the replying dev's role, not the thread starter's, and the change can be staged and launched
+- **AND** it is likewise independent of the thread's original trigger type, depending only on the replying user's role and the visibility/global rules
+
+#### Scenario: No per-trigger config block for threadReply, autoRespond, or scheduled
+- **GIVEN** `changesWorkflow.enabled` is `true` and the context is visible
+- **WHEN** a turn is processed as `threadReply`, `autoRespond`, or `scheduled`
+- **THEN** no per-trigger `changesWorkflow.enabled` config block is consulted, since these triggers have none
 
 #### Scenario: Auto-respond and channel-bound scheduled are visible
 - **GIVEN** `changesWorkflow.enabled` is `true`
@@ -651,9 +635,17 @@ For `threadReply`, availability is determined by the replying user's role and th
 - **WHEN** any user acts in any context
 - **THEN** the Changes Workflow is unavailable and the turn is treated as a Q&A query
 
+### Requirement: Invisible Contexts Disable the Changes Workflow
+
+A context SHALL be **invisible** when it is a channelless cron dispatch (a synthetic `channelless:<jobId>` channel with no bound Slack channel, per `src/channelless.ts`). In an invisible context the Changes Workflow SHALL be unavailable and `auto`-execution of change / config / update / skill intents SHALL be suppressed, while channelless `post_to` auto-delivery SHALL be unaffected (channelless dispatch depends on it).
+
+#### Scenario: Every other context is visible
+- **WHEN** a turn is processed as a mention, DM, reaction, thread reply, auto-respond reply, or channel-bound scheduled run
+- **THEN** the context is visible
+
 ### Requirement: Active-Change Waiting Marker
 
-The system SHALL record a mode-neutral "waiting for execution capacity" marker on the active-change runtime state, driven by the worker pool's existing `onQueued` acquire seam. The marker SHALL be set when an acquire enqueues and cleared when a worker is handed out, so consumers (e.g. `find_changes`) can distinguish a parked change from an actively-running one without consulting pool internals. Because the marker is driven solely by `onQueued` — which the disposable pool never fires — a model that does not enqueue acquires SHALL leave the marker unset (the abstraction degenerates rather than branching on pool model).
+The system SHALL record a mode-neutral "waiting for execution capacity" marker on the active-change runtime state, driven solely by the worker pool's existing `onQueued` acquire seam: set when an acquire enqueues and cleared when a worker is handed out, so consumers (e.g. `find_changes`) can tell a parked change from an actively-running one without consulting pool internals. A model that does not enqueue acquires SHALL leave the marker unset.
 
 #### Scenario: Marker set when acquire enqueues
 - **WHEN** a change request's `acquire` enqueues and the pool invokes `onQueued`
@@ -666,7 +658,8 @@ The system SHALL record a mode-neutral "waiting for execution capacity" marker o
 #### Scenario: Marker never set in non-enqueueing model
 - **GIVEN** a worker pool that hands out a worker immediately without enqueuing (disposable pool)
 - **WHEN** a change request acquires a worker
-- **THEN** `onQueued` is not invoked and the waiting marker is never set
+- **THEN** `onQueued` is not invoked (the disposable pool never fires it) and the waiting marker is never set
+- **AND** the abstraction degenerates rather than branching on pool model
 
 ### Requirement: Active-Change Freshness Exposure
 

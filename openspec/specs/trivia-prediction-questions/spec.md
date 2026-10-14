@@ -30,7 +30,7 @@ The trivia `questionType` axis SHALL accept a third value, `prediction`, mutuall
 
 ### Requirement: Save composes static fields; the answer is a separate settle step
 
-`save_question` SHALL compose only a question's STATIC fields (`composeStatic` per answer format: choice's `choices`, freeform's `freeformAnswerShape` + `judgeLeniency`; boolean adds none). The answer key SHALL be composed by a SINGLE path (`settleOutcome` per format) — applied IMMEDIATELY at save for a non-prediction (`composeWithKey` = static + settle), and DEFERRED for a prediction (saved with `resolved: false` and no key). Prediction questions therefore carry a `sourceUrl` and `resolved: false` at save and forbid any answer key in the save args.
+`save_question` SHALL compose only a question's STATIC fields (`composeStatic` per answer format: choice's `choices`, freeform's `freeformAnswerShape` + `judgeLeniency`; boolean adds none). The answer key SHALL be composed by a SINGLE path (`settleOutcome` per format) — applied IMMEDIATELY at save for a non-prediction (`composeWithKey` = static + settle), and DEFERRED for a prediction.
 
 #### Scenario: prediction saved without a key
 
@@ -55,15 +55,7 @@ A vote click on a question with no answer key yet (a pending prediction) SHALL b
 
 ### Requirement: `settle_question` answers, invalidates, or reopens a question
 
-The admin-gated MCP tool `settle_question` SHALL decide a question's fate with EXACTLY ONE of:
-
-- `outcome` — answers a pending prediction: validates the value through the same `settleOutcome` path, stamps the answer key + `resolved: true` + `resolvedOutcome` + `resolvedAt`. Errors if the target already has an answer key, unless `override: true` re-settles it (re-stamps the key and clears stale verdicts).
-- `invalidate: true` + `invalidatedReason` — marks ANY question (any format/type, even an already-answered or already-revealed one) INVALIDATED: stamps `resolved: true` + `invalidated: true` + `invalidatedReason`, and CLEARS any verdicts on its answers so it scores 0 for everyone.
-- `reopen: true` — reverses a prior invalidation (see the dedicated requirement below).
-
-Passing zero or more than one of `outcome` / `invalidate` / `reopen` SHALL return an error and make no change.
-
-The tool's description SHALL reference only its real argument names (`invalidate`, `invalidatedReason`, `reopen`) and the real record field (`invalidated`) — never `skip`, `skippedReason`, or `skipped`, which have never existed in the schema or on the record.
+The admin-gated MCP tool `settle_question` SHALL decide a question's fate with EXACTLY ONE of `outcome` (answers a pending prediction), `invalidate: true` + `invalidatedReason` (marks ANY question INVALIDATED), or `reopen: true` (reverses a prior invalidation — see the dedicated requirement below). Passing zero or more than one of them SHALL return an error and make no change. Its description SHALL name only real arguments and record fields.
 
 #### Scenario: answer a boolean prediction
 
@@ -74,6 +66,24 @@ The tool's description SHALL reference only its real argument names (`invalidate
 
 - **WHEN** `settle_question` passes an `outcome` that is not valid for the question's answer format
 - **THEN** the tool returns an error and makes no change
+- **AND** the validation runs through the same `settleOutcome` path that `save_question` uses
+
+#### Scenario: outcome on an already-keyed question requires override
+
+- **WHEN** `settle_question` is called with an `outcome` for a question that already has an answer key, without `override: true`
+- **THEN** the tool returns an error
+
+#### Scenario: override re-settles a keyed question
+
+- **WHEN** `settle_question` is called with an `outcome` and `override: true` for a question that already has an answer key
+- **THEN** the tool re-stamps the answer key and clears stale verdicts
+
+#### Scenario: invalidate applies to any question
+
+- **GIVEN** a question of any format or type, even one already answered or already revealed
+- **WHEN** `settle_question` is called with `invalidate: true` + `invalidatedReason`
+- **THEN** the record is stamped `resolved: true` + `invalidated: true` + `invalidatedReason`
+- **AND** any verdicts on its answers are cleared, so it scores 0 for everyone
 
 #### Scenario: invalidate clears existing verdicts
 
@@ -89,20 +99,11 @@ The tool's description SHALL reference only its real argument names (`invalidate
 
 - **WHEN** the `settle_question` tool description is inspected
 - **THEN** it documents `invalidate` / `invalidatedReason` / `reopen` and the `invalidated` record field, and contains no reference to `skip`, `skippedReason`, or `skipped`
+- **AND** those absent names have never existed in the schema or on the record
 
 ### Requirement: `settle_question` reopen restores an invalidated question
 
-`settle_question({ reopen: true })` SHALL reverse a prior invalidation on the named question. It SHALL error (making no change) when the question is not currently `invalidated: true` — there is nothing to reopen.
-
-On success it SHALL apply a single atomic record patch:
-
-- Always: remove `invalidated` and `invalidatedReason` from the record.
-- When the question has NO answer key (per the answer-format handler's `hasAnswerKey`): additionally restore `resolved: false` and remove `resolvedAt` / `resolvedOutcome` — a never-settled prediction returns to pending, and the `UNDECIDED_PREDICTIONS` gate applies to it again if it is still unprocessed.
-- When the question HAS an answer key: `resolved` / `resolvedAt` / `resolvedOutcome` SHALL be left untouched — a settled-then-invalidated question returns to its settled state (a wrong key is corrected separately via `outcome` + `override: true`).
-
-Reopen SHALL NOT touch `processedAt` (a question revealed-as-invalidated stays out of the pending flow and is recovered via `compute_answers` reprocess; one invalidated before its reveal returns to the pending flow and reveals normally with its batch), SHALL NOT touch `answerLocked`, and SHALL NOT add, delete, or modify any answer row (verdicts were already cleared at invalidation; reprocess re-derives them from the retained raw submissions once the question is settled).
-
-When the question has a posted card (`messageLink` present), the success result SHALL include the standard `refreshHint` naming the repaint call for this question id.
+`settle_question({ reopen: true })` SHALL reverse a prior invalidation on the named question with a single atomic record patch that always removes `invalidated` and `invalidatedReason`. It SHALL error (making no change) when the question is not currently `invalidated: true` — there is nothing to reopen.
 
 #### Scenario: reopen a never-settled invalidated prediction
 
@@ -133,4 +134,42 @@ When the question has a posted card (`messageLink` present), the success result 
 - **GIVEN** an invalidated question with a posted card (`messageLink` present)
 - **WHEN** `settle_question({ reopen: true })` succeeds
 - **THEN** the result includes the standard `refreshHint` naming the repaint call for that question id
+
+### Requirement: Reopen restores the pre-invalidation settle state
+
+When the reopened question has NO answer key (per the answer-format handler's `hasAnswerKey`), reopen SHALL also restore `resolved: false` and remove `resolvedAt` / `resolvedOutcome`, returning a never-settled prediction to pending. When the question HAS an answer key, reopen SHALL leave `resolved` / `resolvedAt` / `resolvedOutcome` untouched, returning a settled-then-invalidated question to its settled state.
+
+#### Scenario: Reopened pending prediction meets the undecided gate again
+
+- **GIVEN** a keyless prediction reopened while still unprocessed
+- **WHEN** the reveal flow next runs
+- **THEN** the `UNDECIDED_PREDICTIONS` gate applies to it again
+
+#### Scenario: Wrong key is corrected separately
+
+- **GIVEN** a settled-then-invalidated question reopened to its settled state with a wrong key
+- **WHEN** an admin wants to fix the key
+- **THEN** the key is corrected separately via `outcome` + `override: true`, not by reopen
+
+### Requirement: Reopen leaves processing state and answer rows alone
+
+Reopen SHALL NOT touch `processedAt` or `answerLocked`, and SHALL NOT add, delete, or modify any answer row.
+
+#### Scenario: Question revealed as invalidated stays out of the pending flow
+
+- **GIVEN** a question revealed while invalidated (`processedAt` set)
+- **WHEN** it is reopened
+- **THEN** it stays out of the pending flow and is recovered via `compute_answers` reprocess
+
+#### Scenario: Question invalidated before its reveal reveals with its batch
+
+- **GIVEN** a question invalidated before its reveal (`processedAt` unset)
+- **WHEN** it is reopened
+- **THEN** it returns to the pending flow and reveals normally with its batch
+
+#### Scenario: Verdicts come back through reprocess
+
+- **GIVEN** a reopened question whose verdicts were cleared at invalidation
+- **WHEN** the question is settled and `compute_answers` reprocesses it
+- **THEN** the verdicts are re-derived from the retained raw submissions
 

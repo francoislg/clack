@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change slack-canvases. Update Purpose after archive.
+Clack reads, creates, and edits Slack canvases through MCP tools gated by the `canvases` config block. It covers the config gate and per-mode tool registration, resolving canvas references, the requester access check before every canvas call, the read, create, and single-operation edit behavior, and how Slack errors are reported back to Claude.
 
 ## Requirements
 
@@ -136,9 +136,7 @@ Every canvas tool acting on an existing canvas SHALL run the requester file-acce
 
 ### Requirement: Editing a canvas
 
-`edit_canvas` SHALL apply exactly one operation per call. `insert_after`, `insert_before`, `delete` and section `replace` SHALL locate their section by `anchor_text` through `canvases.sections.lookup`; zero matches or more than one match SHALL be refused without editing. `insert_at_start` and `insert_at_end` SHALL take markdown and no anchor. `rename` SHALL take a title. A call whose arguments do not fit its operation (an `anchor_text` on `insert_at_start`, `insert_at_end` or `rename`; a missing `anchor_text` on `insert_after`, `insert_before` or `delete`; missing markdown or title) SHALL be refused without a Slack call. `replace` without `anchor_text` SHALL replace the whole canvas and SHALL be allowed only when the canvas was created by Clack's bot user; an unknown creator SHALL be treated as not Clack.
-
-The requester's own edit permission on the canvas is not checked (Slack exposes no per-user access level): the gate for an edit is the `writeRole` threshold, the requester being able to see the canvas, and the bot being able to write it.
+`edit_canvas` SHALL apply exactly one operation per call. `insert_after`, `insert_before`, `delete` and section `replace` SHALL locate their section by `anchor_text` through `canvases.sections.lookup`; zero or several matches SHALL be refused without editing. `insert_at_start` and `insert_at_end` SHALL take markdown and no anchor. `rename` SHALL take a title. A call whose arguments do not fit its operation SHALL be refused without a Slack call.
 
 #### Scenario: Section insert
 
@@ -171,10 +169,25 @@ The requester's own edit permission on the canvas is not checked (Slack exposes 
 - **WHEN** `edit_canvas` is called with `insert_at_end` and an `anchor_text`
 - **THEN** the tool returns an error and makes no Slack call
 
+#### Scenario: Other argument misfits
+
+- **WHEN** `edit_canvas` is called with an `anchor_text` on `insert_at_start` or `rename`, without `anchor_text` on `insert_after`, `insert_before` or `delete`, or without the markdown or title its operation needs
+- **THEN** the tool returns an error and makes no Slack call
+
 #### Scenario: Whole replace on a Clack canvas
 
 - **WHEN** `replace` without `anchor_text` targets a canvas Clack created
 - **THEN** the canvas content is replaced
+
+### Requirement: Whole-canvas replace and the edit gate
+
+`replace` without `anchor_text` SHALL replace the whole canvas and SHALL be allowed only when the canvas was created by Clack's bot user; an unknown creator SHALL be treated as not Clack. The requester's own edit permission on the canvas SHALL NOT be checked (Slack exposes no per-user access level): the gate for an edit SHALL be the `writeRole` threshold, the requester being able to see the canvas, and the bot being able to write it.
+
+#### Scenario: Requester edit permission is not consulted
+
+- **GIVEN** a requester at or above `writeRole` who can see a canvas the bot can write
+- **WHEN** they ask Clack to edit it
+- **THEN** the edit proceeds without checking the requester's own edit permission on the canvas
 
 ### Requirement: Canvas error reporting
 

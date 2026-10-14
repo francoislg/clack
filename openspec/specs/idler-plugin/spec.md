@@ -1,7 +1,7 @@
 # idler-plugin Specification
 
 ## Purpose
-TBD - created by archiving change add-idler-plugin. Update Purpose after archive.
+Covers the `idler` plugin, which turns off-hours into reviewed, mergeable progress: cron-driven sync tiers that discover and maintain work units in core memory, a work fire that advances one unit per tick along a priority ladder or stays idle, a morning digest with spend reporting, and the safety rails (repo allowlist, action caps, never auto-merge) that bound autonomous work.
 ## Requirements
 ### Requirement: Off-hours channelless cron plugin
 
@@ -33,16 +33,7 @@ The system SHALL provide an `idler` plugin that registers channelless cron jobs 
 
 ### Requirement: Reporting controls
 
-The plugin SHALL expose a grouped `reporting` configuration block that governs all Slack output. The block SHALL contain `channel` (the destination for any posts; absent ⇒ the plugin is dormant), `tickUpdates` (`"none" | "optional"`, default `"none"`), `summary` (boolean, default `true`), and `summaryHour` (hour 0–23, default 9, applied only when `summary` is true). The `reporting` block SHALL absorb the previously top-level `reportingChannel` and `summaryHour` fields; a config file that still carries those at the top level (with no `reporting` block) SHALL be accepted by lifting them into `reporting.channel`/`reporting.summaryHour`, so existing files keep working without a separate migration. When a `reporting` block is present, it SHALL take precedence and any legacy top-level `reportingChannel`/`summaryHour` SHALL be ignored (no lifting occurs). `isOperational` SHALL require `reporting.channel` to be present; a missing channel SHALL make the plugin dormant rather than causing a load error.
-
-The two knobs SHALL be orthogonal, producing four behaviors:
-
-- `tickUpdates: "none"` — the work fire produces NO per-tick Slack output (no narration, no status posts), yet still triages, reviews, and implements.
-- `tickUpdates: "optional"` — the work fire posts per-tick progress when it acts and stays quiet when idle (the prior behavior).
-- `summary: true` — the morning digest fires at `summaryHour`.
-- `summary: false` — no summary cron spec is reconciled.
-
-The activity ledger SHALL be written regardless of either knob, so the summary (when enabled) always reflects the window's work and re-enabling `summary` loses nothing within the window.
+The plugin SHALL expose a grouped `reporting` configuration block governing all Slack output, containing `channel` (the destination for any posts; absent ⇒ the plugin is dormant), `tickUpdates` (`"none" | "optional"`, default `"none"`), `summary` (boolean, default `true`), and `summaryHour` (hour 0–23, default 9, applied only when `summary` is true). `isOperational` SHALL require `reporting.channel` to be present.
 
 #### Scenario: Defaults are quiet ticks plus a digest
 
@@ -56,13 +47,13 @@ The activity ledger SHALL be written regardless of either knob, so the summary (
 - **GIVEN** an existing `config.json` with top-level `reportingChannel` and `summaryHour` and no `reporting` block
 - **WHEN** the config is loaded
 - **THEN** the values are lifted into `reporting.channel` and `reporting.summaryHour`
-- **AND** the plugin operates without a load error
+- **AND** the plugin operates without a load error, so existing files keep working without a separate migration
 
 #### Scenario: Explicit reporting block wins over legacy fields
 
 - **GIVEN** a `config.json` that has both a `reporting` block and legacy top-level `reportingChannel`/`summaryHour`
 - **WHEN** the config is loaded
-- **THEN** the `reporting` block is used as-is and the legacy top-level fields are ignored
+- **THEN** the `reporting` block is used as-is and the legacy top-level fields are ignored (no lifting occurs)
 
 #### Scenario: Tick-only configuration
 
@@ -83,29 +74,55 @@ The activity ledger SHALL be written regardless of either knob, so the summary (
 - **GIVEN** a config whose `reporting.channel` is absent
 - **WHEN** the plugin loads and reconciles
 - **THEN** no error is raised and no idler cron specs are reconciled
+- **AND** the plugin is dormant rather than failing to load
+
+### Requirement: Orthogonal tick and summary knobs
+
+`reporting.tickUpdates` and `reporting.summary` SHALL be orthogonal: `tickUpdates: "none"` SHALL produce NO per-tick Slack output from the work fire (no narration, no status posts) while it still triages, reviews, and implements; `"optional"` SHALL post per-tick progress when it acts and stay quiet when idle; `summary: true` SHALL fire the morning digest at `summaryHour`; `summary: false` SHALL reconcile no summary cron spec.
+
+#### Scenario: Optional ticks stay quiet when idle
+
+- **GIVEN** `reporting.tickUpdates: "optional"`
+- **WHEN** a work fire finds nothing to do
+- **THEN** it posts nothing
+
+#### Scenario: Activity ledger is written regardless of either knob
+
+- **GIVEN** any combination of `tickUpdates` and `summary`
+- **WHEN** the idler acts
+- **THEN** the activity ledger records it, so the summary (when enabled) always reflects the window's work
+- **AND** re-enabling `summary` loses nothing within the window
 
 ### Requirement: Work-state in the core memory namespace
 
-The idler SHALL persist its per-unit work-state in the core memory faculty under each entry's `plugins.idler` namespace, not in a plugin-owned `ideas.json`. During the sync fire, discovery SHALL `remember` a core memory entry for each new item (writing `what` and `references` recipes, estimating `staleAfter`) before attaching or refreshing its `plugins.idler` slice. The idler SHALL register a pre-expire hook that vetoes or extends `staleAfter` for an entry whose idler slice references an open PR, but SHALL NOT run its own prune sweep — relevance and expiry are owned by the core daily review. During the work fire, the idler SHALL select the single highest-priority entry that has a `plugins.idler` slice via `sdk.memory.data(...)`, re-read its references before acting, and write its advanced step back into the slice. When the idler CLOSES a unit (done/merged/already-done), it SHALL set `open:false` and a short `staleAfter.date` (a grace window, ~2 days) rather than deleting it — the unit survives briefly so it can be resurrected if work resumes, and the core daily review prunes it after the grace passes. The cross-entity `activity.json` digest log SHALL remain an idler-owned file.
+The idler SHALL persist its per-unit work-state in the core memory faculty under each entry's `plugins.idler` namespace, not in a plugin-owned `ideas.json`. It SHALL register a pre-expire hook that vetoes or extends `staleAfter` for an entry whose idler slice references an open PR, but SHALL NOT run its own prune sweep. The cross-entity `activity.json` digest log SHALL remain an idler-owned file.
 
 #### Scenario: Sync writes core memory then attaches the idler slice
 
 - **GIVEN** sync discovers a new Sentry issue
 - **WHEN** it records the candidate
-- **THEN** it first remembers a core memory entry (`what`, `references`, estimated `staleAfter`)
-- **AND** then merges its `plugins.idler` slice (`priority`, `kind`, `whereWeAre`)
+- **THEN** it first remembers a core memory entry (`what` and `references` recipes, estimated `staleAfter`)
+- **AND** then attaches or refreshes its `plugins.idler` slice (`priority`, `kind`, `whereWeAre`)
 
 #### Scenario: Work fire selects from the memory namespace
 
 - **GIVEN** several memory entries carry a `plugins.idler` slice
 - **WHEN** the work fire picks a unit
 - **THEN** it reads candidates via `sdk.memory.data(...)`, sorts by `plugins.idler.priority`, and advances the single top entry
+- **AND** it re-reads the entry's references before acting and writes its advanced step back into the slice
+
+#### Scenario: Closed units linger for a grace window
+
+- **WHEN** the idler CLOSES a unit (done/merged/already-done)
+- **THEN** it sets `open:false` and a short `staleAfter.date` (a grace window, ~2 days) rather than deleting it
+- **AND** the unit survives briefly so it can be resurrected if work resumes, and the core daily review prunes it after the grace passes
 
 #### Scenario: Core review respects the idler pre-expire hook
 
 - **GIVEN** a memory entry past its `staleAfter` date whose idler slice references an open PR
 - **WHEN** the core daily review attempts to forget it
 - **THEN** the registered idler hook vetoes or extends `staleAfter`, and the entry is retained
+- **AND** relevance and expiry are owned by the core daily review, not by an idler prune sweep
 
 #### Scenario: Activity digest stays an idler file
 
@@ -114,15 +131,14 @@ The idler SHALL persist its per-unit work-state in the core memory faculty under
 
 ### Requirement: Four cooperating scheduled tasks
 
-The plugin SHALL own up to five distinct cron specs — a **light sync** task (specKey `sync-light`), a **deep sync** task (specKey `sync`, the maintenance pass), a **discovery sync** task (specKey `sync-discovery`), a **work** task (every `workEveryMinutes` minutes inside `workHours`, default 30), and a **summary** task (end of window) — each with its own prompt and `requiredTools`. The work task's `requiredTools` SHALL include the change-proposing and review tools; the sync and summary tasks SHALL NOT include change-proposing tools and SHALL NOT acquire a worktree. All sync specs SHALL be channelless with `submitResponseMode: "skipped"`.
+The plugin SHALL own up to five distinct cron specs — a **light sync** task (specKey `sync-light`), a **deep sync** task (specKey `sync`, the maintenance pass), a **discovery sync** task (specKey `sync-discovery`), a **work** task (every `workEveryMinutes` minutes inside `workHours`, default 30), and a **summary** task (end of window) — each with its own prompt and `requiredTools`.
 
-The **deep sync** task SHALL fire exactly once per sync-window day, at the **anchor hour**: the last sync-window hour before the work window opens — `(workHours.start - 1) mod 24` when the sync window is the derived complement of `workHours`, or the window's own last hour `(syncHours.end - 1) mod 24` when an explicit `syncHours` window is configured.
+#### Scenario: Sync and summary specs stay out of the change path
 
-The **discovery sync** task SHALL fire exactly once per sync-window day at the **discovery hour** `(anchor − syncEveryHours) mod 24`, PROVIDED that hour is a member of the thinned sync schedule and distinct from the anchor. When no such hour exists (e.g. a single-hour or too-small sync window), the discovery spec SHALL NOT be reconciled and the deep sync task SHALL run the combined maintenance-plus-discovery pass (the pre-split behavior) — coverage never regresses.
-
-The **light sync** task SHALL fire at the `syncEveryHours` cadence (integer 1–12, default 2) across the remaining sync-window hours, with thinning anchored on the anchor hour and BOTH the anchor hour and the discovery hour (when reconciled) excluded, so light ∪ discovery ∪ anchor equals the thinned sync schedule with each hour owned by exactly one spec. When the sync window contains only the anchor hour, only the deep spec SHALL be reconciled.
-
-The work task SHALL be reconciled with its destination channel set to `reporting.channel`, and its cron minute field SHALL be derived from the configured `workEveryMinutes` (`*/N`). When `reporting.tickUpdates` is `"none"`, the work task SHALL be marked silent so it produces no Slack output while still executing changes; when `"optional"`, it SHALL post per-tick progress as before. The summary task SHALL be reconciled only when `reporting.summary` is true.
+- **WHEN** the plugin reconciles its specs
+- **THEN** the work task's `requiredTools` include the change-proposing and review tools, while the sync and summary tasks' `requiredTools` include no change-proposing tools
+- **AND** neither the sync nor the summary tasks acquire a worktree
+- **AND** all sync specs are channelless with `submitResponseMode: "skipped"`
 
 #### Scenario: Deep sync fires once per window-day at the anchor hour
 
@@ -211,9 +227,49 @@ The work task SHALL be reconciled with its destination channel set to `reporting
 - **WHEN** the summary task fires
 - **THEN** it reads the activity log and posts a digest to `reporting.channel`
 
+### Requirement: Deep sync fires at the anchor hour
+
+The **deep sync** task SHALL fire exactly once per sync-window day, at the **anchor hour**: the last sync-window hour before the work window opens — `(workHours.start - 1) mod 24` when the sync window is the derived complement of `workHours`, or the window's own last hour `(syncHours.end - 1) mod 24` when an explicit `syncHours` window is configured.
+
+#### Scenario: Explicit sync window anchors on its own last hour
+
+- **GIVEN** an explicit `syncHours` window
+- **WHEN** the plugin reconciles
+- **THEN** the deep sync spec fires only at `(syncHours.end - 1) mod 24`
+
+### Requirement: Discovery sync fires one cadence step before the anchor
+
+The **discovery sync** task SHALL fire exactly once per sync-window day at the **discovery hour** `(anchor − syncEveryHours) mod 24`, PROVIDED that hour is a member of the thinned sync schedule and distinct from the anchor. When no such hour exists (e.g. a single-hour or too-small sync window), the discovery spec SHALL NOT be reconciled and the deep sync task SHALL run the combined maintenance-plus-discovery pass.
+
+#### Scenario: Coverage never regresses without a discovery hour
+
+- **GIVEN** no eligible discovery hour exists
+- **WHEN** the plugin reconciles
+- **THEN** discovery still runs once per sync-window day inside the deep sync task's combined pass, so coverage never regresses
+
+### Requirement: Light sync fills the remaining sync hours
+
+The **light sync** task SHALL fire at the `syncEveryHours` cadence (integer 1–12, default 2) across the remaining sync-window hours, with thinning anchored on the anchor hour and BOTH the anchor hour and the discovery hour (when reconciled) excluded. When the sync window contains only the anchor hour, only the deep spec SHALL be reconciled.
+
+#### Scenario: Each thinned sync hour has exactly one owner
+
+- **WHEN** the plugin reconciles its sync specs
+- **THEN** light ∪ discovery ∪ anchor equals the thinned sync schedule
+- **AND** each hour is owned by exactly one spec
+
+### Requirement: Work and summary task reconciliation
+
+The work task SHALL be reconciled with its destination channel set to `reporting.channel`, and its cron minute field SHALL be derived from the configured `workEveryMinutes` (`*/N`). When `reporting.tickUpdates` is `"none"`, the work task SHALL be marked silent so it produces no Slack output while still executing changes; when `"optional"`, it SHALL post per-tick progress. The summary task SHALL be reconciled only when `reporting.summary` is true.
+
+#### Scenario: Optional tick updates post per-tick progress
+
+- **GIVEN** `reporting.tickUpdates: "optional"` and a workable unit
+- **WHEN** the work task fires
+- **THEN** it posts per-tick progress to `reporting.channel`
+
 ### Requirement: Cheap-first freshness check before any integration attach
 
-The work fire SHALL determine whether it has anything to do using ONLY always-on plugin tools, before any `attach_integration` call. Step 1 is `list_top_ideas`; freshness is judged from the ledger state the sync tiers primed (`freshInput`, `blocked`, priority, cursors) — the work fire SHALL NOT sweep sources or probe PRs to find work. Reference re-reads (including the canonical PR review check) run only AFTER a single unit is selected. When the selected unit's re-read reveals no fresh work after all, the fire SHALL park that unit (`upsert_idea` `blocked: true`), record the empty outcome, and END — it SHALL NOT cascade to the next unit with another deep read in the same fire.
+The work fire SHALL determine whether it has anything to do using ONLY always-on plugin tools, before any `attach_integration` call: step 1 is `list_top_ideas`, and freshness is judged from the ledger state the sync tiers primed (`freshInput`, `blocked`, priority, cursors). The work fire SHALL NOT sweep sources or probe PRs to find work; reference re-reads (including the canonical PR review check) run only AFTER a single unit is selected.
 
 #### Scenario: Freshness check precedes any attach
 
@@ -236,13 +292,19 @@ The work fire SHALL determine whether it has anything to do using ONLY always-on
 
 ### Requirement: Light sync fire is memory-triage-only with early exit
 
-The light sync fire SHALL perform ONLY the recently-updated memory triage: read one recency-ordered `recall` page (no query, newest `updatedAt` first), classify the whole page from each entry's idler slice markers, and adopt or ignore up to a small number of candidates per the existing triage rules. When classification yields NO candidates, the fire SHALL end immediately via `skip_response`, framed in the prompt as the expected common outcome. The light fire SHALL NOT list pull requests, SHALL NOT re-run tracked units' reference recipes, SHALL NOT run the coldest-unit rotation, and SHALL NOT perform external discovery. The light sync prompt SHALL NOT embed the admin fetch-instructions document; the behavior topic remains attached.
+The light sync fire SHALL perform ONLY the recently-updated memory triage: read one recency-ordered `recall` page (no query, newest `updatedAt` first), classify the whole page from each entry's idler slice markers, and adopt or ignore up to a small number of candidates per the existing triage rules. When classification yields NO candidates, the fire SHALL end immediately via `skip_response`.
 
 #### Scenario: Nothing new ends the fire immediately
 
 - **GIVEN** every entry on the recall page is already triaged (tracked slice, or `ignoredAt` equal to `updatedAt`)
 - **WHEN** a light sync fire runs
 - **THEN** it calls `skip_response` right after classification, with no PR probes, no discovery, and no coldest-unit reads
+- **AND** the prompt frames this early exit as the expected common outcome
+
+#### Scenario: Light fire never runs maintenance or discovery
+
+- **WHEN** a light sync fire runs, with or without candidates
+- **THEN** it does not list pull requests, does not re-run tracked units' reference recipes, does not run the coldest-unit rotation, and does not perform external discovery
 
 #### Scenario: Newly-remembered work is adopted mid-day
 
@@ -255,10 +317,22 @@ The light sync fire SHALL perform ONLY the recently-updated memory triage: read 
 - **WHEN** the light sync prompt is built
 - **THEN** it does not interpolate `fetch-instructions.md`
 - **AND** it still carries the repo allowlist needed for triage classification
+- **AND** the behavior topic remains attached
 
 ### Requirement: Deep sync fire runs the full maintenance pass before the work window
 
-When the discovery spec is reconciled, the deep sync fire SHALL run the maintenance pass ONLY: (a) **quick-fetch + close resolved** — list open Clack-authored pull requests on each allowlisted repo and re-run each tracked unit's references' `howToRead` (PR references per the canonical PR review check), closing units whose surface reads resolved/merged/closed (`open:false` with a short grace `staleAfter`, ~2 days); (b) **coldest-unit re-verification, stale parking, and priority recompute** for open units (per the `idler-ideas-ledger` "Sync-recomputed priority", "Coldest-first ordering", and "Concierge parks stale units" requirements, all of which resolve to the deep fire); and (c) **memory triage** (per "Recently-updated memory scan during sync"). The maintenance prompt SHALL NOT interpolate the admin fetch-instructions document and SHALL NOT perform external discovery. When the discovery spec is NOT reconciled (fallback), the deep fire SHALL additionally run the full external discovery pass exactly as specified for the discovery fire, and its prompt SHALL interpolate the admin fetch-instructions document. The pass SHALL NOT modify the unit the work fire is actively advancing.
+When the discovery spec is reconciled, the deep sync fire SHALL run the maintenance pass ONLY: (a) **quick-fetch + close resolved**; (b) **coldest-unit re-verification, stale parking, and priority recompute** for open units; and (c) **memory triage** (per "Recently-updated memory scan during sync"), with no external discovery. The pass SHALL NOT modify the unit the work fire is actively advancing.
+
+#### Scenario: Quick-fetch closes resolved units
+
+- **WHEN** the deep sync fire runs its quick-fetch
+- **THEN** it lists open Clack-authored pull requests on each allowlisted repo and re-runs each tracked unit's references' `howToRead` (PR references per the canonical PR review check)
+- **AND** it closes units whose surface reads resolved/merged/closed (`open:false` with a short grace `staleAfter`, ~2 days)
+
+#### Scenario: Open-unit upkeep follows the ledger requirements
+
+- **WHEN** the deep sync fire re-verifies, parks, and re-prices open units
+- **THEN** it follows the `idler-ideas-ledger` "Sync-recomputed priority", "Coldest-first ordering", and "Concierge parks stale units" requirements, all of which resolve to the deep fire
 
 #### Scenario: Resolved tracked unit is closed during the deep fire
 
@@ -286,6 +360,16 @@ When the discovery spec is reconciled, the deep sync fire SHALL run the maintena
 - **WHEN** the deep sync (maintenance) fire runs at the anchor hour
 - **THEN** its priority recompute covers those units, so the first work fire selects from a fully-primed ledger
 
+### Requirement: Deep sync absorbs discovery in the fallback layout
+
+When the discovery spec is NOT reconciled (fallback), the deep fire SHALL additionally run the full external discovery pass exactly as specified for the discovery fire, and its prompt SHALL interpolate the admin fetch-instructions document.
+
+#### Scenario: Fallback deep prompt carries fetch instructions
+
+- **GIVEN** the discovery spec is not reconciled
+- **WHEN** the deep sync prompt is built
+- **THEN** it interpolates `fetch-instructions.md` and includes the full external discovery pass
+
 ### Requirement: Graceful degradation when a source MCP is absent
 
 When a configured source's MCP tools are not installed, the plugin SHALL skip that source silently — no error surfaced, no unit created for it — leaving all other sources unaffected. Absence is detected by the referenced tool not being present in the session's available tools (equivalently, a tool-not-found result); the fetch instructions are never treated as a hard failure when a tool they name is missing.
@@ -298,7 +382,19 @@ When a configured source's MCP tools are not installed, the plugin SHALL skip th
 
 ### Requirement: Idle is the default over manufactured work
 
-When no work unit is both fresh and workable this fire, the work task SHALL end without acting, and SHALL NOT invent activity to fill the fire. Re-reviewing a pull request whose head commit is unchanged since the unit's last review, re-triaging a quiet unit with no new source activity, or re-posting an `@claude review this` trigger with no new commits are NOT work and SHALL NOT be performed. The behavior contract SHALL frame doing nothing as the correct, expected outcome of an empty or stale ladder — not as a fallback to be avoided — and SHALL NOT rank any productive kind as "better than idling." Emptiness SHALL be determined via the cheap-first path — from the ledger alone, with no integration attach — and an empty fire SHALL record its outcome via `record_fire_outcome({ outcome: "empty" })` immediately before ending via skip, so the night circuit breaker can observe consecutive empty fires.
+When no work unit is both fresh and workable this fire, the work task SHALL end without acting and SHALL NOT invent activity to fill the fire. The behavior contract SHALL frame doing nothing as the correct, expected outcome of an empty or stale ladder and SHALL NOT rank any productive kind as "better than idling." An empty fire SHALL record its outcome via `record_fire_outcome({ outcome: "empty" })` immediately before ending via skip.
+
+#### Scenario: Busywork is not work
+
+- **WHEN** the work task considers re-reviewing a pull request whose head commit is unchanged since the unit's last review, re-triaging a quiet unit with no new source activity, or re-posting an `@claude review this` trigger with no new commits
+- **THEN** it performs none of them, since none is work
+- **AND** the contract presents doing nothing as correct, not as a fallback to be avoided
+
+#### Scenario: Emptiness is judged cheaply for the circuit breaker
+
+- **WHEN** the work task determines a fire is empty
+- **THEN** emptiness is determined via the cheap-first path, from the ledger alone with no integration attach
+- **AND** the recorded `empty` outcome lets the night circuit breaker observe consecutive empty fires
 
 #### Scenario: Stale ladder ends the fire
 
@@ -323,7 +419,12 @@ When no work unit is both fresh and workable this fire, the work task SHALL end 
 
 ### Requirement: Priority-ordered work-kind ladder
 
-The work task SHALL select its single unit by priority, where the kind of work contributes to priority in the order: continue an in-flight PR, triage a candidate against the codebase, implement an approved unit, review an open PR with new commits, then nothing. A kind is productive only when it has fresh work to do (continue: new comments since cursor; triage: untriaged; review: new commits since the last-reviewed cursor); a kind with no fresh work does NOT outrank doing nothing. Triage and review SHALL run in query mode (no worktree); implement and continue SHALL run in worker mode.
+The work task SHALL select its single unit by priority, where the kind of work contributes to priority in the order: continue an in-flight PR, triage a candidate against the codebase, implement an approved unit, review an open PR with new commits, then nothing. A kind with no fresh work SHALL NOT outrank doing nothing. Triage and review SHALL run in query mode (no worktree); implement and continue SHALL run in worker mode.
+
+#### Scenario: Fresh work defines a productive kind
+
+- **WHEN** the work task weighs a kind
+- **THEN** the kind is productive only when it has fresh work to do: continue has new comments since the cursor, triage has an untriaged candidate, review has new commits since the last-reviewed cursor
 
 #### Scenario: Higher-priority kind preempts lower
 
@@ -350,7 +451,12 @@ The work task SHALL select its single unit by priority, where the kind of work c
 
 ### Requirement: Review requires fresh commits
 
-The review kind SHALL be productive only when the target pull request has new commits since the unit's last-reviewed cursor (the PR head recorded at the previous review). After reviewing, the work task SHALL record the reviewed head on the unit's reference cursor. When a PR has already been reviewed at its current head, the unit has no review work this fire and SHALL be marked `blocked` rather than re-reviewed. This gate applies to both self-review (Clack's own PRs) and review of human/external PRs.
+The review kind SHALL be productive only when the target pull request has new commits since the unit's last-reviewed cursor (the PR head recorded at the previous review). After reviewing, the work task SHALL record the reviewed head on the unit's reference cursor. A unit whose PR was already reviewed at its current head has no review work this fire and SHALL be marked `blocked` rather than re-reviewed.
+
+#### Scenario: Gate covers own and external PRs
+
+- **WHEN** the review gate is applied
+- **THEN** it applies to both self-review (Clack's own PRs) and review of human/external PRs
 
 #### Scenario: New commits make review productive
 
@@ -367,7 +473,7 @@ The review kind SHALL be productive only when the target pull request has new co
 
 ### Requirement: Canonical PR review check
 
-The shipped behavior contract SHALL define a canonical PR-handling sequence that both the sync and work tasks apply to every reference pointing at a pull request, overriding the unit's free-text `howToRead` recipe for that reference (the recipe continues to govern non-PR surfaces). The sequence SHALL be: (a) attach the `github` integration via `attach_integration("github")`; (b) probe each PR with `pull_request_read` method `get_reviews` and compare the latest review's timestamp against the reference cursor — a review strictly newer than the cursor is a hit, at-or-before is not; (c) on a hit, read the full review content via `pull_request_read` methods `get_comments` (review summary bodies) AND `get_review_comments` (inline threads) — never relying on `get_reviews` alone, which returns metadata without body text; (d) record the outcome via `upsert_idea` with `freshInput: true` (kind `continue`) so the unit rises to the top of the work ladder. The contract SHALL live in the shipped behavior topic (not the admin-editable fetch instructions), and the sync and work prompts SHALL each point at it where references are read.
+The shipped behavior contract SHALL define a canonical PR-handling sequence that both the sync and work tasks apply to every reference pointing at a pull request, overriding the unit's free-text `howToRead` recipe for that reference. The contract SHALL live in the shipped behavior topic (not the admin-editable fetch instructions), and the sync and work prompts SHALL each point at it where references are read.
 
 #### Scenario: New review on a tracked Clack PR is detected and prioritized
 
@@ -382,6 +488,7 @@ The shipped behavior contract SHALL define a canonical PR-handling sequence that
 - **WHEN** either the sync or work fire reads that unit's PR reference
 - **THEN** the canonical review check runs anyway
 - **AND** no recipe migration or repair is required
+- **AND** the recipe still governs that unit's non-PR surfaces
 
 #### Scenario: Already-seen review does not re-fire
 
@@ -395,15 +502,35 @@ The shipped behavior contract SHALL define a canonical PR-handling sequence that
 - **WHEN** a reference points at a PR
 - **THEN** the canonical review check is applied, not the recipe text alone
 
+### Requirement: Canonical PR review check sequence
+
+The canonical PR review check SHALL be: (a) attach the `github` integration via `attach_integration("github")`; (b) probe each PR with `pull_request_read` method `get_reviews`; (c) on a hit, read the full review content via `pull_request_read` methods `get_comments` (review summary bodies) AND `get_review_comments` (inline threads); (d) record the outcome via `upsert_idea` with `freshInput: true` (kind `continue`).
+
+#### Scenario: A hit is a review strictly newer than the cursor
+
+- **WHEN** the probe compares the latest review's timestamp against the reference cursor
+- **THEN** a review strictly newer than the cursor is a hit, and one at or before it is not
+
+#### Scenario: get_reviews alone is never enough
+
+- **WHEN** a hit's content is read
+- **THEN** the check never relies on `get_reviews` alone, which returns metadata without body text
+
+#### Scenario: A hit rises to the top of the work ladder
+
+- **WHEN** a hit is recorded with `freshInput: true`
+- **THEN** the unit rises to the top of the work ladder
+
 ### Requirement: Gated GitHub integration attach
 
-The idler SHALL attach the `github` integration only when PR references are in play — i.e. when any tracked unit carries a PR reference OR the quick-fetch lists open Clack-authored pull requests. Fires with no PR references in play SHALL NOT attach the integration and SHALL incur no added cost from the canonical check. In the WORK fire the attach is additionally LAZY: it happens only after a single unit has been selected from the ledger and that unit's references require GitHub access — never during freshness determination or unit selection.
+The idler SHALL attach the `github` integration only when PR references are in play — i.e. when any tracked unit carries a PR reference OR the quick-fetch lists open Clack-authored pull requests. In the WORK fire the attach SHALL additionally be LAZY: only after a single unit has been selected from the ledger and that unit's references require GitHub access.
 
 #### Scenario: Quiet fire skips the attach
 
 - **GIVEN** no tracked unit references a PR and no open Clack-authored PRs exist
 - **WHEN** a sync or work fire runs
 - **THEN** `attach_integration("github")` is not called and no review probes are made
+- **AND** the fire incurs no added cost from the canonical check
 
 #### Scenario: Open Clack PRs trigger the attach
 
@@ -416,6 +543,7 @@ The idler SHALL attach the `github` integration only when PR references are in p
 - **GIVEN** several tracked units carry PR references
 - **WHEN** the work fire determines freshness and selects its unit
 - **THEN** `attach_integration("github")` is called only after the single unit is selected, to re-read that unit's references
+- **AND** never during freshness determination or unit selection
 
 ### Requirement: Continue processes human and Claude Code comments
 
@@ -482,15 +610,14 @@ The idler SHALL NOT merge any pull request. It MAY triage, implement, continue, 
 
 ### Requirement: Activity logging and summary digest
 
-The plugin SHALL append every autonomous action (PR opened, comments addressed, review/approval posted, unit parked with reason, failure) to an activity log. Each appended entry's `detail` SHALL carry the canonical link to the artifact the action touched — a PR URL, a Slack thread permalink for internal-conversation sources, or the external surface URL (e.g. Sentry/Asana) — captured at record time from the surface the work fire just acted on. The summary task SHALL read that log and post a digest including PRs opened, comments addressed, reviews/approvals, parked units with reasons, a ready-to-merge list, and failures; each reported item that has a link SHALL be rendered as a Slack hyperlink (`<url|label>`) to its artifact rather than as plain text. The summary digest message SHALL be delivered with link/media unfurling suppressed (`submit_response` `suppress_unfurls: true`) so that linked items do not expand into preview cards. The summary digest SHALL additionally report the approximate dollar cost and the total tokens consumed over the reporting window, obtained by calling `find_recent_interactions` scoped to the idler's system actor (`plugin: "idler"`) with `trigger_type: "scheduled"`, `include: ["usage"]`, and a lower bound matching the activity log's window, and reading the returned `totalUsage`. The spend window SHALL be the same as the activity log's window. When the log is cleared, the plugin SHALL record the clear time server-side as `windowStart` (epoch milliseconds) in the activity file, and `read_activity` SHALL return it. The summary SHALL pass that value verbatim as `since`. When no `windowStart` has been recorded yet (a log never cleared), `read_activity` SHALL return `windowStart: null` and the summary SHALL use `since_hours: 24` instead. Claude SHALL NOT compute any timestamp itself. The digest SHALL render this as a spend line `🧮 Spend: <totalUsage.summary>`, copying the server-formatted `summary` verbatim (e.g. `🧮 Spend: ~$2.93 · 5.53M tokens (5.09M cached)`); Claude SHALL NOT compute or reformat any usage figure itself. Requesting the usage section alone (no entries) keeps the tool result bounded, so the aggregate is always readable regardless of how many fires ran in the window. Because `totalUsage` is always present (zero when the window had no sessions), the digest SHALL render the usage line from it directly; the line is omitted ONLY if the `find_recent_interactions` call itself fails, in which case the digest still posts.
-
-Token usage is captured at session finalization, which runs whenever a work fire executes regardless of whether that fire posts visible output. The usage figures the summary reports therefore reflect every work fire in the window, not only the fires that produced visible Slack messages.
+The plugin SHALL append every autonomous action (PR opened, comments addressed, review/approval posted, unit parked with reason, failure) to an activity log. The summary task SHALL read that log and post a digest including PRs opened, comments addressed, reviews/approvals, parked units with reasons, a ready-to-merge list, and failures, delivered with link/media unfurling suppressed (`submit_response` `suppress_unfurls: true`).
 
 #### Scenario: Actions are logged
 
 - **WHEN** the work task takes an autonomous action
 - **THEN** an entry describing it is appended to the activity log
-- **AND** the entry's `detail` carries the canonical link to the artifact it touched (PR URL, Slack permalink, or external surface URL)
+- **AND** the entry's `detail` carries the canonical link to the artifact it touched (a PR URL, a Slack thread permalink for internal-conversation sources, or the external surface URL, e.g. Sentry/Asana)
+- **AND** the link is captured at record time from the surface the work fire just acted on
 
 #### Scenario: Summary digest covers the window
 
@@ -500,7 +627,7 @@ Token usage is captured at session finalization, which runs whenever a work fire
 #### Scenario: Digest items link to their artifacts
 
 - **WHEN** the summary task composes a digest from logged actions that carry links
-- **THEN** each such item is rendered as a Slack hyperlink (`<url|label>`) to its PR, Slack thread, or external surface
+- **THEN** each such item is rendered as a Slack hyperlink (`<url|label>`) to its PR, Slack thread, or external surface, rather than as plain text
 
 #### Scenario: Digest does not unfurl its links
 
@@ -544,6 +671,43 @@ Token usage is captured at session finalization, which runs whenever a work fire
 - **WHEN** the summary task fires and the window had no sessions
 - **THEN** `totalUsage` is zero and the digest renders the usage line from its zero `summary` (`🧮 Spend: ~$0.00 · 0 tokens`), not omitted
 
+### Requirement: Summary digest reports spend
+
+The summary digest SHALL report the approximate dollar cost and total tokens consumed over the reporting window by calling `find_recent_interactions` scoped to the idler's system actor (`plugin: "idler"`) with `trigger_type: "scheduled"`, `include: ["usage"]`, and a lower bound matching the activity log's window, rendering the returned `totalUsage` as a spend line `🧮 Spend: <totalUsage.summary>`.
+
+#### Scenario: Claude copies the server summary
+
+- **WHEN** the digest renders the spend line
+- **THEN** it copies the server-formatted `summary` verbatim
+- **AND** Claude does not compute or reformat any usage figure itself
+
+#### Scenario: Usage-only request stays bounded
+
+- **WHEN** the summary requests the usage section alone (no entries)
+- **THEN** the tool result stays bounded, so the aggregate is always readable regardless of how many fires ran in the window
+
+#### Scenario: Usage line is omitted only on a failed call
+
+- **WHEN** the digest is composed
+- **THEN** it renders the usage line directly from `totalUsage`, which is always present (zero when the window had no sessions)
+- **AND** it omits the line ONLY if the `find_recent_interactions` call itself fails, in which case the digest still posts
+
+#### Scenario: Usage is captured at session finalization
+
+- **WHEN** a work fire executes, whether or not it posts visible output
+- **THEN** its token usage is captured at session finalization
+- **AND** the reported figures therefore reflect every work fire in the window, not only the fires that produced visible Slack messages
+
+### Requirement: Spend window matches the activity log window
+
+The spend window SHALL be the same as the activity log's window. When the log is cleared, the plugin SHALL record the clear time server-side as `windowStart` (epoch milliseconds) in the activity file, `read_activity` SHALL return it, and the summary SHALL pass it verbatim as `since`. When no `windowStart` has been recorded yet (a log never cleared), `read_activity` SHALL return `windowStart: null` and the summary SHALL use `since_hours: 24`.
+
+#### Scenario: Claude computes no timestamp
+
+- **WHEN** the summary sets the spend window's lower bound
+- **THEN** it uses `windowStart` or `since_hours: 24` as returned
+- **AND** Claude does not compute any timestamp itself
+
 ### Requirement: Two-layer instructions
 
 The plugin SHALL ship behavior/contract instructions as topic-scoped content (the kind ladder, one-step-per-tick discipline, never-merge, the proof-required rule, ask-vs-proceed judgment, comment-writing guidance, and the activity-log contract), pre-attached to its task specs. It SHALL read sourcing/fetch instructions from an admin-editable file at `data/plugins/idler/fetch-instructions.md`. Editing the fetch instructions SHALL NOT alter the shipped behavior instructions.
@@ -566,7 +730,7 @@ The plugin SHALL ship behavior/contract instructions as topic-scoped content (th
 
 ### Requirement: Safety rails for autonomous operation
 
-The plugin SHALL enforce a repository allowlist (only allowlisted repos may be acted upon), a per-fire action cap, and a per-night action cap. For cap purposes an **action** is a code-changing event (a `propose_change`/implement, a continue-push, or any push to a PR) — read-only triage and review/approval do NOT consume the cap. When the per-fire cap is reached the work task stops code-changing kinds for that fire; when the per-night cap is reached, further fires in the window skip code-changing kinds but MAY still triage/review. A worktree execution failure SHALL be recorded on the unit and sink its priority for retry on a later window rather than bricking the unit.
+The plugin SHALL enforce a repository allowlist (only allowlisted repos may be acted upon), a per-fire action cap, and a per-night action cap, where an **action** is a code-changing event (a `propose_change`/implement, a continue-push, or any push to a PR). A worktree execution failure SHALL be recorded on the unit and sink its priority for retry on a later window rather than bricking the unit.
 
 #### Scenario: Non-allowlisted repo is never touched
 
@@ -585,7 +749,12 @@ The plugin SHALL enforce a repository allowlist (only allowlisted repos may be a
 
 - **GIVEN** the per-fire action cap is reached within a single work fire
 - **WHEN** the work task would take another code-changing step
-- **THEN** it stops and logs the cap as the reason for that fire
+- **THEN** it stops code-changing kinds for that fire and logs the cap as the reason
+
+#### Scenario: Read-only work does not consume the cap
+
+- **WHEN** the work task performs read-only triage or posts a review/approval
+- **THEN** neither the per-fire nor the per-night action cap is consumed
 
 #### Scenario: Execution failure is recorded, not terminal
 
@@ -596,7 +765,13 @@ The plugin SHALL enforce a repository allowlist (only allowlisted repos may be a
 
 ### Requirement: Configurable work sources
 
-The plugin SHALL support sourcing candidate work from: configured Slack channels (unhandled issues/requests, including bot-posted alert channels such as a Sentry `#sentry-alerts` channel), an external tracker via MCP (e.g. Asana tasks or Sentry issues), Clack's own open pull requests, recently-updated core memory entries (gated by `sources.scanMemory`, default `true`), and a free-form admin fetch-instruction document. The mapping from a source to a ledger reference's `howToRead`/`howToComment` recipe SHALL be driven by the fetch instructions, not hard-coded per source — with ONE exception: for references that point at a pull request, review detection SHALL follow the shipped behavior contract's canonical PR review check (see "Canonical PR review check"), which takes precedence over the recipe text; the recipe continues to drive reading/commenting for non-PR surfaces and for PR concerns other than review detection. When a channel source carries bot-posted alerts whose detail lives in attachments/blocks, the plugin SHALL extract the entity (e.g. the Sentry issue title + short-id/URL) — reading the message permalink via `fetch_slack_message` when the channel overview is insufficient — and key the unit by the entity's stable id. The `sources.scanMemory` flag SHALL default to `true`, and a persisted `sources` object lacking the field SHALL be read as `true`.
+The plugin SHALL support sourcing candidate work from: configured Slack channels (unhandled issues/requests, including bot-posted alert channels such as a Sentry `#sentry-alerts` channel), an external tracker via MCP (e.g. Asana tasks or Sentry issues), Clack's own open pull requests, recently-updated core memory entries (gated by `sources.scanMemory`, default `true`), and a free-form admin fetch-instruction document.
+
+#### Scenario: Missing scanMemory reads as enabled
+
+- **GIVEN** a persisted `sources` object lacking `scanMemory`
+- **WHEN** the config is loaded
+- **THEN** `sources.scanMemory` is read as `true`, its default
 
 #### Scenario: Slack channel issue becomes a unit
 
@@ -638,9 +813,46 @@ The plugin SHALL support sourcing candidate work from: configured Slack channels
 - **THEN** review detection follows the canonical PR review check from the shipped behavior contract
 - **AND** the recipe still governs the unit's non-PR surfaces and non-review PR concerns
 
+### Requirement: Fetch instructions drive reference recipes
+
+The mapping from a source to a ledger reference's `howToRead`/`howToComment` recipe SHALL be driven by the fetch instructions, not hard-coded per source — with ONE exception: for references that point at a pull request, review detection SHALL follow the shipped behavior contract's canonical PR review check (see "Canonical PR review check"), which takes precedence over the recipe text.
+
+#### Scenario: Recipe drives everything but PR review detection
+
+- **WHEN** a fire reads or comments on a reference
+- **THEN** the recipe drives reading/commenting for non-PR surfaces and for PR concerns other than review detection
+
+### Requirement: Bot-posted alerts are keyed by their entity
+
+When a channel source carries bot-posted alerts whose detail lives in attachments/blocks, the plugin SHALL extract the entity (e.g. the Sentry issue title + short-id/URL) and key the unit by the entity's stable id.
+
+#### Scenario: Insufficient overview reads the permalink
+
+- **GIVEN** the channel overview does not show enough of an alert to extract its entity
+- **WHEN** sync processes the alert
+- **THEN** it reads the message permalink via `fetch_slack_message` to extract the entity
+
 ### Requirement: Recently-updated memory scan during sync
 
-When `sources.scanMemory` is enabled, EVERY sync fire — light and deep — SHALL triage recently-changed memory: reading a generous recency-ordered page via the existing `recall` tool (no query, newest `updatedAt` first), classifying the whole page from each entry's idler slice, and THEN taking up to a small number of candidates (classify-then-take, so it slides past already-triaged newest entries to reach older untriaged ones). A candidate SHALL be adopted as a work unit via `upsert_idea` — keyed by its existing stable id, with the same `getArchived` regression-enrichment as other sources — only when it is clearly actionable AND concerns an allowlisted repo; otherwise the sync SHALL mark it as not-idler-work rather than adopt it. On a LIGHT fire, an empty candidate set SHALL end the fire immediately (per "Light sync fire is memory-triage-only with early exit"); on a DEEP fire, the rest of the maintenance pass proceeds regardless. Because `remember` stamps the current time on every content write, newly-remembered or re-remembered entries sort to the top of the page, so the scan reliably catches new memory without a persisted cursor. The scan SHALL NOT introduce a new tool and SHALL NOT modify the core `recall` or `remember` tools.
+When `sources.scanMemory` is enabled, EVERY sync fire — light and deep — SHALL triage recently-changed memory: reading a generous recency-ordered page via the existing `recall` tool (no query, newest `updatedAt` first), classifying the whole page from each entry's idler slice, and THEN taking up to a small number of candidates. The scan SHALL NOT introduce a new tool and SHALL NOT modify the core `recall` or `remember` tools.
+
+#### Scenario: Classify-then-take reaches older untriaged entries
+
+- **GIVEN** the newest entries on the page are already triaged
+- **WHEN** a sync fire classifies the page
+- **THEN** it slides past them to take older untriaged candidates
+
+#### Scenario: Empty candidate set by tier
+
+- **WHEN** triage yields no candidates
+- **THEN** a LIGHT fire ends immediately (per "Light sync fire is memory-triage-only with early exit")
+- **AND** a DEEP fire proceeds with the rest of the maintenance pass regardless
+
+#### Scenario: New memory surfaces without a cursor
+
+- **WHEN** an entry is newly remembered or re-remembered
+- **THEN** `remember` stamps the current time on the content write, so the entry sorts to the top of the page
+- **AND** the scan reliably catches new memory without a persisted cursor
 
 #### Scenario: Actionable memory entry is adopted
 
@@ -673,9 +885,26 @@ When `sources.scanMemory` is enabled, EVERY sync fire — light and deep — SHA
 - **THEN** both perform the memory triage step
 - **AND** only the deep fire continues into quick-fetch, coldest rotation, and discovery
 
+### Requirement: Memory candidates are adopted only when actionable and allowlisted
+
+A memory candidate SHALL be adopted as a work unit via `upsert_idea` — keyed by its existing stable id, with the same `getArchived` regression-enrichment as other sources — only when it is clearly actionable AND concerns an allowlisted repo; otherwise the sync SHALL mark it as not-idler-work rather than adopt it.
+
+#### Scenario: Actionable entry outside the allowlist is marked not-idler-work
+
+- **GIVEN** an untriaged, clearly actionable memory entry about a repo not on the allowlist
+- **WHEN** a sync fire's triage runs
+- **THEN** it is marked as not-idler-work rather than adopted
+
 ### Requirement: Discovery sync fire scans all enabled sources
 
-The discovery sync fire SHALL perform external discovery covering ALL enabled sources (channels, tracker, own PRs) in one fire — not a round-robin — per the admin fetch-instructions document, which SHALL be interpolated into its prompt. For each NEW item (no live memory entry) it SHALL first check `get_archived` by stable id (enriching on a hit, never skipping), then create the unit via `upsert_idea` keyed by the stable source-entity id with populated reference recipes, what/why, and a best-guess `staleAfter`. The discovery fire SHALL NOT run memory triage, the coldest rotation, or quick-fetch/close-resolved — those belong to the maintenance fire. It SHALL make no code changes and post nothing to any channel, ending via `skip_response`.
+The discovery sync fire SHALL perform external discovery covering ALL enabled sources (channels, tracker, own PRs) in one fire — not a round-robin — per the admin fetch-instructions document, which SHALL be interpolated into its prompt. It SHALL NOT run memory triage, the coldest rotation, or quick-fetch/close-resolved, SHALL make no code changes, and SHALL post nothing to any channel, ending via `skip_response`.
+
+#### Scenario: New items are checked against the archive first
+
+- **GIVEN** a discovered item with no live memory entry
+- **WHEN** the discovery fire records it
+- **THEN** it first checks `get_archived` by stable id, enriching on a hit and never skipping
+- **AND** then creates the unit via `upsert_idea` keyed by the stable source-entity id with populated reference recipes, what/why, and a best-guess `staleAfter`
 
 #### Scenario: All enabled discovery sources are scanned each discovery fire
 
@@ -693,10 +922,23 @@ The discovery sync fire SHALL perform external discovery covering ALL enabled so
 
 - **WHEN** the discovery sync fire runs
 - **THEN** it does not run memory triage, does not re-verify coldest units, and does not close resolved units
+- **AND** those steps belong to the maintenance fire
 
 ### Requirement: Deep-tier sync prompts carry warm-up and result-budget directives
 
-Every deep-tier sync prompt (deep/maintenance, discovery, and the combined fallback) SHALL include: (a) a **batched warm-up directive** — identify every deferred tool schema the fire needs and load them ALL in a single message of batched `ToolSearch` calls, never one `ToolSearch` per turn; and (b) **result-budget directives** — page `fetch_channel_messages` with an explicit small limit, use `Read` with line ranges rather than whole files, prefer targeted Grep during re-verification, and on a file-offloaded oversized result re-call the tool with a smaller limit instead of reading the offload file. The light prompt is exempt: its toolbelt is always-on (nothing to warm up) and its existing hard-budget rules (recall cap, no codebase reads, offload-file ban) are stricter than the shared directives.
+Every deep-tier sync prompt (deep/maintenance, discovery, and the combined fallback) SHALL include: (a) a **batched warm-up directive** — identify every deferred tool schema the fire needs and load them ALL in a single message of batched `ToolSearch` calls, never one `ToolSearch` per turn; and (b) **result-budget directives**. The light prompt SHALL be exempt.
+
+#### Scenario: Result-budget directives
+
+- **WHEN** a deep-tier sync prompt is built
+- **THEN** it directs paging `fetch_channel_messages` with an explicit small limit, using `Read` with line ranges rather than whole files, and preferring targeted Grep during re-verification
+- **AND** on a file-offloaded oversized result, re-calling the tool with a smaller limit instead of reading the offload file
+
+#### Scenario: Light prompt is exempt by construction
+
+- **WHEN** the light sync prompt is built
+- **THEN** it carries neither directive, because its toolbelt is always-on (nothing to warm up)
+- **AND** its existing hard-budget rules (recall cap, no codebase reads, offload-file ban) are stricter than the shared directives
 
 #### Scenario: Prompts instruct a single batched schema warm-up
 
@@ -710,7 +952,7 @@ Every deep-tier sync prompt (deep/maintenance, discovery, and the combined fallb
 
 ### Requirement: Configurable work-fire cadence
 
-The idler config SHALL expose a `workEveryMinutes` field — the number of minutes between work-task fires inside `workHours`. The value MUST be an integer divisor of 60 within [5, 60] (`5, 6, 10, 12, 15, 20, 30, 60`) so every accepted cadence tiles each hour evenly; validation SHALL reject any other value with an error naming the accepted set, never silently snapping. The field SHALL default to `30` when absent. The admin-gated `set_idler_config` tool SHALL accept a `workEveryMinutes` argument validated through the same schema, and a saved change SHALL take effect through the existing config-watcher → re-reconcile path without a restart.
+The idler config SHALL expose a `workEveryMinutes` field — the number of minutes between work-task fires inside `workHours` — whose value MUST be an integer divisor of 60 within [5, 60] (`5, 6, 10, 12, 15, 20, 30, 60`), defaulting to `30` when absent. The admin-gated `set_idler_config` tool SHALL accept a `workEveryMinutes` argument validated through the same schema.
 
 #### Scenario: Absent field defaults to 30
 
@@ -722,6 +964,8 @@ The idler config SHALL expose a `workEveryMinutes` field — the number of minut
 
 - **WHEN** a config with `workEveryMinutes: 25` is validated
 - **THEN** validation fails with an error naming the accepted divisors (`5, 6, 10, 12, 15, 20, 30, 60`)
+- **AND** the value is never silently snapped to an accepted one
+- **AND** the accepted set is exactly the cadences that tile each hour evenly
 
 #### Scenario: Out-of-range cadence is rejected
 
@@ -733,10 +977,11 @@ The idler config SHALL expose a `workEveryMinutes` field — the number of minut
 - **GIVEN** a running idler with `workEveryMinutes: 30`
 - **WHEN** an admin sets `workEveryMinutes: 15` via `set_idler_config`
 - **THEN** the config is re-validated and saved, and the next reconcile rebuilds the work spec at the new cadence without a process restart
+- **AND** the change takes effect through the existing config-watcher → re-reconcile path
 
 ### Requirement: Tripped-breaker work fires early-exit near-free
 
-When the `list_top_ideas` result reports `nightBreaker.tripped: true`, the work fire SHALL end immediately via skip — no `record_fire_outcome` call, no `attach_integration`, no ledger writes, no further tool calls. The early-exit is a prompt contract over the unchanged cron layout (no cron mutation mid-night, no spec pause). The contract fails open: a fire that ignores the flag proceeds as a normal cheap-first fire, costing the ordinary empty-fire price with no correctness impact.
+When the `list_top_ideas` result reports `nightBreaker.tripped: true`, the work fire SHALL end immediately via skip — no `record_fire_outcome` call, no `attach_integration`, no ledger writes, no further tool calls. The early-exit SHALL be a prompt contract over the unchanged cron layout, and it SHALL fail open.
 
 #### Scenario: Tripped fire ends in two turns
 
@@ -755,6 +1000,7 @@ When the `list_top_ideas` result reports `nightBreaker.tripped: true`, the work 
 - **GIVEN** the breaker is tripped but the fire proceeds past the flag
 - **WHEN** the fire runs the cheap-first path
 - **THEN** it behaves as an ordinary empty fire (ledger check, empty record, skip) with no incorrect action taken
+- **AND** it costs the ordinary empty-fire price, with no correctness impact
 
 ### Requirement: The breaker never starves the idler's own async loops
 

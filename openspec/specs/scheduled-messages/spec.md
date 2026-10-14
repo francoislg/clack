@@ -5,9 +5,13 @@ Scheduled message tools allowing users to schedule, list, and cancel future Slac
 ## Requirements
 ### Requirement: Scheduled Cron-Job Prompt Format Guidance Uses Blocks Vocabulary
 
-Scheduled cron-job prompt text (the `jobs[].prompt` field of `data/state/cron-jobs.json`) SHALL, when it references response formatting, layout, or markdown patterns, use the blocks vocabulary defined in the `clack-tool-response` capability (`header`, `section`, `context`, `divider`, `image`, `fields`). Prompts that do not reference formatting remain free-text instructions for Claude to run at fire time, with delivery handled by `submit_response` as for any other Claude run.
+Scheduled cron-job prompt text (the `jobs[].prompt` field of `data/state/cron-jobs.json`) SHALL, when it references response formatting, layout, or markdown patterns, use the blocks vocabulary defined in the `clack-tool-response` capability (`header`, `section`, `context`, `divider`, `image`, `fields`).
 
-There is no schema change on the `CronJob` type — the `prompt` field remains `string`. This requirement governs the *content* of prompts with format guidance, not the storage shape.
+#### Scenario: prompt storage shape is a plain string
+
+- **WHEN** a cron job's prompt is stored
+- **THEN** the `CronJob` type's `prompt` field is a `string` with no schema change
+- **AND** this requirement governs the *content* of prompts with format guidance, not the storage shape
 
 #### Scenario: format-agnostic prompt runs without special handling
 
@@ -15,6 +19,7 @@ There is no schema change on the `CronJob` type — the `prompt` field remains `
 - **WHEN** the cron scheduler fires the job
 - **THEN** Claude runs with the prompt as input and calls `submit_response` with blocks as with any other trigger
 - **AND** the scheduler does not inject any format-specific guidance
+- **AND** such prompts remain free-text instructions for Claude to run at fire time, with delivery handled by `submit_response` as for any other Claude run
 
 #### Scenario: format-guided prompt drives block-aware response
 
@@ -243,11 +248,15 @@ The scheduled message tools SHALL only be available when `config.cron.userSchedu
 
 ### Requirement: Attached Topics On User-Created Schedules
 
-The cron-job-backed schedule tools `create_scheduled_message` and `update_scheduled_message` SHALL accept an optional `attached_topics: string[]` argument mapped onto the existing `CronJob.attachedTopics` field. When `create_scheduled_message` is called WITHOUT the argument, the created job SHALL default to `attachedTopics: ["response-rendering"]` so user-created schedules keep rich-output quality. `update_scheduled_message` SHALL support replacing the list and clearing it with an empty array (matching the persistence layer's existing semantics). Supplied topic names SHALL be validated at write time against known topics (topic folders across the role chain, plugin virtual defaults, and registry names); unknown names SHALL be rejected with an error that names the invalid entries and lists the known topic names so the caller can correct the request. The Slack-API `schedule_reminder` tool (one-shot `chat.scheduleMessage`, no Claude session at delivery) SHALL NOT gain the argument.
+The cron-job-backed schedule tools `create_scheduled_message` and `update_scheduled_message` SHALL accept an optional `attached_topics: string[]` argument mapped onto the existing `CronJob.attachedTopics` field. When `create_scheduled_message` is called WITHOUT the argument, the created job SHALL default to `attachedTopics: ["response-rendering"]` so user-created schedules keep rich-output quality.
 
-A topic that names a registered integration SHALL pre-load that integration's MCP server when the job fires (per the `lazy-mcp-loading` capability), and the `attached_topics` argument description SHALL say so, so a job that uses an integration on every fire declares it once instead of attaching it mid-run.
+#### Scenario: Update replaces or clears the list
+- **WHEN** `update_scheduled_message` is called with `attached_topics`
+- **THEN** it SHALL replace the list, or clear it when given an empty array (matching the persistence layer's existing semantics)
 
-Existing non-plugin-managed cron jobs missing `attachedTopics` SHALL be stamped with `["response-rendering"]` by a boot migration; plugin-managed jobs are left untouched (plugin reconcile owns their specs).
+#### Scenario: schedule_reminder has no attached_topics
+- **WHEN** the Slack-API `schedule_reminder` tool (one-shot `chat.scheduleMessage`, no Claude session at delivery) is inspected
+- **THEN** it SHALL NOT carry the `attached_topics` argument
 
 #### Scenario: Default on create
 - **WHEN** `create_scheduled_message` creates a job without `attached_topics`
@@ -272,4 +281,30 @@ Existing non-plugin-managed cron jobs missing `attachedTopics` SHALL be stamped 
 - **WHEN** the job fires
 - **THEN** the session starts with the `metabase` server in its `mcpServers` option
 - **AND** the `metabase` tools are in the session's tool list from the first turn, so the run uses them without calling `attach_integration`
+
+### Requirement: Attached Topic Names Are Validated At Write Time
+
+Topic names supplied through `attached_topics` SHALL be validated at write time against known topics (topic folders across the role chain, plugin virtual defaults, and registry names); unknown names SHALL be rejected with an error that names the invalid entries and lists the known topic names so the caller can correct the request.
+
+#### Scenario: Unknown topic on create lists the known names
+- **WHEN** `create_scheduled_message` is called with an `attached_topics` entry that names no known topic
+- **THEN** the tool returns an error naming the invalid entry and listing the known topic names
+- **AND** no job is created
+
+### Requirement: Integration Topics Pre-Load Their Server On Fire
+
+A topic that names a registered integration SHALL pre-load that integration's MCP server when the job fires (per the `lazy-mcp-loading` capability), and the `attached_topics` argument description SHALL say so, so a job that uses an integration on every fire declares it once instead of attaching it mid-run.
+
+#### Scenario: Argument description names the pre-load
+- **WHEN** the `attached_topics` argument description is read
+- **THEN** it states that a topic naming a registered integration pre-loads that integration's MCP server when the job fires
+
+### Requirement: Boot Migration Stamps User Schedules With Response Rendering
+
+Existing non-plugin-managed cron jobs missing `attachedTopics` SHALL be stamped with `["response-rendering"]` by a boot migration; plugin-managed jobs are left untouched (plugin reconcile owns their specs).
+
+#### Scenario: Plugin-managed job without topics is left alone
+- **GIVEN** a plugin-managed cron job with no `attachedTopics`
+- **WHEN** the boot migration runs
+- **THEN** the job is unchanged, because plugin reconcile owns its spec
 

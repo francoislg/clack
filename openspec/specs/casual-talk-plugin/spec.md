@@ -23,7 +23,7 @@ The `casual-talk` plugin SHALL be registered alongside existing Clack plugins (`
 
 ### Requirement: Plugin Config File
 
-The plugin SHALL persist its config at `data/plugins/casual-talk/config.json`. The file SHALL be validated by a Zod schema with the shape:
+The plugin SHALL persist its config at `data/plugins/casual-talk/config.json`, validated by a Zod schema with the shape:
 
 ```ts
 interface CasualTalkConfig {
@@ -36,15 +36,6 @@ interface CasualTalkConfig {
   useBuiltinFallbackTopics: boolean;
 }
 ```
-
-Constraints:
-
-- `workHours.start` and `workHours.end` are integers in `[0, 23]` with `start < end` (no wrap-around v1).
-- `workHours.tz` is a non-empty IANA timezone string.
-- `workHours.days` is a non-empty array of integers in `[0, 6]` (Sun=0, Sat=6).
-- `die`, when present, is an integer `>= 1`.
-- `channels` entries that are strings or objects with `id` SHALL pass the same Slack channel ID shape check used elsewhere (`isChannelId`).
-- `useBuiltinFallbackTopics` is a boolean. Its Zod schema SHALL apply a default of `true` (`z.boolean().default(true)`) so config files written before this field existed continue to parse; the field materializes on the next config save.
 
 When the file is missing, the plugin SHALL create it on first load with these defaults: `enabled: false`, `channels: []`, `workHours: { start: 9, end: 17, tz: "UTC", days: [1, 2, 3, 4, 5] }`, `expectedRate: "daily"`, `smallTalkTopics: []`, `useBuiltinFallbackTopics: true`.
 
@@ -61,6 +52,17 @@ When the file is missing, the plugin SHALL create it on first load with these de
 - **GIVEN** a `data/plugins/casual-talk/config.json` that omits `useBuiltinFallbackTopics` (written before this field existed)
 - **WHEN** the plugin loads
 - **THEN** parsing succeeds and the resolved config has `useBuiltinFallbackTopics: true`
+- **AND** `useBuiltinFallbackTopics` is a boolean whose Zod schema applies a default of `true` (`z.boolean().default(true)`)
+- **AND** the field materializes on the next config save
+
+#### Scenario: Config round-trips through I/O
+
+- **WHEN** the plugin reads and re-writes the config file with no mutations
+- **THEN** the resulting file is byte-identical (to the extent JSON.stringify is stable for the shape)
+
+### Requirement: Casual Talk Config Field Constraints
+
+The config schema SHALL require `workHours.start` and `workHours.end` to be integers in `[0, 23]` with `start < end` (no wrap-around v1), `workHours.tz` a non-empty IANA timezone string, `workHours.days` a non-empty array of integers in `[0, 6]` (Sun=0, Sat=6), and `die`, when present, an integer `>= 1`. `channels` entries (strings or objects with `id`) SHALL pass the same Slack channel ID shape check used elsewhere (`isChannelId`).
 
 #### Scenario: Config validation rejects invalid workHours
 
@@ -69,28 +71,31 @@ When the file is missing, the plugin SHALL create it on first load with these de
 - **THEN** the plugin records a load error via `sdk.error(...)` describing the wrap-around violation
 - **AND** no cron spec is reconciled (the prior reconciled spec, if any, is left for the next clean load to handle)
 
-#### Scenario: Config round-trips through I/O
+#### Scenario: Channel entries are shape-checked
 
-- **WHEN** the plugin reads and re-writes the config file with no mutations
-- **THEN** the resulting file is byte-identical (to the extent JSON.stringify is stable for the shape)
+- **WHEN** a `channels` entry (a string or an object's `id`) fails `isChannelId`
+- **THEN** the config fails validation
 
 ### Requirement: Chattiness Heuristic
 
-The plugin SHALL compute a target roll-die size `N` from the config's `expectedRate` and `workHours`, used to drive a "post if rolled-1-out-of-N" decision per cron tick.
+The plugin SHALL compute a target roll-die size `N` from the config's `expectedRate` and `workHours`, driving a "post if rolled-1-out-of-N" decision per cron tick. If `config.die` is set, it SHALL be used verbatim and `expectedRate` SHALL be ignored. The result SHALL be rounded to the nearest integer, clamped to `>= 1` (a die of size 1 means every tick fires), and surfaced in the cron prompt for transparency, e.g. "(rate: daily ≈ 1/32)".
 
-The mapping SHALL be:
+#### Scenario: Explicit die overrides expectedRate
 
-- `ticks_per_day = (workHours.end - workHours.start) * 4`
-- `ticks_per_week = ticks_per_day * workHours.days.length`
-- `"hourly"` → `ticks_per_day / 8`
-- `"2-per-day"` → `ticks_per_day / 2`
-- `"daily"` → `ticks_per_day`
-- `"2-per-week"` → `ticks_per_week / 2`
-- `"weekly"` → `ticks_per_week`
+- **GIVEN** `expectedRate: "hourly"` and `die: 17`
+- **WHEN** the heuristic runs
+- **THEN** `die === 17` (the named rate is ignored)
 
-If `config.die` is set, it SHALL be used verbatim and `expectedRate` SHALL be ignored.
+#### Scenario: Die clamps to 1 minimum
 
-The result SHALL be rounded to the nearest integer and clamped to `>= 1` (a die of size 1 means every tick fires). The plugin SHALL surface the resolved value in the cron prompt for transparency, e.g. "(rate: daily ≈ 1/32)".
+- **GIVEN** a config that would compute `die <= 0` (e.g., a configuration error)
+- **WHEN** the heuristic runs
+- **THEN** the result is clamped to `1`
+- **AND** a warning is logged via `sdk.logger.warn`
+
+### Requirement: Chattiness Rate Mapping
+
+The heuristic SHALL use `ticks_per_day = (workHours.end - workHours.start) * 4` and `ticks_per_week = ticks_per_day * workHours.days.length`, and SHALL map `"hourly"` → `ticks_per_day / 8`, `"2-per-day"` → `ticks_per_day / 2`, `"daily"` → `ticks_per_day`, `"2-per-week"` → `ticks_per_week / 2`, and `"weekly"` → `ticks_per_week`.
 
 #### Scenario: Heuristic for daily over 9-16 weekdays
 
@@ -105,19 +110,6 @@ The result SHALL be rounded to the nearest integer and clamped to `>= 1` (a die 
 - **WHEN** the heuristic runs
 - **THEN** `ticks_per_day = 32`, `ticks_per_week = 160`
 - **AND** `die === 160`
-
-#### Scenario: Explicit die overrides expectedRate
-
-- **GIVEN** `expectedRate: "hourly"` and `die: 17`
-- **WHEN** the heuristic runs
-- **THEN** `die === 17` (the named rate is ignored)
-
-#### Scenario: Die clamps to 1 minimum
-
-- **GIVEN** a config that would compute `die <= 0` (e.g., a configuration error)
-- **WHEN** the heuristic runs
-- **THEN** the result is clamped to `1`
-- **AND** a warning is logged via `sdk.logger.warn`
 
 ### Requirement: Cron-Expression Builder
 
@@ -141,19 +133,6 @@ The `<end - 1>` form is deliberate: a `workHours.end: 16` means "stop at 4pm" (n
 
 The plugin SHALL produce exactly one `CronJobSpec` and reconcile it via `sdk.reconcileCronJobs("casual-talk", [spec])` whenever its config is loaded or mutated. The spec SHALL be channelless (no `channel` field — depends on `channelless-cron-jobs`). When `config.enabled === false`, the plugin SHALL reconcile with `[]` so any previously-reconciled spec is removed.
 
-The spec SHALL set:
-
-- `specKey: "chatter"`
-- `cronExpression`: from the cron-expression builder
-- `timezone`: from `workHours.tz`
-- `submitResponseMode`: `"optional-post-to"`
-- `requiredTools`: `["mcp__clack__random_roll"]`
-- `attachedTopics`: `["casual-talk"]` — the persona only; `response-rendering` is NOT pre-attached (it is attached at hit time per the prompt's on-hit directive)
-- `prompt`: the assembled prompt (see "Prompt Assembly")
-- `name`: a short human-readable label (e.g., `"Casual chatter"`)
-
-The `"optional-post-to"` mode (not `"skipped"`) is REQUIRED so the run can deliver via `deliver_to`: casual-talk's deliverable is a `deliver_to` entry to a runtime-chosen channel, and `"skipped"` would strip the `deliver_to` field, leaving the run with no delivery path. This resolves the prior contradiction between the declared mode and the mandated `deliver_to` delivery. (Channelless runs are mechanically forced to `"optional-post-to"` regardless — see `submit-response-mode` — so this declaration documents intent and stays correct if the channelless rule is ever scoped differently.)
-
 #### Scenario: Reconcile with enabled config creates one channelless spec
 
 - **GIVEN** a valid config with `enabled: true` and at least one channel
@@ -171,6 +150,26 @@ The `"optional-post-to"` mode (not `"skipped"`) is REQUIRED so the run can deliv
 - **THEN** `sdk.reconcileCronJobs("casual-talk", [])` is called
 - **AND** the prior cron job is removed
 
+### Requirement: Chatter Spec Fields
+
+The chatter spec SHALL set `specKey: "chatter"`, `cronExpression` from the cron-expression builder, `timezone` from `workHours.tz`, `submitResponseMode: "optional-post-to"`, `requiredTools: ["mcp__clack__random_roll"]`, `attachedTopics: ["casual-talk"]` (the persona only), `prompt` (the assembled prompt, see "Prompt Assembly"), and `name` (a short human-readable label, e.g., `"Casual chatter"`).
+
+#### Scenario: response-rendering is attached at hit time
+
+- **WHEN** the chatter spec is built
+- **THEN** its `attachedTopics` does NOT include `response-rendering`
+- **AND** `response-rendering` is attached at hit time per the prompt's on-hit directive
+
+### Requirement: Chatter Spec Delivers Through optional-post-to
+
+The chatter spec SHALL use the `"optional-post-to"` mode (not `"skipped"`) so the run can deliver via `deliver_to`: casual-talk's deliverable is a `deliver_to` entry to a runtime-chosen channel, and `"skipped"` would strip the `deliver_to` field, leaving the run with no delivery path.
+
+#### Scenario: Declaration documents intent for channelless runs
+
+- **GIVEN** channelless runs are mechanically forced to `"optional-post-to"` regardless (see `submit-response-mode`)
+- **WHEN** the chatter spec declares `submitResponseMode: "optional-post-to"`
+- **THEN** the declaration documents intent and stays correct if the channelless rule is ever scoped differently
+
 #### Scenario: Casual-talk run delivers via deliver_to
 
 - **GIVEN** an enabled casual-talk channelless run that rolls a hit and chooses a destination channel
@@ -181,19 +180,7 @@ The `"optional-post-to"` mode (not `"skipped"`) is REQUIRED so the run can deliv
 
 ### Requirement: Prompt Assembly
 
-The plugin SHALL assemble the cron job's `prompt` at reconcile time as a **lean triggering prompt**: it SHALL embed only the roll step and config-derived context, and SHALL NOT restate the engagement mechanics (channel triage, reacting, posting/termination) — those live in the `casual-talk:engagement` topic (see "Engagement Topic"). The prompt SHALL embed: the resolved die `N`, the rate label, the candidate channel list, the **effective fallback topics**, and the config-dependent skip-strictness variant. The effective fallback topics SHALL be computed from config as follows:
-
-- When `useBuiltinFallbackTopics` is `true`, the effective list is the de-duplicated union of the plugin's built-in topic constant followed by the admin's `smallTalkTopics` (built-ins first, custom appended, duplicates removed preserving first occurrence).
-- When `useBuiltinFallbackTopics` is `false`, the effective list is exactly `smallTalkTopics` (verbatim, the pre-feature behavior).
-
-The prompt SHALL instruct Claude to:
-
-1. Call `random_roll` with `min: 1, max: N, count: 1` as its FIRST action.
-2. If the roll is not `1`: immediately call `submit_response({ skip_response: true })` and end the run, without reading any channel.
-3. If the roll is `1`: BEFORE anything else, call `attach_integration("casual-talk:engagement")` and `attach_integration("response-rendering")`, then engage per the loaded instructions, using the candidate channels and fallback topics embedded in this prompt. This directive SHALL sit directly under the roll instruction in the assembled prompt.
-4. NEVER reveal that this run was triggered by a roll or automation (restated compactly; the full persona constraints live in the engagement topic).
-
-Per-channel context SHALL include the channel ID and, when set on the config entry, the `promptSuggestion` string. The skip-strictness variant SHALL state: with fallback topics configured, skipping a hit is reserved for genuine impossibility; with no fallback topics, a quiet day legitimately ends in a skip (chip-in-only mode).
+The plugin SHALL assemble the cron `prompt` at reconcile time as a **lean triggering prompt** with only the roll step and config-derived context: resolved die `N`, rate label, candidate channel list, **effective fallback topics**, and config-dependent skip-strictness variant. It SHALL NOT restate the engagement mechanics (channel triage, reacting, posting/termination); those live in the `casual-talk:engagement` topic (see "Engagement Topic").
 
 #### Scenario: Prompt embeds the resolved die size
 
@@ -202,13 +189,16 @@ Per-channel context SHALL include the channel ID and, when set on the config ent
 - **THEN** the prompt mentions `1` of `32` as the "post-trigger" outcome
 - **AND** the prompt mentions the resolved rate label (e.g., "rate: daily ≈ 1/32") for transparency
 
-#### Scenario: Prompt embeds candidate channels with promptSuggestion
+#### Scenario: Prompt is lean — engagement mechanics not restated
 
-- **GIVEN** `channels: ["C123", { id: "C456", promptSuggestion: "memes only" }]`
 - **WHEN** the prompt is assembled
-- **THEN** the prompt lists `C123` and `C456` as candidate channels
-- **AND** the prompt notes the `promptSuggestion` "memes only" against `C456`
-- **AND** the prompt does NOT attach a suggestion to `C123`
+- **THEN** the prompt does NOT contain the channel-triage instructions (`fetch_channel_messages` overview mechanics, freshness/human-leaf rules)
+- **AND** the prompt does NOT contain the posting/termination mechanics (`attention_level`, `default_delivery_mode`, react-only termination)
+- **AND** the prompt directs Claude on a hit to attach `casual-talk:engagement` and `response-rendering` and follow the loaded instructions
+
+### Requirement: Effective Fallback Topics
+
+The prompt's effective fallback topics SHALL be computed from config: when `useBuiltinFallbackTopics` is `true`, the de-duplicated union of the plugin's built-in topic constant followed by the admin's `smallTalkTopics` (built-ins first, custom appended, duplicates removed preserving first occurrence); when `useBuiltinFallbackTopics` is `false`, exactly `smallTalkTopics`, verbatim.
 
 #### Scenario: Built-ins enabled with no custom topics uses the built-in list
 
@@ -229,23 +219,50 @@ Per-channel context SHALL include the channel ID and, when set on the config ent
 - **WHEN** the prompt is assembled
 - **THEN** the prompt lists exactly `"food"` and none of the built-in topics
 
+### Requirement: Prompt Channel Context and Skip Strictness
+
+The prompt's per-channel context SHALL include the channel ID and, when set on the config entry, the `promptSuggestion` string. The skip-strictness variant SHALL state: with fallback topics configured, skipping a hit is reserved for genuine impossibility; with no fallback topics, a quiet day legitimately ends in a skip (chip-in-only mode).
+
+#### Scenario: Prompt embeds candidate channels with promptSuggestion
+
+- **GIVEN** `channels: ["C123", { id: "C456", promptSuggestion: "memes only" }]`
+- **WHEN** the prompt is assembled
+- **THEN** the prompt lists `C123` and `C456` as candidate channels
+- **AND** the prompt notes the `promptSuggestion` "memes only" against `C456`
+- **AND** the prompt does NOT attach a suggestion to `C123`
+
+#### Scenario: Fallback topics configured makes skipping a hit exceptional
+
+- **GIVEN** the effective fallback topics are non-empty
+- **WHEN** the prompt is assembled
+- **THEN** the skip-strictness variant states that skipping a hit is reserved for genuine impossibility
+
 #### Scenario: Built-ins disabled with no custom topics has no fallback openers
 
 - **GIVEN** `useBuiltinFallbackTopics: false` and `smallTalkTopics: []`
 - **WHEN** the prompt is assembled
 - **THEN** the prompt indicates there are no fallback topics and states the chip-in-only skip variant (a quiet day legitimately ends in a skip)
 
-#### Scenario: Prompt is lean — engagement mechanics not restated
+### Requirement: Prompt Roll Instructions
+
+The prompt SHALL instruct Claude to call `random_roll` with `min: 1, max: N, count: 1` as its FIRST action; on a roll other than `1`, to immediately call `submit_response({ skip_response: true })` and end the run without reading any channel; on a `1`, BEFORE anything else, to call `attach_integration("casual-talk:engagement")` and `attach_integration("response-rendering")`, then engage per the loaded instructions.
+
+#### Scenario: On-hit directive sits under the roll instruction
 
 - **WHEN** the prompt is assembled
-- **THEN** the prompt does NOT contain the channel-triage instructions (`fetch_channel_messages` overview mechanics, freshness/human-leaf rules)
-- **AND** the prompt does NOT contain the posting/termination mechanics (`attention_level`, `default_delivery_mode`, react-only termination)
-- **AND** the prompt directs Claude on a hit to attach `casual-talk:engagement` and `response-rendering` and follow the loaded instructions
+- **THEN** the on-hit attach directive sits directly under the roll instruction
+- **AND** it tells Claude to engage using the candidate channels and fallback topics embedded in this prompt
+
+#### Scenario: A miss ends the run without reading channels
+
+- **WHEN** the roll is not `1`
+- **THEN** the prompt directs Claude to call `submit_response({ skip_response: true })` immediately and end the run, without reading any channel
 
 #### Scenario: Prompt does NOT reveal the triggering mechanism
 
 - **WHEN** the prompt is assembled
 - **THEN** the prompt instructs Claude to NEVER mention the die roll, the schedule, or "automation" in anything it posts or reacts
+- **AND** this is restated compactly; the full persona constraints live in the engagement topic
 
 #### Scenario: Attach failure on a hit degrades gracefully
 
@@ -454,19 +471,14 @@ The plugin SHALL register tools `enable()` and `disable()` that flip `config.ena
 
 ### Requirement: Tool Labels Include the Changed Value
 
-Tool mappings for admin tools SHALL surface the affected entity in the Slack task card label, per the user's repository preference. Examples:
+Tool mappings for admin tools SHALL surface the affected entity in the Slack task card label, per the user's repository preference.
 
-- `add_channel` → `"Adding casual-talk channel — {id}"`
-- `remove_channel` → `"Removing casual-talk channel — {id}"`
-- `set_channel_prompt_suggestion` → `"Updating channel prompt — {id}"`
-- `add_small_talk_topic` → `"Adding small-talk topic — {topic}"`
-- `remove_small_talk_topic` → `"Removing small-talk topic — {topic}"`
-- `set_expected_rate` → `"Setting expected rate — {rate}"` (or `"— die {die}"` when `die` was supplied; mapping decides)
-- `set_work_hours` → `"Updating casual-talk work hours"`
-- `enable` → `"Enabling casual-talk"`
-- `disable` → `"Disabling casual-talk"`
-- `set_casual_talk_config` → `"Replacing casual-talk config"`
-- `toggle_builtin_fallback_topics` → `"Toggling built-in fallback topics — {enabled}"`
+#### Scenario: Example admin tool labels
+
+- **WHEN** the admin tool mappings render task card labels
+- **THEN** examples are `add_channel` → `"Adding casual-talk channel — {id}"`, `remove_channel` → `"Removing casual-talk channel — {id}"`, `set_channel_prompt_suggestion` → `"Updating channel prompt — {id}"`, `add_small_talk_topic` → `"Adding small-talk topic — {topic}"`, `remove_small_talk_topic` → `"Removing small-talk topic — {topic}"`
+- **AND** `set_expected_rate` → `"Setting expected rate — {rate}"` (or `"— die {die}"` when `die` was supplied; mapping decides), `set_work_hours` → `"Updating casual-talk work hours"`
+- **AND** `enable` → `"Enabling casual-talk"`, `disable` → `"Disabling casual-talk"`, `set_casual_talk_config` → `"Replacing casual-talk config"`, `toggle_builtin_fallback_topics` → `"Toggling built-in fallback topics — {enabled}"`
 
 #### Scenario: Tool label interpolates the channel id
 
@@ -501,7 +513,7 @@ Every config-mutating admin tool SHALL call `sdk.requestSoftRestart(reason)` on 
 
 ### Requirement: Built-in Fallback Topics Constant
 
-The plugin SHALL define a built-in fallback topics constant (`BUILTIN_FALLBACK_TOPICS`) — a small, curated, workplace-safe list of generic small-talk opener ideas — inside the plugin folder. The list SHALL be authored in English only, since topics are Claude-facing prompt content (Claude renders the eventual opener in the configured language per the LANGUAGE directive) and therefore are NOT routed through `sdk.t()`. The constant SHALL avoid politically, religiously, or otherwise sensitive subject matter, since it ships to every deployment.
+The plugin SHALL define a built-in fallback topics constant (`BUILTIN_FALLBACK_TOPICS`) — a small, curated, workplace-safe list of generic small-talk opener ideas — inside the plugin folder. The list SHALL be authored in English only and SHALL avoid politically, religiously, or otherwise sensitive subject matter, since it ships to every deployment.
 
 #### Scenario: Built-in topics are defined and non-empty
 
@@ -512,6 +524,7 @@ The plugin SHALL define a built-in fallback topics constant (`BUILTIN_FALLBACK_T
 
 - **WHEN** built-in topics are emitted into the prompt
 - **THEN** they are taken verbatim from the English constant and are NOT resolved through `sdk.t()`
+- **AND** this holds because topics are Claude-facing prompt content: Claude renders the eventual opener in the configured language per the LANGUAGE directive
 
 ### Requirement: Admin Tool — `toggle_builtin_fallback_topics`
 
@@ -552,7 +565,7 @@ The casual-talk chatter prompt SHALL instruct Claude to set `attention_level: "h
 
 When the plugin does not supply an attention level on a delivery, the default `"off"` SHALL apply (no engagement) — attention is plugin-provided per delivery, not a structural config default.
 
-#### Scenario: Casual opener engages its thread
+#### Scenario: Casual opener thread engagement
 
 - **WHEN** the casual-talk run delivers a fresh opener or a thread reply via `deliver_to`
 - **THEN** the entry carries `attention_level: "high"`
@@ -566,7 +579,7 @@ When the plugin does not supply an attention level on a delivery, the default `"
 
 ### Requirement: Casual Talk Internal Jitter Constant
 
-The casual-talk plugin SHALL set `jitterMinutes` on its `chatter` `CronJobSpec` from a fixed internal constant (kept below the fixed 15-minute cron gap so adjacent fires cannot overlap), so casual-chatter fires no longer always land on the canonical quarter-hour slot. Jitter SHALL NOT be exposed as a `CasualTalkConfig` field — there is no admin knob, no config-schema entry, and no validation for it in the plugin. The plugin consumes the general cron `jitterMinutes` primitive; the chosen value lives in the plugin's own code.
+The casual-talk plugin SHALL set `jitterMinutes` on its `chatter` `CronJobSpec` from a fixed internal constant (kept below the fixed 15-minute cron gap so adjacent fires cannot overlap), so casual-chatter fires do not always land on the canonical quarter-hour slot. Jitter SHALL NOT be exposed as a `CasualTalkConfig` field.
 
 #### Scenario: Chatter spec carries the internal jitter value
 
@@ -574,28 +587,49 @@ The casual-talk plugin SHALL set `jitterMinutes` on its `chatter` `CronJobSpec` 
 - **WHEN** the plugin reconciles its cron jobs
 - **THEN** the `chatter` `CronJobSpec` SHALL carry a non-zero `jitterMinutes` equal to the plugin's internal constant
 - **AND** the value SHALL be strictly less than 15 (the fixed cadence gap)
+- **AND** the plugin consumes the general cron `jitterMinutes` primitive, with the chosen value living in the plugin's own code
 
 #### Scenario: Jitter is not a config field
 
 - **GIVEN** a `data/plugins/casual-talk/config.json`
 - **WHEN** the plugin loads and validates the config
 - **THEN** `jitterMinutes` SHALL NOT be a recognized `CasualTalkConfig` field
+- **AND** there is no admin knob, no config-schema entry, and no validation for it in the plugin
 - **AND** the resolved jitter applied to the cron spec SHALL be independent of the config file contents
 
 ### Requirement: Engagement Topic (`casual-talk:engagement`)
 
-The plugin SHALL register an on-demand server named `engagement` (`sdk.registerMcpServer("engagement", { autoload: false, description })`) with NO tools bound, and SHALL bind the engagement instructions to it via the handle's `addTopicInstruction("user", ...)` — making `casual-talk:engagement` an attachable instructions-only catalog entry. Attaching it SHALL resolve with the `instructions_only` outcome and deliver the engagement content as the tool result.
+The plugin SHALL register an on-demand server named `engagement` (`sdk.registerMcpServer("engagement", { autoload: false, description })`) with NO tools bound, and SHALL bind the engagement instructions to it via the handle's `addTopicInstruction("user", ...)` — making `casual-talk:engagement` an attachable instructions-only catalog entry whose content is static (non-config-derived) guidance.
 
-The engagement content SHALL carry the static (non-config-derived) guidance previously in the cron prompt: channel triage mechanics (`fetch_channel_messages` overview semantics, freshness-by-last-reply, human-leaf/no-pile-on guard, join signals), the reacting guidance (reactable bar, `find_emoji`, existing-reaction preference, volume judgment), and the posting and termination mechanics (single `deliver_to` entry, mandatory `attention_level: "high"` and `default_delivery_mode: "invisible"`, destination picking, react-only vs post termination). The persona constraints themselves SHALL NOT be restated in the topic — they live in the pre-attached `casual-talk` persona topic (loaded on every fire); the engagement content carries only the reaction-scoped extension of the persona's never-reveal rule. Config-derived content (channels, fallback topics, die, skip variant) SHALL NOT appear in the topic — it stays in the reconcile-time prompt so config hot-reload keeps working. The split for skip behavior: the topic carries the GENERIC termination mechanics (react-only → `skip_response`; post → single `deliver_to`), while the skip-STRICTNESS decision rule (how reluctant to skip a hit, which depends on whether fallback topics are configured) lives ONLY in the prompt's config-dependent variant — the topic defers to it by reference.
+#### Scenario: Engagement content covers triage, reacting, and posting
 
-The reacting guidance SHALL additionally direct Claude to:
+- **WHEN** the engagement topic content is registered
+- **THEN** it carries the channel triage mechanics (`fetch_channel_messages` overview semantics, freshness-by-last-reply, human-leaf/no-pile-on guard, join signals)
+- **AND** the reacting guidance (reactable bar, `find_emoji`, existing-reaction preference, volume judgment)
+- **AND** the posting and termination mechanics (single `deliver_to` entry, mandatory `attention_level: "high"` and `default_delivery_mode: "invisible"`, destination picking, react-only vs post termination)
 
-- call `find_emoji` with `query: "*"` and `lore_only: true` ONCE per engagement run before choosing reactions, and pick emojis by semantically matching the message against the returned lore index (falling back to name search / standard emojis when nothing fits); and
-- observe-and-distill: when a custom emoji seen during channel triage shows a clear usage pattern the lore store does not capture — or contradicts — call `describe_emoji` with `source: "observed"`, a paraphrased example (never a verbatim quote, never naming the reactor), and the source message permalink; when observed usage contradicts a `taught` entry, surface the discrepancy rather than overwrite.
+#### Scenario: Persona constraints stay in the persona topic
 
-Lore lookup and capture are BEST-EFFORT: a failing or empty `find_emoji`/`describe_emoji` call SHALL NOT abort the engagement run — Claude falls back to name search or a standard emoji and proceeds to its normal react-or-post termination.
+- **WHEN** the engagement topic content is registered
+- **THEN** it does not restate the persona constraints, which live in the pre-attached `casual-talk` persona topic (loaded on every fire)
+- **AND** it carries only the reaction-scoped extension of the persona's never-reveal rule
 
-Admins MAY override the content via the standard plugin-topic override path (`data/configuration/user/topics/casual-talk:engagement/`).
+#### Scenario: Config-derived content stays in the prompt
+
+- **WHEN** the engagement topic and the cron prompt are assembled
+- **THEN** config-derived content (channels, fallback topics, die, skip variant) does not appear in the topic
+- **AND** it stays in the reconcile-time prompt so config hot-reload keeps working
+
+#### Scenario: Skip strictness lives in the prompt variant
+
+- **WHEN** the engagement topic and the cron prompt are assembled
+- **THEN** the topic carries the GENERIC termination mechanics (react-only → `skip_response`; post → single `deliver_to`)
+- **AND** the skip-STRICTNESS decision rule (how reluctant to skip a hit, which depends on whether fallback topics are configured) lives ONLY in the prompt's config-dependent variant, and the topic defers to it by reference
+
+#### Scenario: Admins override the engagement content
+
+- **WHEN** an admin places override content at the standard plugin-topic override path (`data/configuration/user/topics/casual-talk:engagement/`)
+- **THEN** that content overrides the shipped engagement content
 
 #### Scenario: Attach resolves instructions-only
 
@@ -622,11 +656,18 @@ Admins MAY override the content via the standard plugin-topic override path (`da
 - **THEN** it instructs Claude to call `find_emoji` with `lore_only: true` once per run before reacting
 - **AND** to choose reactions by semantic match against the lore index
 
+#### Scenario: Lore index query and fallback
+
+- **WHEN** the engagement topic content is registered
+- **THEN** the lore index call it instructs is `find_emoji` with `query: "*"` and `lore_only: true`
+- **AND** it directs Claude to fall back to name search / standard emojis when nothing in the lore index fits
+
 #### Scenario: Lore steps are best-effort
 
 - **WHEN** the engagement topic content is registered
 - **THEN** it states that a failed or empty lore lookup/capture does not abort the run
 - **AND** directs Claude to fall back to name search or a standard emoji
+- **AND** to proceed to its normal react-or-post termination
 
 #### Scenario: Observe-and-distill writes observed lore
 
@@ -634,25 +675,28 @@ Admins MAY override the content via the standard plugin-topic override path (`da
 - **THEN** it instructs Claude to record uncaptured custom-emoji usage via `describe_emoji` with `source: "observed"`, a paraphrased example, and the message permalink
 - **AND** to surface (not overwrite) contradictions with `taught` lore
 
+#### Scenario: Observe-and-distill trigger and anonymity
+
+- **WHEN** a custom emoji seen during channel triage shows a clear usage pattern the lore store does not capture — or contradicts
+- **THEN** the engagement content directs Claude to call `describe_emoji` with `source: "observed"`
+- **AND** the example is paraphrased — never a verbatim quote, never naming the reactor
+
 ### Requirement: Casual Posts Follow Their Channel Window On Top-Level Posts
 
-The `casual-talk:engagement` topic SHALL instruct Claude to set `channel_attention_level: "low"` on every TOP-LEVEL `deliver_to` entry — an entry with NO `thread_ts` (a fresh opener or a top-level channel join) — in addition to the `attention_level` it already sets. This seeds an ephemeral channel-conversation window (per `ephemeral-channel-conversations`) anchored to the post, so top-level human replies in the channel about the post engage Clack for the window's lifetime and decay it on unrelated traffic.
-
-The instruction SHALL direct Claude NOT to set `channel_attention_level` on a threaded entry (`thread_ts` present) — core ignores it there and returns a warning, so the thread dial (`attention_level`) is the only engagement lever for a threaded reply.
-
-The seeded level SHALL be `"low"` (never `"medium"` or `"high"`): the window answers only replies that address Clack directly or are clear follow-ups about the post, so unrelated channel traffic is not answered. There SHALL be NO `CasualTalkConfig` field and no admin knob for this level — it is fixed in the engagement instructions, consistent with the plugin-provided-per-delivery attention model.
+The `casual-talk:engagement` topic SHALL instruct Claude to set `channel_attention_level: "low"` on every TOP-LEVEL `deliver_to` entry — an entry with NO `thread_ts` (a fresh opener or a top-level channel join) — in addition to its `attention_level`, and NOT to set it on a threaded entry (`thread_ts` present). The seeded level SHALL be `"low"` (never `"medium"` or `"high"`), with NO `CasualTalkConfig` field and no admin knob for it.
 
 #### Scenario: Top-level opener seeds a low channel window
 
 - **WHEN** the casual-talk run delivers a fresh top-level opener (or a top-level channel join) via `deliver_to` with no `thread_ts`
 - **THEN** the entry carries `channel_attention_level: "low"` in addition to its `attention_level`
-- **AND** an ephemeral channel-conversation window is seeded for the destination channel (per `ephemeral-channel-conversations`)
+- **AND** an ephemeral channel-conversation window is seeded for the destination channel (per `ephemeral-channel-conversations`), anchored to the post
+- **AND** top-level human replies in the channel about the post engage Clack for the window's lifetime, and unrelated traffic decays it
 
 #### Scenario: Threaded entry does not set the channel dial
 
 - **WHEN** the casual-talk run delivers a reply into an existing thread via `deliver_to` (`thread_ts` present)
 - **THEN** the entry does NOT carry `channel_attention_level`
-- **AND** engagement for that reply is governed only by `attention_level`
+- **AND** engagement for that reply is governed only by `attention_level`, since core ignores `channel_attention_level` on a threaded entry and returns a warning
 
 #### Scenario: A related top-level channel reply is answered
 
@@ -671,5 +715,6 @@ The seeded level SHALL be `"low"` (never `"medium"` or `"high"`): the window ans
 
 - **WHEN** the plugin loads and validates `data/plugins/casual-talk/config.json`
 - **THEN** there is no `CasualTalkConfig` field for the channel-window level
-- **AND** the `"low"` seed is fixed in the engagement instructions
+- **AND** the `"low"` seed is fixed in the engagement instructions, consistent with the plugin-provided-per-delivery attention model
+- **AND** the `"low"` level means the window answers only replies that address Clack directly or are clear follow-ups about the post
 

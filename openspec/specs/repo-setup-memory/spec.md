@@ -22,7 +22,13 @@ The system SHALL include the `recall` memory-search tool in both the worker tool
 
 ### Requirement: Keyed setup memory entries
 
-The system SHALL use one living memory entry per repository per run kind to hold learned setup knowledge, keyed `worker-setup:<repo>` for worker runs and `tester-setup:<repo>` for tester runs. The entry SHALL be maintained with replace semantics — re-remembering the id rewrites the entry to the current full recipe — and SHALL NOT carry a `staleAfter.date`, so it is never auto-pruned. The entry's `what` SHALL be free-text markdown structured by prompt convention (Services catalog, Prerequisites, Doc sources, Quirks); no schema change to the memory registry is made.
+The system SHALL use one living memory entry per repository per run kind to hold learned setup knowledge, keyed `worker-setup:<repo>` for worker runs and `tester-setup:<repo>` for tester runs. The entry SHALL be maintained with replace semantics — re-remembering the id rewrites the entry to the current full recipe — and SHALL NOT carry a `staleAfter.date`, so it is never auto-pruned.
+
+#### Scenario: Entry body is convention-structured markdown
+
+- **WHEN** a run writes its setup entry
+- **THEN** the entry's `what` is free-text markdown structured by prompt convention (Services catalog, Prerequisites, Doc sources, Quirks)
+- **AND** no schema change to the memory registry is made
 
 #### Scenario: Entry converges instead of accumulating
 
@@ -46,9 +52,13 @@ The system SHALL use one living memory entry per repository per run kind to hold
 
 ### Requirement: Deterministic learned-notes injection
 
-The system SHALL look up the run kind's keyed setup entry server-side at prompt-build time (`getMemory`) and inject its content into the system prompt as a clearly-labeled notes-from-previous-runs section — for worker runs in the execution prompt assembly, and for tester runs in the tester system prompt (fetched by the caller and passed into the pure prompt builder). When no entry exists, or the lookup fails, the section SHALL be omitted entirely and the run proceeds as a normal cold run — never an error.
+The system SHALL look up the run kind's keyed setup entry server-side at prompt-build time (`getMemory`) and inject its content into the system prompt as a clearly-labeled notes-from-previous-runs section. When no entry exists, or the lookup fails, the section SHALL be omitted entirely and the run proceeds as a normal cold run — never an error.
 
-The lookup (`loadSetupNotes`) SHALL return the entry's `updatedAt` timestamp alongside the notes text, and each injection site SHALL record the injection outcome in the run's execution log: one line stating either that notes were injected (with their character length and the entry's `updatedAt`) or that the run is cold (no notes). The log line SHALL be written on every run so the absence of notes is distinguishable from a logging gap.
+#### Scenario: Injection sites per run kind
+
+- **WHEN** the notes are injected
+- **THEN** for worker runs they go into the execution prompt assembly
+- **AND** for tester runs they go into the tester system prompt, fetched by the caller and passed into the pure prompt builder
 
 #### Scenario: Notes injected when an entry exists
 
@@ -88,11 +98,28 @@ The lookup (`loadSetupNotes`) SHALL return the entry's `updatedAt` timestamp alo
 - **WHEN** a worker run is launched for repo `acme-app`
 - **THEN** the run's execution log contains a line stating the run is cold (no setup notes)
 
+### Requirement: Setup-notes injection outcome is logged
+
+The lookup (`loadSetupNotes`) SHALL return the entry's `updatedAt` timestamp alongside the notes text, and each injection site SHALL record the injection outcome in the run's execution log: one line stating either that notes were injected (with their character length and the entry's `updatedAt`) or that the run is cold (no notes).
+
+#### Scenario: Log line written on every run
+
+- **WHEN** any worker or tester run assembles its prompt
+- **THEN** one injection-outcome line is written to its execution log, so the absence of notes is distinguishable from a logging gap
+
 ### Requirement: Record, verify, and rewrite directive
 
-The worker and tester system prompts SHALL instruct Claude to (1) start from the injected learned notes when present, (2) treat them as advisory descriptions of the repo *as last seen* — when a noted step fails or conflicts with the repository's actual state, trust the repository, and (3) at the end of the run, if setup knowledge changed (additions, corrections, or removals), rewrite the keyed entry via `remember` with the current full recipe rather than appending deltas. The directive SHALL suggest cross-linking the sibling entry for the same repo via `linkedMemories`.
+The worker and tester system prompts SHALL instruct Claude to (1) start from the injected learned notes when present, (2) treat them as advisory descriptions of the repo *as last seen* — when a noted step fails or conflicts with the repository's actual state, trust the repository, and (3) at the end of the run, if setup knowledge changed, rewrite the keyed entry via `remember` with the current full recipe rather than appending deltas.
 
-The directive SHALL state explicitly that the full recipe body belongs in the `remember` call's `what` argument — notwithstanding the schema's usual one-line convention — and that the recipe must not be placed in (or split across) `why` or `nextSteps`, so a single rewrite call carries the complete entry.
+#### Scenario: Any kind of change triggers the rewrite
+
+- **WHEN** a run's setup knowledge changed through additions, corrections, or removals
+- **THEN** the directive calls for the end-of-run rewrite
+
+#### Scenario: Directive suggests cross-linking the sibling entry
+
+- **WHEN** the directive describes the end-of-run rewrite
+- **THEN** it suggests cross-linking the sibling entry for the same repo via `linkedMemories`
 
 #### Scenario: Repo evolved past the notes
 
@@ -112,6 +139,7 @@ The directive SHALL state explicitly that the full recipe body belongs in the `r
 - **GIVEN** a run that learned new setup steps
 - **WHEN** it performs the end-of-run rewrite
 - **THEN** the directive it followed states the full recipe goes in `what` (not `why` or `nextSteps`), yielding one complete rewrite call rather than a summary in `what` with content scattered across other fields
+- **AND** the directive states this explicitly, notwithstanding the schema's usual one-line convention, and states that the recipe must not be placed in (or split across) `why` or `nextSteps`, so a single rewrite call carries the complete entry
 
 #### Scenario: Memory write failure at end of run is non-fatal
 
@@ -132,7 +160,18 @@ The setup memory convention SHALL store both the recipe (exact steps — the fas
 
 ### Requirement: Tester discovery phase
 
-The tester system prompt WORKFLOW SHALL begin with a discovery phase ahead of boot: (1) determine which service(s) the change under test requires by intersecting the branch diff with the repo's service catalog (from the injected notes when present, otherwise discovered from repository documentation and workspace manifests), (2) map and set up the prerequisites for those services (env files, dependent services such as databases, build-first packages), and (3) boot the required subset. The memory entry SHALL hold the per-repo service catalog (names, boot commands, ports, dependencies, doc sources); the choice of which subset to launch SHALL be re-derived every run from the diff and never memorized.
+The tester system prompt WORKFLOW SHALL begin with a discovery phase ahead of boot: (1) determine which service(s) the change under test requires by intersecting the branch diff with the repo's service catalog, (2) map and set up the prerequisites for those services, and (3) boot the required subset. The choice of which subset to launch SHALL be re-derived every run from the diff and never memorized.
+
+#### Scenario: Catalog source and contents
+
+- **WHEN** the discovery phase needs the service catalog
+- **THEN** it takes it from the injected notes when present, otherwise discovers it from repository documentation and workspace manifests
+- **AND** the memory entry holds the per-repo service catalog, recording service names, boot commands, ports, dependencies, and doc sources
+
+#### Scenario: Prerequisites set up before boot
+
+- **WHEN** the discovery phase maps the prerequisites of the required services
+- **THEN** it sets up those prerequisites (env files, dependent services such as databases, build-first packages) before booting
 
 #### Scenario: Monorepo run with a warm catalog
 
@@ -179,7 +218,13 @@ Operator-authored instruction files (`test_instructions.md`, `tester_data_setup_
 
 ### Requirement: Setup-memory salvage on corrective resume
 
-When a tester run trips the deliverable gate AND the run's `tester-setup:<repo>` memory entry was not rewritten during the run, the corrective-resume prompt SHALL additionally instruct Claude to rewrite the setup entry per the standard record/verify/rewrite directive, so setup learnings survive a run that died before its end-of-run rewrite. Whether the entry was rewritten SHALL be determined by capturing the entry's `updatedAt` BEFORE the initial run starts and re-fetching it during corrective-prompt assembly: a changed value (or an entry appearing where none existed) means rewritten — a value-equality comparison, not a wall-clock ordering, so clock skew cannot affect the decision (no tool-call instrumentation either). When the entry WAS rewritten during the run, the corrective prompt SHALL omit the rewrite instruction.
+When a tester run trips the deliverable gate AND the run's `tester-setup:<repo>` memory entry was not rewritten during the run, the corrective-resume prompt SHALL additionally instruct Claude to rewrite the setup entry per the standard record/verify/rewrite directive, so setup learnings survive a run that died before its end-of-run rewrite. When the entry WAS rewritten during the run, the corrective prompt SHALL omit the rewrite instruction.
+
+#### Scenario: Rewrite detected by updatedAt equality
+
+- **WHEN** the system decides whether the entry was rewritten during the run
+- **THEN** it compares the entry's `updatedAt` captured BEFORE the initial run starts with the value re-fetched during corrective-prompt assembly: a changed value (or an entry appearing where none existed) means rewritten
+- **AND** this is a value-equality comparison, not a wall-clock ordering, so clock skew cannot affect the decision, and no tool-call instrumentation is used
 
 #### Scenario: Learnings salvaged through the corrective resume
 

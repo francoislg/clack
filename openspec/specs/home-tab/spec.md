@@ -1,7 +1,7 @@
 # home-tab Specification
 
 ## Purpose
-TBD - created by archiving change add-user-roles. Update Purpose after archive.
+The bot's Slack Home Tab: a role-aware view of bot status, plugins, roles, settings, auto-respond rules, skills, scheduled messages, and investigations, with the buttons and modals that manage them. All its user-visible strings are localized.
 ## Requirements
 ### Requirement: Home Tab Event Handling
 
@@ -50,7 +50,7 @@ The system SHALL display bot status information to all users.
 
 ### Requirement: Plugin Error Banner
 
-The Home Tab `Status > Plugins` section SHALL render an error banner immediately beneath any plugin row whose `PluginLoadResult.errors` array is non-empty. Each entry in `errors[]` SHALL be rendered as a distinct visual line beneath the plugin name, prefixed with a warning indicator. When `errors[]` is empty, no banner is rendered for that plugin (the row appears with its usual healthy status).
+The Home Tab `Status > Plugins` section SHALL render an error banner immediately beneath any plugin row whose `PluginLoadResult.errors` array is non-empty. Each entry in `errors[]` SHALL be rendered as a distinct visual line beneath the plugin name, prefixed with a warning indicator.
 
 The banner SHALL be visible to admins and owners. Non-admin home views SHALL NOT render the banner regardless of the underlying plugin state.
 
@@ -76,6 +76,7 @@ The banner SHALL be visible to admins and owners. Non-admin home views SHALL NOT
 - **AND** a plugin's `errors` array is empty
 - **WHEN** the Home Tab is rendered
 - **THEN** the plugin row appears with no banner beneath it
+- **AND** the row shows its usual healthy status
 
 #### Scenario: Non-admin does not see banner
 
@@ -395,21 +396,21 @@ The system SHALL support toggling and deleting rules from the edit modal.
 
 ### Requirement: Skills Section in Home Tab
 
-When `userSkills.enabled === true`, the Home Tab SHALL render a "Skills" section between the existing Configurations section and the Schedules section. The section SHALL display:
-- A header "Skills" with a short description ("Org-authored skills available to Claude in every session")
-- A "+ Create skill" button visible to every user permitted by `canCreateUserSkill(role)` (member+)
-- One row per user skill (enabled and disabled), alphabetized by slug, showing:
-  - the slug as the row title
-  - the frontmatter `description` as the row body (truncated to a sensible Slack-display length)
-  - an "Owner: @userId" badge (rendered as a Slack mention)
-  - a "(disabled)" badge for disabled skills
-  - an "Edit" button visible to viewers permitted by `canEditUserSkill(role, ownerUserId, callerUserId)`
+When `userSkills.enabled === true`, the Home Tab SHALL render a "Skills" section between the existing Configurations section and the Schedules section, with a header, a "+ Create skill" button visible to every user permitted by `canCreateUserSkill(role)` (member+), and one row per user skill (enabled and disabled), alphabetized by slug. When `userSkills.enabled === false`, the Skills section SHALL NOT render.
 
-The Edit modal SHALL host the lifecycle controls, gated by role:
-- a "Disable" button (on enabled skills) and a "Restore" button (on disabled skills), visible when `canManageUserSkill(role, ownerUserId, callerUserId)` (owner or admin+).
-- a "Delete" button visible ONLY when `canDeleteUserSkill(role)` (admin or owner), shown for both enabled and disabled skills. The button SHALL carry a native Slack confirmation dialog warning that deletion is permanent and irreversible. On confirm, the skill directory is removed permanently and the Home view is refreshed.
+#### Scenario: Section header describes the skills
+- **GIVEN** `userSkills.enabled === true`
+- **WHEN** the Home Tab renders the Skills section
+- **THEN** it shows a header "Skills" with a short description ("Org-authored skills available to Claude in every session")
 
-When `userSkills.enabled === false`, the Skills section SHALL NOT render.
+#### Scenario: Skill row content
+- **GIVEN** `userSkills.enabled === true` and a user skill exists
+- **WHEN** the Home Tab renders its row
+- **THEN** the row shows the slug as the row title
+- **AND** the frontmatter `description` as the row body (truncated to a sensible Slack-display length)
+- **AND** an "Owner: @userId" badge (rendered as a Slack mention)
+- **AND** a "(disabled)" badge when the skill is disabled
+- **AND** an "Edit" button visible to viewers permitted by `canEditUserSkill(role, ownerUserId, callerUserId)`
 
 #### Scenario: Section hidden when feature disabled
 
@@ -477,14 +478,30 @@ When `userSkills.enabled === false`, the Skills section SHALL NOT render.
 - **WHEN** the Home Tab renders the Skills section
 - **THEN** rows appear in order: `apple`, `mango`, `zebra`
 
+### Requirement: Skill Lifecycle Controls in Edit Modal
+
+The skill Edit modal SHALL host the lifecycle controls, gated by role: a "Disable" button (on enabled skills) and a "Restore" button (on disabled skills), visible when `canManageUserSkill(role, ownerUserId, callerUserId)` (owner or admin+); and a "Delete" button visible ONLY when `canDeleteUserSkill(role)` (admin or owner), shown for both enabled and disabled skills.
+
+#### Scenario: Delete button carries a permanent-deletion confirmation
+- **GIVEN** the viewer is permitted by `canDeleteUserSkill(role)`
+- **WHEN** the Edit modal renders the "Delete" button for an enabled or disabled skill
+- **THEN** the button carries a native Slack confirmation dialog warning that deletion is permanent and irreversible
+- **AND** on confirm, the skill directory is removed permanently and the Home view is refreshed
+
+#### Scenario: Manage permission shows Disable or Restore
+- **GIVEN** the viewer is permitted by `canManageUserSkill(role, ownerUserId, callerUserId)` (owner or admin+)
+- **WHEN** the viewer opens a skill's Edit modal
+- **THEN** the modal shows "Disable" for an enabled skill and "Restore" for a disabled skill
+
 ### Requirement: Create Skill Modal
 
-The "+ Create skill" button SHALL open a Slack modal with three inputs:
-- A "Name" plain-text input (placeholder describing the slug rules, max 64 chars)
-- A "When to use" plain-text input (multiline, max 1024 chars) — maps to the frontmatter `description`
-- A "Body" plain-text input (multiline) — maps to the SKILL.md body
+The "+ Create skill" button SHALL open a Slack modal with three inputs: "Name", "When to use", and "Body". Submission SHALL validate the name client-side (slug regex) and re-validate server-side. On success, the modal SHALL close and a confirmation message SHALL be posted as an ephemeral notification to the requester. The created skill SHALL appear in the next Home Tab render.
 
-Submission SHALL validate the name client-side (slug regex) and re-validate server-side. On success, the modal SHALL close and a confirmation message SHALL be posted as an ephemeral notification to the requester. The created skill SHALL appear in the next Home Tab render.
+#### Scenario: Create modal inputs
+- **WHEN** a user clicks "+ Create skill"
+- **THEN** the modal shows a "Name" plain-text input (placeholder describing the slug rules, max 64 chars)
+- **AND** a "When to use" plain-text input (multiline, max 1024 chars) that maps to the frontmatter `description`
+- **AND** a "Body" plain-text input (multiline) that maps to the SKILL.md body
 
 #### Scenario: Successful create from Home Tab
 
@@ -551,24 +568,13 @@ The "Disable" button SHALL set `disabledAt` to the current timestamp in `.meta.j
 
 ### Requirement: Scheduled Messages Section
 
-The system SHALL display two distinct Scheduled Messages subsections on the Home Tab. When `config.cron.userSchedules` is `false`, the **"Scheduled Messages"** (user-created) subsection SHALL NOT be rendered for any user role, regardless of whether matching jobs exist on disk. The **"Plugin Scheduled Messages"** subsection visibility is unaffected by `config.cron.userSchedules` and continues to follow its existing admin-only rule. When `config.cron.userSchedules` is `true`, both subsections render according to the existing rules below.
+The system SHALL display two distinct Scheduled Messages subsections on the Home Tab: **"Scheduled Messages"** for user-created cron jobs (where `pluginManaged !== true`) and **"Plugin Scheduled Messages"** for plugin-managed cron jobs (where `pluginManaged === true`). When `config.cron.userSchedules` is `false`, the "Scheduled Messages" subsection SHALL NOT be rendered for any user role, regardless of whether matching jobs exist on disk.
 
-1. **"Scheduled Messages"** — user-created cron jobs (where `pluginManaged !== true`). Visibility and management controls follow the existing rules (admin sees all, non-admin sees own, with Enable/Disable, Delete, and Edit-modal controls). The job's `skipConditions` is NOT rendered inline on the Home Tab row — admins and creators edit the field through the scheduled-message edit modal, which pre-fills the stored value. When the job has a `name`, it SHALL be rendered as a bold prefix followed by an em-dash (`*<name>* — `) at the start of the row's text. When the job has no `name` (legacy rows), the prefix SHALL be omitted entirely.
-
-2. **"Plugin Scheduled Messages"** — plugin-managed cron jobs (where `pluginManaged === true`). Visible to admins and owners only. Each row is read-only: it displays target channel, schedule description (human-readable), the owning plugin name, last run status, and a single Enable/Disable button (the admin-override). There SHALL be NO Edit and NO Delete control on these rows — content management is performed by editing the plugin's config block (`data/config.json`). When the job has a `name` (set by the plugin's `reconcileCronJobs` call), it SHALL be rendered with the same `*<name>* — ` prefix. When `name` is absent, the prefix SHALL be omitted.
-
-In both subsections, the name SHALL pass through the existing Slack mrkdwn-escape helper before being wrapped in `*…*` markers, so user-typed or plugin-typed names cannot break row layout. The entire row SHALL remain on a single line (the prefix replaces no existing fields).
-
-The scheduled-message edit modal (user-created jobs only) SHALL include a required Name input block as the first input above the channel block:
-
-- `block_id`: `cron_name_block`
-- `action_id`: `cron_name`
-- `type`: `plain_text_input` with `max_length: 80`
-- Label, placeholder, and hint sourced from the i18n dictionary (`home.scheduled.name_label`, `home.scheduled.name_placeholder`, `home.scheduled.name_hint`)
-- When editing an existing job, `initial_value` SHALL be `job.name` when set (legacy nameless jobs render with no initial value)
-- Modal submission SHALL reject an empty (whitespace-only) name with a block-level validation error; the modal re-opens with the error surfaced inline
-
-The modal-submission handler SHALL trim the submitted name and pass it as the `name` parameter to `createJob` (for new schedules) or `updateJob` (for edits).
+#### Scenario: Both subsections render when user schedules are enabled
+- **GIVEN** `config.cron.userSchedules` is `true`
+- **WHEN** the Home Tab is built
+- **THEN** both subsections render according to their own visibility rules
+- **AND** "Scheduled Messages" visibility and management controls follow the existing rules (admin sees all, non-admin sees own, with Enable/Disable, Delete, and Edit-modal controls)
 
 #### Scenario: Admin sees all user-created scheduled messages in the first subsection
 
@@ -777,6 +783,46 @@ The modal-submission handler SHALL trim the submitted name and pass it as the `n
 - **WHEN** a non-admin user who did not create the job attempts to edit `skipConditions` on it
 - **THEN** the edit action SHALL be rejected (the UI does not expose the edit control for such users, and any direct submission is rejected server-side)
 
+#### Scenario: skipConditions edited only through the modal
+- **WHEN** a user-created job's row is rendered
+- **THEN** its `skipConditions` is NOT rendered inline on the Home Tab row
+- **AND** admins and creators edit the field through the scheduled-message edit modal, which pre-fills the stored value
+
+### Requirement: Plugin Scheduled Messages Are Read-Only
+
+Rows in the "Plugin Scheduled Messages" subsection SHALL be visible to admins and owners only and SHALL be read-only, with a single Enable/Disable button (the admin-override). There SHALL be NO Edit and NO Delete control on these rows. The subsection's visibility SHALL be unaffected by `config.cron.userSchedules`.
+
+#### Scenario: Plugin row content and management
+- **GIVEN** an admin views the "Plugin Scheduled Messages" subsection
+- **WHEN** a plugin-managed row renders
+- **THEN** it displays target channel, schedule description (human-readable), the owning plugin name, last run status, and a single Enable/Disable button
+- **AND** content management is performed by editing the plugin's config block (`data/config.json`)
+
+### Requirement: Scheduled Message Row Name Prefix
+
+In both Scheduled Messages subsections, when a job has a `name` (for plugin jobs, set by the plugin's `reconcileCronJobs` call), it SHALL be rendered as a bold prefix followed by an em-dash (`*<name>* — `) at the start of the row's text; when the job has no `name` (legacy rows), the prefix SHALL be omitted entirely. The name SHALL pass through the existing Slack mrkdwn-escape helper before being wrapped in `*…*` markers.
+
+#### Scenario: Escaped name keeps the row on one line
+- **GIVEN** a job whose user-typed or plugin-typed `name` contains mrkdwn characters
+- **WHEN** its row is rendered
+- **THEN** the escaped name cannot break row layout
+- **AND** the entire row remains on a single line (the prefix replaces no existing fields)
+
+### Requirement: Scheduled Message Edit Modal Name Input
+
+The scheduled-message edit modal (user-created jobs only) SHALL include a required Name input block as the first input above the channel block. The modal-submission handler SHALL trim the submitted name and pass it as the `name` parameter to `createJob` (for new schedules) or `updateJob` (for edits).
+
+#### Scenario: Name input block shape
+- **WHEN** the scheduled-message edit modal is rendered
+- **THEN** the Name input has `block_id`: `cron_name_block`, `action_id`: `cron_name`, and `type`: `plain_text_input` with `max_length: 80`
+- **AND** its label, placeholder, and hint are sourced from the i18n dictionary (`home.scheduled.name_label`, `home.scheduled.name_placeholder`, `home.scheduled.name_hint`)
+- **AND** when editing an existing job, `initial_value` SHALL be `job.name` when set (legacy nameless jobs render with no initial value)
+
+#### Scenario: Empty name rejected
+- **WHEN** the modal is submitted with an empty (whitespace-only) name
+- **THEN** submission is rejected with a block-level validation error
+- **AND** the modal re-opens with the error surfaced inline
+
 ### Requirement: Home Tab modal payloads are schema-driven
 
 Home Tab modal submissions SHALL validate their `private_metadata` and `view.state.values` reads against zod schemas rather than blind `as` casts (`homeTab.ts`) or manual `typeof` guards (`userSkillsHomeActions.ts` `parseSlugMetadata` / `readInputValue` / `readCheckboxChecked`), preserving each call site's current behavior: a flow that errors on bad metadata today still errors; a helper that returns `null`/`false` on a missing field still returns `null`/`false`.
@@ -793,7 +839,7 @@ Home Tab modal submissions SHALL validate their `private_metadata` and `view.sta
 
 ### Requirement: Quarantined schedules recovery panel
 
-The Home Tab SHALL present a "Quarantined schedules" section, visible to owner/admin only, when one or more cron jobs are quarantined. Each entry SHALL show a human-readable summary and offer Retry and Delete actions. Both Retry and Delete SHALL be owner/admin-gated (the same gate as the existing worker-quarantine controls); non-admin viewers SHALL see no section at all. Deletion SHALL be the only path that removes a quarantined job, and it SHALL require an explicit owner/admin action — no automatic pruning.
+The Home Tab SHALL present a "Quarantined schedules" section, visible to owner/admin only, when one or more cron jobs are quarantined. Each entry SHALL show a human-readable summary and offer Retry and Delete actions. Both Retry and Delete SHALL be owner/admin-gated (the same gate as the existing worker-quarantine controls). Deletion SHALL be the only path that removes a quarantined job, and it SHALL require an explicit owner/admin action.
 
 #### Scenario: Panel appears only when there is something to recover
 
@@ -834,13 +880,17 @@ When cron-job persistence is frozen after a total parse failure, the Home Tab SH
 - **THEN** a banner states that scheduling is paused until `cron-jobs.json` is repaired
 - **AND** when persistence is not frozen, no such banner is rendered
 
-## ADDED Requirements
-
 ### Requirement: Localized Home Tab Strings
 
-All user-visible strings rendered by Home Tab code (section headers, button labels, modal titles and labels, hint text, status indicators, empty-state messages, role badges, banner text) SHALL be sourced from the localization dictionary via the `t()` helper, not from inline literal strings.
+All user-visible strings rendered by Home Tab code SHALL be sourced from the localization dictionary via the `t()` helper, not from inline literal strings. Dynamic values that are not natural-language text SHALL pass through verbatim and SHALL NOT be looked up in the dictionary.
 
-Dynamic values that are not natural-language text (repository names, channel mentions, user mentions, branch names, commit SHAs, file paths, plugin names, ISO timestamps) SHALL pass through verbatim and SHALL NOT be looked up in the dictionary.
+#### Scenario: Every kind of user-visible string is localized
+- **WHEN** Home Tab code renders section headers, button labels, modal titles and labels, hint text, status indicators, empty-state messages, role badges, or banner text
+- **THEN** each is sourced via `t()`
+
+#### Scenario: Non-natural-language values are not looked up
+- **WHEN** Home Tab code renders repository names, channel mentions, user mentions, branch names, commit SHAs, file paths, plugin names, or ISO timestamps
+- **THEN** each passes through verbatim without a dictionary lookup
 
 #### Scenario: Section headers rendered through t()
 
@@ -885,7 +935,11 @@ Dynamic values that are not natural-language text (repository names, channel men
 
 The Home Tab Scheduled Messages and Plugin Scheduled Messages subsections SHALL render rows for cron jobs that have no `channel` field, omitting the target-channel portion entirely (no `<#…>` mention, no fallback label, no placeholder text). All other row affordances — Name prefix, schedule description, owner / plugin name, last-run status, Enable/Disable button — SHALL render unchanged.
 
-The intent is that channelless rows look identical to channel-bound rows in every respect EXCEPT that the channel reference is absent. Spacing, punctuation, and surrounding separators SHALL collapse cleanly when the channel piece is omitted (no double separators, no orphaned " — " glue).
+#### Scenario: Channelless row matches channel-bound rows except for the channel
+- **GIVEN** a channelless cron job in either subsection
+- **WHEN** its row is rendered
+- **THEN** the row looks identical to a channel-bound row in every respect EXCEPT that the channel reference is absent
+- **AND** spacing, punctuation, and surrounding separators collapse cleanly (no double separators, no orphaned " — " glue)
 
 #### Scenario: Channelless plugin-managed job omits channel reference
 
@@ -920,13 +974,22 @@ The intent is that channelless rows look identical to channel-bound rows in ever
 
 ### Requirement: Viewer-Relative Schedule Timezone Labels
 
-On the Home Tab, the human-readable schedule description for a cron job SHALL render the timezone abbreviation conditionally rather than unconditionally. The abbreviation SHALL be omitted when the job's effective timezone matches the viewing user's Slack timezone, and SHALL be shown when they differ. This applies to both the "Scheduled Messages" and "Plugin Scheduled Messages" subsection rows AND to the plugin-cron detail modal.
+On the Home Tab, the human-readable schedule description for a cron job SHALL omit the timezone abbreviation when the job's effective timezone matches the viewing user's Slack timezone (sourced from the cached Slack user profile, `getUserInfo().tz`), and SHALL show it when they differ. The match SHALL compare the rendered short timezone abbreviation computed at the job's next-run instant in each zone — NOT raw IANA timezone identifiers.
 
-The match SHALL be determined by comparing the rendered short timezone abbreviation (as produced by the locale formatter, e.g. `"EDT"`, `"UTC"`) computed at the job's next-run instant in each zone — NOT by comparing raw IANA timezone identifiers. Two distinct IANA zones that resolve to the same abbreviation at that instant (e.g. `America/New_York` and `America/New_York` → `"EDT"`) SHALL therefore be treated as matching and render without a label.
+#### Scenario: Abbreviation comes from the locale formatter
+- **WHEN** the match is evaluated
+- **THEN** each zone's abbreviation is the one produced by the locale formatter (e.g. `"EDT"`, `"UTC"`)
+- **AND** two distinct IANA zones that resolve to the same abbreviation at that instant (e.g. `America/New_York` and `America/New_York` → `"EDT"`) are treated as matching and render without a label
 
-The viewing user's timezone SHALL be sourced from the cached Slack user profile (`getUserInfo().tz`). When the viewer's timezone is unavailable (no `tz` on the Slack profile, or the lookup fails), the system SHALL fall back to always rendering the abbreviation for that viewer — the prior behavior — and SHALL NOT error.
+#### Scenario: Viewer timezone lookup fails
+- **GIVEN** the lookup of the viewer's Slack profile fails
+- **WHEN** building the home view scheduled-message rows
+- **THEN** the system falls back to always rendering the abbreviation for that viewer
+- **AND** no error is raised
 
-This requirement governs Home Tab display only. Schedule descriptions returned to Claude or surfaced in tool-result confirmations (e.g. `create_scheduled_message`) are out of scope and continue to always include the abbreviation.
+#### Scenario: Claude-facing schedule descriptions keep the abbreviation
+- **WHEN** a schedule description is returned to Claude or surfaced in a tool-result confirmation (e.g. `create_scheduled_message`)
+- **THEN** it always includes the abbreviation (this requirement governs Home Tab display only)
 
 #### Scenario: Job timezone matches the viewer's timezone
 
@@ -966,15 +1029,16 @@ This requirement governs Home Tab display only. Schedule descriptions returned t
 
 ### Requirement: Followed Conversations in Auto-Respond Section
 
-The Home Tab auto-respond section (admin-only, unchanged visibility) SHALL render two sub-groups: standing rules (existing rendering, unchanged) and followed conversations (ephemeral rules). Each conversation row SHALL show the channel, current attention level, expiry state (`expires in Xm` while within the window; a dormant label such as "dormant — will re-engage if the conversation resumes" past it), linked-session count, and a "Stop following" button. Ephemeral rows SHALL NOT open the standing-rule edit modal. All new strings SHALL go through `t()` with en/fr parity.
+The Home Tab auto-respond section (admin-only, unchanged visibility) SHALL render two sub-groups: standing rules (existing rendering, unchanged) and followed conversations (ephemeral rules). Each conversation row SHALL show the channel, current attention level, expiry state, linked-session count, and a "Stop following" button. Ephemeral rows SHALL NOT open the standing-rule edit modal. All new strings SHALL go through `t()` with en/fr parity.
 
 #### Scenario: Conversation row rendering
 - **WHEN** an admin opens the Home Tab while an ephemeral rule exists within its window
 - **THEN** the auto-respond section shows a followed-conversation row with channel, attention level, time to expiry, session count, and a Stop following button
+- **AND** the expiry state reads `expires in Xm`
 
 #### Scenario: Dormant rendering
 - **WHEN** an ephemeral rule's `expiresAt` has passed and no message has since arrived in the channel
-- **THEN** the row renders the dormant label instead of a countdown
+- **THEN** the row renders the dormant label (such as "dormant — will re-engage if the conversation resumes") instead of a countdown
 
 #### Scenario: Stop following action
 - **WHEN** an admin clicks "Stop following" on a conversation row
@@ -986,7 +1050,7 @@ The Home Tab auto-respond section (admin-only, unchanged visibility) SHALL rende
 
 ### Requirement: Investigations section
 
-The Home Tab SHALL render an admin-gated "Investigations" section only when `config.investigations.enabled` is true. The section SHALL contain: a `conversations_select` channel picker (public + private, bot users excluded) that writes the selected channel to `data/state/investigations.json` with immediate effect (no restart); a list of open investigations showing the main-thread permalink, followed-thread count, and starter, each with a Close button; and a warning line when no channel is configured. All strings SHALL go through `t()`.
+The Home Tab SHALL render an admin-gated "Investigations" section only when `config.investigations.enabled` is true. The section SHALL contain: a `conversations_select` channel picker that writes the selected channel to `data/state/investigations.json` with immediate effect (no restart); a list of open investigations, each with a Close button; and a warning line when no channel is configured. All strings SHALL go through `t()`.
 
 #### Scenario: Section visibility
 
@@ -995,8 +1059,14 @@ The Home Tab SHALL render an admin-gated "Investigations" section only when `con
 - **WHEN** the feature is disabled, or the viewer is below admin
 - **THEN** the section is absent
 
+#### Scenario: Open investigation row content
+
+- **WHEN** the section lists an open investigation
+- **THEN** the row shows the main-thread permalink, followed-thread count, and starter
+
 #### Scenario: Channel selection is live
 
+- **GIVEN** the picker offers public and private channels, with bot users excluded
 - **WHEN** an admin picks a channel in the section
 - **THEN** the state file's `channel` is updated
 - **AND** the next investigate reaction uses the new channel without a restart

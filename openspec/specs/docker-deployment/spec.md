@@ -1,7 +1,7 @@
 # docker-deployment Specification
 
 ## Purpose
-TBD - created by archiving change add-docker-setup. Update Purpose after archive.
+Covers how Clack is packaged and deployed with Docker: the setup script, Dockerfile, tools base image and overlay, credential and auth layout, and the GCE deploy flow (Artifact Registry, build cache, committed-revision builds, pre-swap drain gate, and sidecars).
 ## Requirements
 ### Requirement: Docker Setup Script
 The system SHALL provide an interactive setup script that configures credentials required for Docker deployment.
@@ -298,17 +298,24 @@ Before starting the new container, the deploy SHALL drain the running bot by sto
 
 ### Requirement: Deploy Skill Surfaces the Drain Phase
 
-The `/deploy` skill SHALL surface the drain phase to the operator: its Monitor output filter SHALL match the deploy script's drain-phase marker (the progress line the script prints before the bounded `docker stop -t`), and its phase-acknowledgement guidance SHALL include the drain phase so the operator understands why the deploy may pause on `docker stop` before the swap. (The in-process drain's own log lines go to `docker logs`, not the deploy script's stdout, so the filter keys off the script marker.)
+The `/deploy` skill SHALL surface the drain phase to the operator: its Monitor output filter SHALL match the deploy script's drain-phase marker (the progress line the script prints before the bounded `docker stop -t`), and its phase-acknowledgement guidance SHALL include the drain phase.
 
 #### Scenario: Skill acknowledges the drain phase
 
 - **WHEN** the deploy prints its drain-phase marker before stopping the old container
 - **THEN** the skill's Monitor filter captures that marker
-- **AND** the skill has a phase-acknowledgement entry for the drain phase
+- **AND** the skill has a phase-acknowledgement entry for the drain phase, so the operator understands why the deploy may pause on `docker stop` before the swap
+- **AND** the filter keys off the script marker because the in-process drain's own log lines go to `docker logs`, not the deploy script's stdout
 
 ### Requirement: Tools Base Image
 
-The system SHALL provide a pinned tools base image (`clack:tools`) that carries the rarely-changing system layer, and the application image SHALL build `FROM` it rather than installing those layers directly. Throughout this capability, `clack:tools` and `clack:tools-base` denote the Artifact-Registry-qualified image references (`<region>-docker.pkg.dev/<project>/<repo>/clack:tools` and `…/clack:tools-base`); every Docker `FROM` clause uses the full reference, since a bare name would resolve to Docker Hub.
+The system SHALL provide a pinned tools base image (`clack:tools`) that carries the rarely-changing system layer, and the application image SHALL build `FROM` it rather than installing those layers directly.
+
+#### Scenario: Image names denote registry-qualified references
+
+- **WHEN** this capability names `clack:tools` or `clack:tools-base`
+- **THEN** the name denotes the Artifact-Registry-qualified image reference (`<region>-docker.pkg.dev/<project>/<repo>/clack:tools` and `…/clack:tools-base`)
+- **AND** every Docker `FROM` clause uses the full reference, since a bare name would resolve to Docker Hub
 
 #### Scenario: Generic tools image contents
 

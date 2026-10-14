@@ -8,7 +8,12 @@ Control over the standalone reveal-summary narrative (verdict + WHY + voter brea
 
 ### Requirement: `finalRevealSummary` axis resolves game → workspace → default
 
-The trivia plugin SHALL support a `finalRevealSummary` setting with values `"yes" | "no" | "in-thread"`, settable on a game (`TriviaGame.finalRevealSummary`) and on the workspace (`TriviaConfig.finalRevealSummary`). It SHALL be resolved by a dedicated resolver `resolveFinalRevealSummary(game, workspace)` with the cascade `game → workspace → "yes"`. There SHALL be NO season or slot tier and NO `CascadeAxes`/`AXIS_REGISTRY` membership — the resolver mirrors `resolveAllTimeRow`. The built-in default SHALL be `"yes"` (today's behavior). The parser SHALL reject any value other than the three literals with a field-scoped error and drop the offending value while preserving the entry.
+The trivia plugin SHALL support a `finalRevealSummary` setting with values `"yes" | "no" | "in-thread"`, settable on a game (`TriviaGame.finalRevealSummary`) and on the workspace (`TriviaConfig.finalRevealSummary`). It SHALL be resolved by a dedicated resolver `resolveFinalRevealSummary(game, workspace)` with the cascade `game → workspace → "yes"`. The parser SHALL reject any value other than the three literals.
+
+#### Scenario: No season or slot tier
+
+- **WHEN** the axis is resolved
+- **THEN** there is NO season or slot tier and NO `CascadeAxes`/`AXIS_REGISTRY` membership — the resolver mirrors `resolveAllTimeRow`
 
 #### Scenario: Game value wins over workspace
 
@@ -20,20 +25,17 @@ The trivia plugin SHALL support a `finalRevealSummary` setting with values `"yes
 
 - **GIVEN** neither tier sets the axis
 - **WHEN** `resolveFinalRevealSummary(game, workspace)` is called
-- **THEN** it returns `"yes"`
+- **THEN** it returns `"yes"`, the built-in default
 
 #### Scenario: Invalid value rejected at parse time
 
 - **WHEN** a game or workspace config supplies `finalRevealSummary: "dm"`
 - **THEN** the parser emits a field-scoped validation error and drops the value
+- **AND** the rest of the game or workspace entry is preserved
 
 ### Requirement: Leaderboard is always posted top-level; the axis governs only the narrative
 
-In ALL three modes, the closing `submit_response` SHALL post the leaderboard `table` top-level. `finalRevealSummary` SHALL govern only the reveal **narrative** (the verdict `header`, the WHY `section`, and the per-bucket voter sections), never the leaderboard:
-
-- **`"yes"`** — the narrative AND the leaderboard are posted top-level in one `submit_response` (today's layout).
-- **`"no"`** — the leaderboard is posted top-level; the verdict/WHY/voter narrative is omitted entirely. The reveal is never fully silent — a top-level standings message always posts.
-- **`"in-thread"`** — the primary top-level message carries the leaderboard `table` plus a localized "see the responses in thread!" `context` pointer; the full reveal narrative is posted as a threaded reply under the primary via `submit_response`'s `thread_replies`.
+In ALL three modes, the closing `submit_response` SHALL post the leaderboard `table` top-level. `finalRevealSummary` SHALL govern only the reveal **narrative** (the verdict `header`, the WHY `section`, and the per-bucket voter sections), never the leaderboard.
 
 #### Scenario: yes posts narrative and leaderboard top-level
 
@@ -47,13 +49,14 @@ In ALL three modes, the closing `submit_response` SHALL post the leaderboard `ta
 - **WHEN** the reveal renders
 - **THEN** the top-level message carries the leaderboard `table`
 - **AND** no verdict/WHY/voter narrative blocks are posted anywhere by the summary step
+- **AND** the reveal is never fully silent — a top-level standings message always posts
 
 #### Scenario: in-thread posts leaderboard + pointer top-level and narrative in thread
 
 - **GIVEN** a game resolving `finalRevealSummary: "in-thread"`
 - **WHEN** the reveal renders
-- **THEN** the primary top-level message carries the leaderboard `table` and a localized "see the responses in thread!" pointer
-- **AND** the verdict/WHY/voter narrative is posted as a `thread_replies` entry under the primary
+- **THEN** the primary top-level message carries the leaderboard `table` and a localized "see the responses in thread!" `context` pointer
+- **AND** the full verdict/WHY/voter narrative is posted as a threaded reply under the primary via `submit_response`'s `thread_replies`
 
 ### Requirement: Season finale stays top-level in all summary modes
 

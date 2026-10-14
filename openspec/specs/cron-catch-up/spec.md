@@ -50,7 +50,7 @@ The system SHALL read an optional `cron.catchUp.delayMinutes` config value (fail
 
 ### Requirement: Missed-Run Query
 
-The plugin SDK SHALL expose a `missedRuns(specKey)` member returning `{ lastExpectedRuns: Date[] }` — the cron occurrences of the identified job that were expected but never started. Occurrences SHALL be computed against the job's `cronExpression` in the job's `timezone` using canonical (non-jittered) slot times, over the range from `max(lastRunAt ?? createdAt, now − 14 days)` to now, excluding any occurrence at or before `lastRunAt`, and capped at 100 entries. The query SHALL be owner-scoped: `specKey` resolves only within the calling plugin's own reconciled jobs (`plugin === ownerKey`, `pluginManaged === true`).
+The plugin SDK SHALL expose an owner-scoped `missedRuns(specKey)` member returning `{ lastExpectedRuns: Date[] }`: the job's expected-but-never-started occurrences, computed on its `cronExpression` in its `timezone` with canonical (non-jittered) slot times, from `max(lastRunAt ?? createdAt, now − 14 days)` to now, excluding any occurrence at or before `lastRunAt`, capped at 100 entries.
 
 #### Scenario: Missed slot detected after downtime
 
@@ -77,6 +77,11 @@ The plugin SDK SHALL expose a `missedRuns(specKey)` member returning `{ lastExpe
 
 - **WHEN** a plugin calls `sdk.missedRuns` with a specKey that does not resolve within its own reconciled jobs (unknown, or owned by another plugin)
 - **THEN** the call SHALL reject with an error naming the specKey (it SHALL NOT return another owner's job data)
+
+#### Scenario: specKey resolves only within the caller's own jobs
+
+- **WHEN** a plugin calls `sdk.missedRuns(specKey)`
+- **THEN** `specKey` SHALL resolve only within the calling plugin's own reconciled jobs (`plugin === ownerKey`, `pluginManaged === true`)
 
 #### Scenario: Invalid cron expression or timezone yields no missed runs
 

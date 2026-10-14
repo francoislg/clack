@@ -78,7 +78,7 @@ The system SHALL, before the MCP test probe runs at startup, ensure each pinned 
 
 ### Requirement: Spawn Config Resolution from Installed Binary
 
-The system SHALL, for each pinned entry, return a spawn config of the form `{ command: "node", args: [<resolved bin path>], env: <entry.env> }`. The bin path SHALL be resolved by reading the installed package's `package.json#bin` and joining the resulting (typically relative) path against `data/mcp_packages/<name>/node_modules/<package>/`. When `bin` is a string, it SHALL be used directly. When `bin` is an object, the entry whose key matches the package's *unscoped name* SHALL be used; if no key matches, the first entry SHALL be used. The unscoped name is the part after the final `/` in a scoped package name (e.g., `@roychri/mcp-server-asana` → `mcp-server-asana`); for unscoped packages the unscoped name is the package name itself.
+The system SHALL, for each pinned entry, return a spawn config of the form `{ command: "node", args: [<resolved bin path>], env: <entry.env> }`, resolving the bin path by joining the (typically relative) path from the installed package's `package.json#bin` against `data/mcp_packages/<name>/node_modules/<package>/`. A string `bin` SHALL be used directly; for an object `bin`, the entry keyed by the package's *unscoped name* SHALL be used.
 
 #### Scenario: String `bin` field
 
@@ -99,6 +99,12 @@ The system SHALL, for each pinned entry, return a spawn config of the form `{ co
 - **AND** the unscoped package name does not match either key
 - **WHEN** the spawn config is resolved
 - **THEN** the first entry (`alpha → dist/a.js`) is used
+
+#### Scenario: Unscoped name derivation
+
+- **WHEN** the unscoped name of a package is derived
+- **THEN** for a scoped package it is the part after the final `/` (e.g., `@roychri/mcp-server-asana` → `mcp-server-asana`)
+- **AND** for an unscoped package it is the package name itself
 
 #### Scenario: Missing `bin` field
 

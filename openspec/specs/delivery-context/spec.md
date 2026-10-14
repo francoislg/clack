@@ -66,7 +66,11 @@ The system SHALL include guidance in the DM and mention delivery context section
 
 The system SHALL describe a distinct delivery-context mode for `triggerType === "scheduled"` runs whose underlying cron job has no bound channel. The context SHALL state explicitly that `submit_response` cannot deliver text (the schema is mechanically restricted to `skip_response: true`) and that the only delivery path is the `post_to` action with an explicit `channel` argument.
 
-The context SHALL be descriptive, not prescriptive — it informs Claude about available actions for this run but does not script the decision.
+#### Scenario: Channelless context is descriptive, not prescriptive
+
+- **WHEN** the Scheduled-Channelless delivery context is built
+- **THEN** it informs Claude about available actions for this run
+- **AND** it does not script the decision
 
 #### Scenario: Scheduled trigger with no channel
 
@@ -90,7 +94,12 @@ The context SHALL be descriptive, not prescriptive — it informs Claude about a
 
 ### Requirement: Investigation surface delivery context
 
-When a session is an open investigation, the delivery context passed to Claude SHALL describe the investigation surface: that responses post to the main investigation thread (in the investigations channel or the requester's DM), that followed threads are read-only sources which MUST NOT be posted to, and which followed threads exist with their modes and pending counts. The lifecycle tools (`follow_thread`, `unfollow_thread`, `list_followed_threads`, `close_investigation`) SHALL be named as available actions.
+When a session is an open investigation, the delivery context passed to Claude SHALL describe the investigation surface: that responses post to the main investigation thread (in the investigations channel or the requester's DM), that followed threads are read-only sources which MUST NOT be posted to, and which followed threads exist with their modes and pending counts.
+
+#### Scenario: Lifecycle tools named as actions
+
+- **WHEN** the investigation delivery context is built
+- **THEN** the lifecycle tools (`follow_thread`, `unfollow_thread`, `list_followed_threads`, `close_investigation`) SHALL be named as available actions
 
 #### Scenario: Channel-surface investigation context
 

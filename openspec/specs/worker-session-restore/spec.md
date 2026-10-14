@@ -93,8 +93,6 @@ The system SHALL restore persisted worker sessions into memory on startup so tha
 - **WHEN** a change-session file written by a prior build is read
 - **THEN** the parsed `PersistedSessionState` matches the pre-migration result
 
-## ADDED Requirements
-
 ### Requirement: Pool-First Restoration Order
 
 The system SHALL restore the worker pool state from disk before restoring change sessions, when `changesWorkflow.reusableFolders.enabled` is `true`.

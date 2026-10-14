@@ -42,13 +42,7 @@ The initial supported set SHALL be `"en"` and `"fr"`. Adding a new supported lan
 
 ### Requirement: t() Translation Helper
 
-The system SHALL expose a `t(key, vars?)` helper that performs a typed dictionary lookup against the configured language and interpolates `{var}`-style placeholders.
-
-The helper SHALL:
-- Resolve keys against the active-language dictionary, falling back to EN when the key is missing.
-- Accept a second argument required if and only if the dictionary value for the key contains one or more `{var}` placeholders.
-- Be statically type-checked: misspelled keys, missing variable arguments, missing required variables in the vars object, and unknown variables in the vars object are TypeScript compile errors.
-- Replace every occurrence of `{var}` in the template with the stringified value supplied for `var`.
+The system SHALL expose a `t(key, vars?)` helper that performs a typed dictionary lookup against the configured language, falling back to EN when the key is missing, and replaces every occurrence of `{var}` in the template with the stringified value supplied for `var`. The second argument SHALL be required if and only if the key's dictionary value contains one or more `{var}` placeholders.
 
 #### Scenario: Lookup with no placeholders
 
@@ -91,6 +85,7 @@ The helper SHALL:
 - **WHEN** code calls `t("home.welcome")` (missing vars argument)
 - **THEN** the TypeScript compiler reports an error
 - **AND** when code calls `t("home.welcome", { typo: "X" })` the compiler reports `name` missing and `typo` unknown
+- **AND** every such error (misspelled key, missing vars argument, missing required variable, unknown variable) is a TypeScript compile error, since the helper is statically type-checked
 
 #### Scenario: Helper called before config load
 
@@ -101,10 +96,6 @@ The helper SHALL:
 ### Requirement: Direct-to-Slack String Coverage
 
 The system SHALL localize every user-facing string on the **direct-to-Slack path** — any string rendered to a Slack user (message text, Block Kit element, button/modal label, status indicator, thinking-card title, ephemeral notice, or DM) without first passing back through Claude's `submit_response`. Core code SHALL deliver such strings via `t()`; plugin code SHALL deliver them via `sdk.t()` (plugins cannot import core i18n).
-
-Strings returned to Claude as MCP tool results (the `textResult`/`errorResult` envelopes in `src/tools/helpers.ts`, and equivalent Claude-facing content) are on the **via-Claude path**: Claude re-renders them under the LANGUAGE directive, so they SHALL remain English and SHALL NOT be routed through `t()`/`sdk.t()`. Claude-facing prompt instructions and tool descriptions likewise remain English.
-
-When the configured language is absent or `"en"`, every newly-keyed direct-to-Slack string SHALL resolve to its original English text, leaving EN-mode output unchanged.
 
 #### Scenario: Direct-to-Slack notice is localized
 
@@ -127,6 +118,16 @@ When the configured language is absent or `"en"`, every newly-keyed direct-to-Sl
 - **WHEN** the message is rendered
 - **THEN** its text comes from the plugin's registered dictionary via `sdk.t()` and appears in French
 
+#### Scenario: EN mode unchanged
+
+- **GIVEN** the configured language is absent or `"en"`
+- **WHEN** any newly-keyed direct-to-Slack string is rendered
+- **THEN** it resolves to its original English text, leaving EN-mode output unchanged
+
+### Requirement: Via-Claude Strings Stay English
+
+Strings returned to Claude as MCP tool results (the `textResult`/`errorResult` envelopes in `src/tools/helpers.ts`, and equivalent Claude-facing content) are on the **via-Claude path**: Claude re-renders them under the LANGUAGE directive, so they SHALL remain English and SHALL NOT be routed through `t()`/`sdk.t()`. Claude-facing prompt instructions and tool descriptions SHALL likewise remain English.
+
 #### Scenario: Via-Claude tool result stays English
 
 - **GIVEN** the configured language is `"fr"`
@@ -135,22 +136,15 @@ When the configured language is absent or `"en"`, every newly-keyed direct-to-Sl
 - **THEN** the envelope text is the English literal (not routed through `t()`)
 - **AND** the user-visible wording is produced by Claude's `submit_response` under the LANGUAGE directive
 
-#### Scenario: EN mode unchanged
+#### Scenario: Prompt instructions and tool descriptions stay English
 
-- **GIVEN** the configured language is absent or `"en"`
-- **WHEN** any newly-keyed direct-to-Slack string is rendered
-- **THEN** it resolves to its original English text
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** Claude-facing prompt instructions and tool descriptions are assembled
+- **THEN** they are English and not routed through `t()`/`sdk.t()`
 
 ### Requirement: Dictionary File Layout and Placeholder Parity
 
-Each supported language SHALL ship a dictionary module under `src/i18n/strings/<lang>.ts`. The EN dictionary is the source of truth (`as const` object literal). Every other dictionary SHALL be typed as `Record<keyof typeof en, string>`.
-
-A parity test SHALL run as part of the standard test suite. For every non-EN dictionary, the test SHALL assert:
-- The set of keys is identical to the EN dictionary.
-- For every key, the set of `{var}` placeholder tokens in the translated string is identical to the set in the EN string.
-- For every key, the translated value is NOT identical to the EN value, UNLESS the key appears in an explicit translation-completeness allowlist. The allowlist SHALL hold only legitimately-identical entries (e.g. brand/proper names, emoji-only values, and values consisting solely of `{var}` placeholders).
-
-The parity test SHALL fail the build when any of these conditions is violated.
+Each supported language SHALL ship a dictionary module under `src/i18n/strings/<lang>.ts`; EN is the source of truth (`as const` object literal) and every other dictionary SHALL be typed `Record<keyof typeof en, string>`. A standard-suite parity test SHALL fail the build unless every non-EN dictionary matches EN's key set and each key's `{var}` placeholder set, with no value equal to EN outside a translation-completeness allowlist.
 
 #### Scenario: All keys present in FR
 
@@ -183,26 +177,11 @@ The parity test SHALL fail the build when any of these conditions is violated.
 - **AND** the key IS in the translation-completeness allowlist
 - **WHEN** `parity.test.ts` runs
 - **THEN** the test passes for that key
+- **AND** the allowlist holds only legitimately-identical entries (e.g. brand/proper names, emoji-only values, and values consisting solely of `{var}` placeholders)
 
 ### Requirement: Claude Language Directive
 
-When the configured language is not `"en"`, the user-facing system prompt path SHALL include a language directive that instructs Claude to produce all user-facing output (final responses, tool-call text fields delivered to users, status and error messages) in the configured language's native form.
-
-The directive SHALL:
-- Reference the language by both its English name and its native name (e.g. "French (Français)").
-- Explicitly list user-facing output categories (final response, button labels in tool calls, status messages, errors).
-- Instruct Claude to write idiomatically and avoid literal English-idiom translation.
-- Preserve internal reasoning, tool names, file paths, code identifiers, and proper nouns in their original form.
-- Be omitted from the pre-analysis prompt path (which produces internal reasoning, never shown to users).
-
-The directive SHALL be omitted entirely when the configured language is `"en"` or absent — the prompt SHALL be byte-identical to its pre-localization form.
-
-#### Scenario: Directive present when language is "fr"
-
-- **GIVEN** the configured language is `"fr"`
-- **WHEN** `buildSystemPrompt` assembles the user-facing system prompt
-- **THEN** the resulting prompt contains the language directive
-- **AND** the directive names the language as both "French" and "Français"
+When the configured language is not `"en"`, the user-facing system prompt path SHALL include a language directive that instructs Claude to produce all user-facing output (final responses, tool-call text fields delivered to users, status and error messages) in the configured language's native form. The directive SHALL be omitted entirely when the configured language is `"en"` or absent, and from the pre-analysis prompt path.
 
 #### Scenario: Directive absent when language is "en"
 
@@ -214,7 +193,7 @@ The directive SHALL be omitted entirely when the configured language is `"en"` o
 #### Scenario: Directive absent on pre-analysis prompt path
 
 - **GIVEN** the configured language is `"fr"`
-- **WHEN** the pre-analysis prompt is assembled
+- **WHEN** the pre-analysis prompt is assembled (it produces internal reasoning, never shown to users)
 - **THEN** the resulting prompt does NOT contain a language directive
 
 #### Scenario: Directive applies across trigger types
@@ -222,6 +201,25 @@ The directive SHALL be omitted entirely when the configured language is `"en"` o
 - **GIVEN** the configured language is `"fr"`
 - **WHEN** Claude is invoked for a DM, mention, reaction, scheduled run, change-workflow run, or plugin-triggered run
 - **THEN** every user-facing invocation receives a system prompt containing the directive
+
+### Requirement: Language Directive Content
+
+The language directive SHALL reference the language by both its English name and its native name (e.g. "French (Français)"), explicitly list user-facing output categories (final response, button labels in tool calls, status messages, errors), instruct Claude to write idiomatically and avoid literal English-idiom translation, and keep internal reasoning, tool names, file paths, code identifiers, and proper nouns in their original form.
+
+#### Scenario: Directive present when language is "fr"
+
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** `buildSystemPrompt` assembles the user-facing system prompt
+- **THEN** the resulting prompt contains the language directive
+- **AND** the directive names the language as both "French" and "Français"
+
+#### Scenario: Directive lists output categories and preserved forms
+
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** the language directive is built
+- **THEN** it lists the final response, button labels in tool calls, status messages, and errors as user-facing output
+- **AND** it asks for idiomatic writing rather than literal English-idiom translation
+- **AND** it keeps internal reasoning, tool names, file paths, code identifiers, and proper nouns in their original form
 
 ### Requirement: Language Metadata Registry
 

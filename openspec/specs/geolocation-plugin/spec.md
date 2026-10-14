@@ -1,7 +1,7 @@
 # geolocation-plugin Specification
 
 ## Purpose
-TBD - created by archiving change add-geolocation-plugin. Update Purpose after archive.
+Defines the isolated `geolocation` plugin and its single member-tier `geolocate_ip` query tool, which resolves an IP address to country-level data from a local in-memory database. It covers input validation, not-found results for non-public or unknown addresses, and graceful behavior when the database is missing.
 ## Requirements
 ### Requirement: Isolated Geolocation Plugin
 

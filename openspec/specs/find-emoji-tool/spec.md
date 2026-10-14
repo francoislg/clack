@@ -144,9 +144,7 @@ The `EmojiCache` interface SHALL expose `has(name: string): Promise<boolean>`, a
 
 ### Requirement: Lore Provenance in Full Results
 
-When `find_emoji` attaches `lore` to a result (the non-`lore_only` path), the attached object SHALL carry `source` and `updatedAt` alongside `meaning`, `tags`, and `examples`. These make an entry auditable — they are what lets Claude tell a user that a meaning is an old inference rather than a stated fact, and they are the only way to surface either value, since both are stored but otherwise never returned.
-
-The compact `lore_only` projection SHALL NOT carry them: it exists as a cheap whole-index read for emoji SELECTION, where provenance is irrelevant, and it is deliberately lean.
+When `find_emoji` attaches `lore` to a result (the non-`lore_only` path), the attached object SHALL carry `source` and `updatedAt` alongside `meaning`, `tags`, and `examples`. The compact `lore_only` projection SHALL NOT carry them.
 
 #### Scenario: Full results carry provenance
 
@@ -154,12 +152,13 @@ The compact `lore_only` projection SHALL NOT carry them: it exists as a cheap wh
 - **WHEN** Claude calls `find_emoji` with `query: "crisis"` (no `lore_only`)
 - **THEN** the result's `lore` object contains `source: "observed"` and `updatedAt: "2026-07-20T12:00:00.000Z"`
 - **AND** it still contains `meaning`, `tags`, and `examples`
+- **AND** `source` and `updatedAt` make the entry auditable — they let Claude tell a user that a meaning is an old inference rather than a stated fact — and this is the only way to surface either value, since both are stored but otherwise never returned
 
 #### Scenario: Compact projection stays lean
 
 - **WHEN** Claude calls `find_emoji` with `lore_only: true`
 - **THEN** each returned object has exactly the keys `name`, `meaning`, `tags`
-- **AND** no `source` or `updatedAt` appears
+- **AND** no `source` or `updatedAt` appears, since the projection exists as a cheap whole-index read for emoji SELECTION, where provenance is irrelevant, and is deliberately lean
 
 #### Scenario: Emojis without lore are unchanged
 
@@ -169,14 +168,20 @@ The compact `lore_only` projection SHALL NOT carry them: it exists as a cheap wh
 
 ### Requirement: Missing-Lore Curation Query
 
-`find_emoji` SHALL accept an optional `missing_lore: boolean`. When `true`, it returns the names of workspace emoji that have NO lore entry — the worklist for filling the dictionary. Results SHALL honor `query` for narrowing (`"*"` matches all), and the payload's `emojis` field SHALL be a plain array of name strings rather than objects, since a name is the entirety of the useful information. It SHALL use the same larger default limit as `lore_only` (an index read, not a search) and report the standard `total`/`truncated` fields.
+`find_emoji` SHALL accept an optional `missing_lore: boolean`. When `true`, it returns the names of workspace emoji that have NO lore entry — the worklist for filling the dictionary. Results SHALL honor `query` for narrowing (`"*"` matches all), and the payload's `emojis` field SHALL be a plain array of name strings rather than objects.
 
 #### Scenario: Lists emoji lacking lore
 
 - **GIVEN** the workspace has `crisis_cat`, `partyparrot`, and `team_approved`, and only `crisis_cat` has lore
 - **WHEN** Claude calls `find_emoji` with `query: "*"` and `missing_lore: true`
-- **THEN** `emojis` is `["partyparrot", "team_approved"]` (names only, no urls, no lore objects)
+- **THEN** `emojis` is `["partyparrot", "team_approved"]` (names only, no urls, no lore objects — a name is the entirety of the useful information)
 - **AND** `total` is 2
+
+#### Scenario: Index-read limit and paging fields
+
+- **WHEN** Claude calls `find_emoji` with `missing_lore: true`
+- **THEN** it uses the same larger default limit as `lore_only` (an index read, not a search)
+- **AND** it reports the standard `total`/`truncated` fields
 
 #### Scenario: Honors a narrowing query
 

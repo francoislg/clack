@@ -46,7 +46,7 @@ The system SHALL provide a `UsersCache` abstraction whose search operates over t
 
 ### Requirement: find_user Query Tool
 
-The system SHALL provide a `find_user` MCP query tool that searches the user registry by userId, username, display name, mapped GitHub login, and human-authored alternate names (`otherNames`), and supports offset pagination with an accurate total count. Each result entry SHALL carry at minimum `{ userId, username, displayName, avatarUrl }` plus registry-held identity (`github`, `otherNames`) when present. A Slack-sourced base field that is absent on the record (e.g. `username` or `avatarUrl` on a record not yet touched by a roster sync — such as a placeholder created by `update_user`) SHALL be returned as the empty string, so the entry shape is stable regardless of sync state.
+The system SHALL provide a `find_user` MCP query tool that searches the user registry by userId, username, display name, mapped GitHub login, and human-authored alternate names (`otherNames`), and supports offset pagination with an accurate total count. Each result entry SHALL carry at minimum `{ userId, username, displayName, avatarUrl }` plus registry-held identity (`github`, `otherNames`) when present.
 
 #### Scenario: Search by single term
 
@@ -54,6 +54,13 @@ The system SHALL provide a `find_user` MCP query tool that searches the user reg
 - **THEN** the tool performs a case-insensitive substring match of `"rob"` against each user's `username`, `displayName`, `github.username`, and each `otherNames` entry
 - **AND** performs a case-insensitive exact match against each user's `userId`
 - **AND** returns matching users as an array of entries, each at minimum `{ userId, username, displayName, avatarUrl }`
+
+#### Scenario: Absent Slack-sourced base field returned as empty string
+
+- **GIVEN** a matched record not yet touched by a roster sync — such as a placeholder created by `update_user` — that lacks `username` or `avatarUrl`
+- **WHEN** Claude calls `find_user` and that user matches
+- **THEN** the absent Slack-sourced base field is returned as the empty string
+- **AND** the entry shape is stable regardless of sync state
 
 #### Scenario: Search matches a mapped GitHub login
 

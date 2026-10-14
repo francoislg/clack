@@ -6,7 +6,7 @@ Per-game data isolation for the trivia plugin. Games are declarative — defined
 ## Requirements
 ### Requirement: Games registry lives in config
 
-The Trivia plugin SHALL treat `config.trivia.games[]` (defined in `src/config.ts`) as the authoritative registry of trivia games. Each entry SHALL have the shape:
+The Trivia plugin SHALL treat `config.trivia.games[]` (defined in `src/config.ts`) as the authoritative registry of trivia games, re-read it on every plugin load (every app boot and config reload), and reconcile cron specs via `sdk.reconcileCronJobs("trivia", ...)`. Game lifecycle (create / rename / delete) SHALL be admin-edited config with no MCP tools for these operations. Each entry SHALL have the shape:
 
 ```
 {
@@ -20,23 +20,18 @@ The Trivia plugin SHALL treat `config.trivia.games[]` (defined in `src/config.ts
 }
 ```
 
-Game lifecycle (create / rename / delete) SHALL be admin-edited config; no MCP tools SHALL be exposed for these operations. The plugin SHALL re-read `config.trivia.games[]` on every plugin load (which happens at every app boot and on config reload) and reconcile cron specs via `sdk.reconcileCronJobs("trivia", ...)`.
-
-When `prepCron` is set on a game, the plugin SHALL emit a third cron spec (`<name>:prep`) in addition to the existing `<name>:question` and `<name>:reveal` specs. When `prepCron` is absent, the existing two-spec behavior SHALL be retained.
-
-The `prepCron` value SHALL be validated as a cron expression at parse time. Malformed values SHALL be dropped with a logged warning naming the game and the offending value; the game still loads with the other fields preserved.
-
 #### Scenario: Plugin loads games from config
 
 - **GIVEN** `config.trivia.games[]` contains `[{ name: "main", channel: "C123", questionCron: "0 9 * * *", revealCron: "0 17 * * *", timezone: "America/New_York" }]`
 - **WHEN** the trivia plugin loads
 - **THEN** `sdk.reconcileCronJobs("trivia", specs)` is invoked with two cron specs (`main:question`, `main:reveal`) whose prompts reference `game: "main"`
+- **AND** with `prepCron` absent, the two-spec behavior is retained
 
 #### Scenario: Plugin loads game with prepCron
 
 - **GIVEN** `config.trivia.games[0] = { name: "main", channel: "C123", prepCron: "30 8 * * *", questionCron: "0 9 * * *", revealCron: "0 17 * * *", timezone: "America/New_York" }`
 - **WHEN** the trivia plugin loads
-- **THEN** `sdk.reconcileCronJobs("trivia", specs)` is invoked with three cron specs (`main:prep`, `main:question`, `main:reveal`)
+- **THEN** `sdk.reconcileCronJobs("trivia", specs)` is invoked with three cron specs (`main:prep`, `main:question`, `main:reveal`) — the third `<name>:prep` spec is emitted in addition to `<name>:question` and `<name>:reveal`
 - **AND** the `main:prep` spec is channelless and has a `requiredTools` list that excludes `post_questions`
 
 #### Scenario: Empty games list is supported
@@ -48,9 +43,10 @@ The `prepCron` value SHALL be validated as a cron expression at parse time. Malf
 #### Scenario: Malformed prepCron drops the field
 
 - **GIVEN** `config.trivia.games[0].prepCron = "garbage"`
-- **WHEN** the games parser runs
+- **WHEN** the games parser runs (it validates `prepCron` as a cron expression at parse time)
 - **THEN** the parsed `TriviaGame` has no `prepCron` field
 - **AND** a structured warning is logged naming the game name and the offending value
+- **AND** the game still loads with its other fields preserved
 - **AND** the plugin emits two specs (no prep) for that game
 
 ### Requirement: Name format validation
@@ -95,14 +91,28 @@ The `parseTriviaGames` function SHALL reject entries whose `name` does not match
 
 ### Requirement: Enabled flag
 
-The `parseTriviaGames` function SHALL accept an optional `enabled: boolean` field on each entry. When absent, the parser SHALL default it to `true`. When present but malformed (non-boolean), the entry SHALL be dropped with a warning, consistent with the parser's drop-on-invalid policy.
+The `parseTriviaGames` function SHALL accept an optional `enabled: boolean` field on each entry, defaulting to `true` when absent and dropping the entry with a warning when it is non-boolean. A game with `enabled: false` SHALL get no cron jobs from `buildGameSpecs`, SHALL refuse per-game writes with a structured "game is disabled" error, SHALL allow per-game reads (frozen-archive semantics), and SHALL be hidden from `list_games` by default.
 
-When `enabled` is `false` on a game entry:
+#### Scenario: Enabled defaults and malformed values
 
-1. `buildGameSpecs` SHALL skip the entry — no cron jobs are reconciled for it.
-2. Per-game write tools (`save_question`, `submit_answers`, `save_cheating`, `upsert_season`, `delete_season`) invoked with that game's `name` SHALL return a structured "game is disabled" error.
-3. Per-game read tools (`get_question_history`, `retrieve_scores`, `list_seasons`, `check_season_status`, `get_ideas`) invoked with that game's `name` SHALL succeed (frozen-archive semantics). `find_previous_questions` is cross-game by default; when its `games` argument names a disabled entry, it also SHALL succeed.
-4. `list_games` SHALL exclude the entry from its default response; pass `includeDisabled: true` to surface it.
+- **WHEN** `parseTriviaGames` parses an entry with no `enabled` field
+- **THEN** the parsed entry has `enabled: true`
+- **AND** an entry whose `enabled` is present but non-boolean is dropped with a warning, consistent with the parser's drop-on-invalid policy
+
+#### Scenario: Disabled game write and read tool sets
+
+- **GIVEN** a game entry with `enabled: false`
+- **WHEN** a per-game write tool (`save_question`, `submit_answers`, `save_cheating`, `upsert_season`, `delete_season`) is invoked with that game's `name`
+- **THEN** it returns a structured "game is disabled" error
+- **AND** a per-game read tool (`get_question_history`, `retrieve_scores`, `list_seasons`, `check_season_status`, `get_ideas`) invoked with that `name` succeeds
+- **AND** `find_previous_questions`, which is cross-game by default, succeeds when its `games` argument names the disabled entry
+
+#### Scenario: list_games hides disabled games by default
+
+- **GIVEN** a game entry with `enabled: false`
+- **WHEN** `list_games` is invoked without arguments
+- **THEN** the entry is excluded from the response
+- **AND** passing `includeDisabled: true` surfaces it
 
 #### Scenario: Disabled game omitted from cron reconcile
 
@@ -126,9 +136,13 @@ When `enabled` is `false` on a game entry:
 
 ### Requirement: Per-game data directory layout
 
-For every entry in `config.trivia.games[]`, the Trivia plugin SHALL store that game's per-game data files under `data/plugins/trivia/games/<name>/` with the file names `questions.json`, `answers.json`, `cheats.json`, and (when `trivia.seasons.enabled`) `seasons.json`. These four files SHALL be the sole storage for that game's questions, answers, cheat reports, and season timeline. Cross-game reads and writes from one game's directory to another are forbidden.
+For every entry in `config.trivia.games[]`, the Trivia plugin SHALL store that game's per-game data files under `data/plugins/trivia/games/<name>/` with the file names `questions.json`, `answers.json`, `cheats.json`, and (when `trivia.seasons.enabled`) `seasons.json`. These four files SHALL be the sole storage for that game's questions, answers, cheat reports, and season timeline.
 
-`data/plugins/trivia/categories.json` and `data/plugins/trivia/users.json` SHALL remain at the trivia root and SHALL be global — shared by every game.
+#### Scenario: Game data stays in its own directory
+
+- **WHEN** a trivia tool reads or writes per-game data
+- **THEN** cross-game reads and writes from one game's directory to another are forbidden
+- **AND** `data/plugins/trivia/categories.json` and `data/plugins/trivia/users.json` SHALL remain at the trivia root and SHALL be global — shared by every game
 
 #### Scenario: Writes to one game do not appear in another's reads
 
@@ -156,13 +170,29 @@ For every entry in `config.trivia.games[]`, the Trivia plugin SHALL store that g
 
 ### Requirement: Universal `game` argument on per-game tools
 
-Every Trivia plugin MCP tool that reads or writes per-game data — EXCEPT `find_previous_questions`, which is cross-game by default and accepts an optional `games: string[]` per its own capability — SHALL accept a required `game: string` argument. Each such tool SHALL, on every invocation, resolve the name against `config.trivia.games[]` and:
+Every Trivia plugin MCP tool that reads or writes per-game data — EXCEPT `find_previous_questions`, which is cross-game by default and accepts an optional `games: string[]` per its own capability — SHALL accept a required `game: string` argument. Each such tool SHALL, on every invocation, resolve the name against `config.trivia.games[]`.
 
-1. Return a structured "unknown game" error if no entry has that `name`.
-2. Return a structured "game is disabled" error if the matching entry has `enabled: false` AND the tool is a write tool (per the "Enabled flag" requirement above).
-3. Otherwise, route all per-game I/O through `data/plugins/trivia/games/<name>/`.
+#### Scenario: Known game routes I/O to its directory
 
-The single-`game`-arg per-game tools SHALL be: `get_ideas`, `save_question`, `get_question_history`, `submit_answers`, `retrieve_scores`, `save_cheating`. When `trivia.seasons.enabled` is `true`, additionally: `check_season_status`, `upsert_season`, `delete_season`, `list_seasons`. `find_previous_questions` resolves each entry of its optional `games: string[]` array the same way (unknown-name rejection + disabled-allowed read semantics).
+- **WHEN** a per-game tool is called with a `game` that names an entry and is not refused as disabled
+- **THEN** all per-game I/O is routed through `data/plugins/trivia/games/<name>/`
+- **AND** a `game` that matches no entry's `name` returns a structured "unknown game" error
+
+#### Scenario: Disabled game rejects write tools
+
+- **WHEN** a per-game tool is called with a `game` whose matching entry has `enabled: false`
+- **THEN** the tool returns a structured "game is disabled" error if it is a write tool (per the "Enabled flag" requirement above)
+
+#### Scenario: Per-game tool list
+
+- **WHEN** the per-game tools are enumerated
+- **THEN** the single-`game`-arg per-game tools SHALL be: `get_ideas`, `save_question`, `get_question_history`, `submit_answers`, `retrieve_scores`, `save_cheating`
+- **AND** when `trivia.seasons.enabled` is `true`, additionally: `check_season_status`, `upsert_season`, `delete_season`, `list_seasons`
+
+#### Scenario: find_previous_questions resolves each games entry
+
+- **WHEN** `find_previous_questions` is called with its optional `games: string[]` array
+- **THEN** it resolves each entry the same way (unknown-name rejection + disabled-allowed read semantics)
 
 #### Scenario: Unknown game rejected
 
@@ -224,19 +254,18 @@ The tool SHALL return:
 
 ### Requirement: list_games surfaces plugin-managed cron job UUIDs
 
-The Trivia plugin's `list_games` tool SHALL surface the underlying cron job UUIDs for each registered game so admins can act on those jobs (e.g., `run_scheduled_message_now({id})`) without a separate `list_scheduled_messages` lookup.
+The Trivia plugin's `list_games` tool SHALL include, per game entry, the optional cron job UUID fields `questionJobId`, `revealJobId`, and `prepJobId` (jobs with `specKey` `"<game>:question"`, `"<game>:reveal"`, `"<game>:prep"`) so admins can act on those jobs without a separate `list_scheduled_messages` lookup. Each field SHALL be present IF AND ONLY IF the SDK lookup for its plugin-owned cron job resolves to a job.
 
-For each game entry, the response SHALL include three optional fields:
+#### Scenario: Admin acts on a surfaced job ID
 
-- `questionJobId` — the UUID of the cron job registered with `specKey: "<game>:question"`.
-- `revealJobId` — the UUID of the cron job registered with `specKey: "<game>:reveal"`.
-- `prepJobId` — the UUID of the cron job registered with `specKey: "<game>:prep"`. Present only when the game has `prepCron` set.
+- **WHEN** an admin reads a game's `questionJobId` from `list_games`
+- **THEN** they can pass it directly to a job action (e.g., `run_scheduled_message_now({id})`)
 
-Each field SHALL be present IF AND ONLY IF the SDK lookup for the corresponding plugin-owned cron job (matching `plugin === "trivia"` AND `specKey === "<game>:<slot>"`) resolves to a job. The fields SHALL NOT be present when the lookup returns nothing (e.g., transient state between config save and reconcile).
+#### Scenario: Job IDs resolved through one batched SDK query
 
-The trivia plugin SHALL resolve these IDs via the plugin SDK, not by reading `data/state/cron-jobs.json` directly.
-
-The trivia plugin SHALL batch the lookup — a single SDK query for all trivia plugin-managed jobs SHALL be used and indexed in-memory by `specKey`, rather than one lookup per game per slot.
+- **WHEN** `list_games` resolves job IDs
+- **THEN** it matches jobs on `plugin === "trivia"` AND `specKey === "<game>:<slot>"` via the plugin SDK, not by reading `data/state/cron-jobs.json` directly
+- **AND** it uses a single SDK query for all trivia plugin-managed jobs, indexed in-memory by `specKey`, rather than one lookup per game per slot
 
 #### Scenario: Question and reveal IDs surface for an enabled game
 
@@ -252,13 +281,13 @@ The trivia plugin SHALL batch the lookup — a single SDK query for all trivia p
 - **GIVEN** a game `daily` with `questionCron`, `revealCron`, AND `prepCron: "45 8 * * 1-5"` set
 - **AND** the trivia plugin has reconciled cron jobs for all three slots
 - **WHEN** `list_games` is called
-- **THEN** the `daily` entry includes `prepJobId` matching the registered prep job's UUID
+- **THEN** the `daily` entry includes `prepJobId` matching the registered prep job's UUID (`prepJobId` is present only when the game has `prepCron` set)
 - **AND** the entry includes `questionJobId` and `revealJobId`
 
 #### Scenario: IDs omitted when reconcile has not yet run
 
 - **GIVEN** a game `daily` exists in `config.trivia.games[]`
-- **AND** the SDK lookup for `{plugin: "trivia", specKey: "daily:question"}` returns no job
+- **AND** the SDK lookup for `{plugin: "trivia", specKey: "daily:question"}` returns no job (e.g., transient state between config save and reconcile)
 - **WHEN** `list_games` is called
 - **THEN** the `daily` entry does NOT include `questionJobId`
 - **AND** the call SHALL NOT error
@@ -406,25 +435,25 @@ The `upsert_game` MCP tool SHALL accept an optional `lockCron: string` argument.
 
 ### Requirement: Management instruction documents prepCron derivation
 
-The trivia management admin instruction SHALL document `prepCron` semantics, including:
+The trivia management admin instruction SHALL document `prepCron` semantics: the default convention of 30 minutes before `questionCron`, concrete cron-shift examples, the midnight-crossing edge case, the failure-mode guarantee (when prep fails or no `prepCron` is configured, the question cron inline-generates everything), and that the bot does NOT derive `prepCron` automatically.
 
-- The default convention of 30 minutes before `questionCron`.
-- Concrete cron-shift examples for the most common patterns (daily `M H * * *`, weekdays `M H * * 1-5`, weekly `M H * * D`).
-- The midnight-crossing edge case and how to handle it (warn the admin, suggest a non-midnight `questionCron`, or accept the previous-day fire).
-- The failure-mode guarantee: when prep fails or no `prepCron` is configured, the question cron inline-generates everything.
-- The bot does NOT derive `prepCron` automatically — Claude proposes a value at game-setup time via reasoning, and the admin confirms or overrides.
+#### Scenario: Instruction covers cron shifts and midnight crossing
+
+- **WHEN** an admin reads the trivia management admin instruction
+- **THEN** it gives concrete cron-shift examples for the most common patterns (daily `M H * * *`, weekdays `M H * * 1-5`, weekly `M H * * D`)
+- **AND** it explains how to handle the midnight-crossing edge case (warn the admin, suggest a non-midnight `questionCron`, or accept the previous-day fire)
 
 #### Scenario: Admin sets up new game without specifying prepCron
 
 - **GIVEN** an admin invokes the trivia game setup flow via Claude DM without supplying a `prepCron`
 - **WHEN** Claude reasons through the management instruction
-- **THEN** Claude proposes a `prepCron` 30 minutes before the admin's chosen `questionCron`
+- **THEN** Claude proposes a `prepCron` 30 minutes before the admin's chosen `questionCron`, at game-setup time via reasoning
 - **AND** Claude explains the trade-offs (latency margin, topical freshness) so the admin can adjust
 - **AND** the admin can accept, override with a different value, or decline prep entirely
 
 ### Requirement: difficultyRatio axis at workspace and per-game tiers
 
-The Trivia plugin's runtime configuration SHALL accept an optional `difficultyRatio` axis at the workspace tier (`config.trivia.difficultyRatio`) and the per-game tier (`config.trivia.games[i].difficultyRatio`). The axis is per-format:
+The Trivia plugin's runtime configuration SHALL accept an optional per-format `difficultyRatio` axis at the workspace tier (`config.trivia.difficultyRatio`) and the per-game tier (`config.trivia.games[i].difficultyRatio`), resolved through the cascade slot → season → game → workspace → built-in default with **whole-object replace per tier**.
 
 ```
 TriviaDifficultyRatioConfig = Partial<Record<
@@ -433,25 +462,37 @@ TriviaDifficultyRatioConfig = Partial<Record<
 >>
 ```
 
-Each per-format bucket weight map (the inner `{ easy, medium, hard }`) SHALL be validated as non-negative integers with at least one strictly positive entry. Unknown keys SHALL be rejected at config-load time. Missing keys SHALL be tolerated and normalized to weight `0` (matching the existing weighted-axis validator pattern used by `answersFormat` / `questionType` / `freeformAnswerShape`) — admins can write `{ easy: 1, medium: 1 }` to mean "never roll Hard" without having to write `hard: 0` explicitly. An empty inner map (`{}`) and an all-zeros inner map SHALL still be rejected because neither has a strictly positive entry.
+#### Scenario: Inner weight map validation
 
-Resolution SHALL follow the standard four-tier cascade — slot → season → game → workspace → built-in default — with **whole-object replace per tier**: the first tier that supplies a complete `{ easy, medium, hard }` weight map for the queried format wins; lower tiers do NOT contribute partial values into the resolved triple.
+- **WHEN** the config is loaded
+- **THEN** each per-format bucket weight map (the inner `{ easy, medium, hard }`) is validated as non-negative integers with at least one strictly positive entry, and unknown keys are rejected
+- **AND** missing keys are tolerated and normalized to weight `0` (the weighted-axis validator pattern used by `answersFormat` / `questionType` / `freeformAnswerShape`), so `{ easy: 1, medium: 1 }` means "never roll Hard" without an explicit `hard: 0`
+- **AND** an empty inner map (`{}`) and an all-zeros inner map are rejected because neither has a strictly positive entry
 
-The built-in default SHALL be per-format: `boolean` and `choice` default to `{ easy: 3, medium: 6, hard: 1 }` (preserving the prior effective 30%/60%/10% distribution); `freeform` defaults to `{ easy: 5, medium: 4, hard: 1 }` to skew easier in tandem with the already-easier `DEFAULT_DIFFICULTY_RANGES.freeform` band.
+#### Scenario: Whole-object replace per tier
 
-The `list_games` tool SHALL surface `workspaceDefaults.difficultyRatio` IF AND ONLY IF `config.trivia.difficultyRatio` is set in the loaded config (absent fields signal the workspace relies on the cascade default).
+- **WHEN** `difficultyRatio` is resolved for a queried format
+- **THEN** the first tier that supplies a complete `{ easy, medium, hard }` weight map for that format wins
+- **AND** lower tiers do NOT contribute partial values into the resolved triple
+
+#### Scenario: Built-in per-format defaults
+
+- **GIVEN** no tier sets `difficultyRatio` for the queried format
+- **WHEN** it is resolved
+- **THEN** `boolean` and `choice` resolve to `{ easy: 3, medium: 6, hard: 1 }` (a 30%/60%/10% distribution)
+- **AND** `freeform` resolves to `{ easy: 5, medium: 4, hard: 1 }`, skewing easier in tandem with the easier `DEFAULT_DIFFICULTY_RANGES.freeform` band
 
 #### Scenario: Workspace difficultyRatio surfaces via list_games
 
 - **GIVEN** `config.trivia.difficultyRatio` is `{ boolean: { easy: 1, medium: 1, hard: 1 }, freeform: { easy: 5, medium: 4, hard: 1 } }` (and `choice` is absent)
 - **WHEN** `list_games` is called
-- **THEN** `workspaceDefaults.difficultyRatio` matches the stored object exactly, including the absence of the `choice` key
+- **THEN** `workspaceDefaults.difficultyRatio` matches the stored object exactly, including the absence of the `choice` key (the `list_games` tool surfaces it IF AND ONLY IF `config.trivia.difficultyRatio` is set in the loaded config)
 
 #### Scenario: Workspace difficultyRatio absent when not configured
 
 - **GIVEN** `config.trivia` has no `difficultyRatio` field set
 - **WHEN** `list_games` is called
-- **THEN** `workspaceDefaults.difficultyRatio` is absent from the response
+- **THEN** `workspaceDefaults.difficultyRatio` is absent from the response, signalling the workspace relies on the cascade default
 
 #### Scenario: Inner weight map with all-zero weights rejected at load
 
@@ -474,9 +515,14 @@ The `list_games` tool SHALL surface `workspaceDefaults.difficultyRatio` IF AND O
 
 ### Requirement: Channel→game inference for reactive sessions
 
-The Trivia plugin SHALL provide a `resolveGameFromChannel(channelId: string)` helper that returns the unique `name` from `config.trivia.games[]` whose `channel` equals `channelId`, or `null` if no entry matches. The helper SHALL NOT consider `enabled: false` entries to be matches (a disabled game's channel is treated as unconfigured for reactive purposes).
+The Trivia plugin SHALL provide a `resolveGameFromChannel(channelId: string)` helper that returns the unique `name` from `config.trivia.games[]` whose `channel` equals `channelId`, or `null` if no entry matches; `enabled: false` entries SHALL NOT match. The `triviaCheckInstruction` SHALL direct Claude, in reactive sessions, to determine the game from the session's channel before any per-game trivia tool call.
 
-The `triviaCheckInstruction` SHALL direct Claude that, in reactive sessions (DM / mention / reaction triggers — i.e. NOT scheduled cron runs which already know their game from the spec), Claude SHALL resolve the channel ID from session context and use that to determine the game before any per-game trivia tool call. When the inference returns `null`, Claude SHALL surface a clear "no trivia game is configured for this channel" error rather than guessing a game name or calling tools without a `game` arg.
+#### Scenario: Reactive session infers the game from its channel
+
+- **GIVEN** a reactive session (DM / mention / reaction trigger — NOT a scheduled cron run, which already knows its game from the spec)
+- **WHEN** Claude is about to call a per-game trivia tool
+- **THEN** the `triviaCheckInstruction` directs Claude to resolve the channel ID from session context and use it to determine the game
+- **AND** when the inference returns `null`, Claude surfaces a clear "no trivia game is configured for this channel" error rather than guessing a game name or calling tools without a `game` arg
 
 #### Scenario: Channel matches a configured game
 
@@ -488,7 +534,7 @@ The `triviaCheckInstruction` SHALL direct Claude that, in reactive sessions (DM 
 
 - **GIVEN** `config.trivia.games[]` contains `{ name: "retired", channel: "C456", enabled: false, ... }`
 - **WHEN** `resolveGameFromChannel("C456")` is called
-- **THEN** the helper returns `null` (disabled games don't count as configured)
+- **THEN** the helper returns `null` (a disabled game's channel is treated as unconfigured for reactive purposes)
 
 #### Scenario: Unconfigured channel returns null
 
@@ -498,21 +544,28 @@ The `triviaCheckInstruction` SHALL direct Claude that, in reactive sessions (DM 
 
 ### Requirement: Data-move via migration 019
 
-The pre-existing blocking boot migration `019-trivia-games-migration` SHALL, in a single pass, both (a) convert legacy dispatcher-style trivia cron jobs into `config.trivia.games[]` entries (its original behavior) AND (b) move legacy flat-file trivia data into the per-game directory layout. The two passes run in that order so newly-created `legacy-<channel>` entries are eligible inheritance targets for the data move.
+The blocking boot migration `019-trivia-games-migration` SHALL, in a single pass, (a) convert legacy dispatcher-style trivia cron jobs into `config.trivia.games[]` entries, then (b) move legacy flat-file trivia data into the per-game directory layout, so newly-created `legacy-<channel>` entries are eligible inheritance targets for the data move. It SHALL NOT modify `data/plugins/trivia/categories.json` or `data/plugins/trivia/users.json`.
 
-The data-move step SHALL:
+#### Scenario: Data-move no-op conditions
 
-1. Check whether any per-game file already exists under `data/plugins/trivia/games/initialgame/`. If yes, the data move is a no-op (idempotent — assume a prior run already migrated).
-2. Check whether any of `data/plugins/trivia/{questions,answers,cheats,seasons}.json` exist. If none, the data move is a no-op (no data to migrate).
-3. Otherwise select the destination game name in this priority order:
-   a. The first newly-created `legacy-<channel>` entry from the cron-jobs step in this same migration run.
-   b. The first pre-existing entry in `config.trivia.games[]`.
-   c. A new fallback entry `{ name: "initialgame", channel: "C000000000", questionCron: "0 0 * * 0", revealCron: "0 0 * * 0", timezone: "UTC", enabled: false }` appended to `config.trivia.games[]`.
-4. Move the present flat files into `data/plugins/trivia/games/<target>/<file>.json` (preserving content byte-for-byte).
+- **WHEN** the data-move step runs
+- **THEN** it is a no-op if any per-game file already exists under `data/plugins/trivia/games/initialgame/` (idempotent — a prior run is assumed to have migrated)
+- **AND** it is a no-op if none of `data/plugins/trivia/{questions,answers,cheats,seasons}.json` exist (no data to migrate)
 
-The migration SHALL NOT modify `data/plugins/trivia/categories.json` or `data/plugins/trivia/users.json`.
+#### Scenario: Data-move destination priority
 
-The fallback `initialgame` entry uses placeholder values that parse cleanly (so `parseTriviaGames` does not drop the entry) but `enabled: false` ensures the plugin's cron reconciler does not spawn schedules for it. Operators replace the placeholders and flip `enabled` to `true` when ready to resume scheduled trivia for this game.
+- **GIVEN** neither no-op condition holds
+- **WHEN** the data-move step selects the destination game name
+- **THEN** it picks, in priority order: (a) the first newly-created `legacy-<channel>` entry from the cron-jobs step in this same migration run; (b) the first pre-existing entry in `config.trivia.games[]`; (c) a new fallback entry `{ name: "initialgame", channel: "C000000000", questionCron: "0 0 * * 0", revealCron: "0 0 * * 0", timezone: "UTC", enabled: false }` appended to `config.trivia.games[]`
+- **AND** it moves the present flat files into `data/plugins/trivia/games/<target>/<file>.json`, preserving content byte-for-byte
+
+#### Scenario: Fallback initialgame entry stays unscheduled
+
+- **GIVEN** the data move appended the fallback `initialgame` entry
+- **WHEN** the plugin loads
+- **THEN** its placeholder values parse cleanly, so `parseTriviaGames` does not drop the entry
+- **AND** `enabled: false` ensures the plugin's cron reconciler does not spawn schedules for it
+- **AND** operators replace the placeholders and flip `enabled` to `true` when ready to resume scheduled trivia for this game
 
 #### Scenario: Fresh deployment writes nothing
 
@@ -575,13 +628,7 @@ The fallback `initialgame` entry uses placeholder values that parse cleanly (so 
 
 ### Requirement: liveAnswersVisible field on TriviaGame
 
-`TriviaGame` (entries in `config.trivia.games[]`) SHALL accept an optional `liveAnswersVisible: boolean` field. When present, this value participates in the `liveAnswersVisible` cascade resolved at `post_questions` time (cascade order: `slot → season → game → workspace → default(true)`).
-
-The field SHALL be parsed by `parseTriviaGames` with the following rules:
-
-- Absence is valid — the cascade resolution falls through to workspace config and ultimately to the `true` default.
-- Non-boolean values (strings, numbers, null) SHALL be rejected with a logged warning naming the game and the violating value, and the entry's `liveAnswersVisible` SHALL be treated as absent.
-- The value SHALL be exposed on the `TriviaGame` shape returned by `parseTriviaGames` so that the cascade resolver can read it.
+`TriviaGame` (entries in `config.trivia.games[]`) SHALL accept an optional `liveAnswersVisible: boolean` field, parsed by `parseTriviaGames` and exposed on its returned `TriviaGame` shape for the `liveAnswersVisible` cascade resolved at `post_questions` time (`slot → season → game → workspace → default(true)`). Non-boolean values SHALL be rejected with a logged warning naming the game and the violating value, and treated as absent.
 
 #### Scenario: Absent field cascades to workspace config
 
@@ -589,6 +636,7 @@ The field SHALL be parsed by `parseTriviaGames` with the following rules:
 - **AND** `config.trivia.liveAnswersVisible: true`
 - **WHEN** `post_questions` resolves the cascade for a question in this game (no season / slot override)
 - **THEN** the stamped value is `true` (workspace default carries through)
+- **AND** absence is valid: with no workspace value either, the cascade falls through to the `true` default
 
 #### Scenario: Game-level false beats workspace default
 
@@ -600,7 +648,7 @@ The field SHALL be parsed by `parseTriviaGames` with the following rules:
 
 #### Scenario: Non-boolean field is rejected
 
-- **GIVEN** `config.trivia.games[]` has `{ name: "main", liveAnswersVisible: "false", ... }` (string, not boolean)
+- **GIVEN** `config.trivia.games[]` has `{ name: "main", liveAnswersVisible: "false", ... }` (string, not boolean — strings, numbers, and null are all rejected)
 - **WHEN** `parseTriviaGames` runs
 - **THEN** a warning is logged identifying the game name and the invalid type
 - **AND** the parsed game has no `liveAnswersVisible` field (treated as absent)
@@ -619,13 +667,7 @@ The field SHALL be parsed by `parseTriviaGames` with the following rules:
 
 ### Requirement: revealResponses field on TriviaGame
 
-`TriviaGame` (entries in `config.trivia.games[]`) SHALL accept an optional `revealResponses: "no" | "just-correctness" | "yes"` field. When present, this value participates in the `revealResponses` cascade resolved at `post_questions` time (cascade order: `slot → season → game → workspace → default("yes")`).
-
-The field SHALL be parsed by `parseTriviaGames` with the following rules:
-
-- Absence is valid — the cascade resolution falls through to workspace config and ultimately to the `"yes"` default.
-- Values other than the three string literals (`"no"`, `"just-correctness"`, `"yes"`) SHALL be rejected with a logged warning naming the game and the violating value, and the entry's `revealResponses` SHALL be treated as absent.
-- The value SHALL be exposed on the `TriviaGame` shape returned by `parseTriviaGames` so that the cascade resolver can read it.
+`TriviaGame` (entries in `config.trivia.games[]`) SHALL accept an optional `revealResponses: "no" | "just-correctness" | "yes"` field, parsed by `parseTriviaGames` and exposed on the parsed `TriviaGame` for the cascade resolved at `post_questions` time (`slot → season → game → workspace → default("yes")`). Other values SHALL be rejected with a logged warning naming the game and the violating value, and treated as absent.
 
 #### Scenario: Absent field cascades to workspace config
 
@@ -633,6 +675,7 @@ The field SHALL be parsed by `parseTriviaGames` with the following rules:
 - **AND** `config.trivia.revealResponses: "just-correctness"`
 - **WHEN** `post_questions` resolves the cascade for a question in this game (no season / slot override)
 - **THEN** the stamped value is `"just-correctness"` (workspace carries through)
+- **AND** absence is valid: with no workspace value either, the cascade falls through to the `"yes"` default
 
 #### Scenario: Game-level value beats workspace default
 
@@ -670,17 +713,19 @@ The field SHALL be parsed by `parseTriviaGames` with the following rules:
 
 ### Requirement: Hint axis at workspace and per-game tiers
 
-The Trivia plugin's runtime configuration SHALL accept an optional `hint` axis at the workspace tier (`config.trivia.hint`) and the per-game tier (`config.trivia.games[i].hint`). The axis shape, parser validation, cascade semantics, and runtime behavior are defined in the `trivia-question-hints` capability; this requirement records its placement in the per-game / workspace cascade tiers and its surfacing through `list_games`.
+The Trivia plugin's runtime configuration SHALL accept an optional `hint` axis at the workspace tier (`config.trivia.hint`) and the per-game tier (`config.trivia.games[i].hint`), resolved at runtime through `slot → season → game → workspace → built-in default` with whole-object replace per tier. The axis shape, parser validation, cascade semantics, and runtime behavior are defined in the `trivia-question-hints` capability.
 
-The `list_games` tool SHALL surface `workspaceDefaults.hint` IF AND ONLY IF `config.trivia.hint` is set in the loaded config, mirroring the additive pattern already used for `difficultyRatio`, `format`, `categories`, and `theme`. Each per-game entry's response SHALL include `hint` IF AND ONLY IF the corresponding `config.trivia.games[i].hint` is set.
+#### Scenario: No tier sets hint
 
-Resolution at runtime SHALL follow the standard four-tier cascade — `slot → season → game → workspace → built-in default` — with whole-object replace per tier. When no tier sets `hint`, the resolved value SHALL be `{ mode: "none" }` (no hint generated, no hint UI rendered).
+- **GIVEN** no tier sets `hint`
+- **WHEN** the axis is resolved at runtime
+- **THEN** the resolved value is `{ mode: "none" }` (no hint generated, no hint UI rendered)
 
 #### Scenario: Workspace hint surfaces via list_games
 
 - **GIVEN** `config.trivia.hint` is `{ mode: "button", minDifficulty: "medium" }`
 - **WHEN** `list_games` is called
-- **THEN** `workspaceDefaults.hint` matches the stored object exactly
+- **THEN** `workspaceDefaults.hint` matches the stored object exactly (surfaced IF AND ONLY IF `config.trivia.hint` is set, mirroring the additive pattern used for `difficultyRatio`, `format`, `categories`, and `theme`)
 
 #### Scenario: Workspace hint absent when not configured
 
@@ -693,6 +738,7 @@ Resolution at runtime SHALL follow the standard four-tier cascade — `slot → 
 - **GIVEN** `config.trivia.games[0].name === "main"` and `config.trivia.games[0].hint === { mode: "inline" }`
 - **WHEN** `list_games` is called
 - **THEN** the entry for `"main"` includes `hint: { mode: "inline" }` exactly as stored
+- **AND** an entry whose `config.trivia.games[i].hint` is not set does NOT include `hint`
 
 #### Scenario: Per-game hint overrides workspace tier
 
@@ -726,17 +772,7 @@ The per-game `revealResponses` field on `TriviaGame` and the workspace-level `co
 
 ### Requirement: allTimeRow field on TriviaGame and workspace
 
-`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `allTimeRow: "always" | "never" | "end-of-season-only"` field. The value participates in the `allTimeRow` cascade resolved at reveal time (cascade order: `game → workspace → default("end-of-season-only")`) — there is no season or slot tier. It governs the All-Time leaderboard surface (the normal-reveal `All Time` row and the season-finale All-Time table), per `trivia-seasons`.
-
-The field SHALL be parsed with the following rules:
-
-- Absence is valid — the cascade falls through to workspace config and ultimately to the `"end-of-season-only"` default.
-- Values other than the three string literals SHALL be rejected with a logged warning naming the tier (and game, at the game tier) and the violating value; the field SHALL then be treated as absent.
-- The value SHALL be exposed on the parsed `TriviaGame` / `TriviaConfig` shapes so the cascade resolver can read it.
-
-The `upsert_game` and `set_workspace_config` MCP tools SHALL accept `allTimeRow` as an optional argument (one of the three literals), persisting it on the game entry / workspace config respectively. Consistent with other optional fields, an explicit `null` SHALL clear a previously-set value, and omission SHALL preserve the existing value.
-
-The `list_games` tool SHALL surface `allTimeRow` per-game when set (omitted from the entry when absent — no default injection at read time) and SHALL surface `workspaceDefaults.allTimeRow` IF AND ONLY IF `config.trivia.allTimeRow` is set in the loaded config.
+`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `allTimeRow: "always" | "never" | "end-of-season-only"` field, resolved at reveal time through `game → workspace → default("end-of-season-only")` with no season or slot tier. It SHALL govern the All-Time leaderboard surface (the normal-reveal `All Time` row and the season-finale All-Time table), per `trivia-seasons`.
 
 #### Scenario: Absent field cascades to workspace then default
 
@@ -744,6 +780,7 @@ The `list_games` tool SHALL surface `allTimeRow` per-game when set (omitted from
 - **AND** `config.trivia` has no `allTimeRow`
 - **WHEN** the reveal flow resolves the cascade for `main`
 - **THEN** the resolved value is `"end-of-season-only"` (the built-in default)
+- **AND** the value, when set, is exposed on the parsed `TriviaGame` / `TriviaConfig` shapes so the cascade resolver can read it
 
 #### Scenario: Game-level value beats workspace
 
@@ -758,11 +795,13 @@ The `list_games` tool SHALL surface `allTimeRow` per-game when set (omitted from
 - **WHEN** the config is parsed
 - **THEN** a warning is logged identifying the game and the invalid value
 - **AND** the parsed game has no `allTimeRow` field (treated as absent)
+- **AND** an invalid value at the workspace tier is likewise rejected with a warning naming the tier and the violating value
 
 #### Scenario: upsert_game persists allTimeRow
 
 - **WHEN** `upsert_game({ name: "main", allTimeRow: "always" })` is called
 - **THEN** the game entry is persisted with `allTimeRow: "always"`
+- **AND** `upsert_game` and `set_workspace_config` accept `allTimeRow` only as one of the three literals, an explicit `null` clears a previously-set value, and omission preserves the existing value
 
 #### Scenario: set_workspace_config persists allTimeRow
 
@@ -780,19 +819,23 @@ The `list_games` tool SHALL surface `allTimeRow` per-game when set (omitted from
 
 - **GIVEN** a game without an explicit `allTimeRow` and `config.trivia` without `allTimeRow`
 - **WHEN** `list_games` runs
-- **THEN** the per-game entry does NOT include an `allTimeRow` field
-- **AND** `workspaceDefaults.allTimeRow` is absent
+- **THEN** the per-game entry does NOT include an `allTimeRow` field (no default injection at read time)
+- **AND** `workspaceDefaults.allTimeRow` is absent (it is surfaced IF AND ONLY IF `config.trivia.allTimeRow` is set in the loaded config)
 
 ### Requirement: disableAfterRound field on TriviaGame
 
-The `parseTriviaGames` function SHALL accept an optional `disableAfterRound: boolean` field on each entry (graceful: absent ≡ `false`; malformed non-boolean drops the FIELD with a parse issue while preserving the entry, consistent with the sibling optional booleans `tagPlayers`/`scrollToTop`). The field is game-tier ONLY — no workspace default, no season/slot tier, not a `CascadeAxes` member.
+The `parseTriviaGames` function SHALL accept an optional, game-tier ONLY `disableAfterRound: boolean` field on each entry (no workspace default, no season/slot tier, not a `CascadeAxes` member), surfaced through `upsert_game` and `list_games` following the `tagPlayers`/`tellMeMore` pattern. Its behavioral semantics (wind-down at season close) are specified in the `trivia-game-wind-down` capability.
 
-Surfacing SHALL follow the `tagPlayers`/`tellMeMore` pattern:
+#### Scenario: Graceful parsing of disableAfterRound
 
-- `upsert_game` SHALL accept `disableAfterRound` with omit-to-keep / explicit-`null`-to-clear semantics on UPDATE, and store it verbatim on CREATE when provided.
-- `list_games` SHALL surface `disableAfterRound` in a game's entry when set.
+- **WHEN** `parseTriviaGames` parses an entry
+- **THEN** an absent `disableAfterRound` reads as `false`
+- **AND** a malformed non-boolean value drops the FIELD with a parse issue while preserving the entry, consistent with the sibling optional booleans `tagPlayers`/`scrollToTop`
 
-The field's behavioral semantics (wind-down at season close) are specified in the `trivia-game-wind-down` capability.
+#### Scenario: upsert_game stores the flag on CREATE
+
+- **WHEN** `upsert_game` creates a game with `disableAfterRound` provided
+- **THEN** the value is stored verbatim on the new entry
 
 #### Scenario: upsert_game sets and clears the flag
 
@@ -810,17 +853,7 @@ The field's behavioral semantics (wind-down at season close) are specified in th
 
 ### Requirement: tellMeMore field on TriviaGame and workspace
 
-`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `tellMeMore: { enabled: boolean }` field. The value participates in the `tellMeMore` cascade resolved at reveal time (cascade order: `game → workspace → default({ enabled: false })`) — there is no season or slot tier, mirroring the `allTimeRow` pattern. It governs whether the "Tell me more" button is rendered on the revealed card, per `trivia-tell-me-more`.
-
-The field SHALL be parsed with the following rules:
-
-- Absence is valid — the cascade falls through to workspace config and ultimately to the disabled default.
-- A value that is not an object with a boolean `enabled` SHALL be rejected with a logged warning naming the tier (and game, at the game tier) and the violating value; the field SHALL then be treated as absent.
-- The value SHALL be exposed on the parsed `TriviaGame` / `TriviaConfig` shapes so the resolver can read it.
-
-The `upsert_game` and `set_workspace_config` MCP tools SHALL accept `tellMeMore` as an optional argument, persisting it on the game entry / workspace config respectively. Consistent with other optional fields, an explicit `null` SHALL clear a previously-set value, and omission SHALL preserve the existing value.
-
-The `list_games` tool SHALL surface `tellMeMore` per-game when set (omitted from the entry when absent — no default injection at read time) and SHALL surface `workspaceDefaults.tellMeMore` IF AND ONLY IF `config.trivia.tellMeMore` is set in the loaded config.
+`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `tellMeMore: { enabled: boolean }` field, resolved at reveal time through `game → workspace → default({ enabled: false })` with no season or slot tier, mirroring the `allTimeRow` pattern. It SHALL govern whether the "Tell me more" button is rendered on the revealed card, per `trivia-tell-me-more`.
 
 #### Scenario: Absent field cascades to workspace then default
 
@@ -828,6 +861,7 @@ The `list_games` tool SHALL surface `tellMeMore` per-game when set (omitted from
 - **AND** `config.trivia` has no `tellMeMore`
 - **WHEN** the reveal flow resolves the cascade for `main`
 - **THEN** the resolved value is `{ enabled: false }` (the built-in default)
+- **AND** the value, when set, is exposed on the parsed `TriviaGame` / `TriviaConfig` shapes so the resolver can read it
 
 #### Scenario: Game-level value beats workspace
 
@@ -838,15 +872,17 @@ The `list_games` tool SHALL surface `tellMeMore` per-game when set (omitted from
 
 #### Scenario: Invalid value is rejected
 
-- **GIVEN** `config.trivia.games[]` has `{ name: "main", tellMeMore: "yes", ... }`
+- **GIVEN** `config.trivia.games[]` has `{ name: "main", tellMeMore: "yes", ... }` (not an object with a boolean `enabled`)
 - **WHEN** the config is parsed
 - **THEN** a warning is logged identifying the game and the invalid value
 - **AND** the parsed game has no `tellMeMore` field (treated as absent)
+- **AND** an invalid value at the workspace tier is likewise rejected with a warning naming the tier and the violating value
 
 #### Scenario: upsert_game persists tellMeMore
 
 - **WHEN** `upsert_game({ name: "main", tellMeMore: { enabled: true } })` is called
 - **THEN** the game entry is persisted with `tellMeMore: { enabled: true }`
+- **AND** omitting `tellMeMore` from `upsert_game` or `set_workspace_config` preserves the existing value
 
 #### Scenario: set_workspace_config persists tellMeMore
 
@@ -857,6 +893,7 @@ The `list_games` tool SHALL surface `tellMeMore` per-game when set (omitted from
 
 - **WHEN** `upsert_game({ name: "main", tellMeMore: null })` is called on a game that had `tellMeMore` set
 - **THEN** the game entry no longer carries a `tellMeMore` field
+- **AND** an explicit `null` passed to `set_workspace_config` likewise clears a previously-set workspace value
 
 #### Scenario: list_games surfaces the field when set
 
@@ -869,12 +906,12 @@ The `list_games` tool SHALL surface `tellMeMore` per-game when set (omitted from
 
 - **GIVEN** a game without an explicit `tellMeMore` and `config.trivia` without `tellMeMore`
 - **WHEN** `list_games` runs
-- **THEN** the per-game entry does NOT include a `tellMeMore` field
-- **AND** `workspaceDefaults.tellMeMore` is absent
+- **THEN** the per-game entry does NOT include a `tellMeMore` field (no default injection at read time)
+- **AND** `workspaceDefaults.tellMeMore` is absent (it is surfaced IF AND ONLY IF `config.trivia.tellMeMore` is set in the loaded config)
 
 ### Requirement: list_games surfaces every registry axis
 
-The `list_games` tool SHALL project its per-game `axisOverrides` and top-level `workspaceDefaults` from the shared `AXIS_REGISTRY` rather than a hand-maintained field list, so that every cascading axis present in the registry is surfaced. In particular `promptMedium` SHALL appear in `axisOverrides` when set on a game and in `workspaceDefaults` when set at the workspace tier (closing the prior omission). The present-iff-set rule is unchanged: an axis field appears for a game only when that game's entry literally set it, and in `workspaceDefaults` only when the workspace tier set it.
+The `list_games` tool SHALL project its per-game `axisOverrides` and top-level `workspaceDefaults` from the shared `AXIS_REGISTRY` rather than a hand-maintained field list, so that every cascading axis present in the registry is surfaced. Present-iff-set SHALL hold: an axis field appears for a game only when that game's entry literally set it, and in `workspaceDefaults` only when the workspace tier set it.
 
 #### Scenario: promptMedium surfaces at the game tier
 
@@ -893,7 +930,12 @@ The `list_games` tool SHALL project its per-game `axisOverrides` and top-level `
 
 ### Requirement: Per-slot axis overrides resolve from the effective format
 
-Per-slot cascade-axis overrides SHALL be read from the EFFECTIVE format — `season.format` when the active season defines one, otherwise `game.format` — for ALL cascading axes, consistent with how per-slot `categories`/`label` and the post-time axes (`liveAnswersVisible`/`revealResponses`) already resolve. The `CascadeContext.slot` tier SHALL be constructed by a single shared helper used by `get_ideas`, `post_questions`, and `explain_cascade`, so all three resolve the slot tier identically. When a season format is active it REPLACES the game format (the existing effective-format model is unchanged); game-format slots contribute only when no season format is active.
+Per-slot cascade-axis overrides SHALL be read from the EFFECTIVE format — `season.format` when the active season defines one, otherwise `game.format` — for ALL cascading axes. The `CascadeContext.slot` tier SHALL be constructed by a single shared helper used by `get_ideas`, `post_questions`, and `explain_cascade`, so all three resolve the slot tier identically.
+
+#### Scenario: Axes share the effective format with categories and post-time axes
+
+- **WHEN** a per-slot cascade-axis override is resolved
+- **THEN** it reads the same effective format as per-slot `categories`/`label` and the post-time axes (`liveAnswersVisible`/`revealResponses`)
 
 #### Scenario: Game-format slot axis override takes effect
 
@@ -903,7 +945,7 @@ Per-slot cascade-axis overrides SHALL be read from the EFFECTIVE format — `sea
 #### Scenario: Season format still wins when present
 
 - **WHEN** an active season defines a `format` and the game also defines one
-- **THEN** the slot tier resolves from the season's format slots, and the game's format slots do not contribute
+- **THEN** the slot tier resolves from the season's format slots, and the game's format slots do not contribute (a season format REPLACES the game format; game-format slots contribute only when no season format is active)
 
 #### Scenario: All three consumers agree on the slot tier
 
@@ -917,22 +959,24 @@ Per-slot cascade-axis overrides SHALL be read from the EFFECTIVE format — `sea
 
 ### Requirement: upsert_game surfaces cascade shadowing
 
-`upsert_game` writes the GAME tier, so a written field is "shadowed" when the cascade's winning tier for that field is strictly ABOVE `game` — the active `season`, or (for a game that has its own `format`) a per-`slot` override that masks the game's top-level value. When any written field (a cascading axis or the `format` pseudo-field) is shadowed, the tool SHALL include a `shadowedBy` object in its result: `{ tier: "season" | "slot", slug?: string, fields: string[] }`. `fields` SHALL be a string array of the shadowed field names, with `"format"` appearing as a string pseudo-field entry (resolved via `resolveEffectiveFormat`, not the axis registry); `slug` is present only for `tier: "season"`. The tool SHALL only DETECT and REPORT shadowing — it SHALL NOT mutate the season. When no written field is shadowed, `shadowedBy` is omitted.
+`upsert_game` writes the GAME tier; a written field (a cascading axis or the `format` pseudo-field) is "shadowed" when its winning cascade tier is strictly ABOVE `game` — the active `season`, or (for a game with its own `format`) a per-`slot` override masking the game's top-level value. The tool SHALL then include `shadowedBy: { tier: "season" | "slot", slug?: string, fields: string[] }` in its result, and SHALL only DETECT and REPORT shadowing.
 
 #### Scenario: Season-shadowed game edit is reported
 
 - **WHEN** an active season sets `answersFormat` and an admin calls `upsert_game(name, { answersFormat })`
 - **THEN** the result includes `shadowedBy: { tier: "season", slug, fields: ["answersFormat"] }`
+- **AND** the tool does NOT mutate the season
 
 #### Scenario: Format shadowing is reported as a string pseudo-field
 
 - **WHEN** an active season defines a `format` and an admin calls `upsert_game(name, { answersFormat, format })` with both shadowed
 - **THEN** `shadowedBy.fields` is the string array `["answersFormat", "format"]` (not a nested object)
+- **AND** `"format"` is resolved via `resolveEffectiveFormat`, not the axis registry
 
 #### Scenario: A game's own format slot shadows its top-level axis
 
 - **WHEN** no season is active, a game has a `format` whose slot overrides `answersFormat`, and an admin calls `upsert_game(name, { answersFormat })`
-- **THEN** the result reports `shadowedBy: { tier: "slot", fields: ["answersFormat"] }` (no `slug`)
+- **THEN** the result reports `shadowedBy: { tier: "slot", fields: ["answersFormat"] }` (no `slug` — `slug` is present only for `tier: "season"`)
 
 #### Scenario: No active season and no masking slot reports nothing
 
@@ -960,7 +1004,7 @@ The admin management instruction SHALL direct that game configuration edits defa
 
 ### Requirement: format axis at per-game tier
 
-The Trivia plugin's runtime configuration SHALL accept an optional `format: SeasonFormat` field on each entry of `config.trivia.games[]` (per-game tier). When present, the field MUST conform to the same shape and invariants enforced for the season-tier `format`:
+The Trivia plugin's runtime configuration SHALL accept an optional per-game `format: SeasonFormat` field on each entry of `config.trivia.games[]`, conforming to the season-tier `format` shape and invariants and validated by `parseTriviaGames` via the `validateFormat` function used by `upsert_season`. A question-cron fire SHALL use the first present tier of `season.format → game.format → (single-question fallback)`.
 
 ```
 format: {
@@ -976,12 +1020,6 @@ format: {
   }>
 }
 ```
-
-`parseTriviaGames` SHALL validate the field by delegating to the same `validateFormat` function used by `upsert_season`. When validation fails, the field SHALL be dropped (only the invalid field — the rest of the game entry survives) with a logged issue naming the field and the validator's error message. This matches the lenient axis-bag policy (`parseTriviaAxisBag`) and contrasts with the strict drop-the-whole-entry policy used for scheduling fields like `name` / `channel` / `cron` / `timezone` / `enabled`.
-
-Resolution SHALL place the per-game tier between season and the single-question fallback. The effective format for a question-cron fire SHALL be the first present tier in the order: `season.format → game.format → (single-question fallback)`. When neither season nor game provides a `format`, the cron fire SHALL post a single question (pre-format behavior).
-
-`list_games` SHALL surface each entry's `format` field IF AND ONLY IF the entry has one set.
 
 #### Scenario: Game without format inherits the historical single-question behavior
 
@@ -1007,12 +1045,13 @@ Resolution SHALL place the per-game tier between season and the single-question 
 - **WHEN** the config is loaded
 - **THEN** the entry survives in the parsed result but with no `format` field
 - **AND** a logged issue names the field `trivia.games[0].format` and the validator error `format.questions must be a non-empty array`
+- **AND** only the invalid field is dropped, matching the lenient axis-bag policy (`parseTriviaAxisBag`) rather than the strict drop-the-whole-entry policy used for scheduling fields like `name` / `channel` / `cron` / `timezone` / `enabled`
 
 #### Scenario: list_games surfaces per-game format when set
 
 - **GIVEN** game `main` has `format: { questions: [{ label: "Warmup" }] }`
 - **WHEN** `list_games` is called
-- **THEN** the `main` entry includes a `format` field matching the stored value
+- **THEN** the `main` entry includes a `format` field matching the stored value (`list_games` surfaces `format` IF AND ONLY IF the entry has one set)
 
 #### Scenario: list_games omits format when absent
 
@@ -1022,13 +1061,14 @@ Resolution SHALL place the per-game tier between season and the single-question 
 
 ### Requirement: categories axis at per-game tier
 
-The Trivia plugin's runtime configuration SHALL accept an optional `categories: string[]` field on each entry of `config.trivia.games[]` (per-game tier). When present, the field MUST be a non-empty array of strings, deduped (preserving first-occurrence order) by `parseTriviaGames`.
+The Trivia plugin's runtime configuration SHALL accept an optional per-game `categories: string[]` field on each entry of `config.trivia.games[]`, which MUST be a non-empty array of strings, deduped (preserving first-occurrence order) by `parseTriviaGames`. A question-cron fire SHALL resolve categories through `slot.categories → phase.categories → season.categories → game.categories → categories.json`.
 
-Resolution for a question-cron fire SHALL follow the cascade: `slot.categories → phase.categories → season.categories → game.categories → categories.json`. The active phase sits between the slot and its own season, matching the `seasonPhase` placement in the axis cascade. The game tier sits between the active season and the global `data/plugins/trivia/categories.json` pool. The `save_question validates category` requirement on the `trivia-categories` capability SHALL consult the game tier as part of its active-source-pool resolution.
+#### Scenario: Category resolver takes a CascadeContext
 
-The resolver SHALL take a `CascadeContext` rather than positional tier arguments, so the phase tier does not become an additional parameter threaded through every call site. `CategorySource` SHALL gain a `"phase"` member.
-
-`list_games` SHALL surface each entry's `categories` field IF AND ONLY IF the entry has one set.
+- **WHEN** the category pool is resolved
+- **THEN** the resolver takes a `CascadeContext` rather than positional tier arguments, so the phase tier is not an additional parameter threaded through every call site
+- **AND** `CategorySource` has a `"phase"` member
+- **AND** the active phase sits between the slot and its own season (matching the `seasonPhase` placement in the axis cascade), and the game tier sits between the active season and the global `data/plugins/trivia/categories.json` pool
 
 #### Scenario: Game categories override the global pool when no season is active
 
@@ -1037,6 +1077,7 @@ The resolver SHALL take a `CascadeContext` rather than positional tier arguments
 - **AND** seasons are disabled (or no active season)
 - **WHEN** `save_question` is called with `game: "main", category: "Science"`
 - **THEN** the tool rejects the call with an error suggesting `add_categories` (the resolved pool for the game is `["History"]`)
+- **AND** the `save_question validates category` requirement on the `trivia-categories` capability consults the game tier as part of its active-source-pool resolution
 
 #### Scenario: Season categories win over game categories
 
@@ -1071,14 +1112,17 @@ The resolver SHALL take a `CascadeContext` rather than positional tier arguments
 - **GIVEN** game `main` has `categories: ["History"]`
 - **WHEN** `list_games` is called
 - **THEN** the `main` entry includes `categories: ["History"]`
+- **AND** an entry with no `categories` set has no `categories` key (`list_games` surfaces it IF AND ONLY IF set)
 
 ### Requirement: theme axis at per-game tier
 
-The Trivia plugin's runtime configuration SHALL accept an optional `theme: string` field on each entry of `config.trivia.games[]` (per-game tier). When present, the value MUST be non-empty after trim. `parseTriviaGames` SHALL trim the value before storing it. When `theme` is present but not a string, or is blank after trim, the field SHALL be dropped (only the invalid field) with a logged issue — matching the lenient axis-bag policy.
+The Trivia plugin's runtime configuration SHALL accept an optional per-game `theme: string` field on each entry of `config.trivia.games[]`, which MUST be non-empty after trim and SHALL be trimmed by `parseTriviaGames` before storing. Opener / finale prompt construction SHALL use the first present tier of `phase.theme → season.theme → game.theme → (no theme)`. `list_games` SHALL surface `theme` IF AND ONLY IF set.
 
-Resolution SHALL place the per-game tier directly below the season tier, and the active phase directly above it. The effective theme for opener / finale prompt construction SHALL be the first present tier in the order: `phase.theme → season.theme → game.theme → (no theme)`. When no tier provides a `theme`, no theme line is rendered (pre-theme behavior).
+#### Scenario: No tier provides a theme
 
-`list_games` SHALL surface each entry's `theme` field IF AND ONLY IF the entry has one set.
+- **GIVEN** no phase, season, or game provides a `theme`
+- **WHEN** an opener or finale is rendered
+- **THEN** no theme line is rendered
 
 #### Scenario: Game theme used when no season theme is set
 
@@ -1104,6 +1148,7 @@ Resolution SHALL place the per-game tier directly below the season tier, and the
 - **WHEN** the config is loaded
 - **THEN** the entry survives in the parsed result but with no `theme` field
 - **AND** a logged issue names the field `trivia.games[0].theme`
+- **AND** a `theme` that is present but not a string is likewise dropped (only the invalid field) with a logged issue, matching the lenient axis-bag policy
 
 #### Scenario: list_games surfaces per-game theme when set
 
@@ -1113,7 +1158,12 @@ Resolution SHALL place the per-game tier directly below the season tier, and the
 
 ### Requirement: Game config validation is schema-driven
 
-Validation of `TriviaGame` config fields (the axis weight maps, `format`/`slotOverrides` slots, `categories`, `theme`, `instructions`, `additionalInstructions`, per-format `difficulty` ranges) SHALL be expressed as a single rich zod schema per concept that encodes both shape and semantics (trim, dedup-preserving-order, weight maps non-negative with at least one strictly positive, `[min,max]` ranges within 1–10 with min≤max). The system SHALL NOT maintain a second hand-rolled validator layer for the same fields. Both the lenient file-load parser (`parseTriviaGames`) and the strict `upsert_game` tool path SHALL validate against the same schema object via `safeParse`; only the wrapping of the result differs (lenient accumulates + logs, strict rejects).
+Validation of `TriviaGame` config fields (the axis weight maps, `format`/`slotOverrides` slots, `categories`, `theme`, `instructions`, `additionalInstructions`, per-format `difficulty` ranges) SHALL be one zod schema per concept encoding shape and semantics, with no second hand-rolled validator. The lenient file-load parser (`parseTriviaGames`) and the strict `upsert_game` tool path SHALL validate against the same schema object via `safeParse`.
+
+#### Scenario: Schemas encode semantics as well as shape
+
+- **WHEN** a `TriviaGame` config field is validated
+- **THEN** its schema enforces the field's semantics: trim, dedup-preserving-order, weight maps non-negative with at least one strictly positive, and `[min,max]` ranges within 1–10 with min≤max
 
 #### Scenario: A single schema gates both load and tool paths
 
@@ -1146,9 +1196,14 @@ The migration to schema-driven validation SHALL preserve the existing labeled er
 
 ### Requirement: includeRevealInQuestions field on TriviaGame and workspace
 
-`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `includeRevealInQuestions: "yes" | "no"` field. The value participates in the `includeRevealInQuestions` cascade resolved at reveal time (cascade order: `game → workspace → default("no")`) — there is no season or slot tier, mirroring the `allTimeRow` pattern. It governs whether each revealed question's card carries the reveal narrative, per `trivia-reveal-in-cards`.
+`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `includeRevealInQuestions: "yes" | "no"` field, resolved at reveal time through `game → workspace → default("no")` with no season or slot tier, mirroring the `allTimeRow` pattern. It SHALL govern whether each revealed question's card carries the reveal narrative, per `trivia-reveal-in-cards`.
 
-The parser SHALL reject any value other than the two literals with a field-scoped validation error and drop the offending value while preserving the rest of the entry. The `upsert_game` and `set_workspace_config` MCP tools SHALL accept `includeRevealInQuestions` as an optional argument (one of the two literals), persisting it on the game entry / workspace config; an explicit `null` SHALL clear a previously-set value and omission SHALL preserve it. The `list_games` tool SHALL surface `includeRevealInQuestions` per-game when set (omitted when absent) and SHALL surface `workspaceDefaults.includeRevealInQuestions` IF AND ONLY IF `config.trivia.includeRevealInQuestions` is set.
+#### Scenario: Invalid includeRevealInQuestions value is dropped
+
+- **GIVEN** a game or workspace `includeRevealInQuestions` value other than the two literals
+- **WHEN** the config is parsed
+- **THEN** the parser rejects it with a field-scoped validation error
+- **AND** drops the offending value while preserving the rest of the entry
 
 #### Scenario: Absent at both tiers resolves to default
 
@@ -1171,6 +1226,7 @@ The parser SHALL reject any value other than the two literals with a field-scope
 
 - **WHEN** `set_workspace_config({ includeRevealInQuestions: "yes" })` is called
 - **THEN** `config.trivia.includeRevealInQuestions` is persisted as `"yes"`
+- **AND** both `upsert_game` and `set_workspace_config` accept the argument only as one of the two literals, an explicit `null` clears a previously-set value, and omission preserves it
 
 #### Scenario: list_games surfaces per-game and workspace values
 
@@ -1186,9 +1242,14 @@ The parser SHALL reject any value other than the two literals with a field-scope
 
 ### Requirement: finalRevealSummary field on TriviaGame and workspace
 
-`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `finalRevealSummary: "yes" | "no" | "in-thread"` field. The value participates in the `finalRevealSummary` cascade resolved at reveal time (cascade order: `game → workspace → default("yes")`) — there is no season or slot tier, mirroring the `allTimeRow` pattern. It governs the standalone reveal-summary narrative's presence and placement, per `trivia-final-reveal-summary`.
+`TriviaGame` (entries in `config.trivia.games[]`) AND the workspace tier (`config.trivia`) SHALL each accept an optional `finalRevealSummary: "yes" | "no" | "in-thread"` field, resolved at reveal time through `game → workspace → default("yes")` with no season or slot tier, mirroring the `allTimeRow` pattern. It SHALL govern the standalone reveal-summary narrative's presence and placement, per `trivia-final-reveal-summary`.
 
-The parser SHALL reject any value other than the three literals with a field-scoped validation error and drop the offending value while preserving the rest of the entry. The `upsert_game` and `set_workspace_config` MCP tools SHALL accept `finalRevealSummary` as an optional argument (one of the three literals), persisting it; an explicit `null` SHALL clear a previously-set value and omission SHALL preserve it. The `list_games` tool SHALL surface `finalRevealSummary` per-game when set (omitted when absent) and SHALL surface `workspaceDefaults.finalRevealSummary` IF AND ONLY IF `config.trivia.finalRevealSummary` is set.
+#### Scenario: Invalid finalRevealSummary value is dropped
+
+- **GIVEN** a game or workspace `finalRevealSummary` value other than the three literals
+- **WHEN** the config is parsed
+- **THEN** the parser rejects it with a field-scoped validation error
+- **AND** drops the offending value while preserving the rest of the entry
 
 #### Scenario: Absent at both tiers resolves to default
 
@@ -1211,6 +1272,7 @@ The parser SHALL reject any value other than the three literals with a field-sco
 
 - **WHEN** `set_workspace_config({ finalRevealSummary: "in-thread" })` is called
 - **THEN** `config.trivia.finalRevealSummary` is persisted as `"in-thread"`
+- **AND** both `upsert_game` and `set_workspace_config` accept the argument only as one of the three literals, an explicit `null` clears a previously-set value, and omission preserves it
 
 #### Scenario: list_games surfaces per-game and workspace values
 
@@ -1228,17 +1290,12 @@ The parser SHALL reject any value other than the three literals with a field-sco
 
 When `trivia.seasons.enabled` is `true`, the `upsert_game` CREATE branch (invoked when the named game does not yet exist) SHALL require an `initialSeason` argument and SHALL write it as the new game's first season entry in the same operation that creates the game — so a seasons-enabled game and its current season come into existence atomically, with no window in which the game exists without a current season.
 
-`initialSeason` is a MINIMAL timeline bootstrap. Its schema is:
+#### Scenario: initialSeason is a minimal timeline bootstrap
 
-- `slug` (required): non-empty kebab-case string, unique within the new game's timeline.
-- `expectedEndAt` (required): epoch-millis number; MUST be strictly greater than the resolved `startedAt`.
-- `startedAt` (optional): epoch-millis number; defaults to the creation time (`now`) when omitted.
-
-`initialSeason` SHALL NOT accept `categories`, `theme`, `format`, or any cascading axis field — those are tuned after creation in place via `upsert_season`. The created season entry SHALL carry only `slug`, `startedAt`, and `expectedEndAt`, inheriting everything else from the game/workspace cascade.
-
-When `trivia.seasons.enabled` is `false`, the CREATE branch SHALL reject an `initialSeason` argument with a structured error (seasons are off; no timeline exists to seed). When `initialSeason` is supplied to the UPDATE branch (the game already exists), the tool SHALL reject it with a structured error directing the caller to `upsert_season` instead.
-
-When seasons are enabled and the CREATE branch is invoked WITHOUT `initialSeason`, the tool SHALL return a structured error naming the missing field; the game SHALL NOT be created.
+- **WHEN** `upsert_game` CREATE validates `initialSeason`
+- **THEN** it accepts `slug` (required: non-empty kebab-case string, unique within the new game's timeline), `expectedEndAt` (required: epoch-millis number, strictly greater than the resolved `startedAt`), and `startedAt` (optional: epoch-millis number, defaulting to the creation time `now`)
+- **AND** it does NOT accept `categories`, `theme`, `format`, or any cascading axis field — those are tuned after creation in place via `upsert_season`
+- **AND** the created season entry carries only `slug`, `startedAt`, and `expectedEndAt`, inheriting everything else from the game/workspace cascade
 
 #### Scenario: CREATE with seasons enabled requires initialSeason
 
@@ -1268,7 +1325,7 @@ When seasons are enabled and the CREATE branch is invoked WITHOUT `initialSeason
 
 - **GIVEN** `trivia.seasons.enabled` is `false`
 - **WHEN** `upsert_game` CREATE is called with an `initialSeason` argument
-- **THEN** the tool returns a structured error stating seasons are disabled
+- **THEN** the tool returns a structured error stating seasons are disabled (no timeline exists to seed)
 - **AND** no `seasons.json` is written for the game
 
 #### Scenario: initialSeason rejected on UPDATE

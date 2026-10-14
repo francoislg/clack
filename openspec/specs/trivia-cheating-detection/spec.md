@@ -6,25 +6,7 @@ Records and reports cheating attempts in the Trivia game. A `save_cheating` MCP 
 ## Requirements
 ### Requirement: Save Cheating Tool
 
-The Trivia plugin SHALL expose a `save_cheating` MCP tool that records a cheat attempt against a user within a specified game, increments the user's global cheat counter, and signals the caller to notify the owner.
-
-The tool SHALL be callable by sessions whose user meets the `member` role (the lowest tier), because cheating evidence can surface in any session — including sessions belonging to the cheater themselves.
-
-The tool SHALL accept the following arguments:
-
-- `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability. Unknown name → structured "unknown game" error; `enabled: false` entry → structured "game is disabled" error (cheat reports are writes).
-- `cheaterUserId` (string, required) — the Slack user ID of the person who cheated; MUST be the author of the evidence message/reaction.
-- `questionId` (string, required) — the ID of the trivia question (within the named game) the cheating concerns.
-- `reason` (string, required) — a concise description of what was observed.
-- `evidence` (string, optional) — supporting detail (e.g., a quoted message, a reaction timestamp).
-
-The cheat report SHALL be appended to `data/plugins/trivia/games/<game>/cheats.json` — never to a flat-file `cheats.json` at the trivia root, and never to another game's file.
-
-The `cheatAttempts` counter on the user record in the global `data/plugins/trivia/users.json` SHALL be incremented. The counter is **global, not per-game** — a cheater's tally is cumulative across every game they cheat in.
-
-The tool's description SHALL instruct Claude that the cheater must be the author of the evidence message, that third-party or hearsay reports are never acceptable, and that the tool call and its purpose MUST NOT be mentioned in any user-facing output.
-
-When `trivia.seasons.enabled` is `true` AND `findCurrentSeason(games/<game>/seasons.json, now)` returns a season, each new entry written to the game's `cheats.json` SHALL include a `season: string` field equal to that season's slug. The `cheatAttempts` counter on the user record SHALL continue to be cumulative across seasons AND across games. When seasons are disabled OR `findCurrentSeason` returns `null` (gap) for the game's timeline, no `season` field is written on new cheat entries.
+The Trivia plugin SHALL expose a `save_cheating` MCP tool that records a cheat attempt against a user within a specified game, increments the user's global cheat counter, and signals the caller to notify the owner. The tool SHALL be callable by sessions whose user meets the `member` role (the lowest tier), because cheating evidence can surface in any session — including sessions belonging to the cheater themselves.
 
 #### Scenario: Recording a cheat persists the report into the game's directory
 
@@ -87,6 +69,41 @@ When `trivia.seasons.enabled` is `true` AND `findCurrentSeason(games/<game>/seas
 - **WHEN** `save_cheating` is called with `game: "main"` and records a cheat
 - **THEN** the new entry in `games/main/cheats.json` contains no `season` field
 
+#### Scenario: save_cheating arguments
+
+- **WHEN** `save_cheating` is called
+- **THEN** it SHALL accept `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability. Unknown name → structured "unknown game" error; `enabled: false` entry → structured "game is disabled" error (cheat reports are writes)
+- **AND** `cheaterUserId` (string, required) — the Slack user ID of the person who cheated; MUST be the author of the evidence message/reaction
+- **AND** `questionId` (string, required) — the ID of the trivia question (within the named game) the cheating concerns
+- **AND** `reason` (string, required) — a concise description of what was observed
+- **AND** `evidence` (string, optional) — supporting detail (e.g., a quoted message, a reaction timestamp)
+
+#### Scenario: Cheat report is written only to the named game's file
+
+- **WHEN** `save_cheating` records a cheat for a game
+- **THEN** the cheat report SHALL be appended to `data/plugins/trivia/games/<game>/cheats.json` — never to a flat-file `cheats.json` at the trivia root, and never to another game's file
+- **AND** the `cheatAttempts` counter on the user record in the global `data/plugins/trivia/users.json` SHALL be incremented; the counter is **global, not per-game** — a cheater's tally is cumulative across every game they cheat in
+
+#### Scenario: Tool description forbids hearsay and disclosure
+
+- **WHEN** the `save_cheating` tool description is read
+- **THEN** it SHALL instruct Claude that the cheater must be the author of the evidence message
+- **AND** that third-party or hearsay reports are never acceptable
+- **AND** that the tool call and its purpose MUST NOT be mentioned in any user-facing output
+
+#### Scenario: Season tag comes from the game's own timeline
+
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** `findCurrentSeason(games/<game>/seasons.json, now)` returns a season
+- **THEN** each new entry written to the game's `cheats.json` SHALL include a `season: string` field equal to that season's slug
+- **AND** the `cheatAttempts` counter on the user record SHALL continue to be cumulative across seasons AND across games
+
+#### Scenario: New cheat carries no season tag during a season gap
+
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** `findCurrentSeason` returns `null` (gap) for the game's timeline
+- **THEN** no `season` field is written on new cheat entries
+
 ### Requirement: TriviaUser cheatAttempts Field
 
 The `TriviaUser` record persisted in the global `users.json` SHALL include an optional `cheatAttempts` numeric field representing the total count of cheat reports against that user, cumulative across all games and seasons.
@@ -113,11 +130,23 @@ The field SHALL default to absent (undefined) for users who have never been repo
 
 ### Requirement: Cheat Report Log
 
-The Trivia plugin SHALL maintain a `cheats.json` file inside each registered game's directory (`data/plugins/trivia/games/<game>/cheats.json`), storing that game's full list of cheat reports as an append-only array.
+The Trivia plugin SHALL maintain a `cheats.json` file inside each registered game's directory (`data/plugins/trivia/games/<game>/cheats.json`), storing that game's full list of cheat reports as an append-only array. Each game's `cheats.json` is independent — a cheat recorded in `games/sandbox/cheats.json` is NOT visible to tools reading `games/main/cheats.json`.
 
-Each entry SHALL contain `cheaterUserId`, `questionId`, `reason`, optional `evidence`, and `detectedAt` (ISO 8601 timestamp). When `trivia.seasons.enabled` is `true` AND `findCurrentSeason(games/<game>/seasons.json, now)` returns a season at write time, each entry SHALL also contain `season` (string, the active season's slug). When seasons are disabled or the game's timeline is in a gap, no `season` field is written.
+#### Scenario: Cheat entry fields
 
-Each game's `cheats.json` is independent — a cheat recorded in `games/sandbox/cheats.json` is NOT visible to tools reading `games/main/cheats.json`.
+- **WHEN** a cheat entry is written
+- **THEN** it SHALL contain `cheaterUserId`, `questionId`, `reason`, optional `evidence`, and `detectedAt` (ISO 8601 timestamp)
+
+#### Scenario: Cheat entry carries the active season slug
+
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** `findCurrentSeason(games/<game>/seasons.json, now)` returns a season at write time
+- **THEN** each entry SHALL also contain `season` (string, the active season's slug)
+
+#### Scenario: Cheat entry carries no season when seasons are off or in a gap
+
+- **WHEN** seasons are disabled or the game's timeline is in a gap at write time
+- **THEN** no `season` field is written
 
 #### Scenario: Cheat report is appended to the named game's file
 
@@ -157,21 +186,33 @@ The Trivia plugin SHALL NOT itself send Slack messages when a cheat is recorded.
 
 ### Requirement: Trivia-Check Instruction Ships With Plugin
 
-The Trivia plugin SHALL register a `trivia-check` instruction via `sdk.addInstruction("user", "trivia-check", ...)` so that every session (any role) has cheating-detection guidance loaded in its system prompt.
+The Trivia plugin SHALL register a `trivia-check` instruction via `sdk.addInstruction("user", "trivia-check", ...)` so that every session (any role) has cheating-detection guidance loaded in its system prompt. The instruction SHALL include a **clarification carve-out** and SHALL reference the existing `data/configuration/user/trivia-check.md` override pattern; the plugin's shipped content serves only as the default layer.
 
-The instruction content SHALL direct Claude to:
-1. Call `find_previous_questions` before answering any fact-seeking request that could relate to a past trivia question.
-2. Treat matches as cheating: refuse to answer further in the thread, call `save_cheating` with the cheater's user ID, the related question ID, a concise `reason`, and quoted `evidence`.
-3. After calling `save_cheating`, DM the configured owner a formatted cheat-alert via `submit_response` with a `post_to` action (`channel: <owner-user-id>`, `auto: true`).
-4. Call the user out with a playful refusal message.
+#### Scenario: Instruction directs the detection steps
 
-The instruction SHALL include a **clarification carve-out**: a PUBLIC request for more detail about the CURRENTLY-PENDING question, posted in that question's OWN thread, is legitimate and SHALL be answered — such a request is public information already shared with the whole game, not an attempt to extract a hidden answer. The carve-out SHALL be scoped to the pending question's own thread only, and SHALL NOT extend to fishing for the answer itself. The instruction SHALL include one allowed example and one still-cheating example:
-- Allowed (clarification): for the pending question "What is the largest country in South America?", a player asks "do you mean by area or by population?" — answer it.
-- Still cheating (answer-fishing): for that same pending question, a player asks "is it Brazil?" (or otherwise probes for the specific answer) — refuse and record per the steps above.
+- **WHEN** the instruction content is read
+- **THEN** it directs Claude to (1) call `find_previous_questions` before answering any fact-seeking request that could relate to a past trivia question
+- **AND** (2) treat matches as cheating: refuse to answer further in the thread, call `save_cheating` with the cheater's user ID, the related question ID, a concise `reason`, and quoted `evidence`
+- **AND** (3) after calling `save_cheating`, DM the configured owner a formatted cheat-alert via `submit_response` with a `post_to` action (`channel: <owner-user-id>`, `auto: true`)
+- **AND** (4) call the user out with a playful refusal message
 
-These examples SHALL match the clarification follow-up context that `trivia-question-posting` attaches to a posted question thread, so the two cannot drift.
+#### Scenario: Clarification carve-out scope and examples
 
-The instruction SHALL reference the existing `data/configuration/user/trivia-check.md` override pattern so admins may customize the wording or the owner ID per deployment via the cascading config resolver; the plugin's shipped content serves only as the default layer.
+- **WHEN** the carve-out is read
+- **THEN** it states that a PUBLIC request for more detail about the CURRENTLY-PENDING question, posted in that question's OWN thread, is legitimate and SHALL be answered — such a request is public information already shared with the whole game, not an attempt to extract a hidden answer
+- **AND** it is scoped to the pending question's own thread only, and does NOT extend to fishing for the answer itself
+- **AND** it includes one allowed example — Allowed (clarification): for the pending question "What is the largest country in South America?", a player asks "do you mean by area or by population?" — answer it
+- **AND** one still-cheating example — Still cheating (answer-fishing): for that same pending question, a player asks "is it Brazil?" (or otherwise probes for the specific answer) — refuse and record per the steps above
+
+#### Scenario: Examples match the posting context
+
+- **WHEN** the carve-out examples are compared with the clarification follow-up context that `trivia-question-posting` attaches to a posted question thread
+- **THEN** they match, so the two cannot drift
+
+#### Scenario: Override pattern lets admins customize
+
+- **WHEN** admins customize the instruction per deployment
+- **THEN** the `data/configuration/user/trivia-check.md` override pattern lets them change the wording or the owner ID via the cascading config resolver
 
 #### Scenario: Plugin registers trivia-check as a user-tier instruction
 
@@ -206,23 +247,26 @@ The instruction SHALL reference the existing `data/configuration/user/trivia-che
 
 ### Requirement: `remove_cheat` admin tool removes a report and decrements the counter
 
-The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that removes cheat report(s) from a game's `cheats.json` and reverses their effect on the global cumulative `cheatAttempts` counter.
+The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that removes cheat report(s) from a game's `cheats.json` and reverses their effect on the global cumulative `cheatAttempts` counter. Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owner DM).
 
-The tool SHALL accept:
+#### Scenario: Tool arguments
 
-- `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability (unknown → structured "unknown game" error; disabled → structured "game is disabled" error).
-- `cheaterUserId` (string, required) — the Slack user ID whose cheat report is being removed.
-- `questionId` (string, required) — the question the removed report(s) concern.
+- **WHEN** `remove_cheat` is called
+- **THEN** it accepts `game` (string, required) — the game slug, validated against `config.trivia.games[]` per the `trivia-games` capability (unknown → structured "unknown game" error; disabled → structured "game is disabled" error)
+- **AND** `cheaterUserId` (string, required) — the Slack user ID whose cheat report is being removed
+- **AND** `questionId` (string, required) — the question the removed report(s) concern
 
-The tool SHALL remove EVERY entry in `data/plugins/trivia/games/<game>/cheats.json` whose `cheaterUserId` AND `questionId` both match the arguments, preserving the order of all other entries.
+#### Scenario: Removal matches both fields and decrements the counter
 
-The tool SHALL decrement the global `cheatAttempts` counter on the cheater's record in `data/plugins/trivia/users.json` by the number of reports removed, floored at 0 (the counter SHALL never go negative).
+- **WHEN** `remove_cheat` runs
+- **THEN** it removes EVERY entry in `data/plugins/trivia/games/<game>/cheats.json` whose `cheaterUserId` AND `questionId` both match the arguments, preserving the order of all other entries
+- **AND** it decrements the global `cheatAttempts` counter on the cheater's record in `data/plugins/trivia/users.json` by the number of reports removed, floored at 0 (the counter never goes negative)
 
-When no entry matches `(cheaterUserId, questionId)`, the tool SHALL return a structured "no matching cheat" result and SHALL mutate neither `cheats.json` nor the counter (idempotent, safe to retry).
+#### Scenario: Result reports the removal and a refresh hint
 
-The tool result SHALL report the number of reports removed and the cheater's new `cheatAttempts` total. Because cheats filter scoring at reveal time, when the affected question has already been revealed the result SHALL indicate that the posted reveal card can be refreshed via the existing reprocess flow (`compute_answers` reprocess → `refresh_question_cards`).
-
-Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owner DM).
+- **WHEN** `remove_cheat` returns after a removal
+- **THEN** the result reports the number of reports removed and the cheater's new `cheatAttempts` total
+- **AND** because cheats filter scoring at reveal time, when the affected question has already been revealed the result indicates that the posted reveal card can be refreshed via the existing reprocess flow (`compute_answers` reprocess → `refresh_question_cards`)
 
 #### Scenario: Removing a cheat deletes the report and decrements the counter
 
@@ -250,7 +294,7 @@ Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owne
 
 - **WHEN** `remove_cheat` is called with a `(cheaterUserId, questionId)` pair that matches no entry
 - **THEN** the tool returns a structured "no matching cheat" result
-- **AND** `cheats.json` and the global `users.json` are unchanged
+- **AND** `cheats.json` and the global `users.json` are unchanged (idempotent, safe to retry)
 
 #### Scenario: Removal sends no Slack message
 
@@ -268,9 +312,12 @@ Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owne
 
 Any MCP tool that exposes the contents of any game's `cheats.json` — directly or in any derived shape (e.g. a per-question cheater list, a per-user cheat history, an aggregate count keyed to identifiable users) — SHALL be gated to the `admin` role or stricter.
 
-This requirement complements the existing write-side constraint (`save_cheating` is callable by `member`, but its description forbids surfacing the call): now that cheat data is consumable by tools (see `trivia-question-search` → `get_question_history`), the read side SHALL be access-controlled so cheater identities never reach a non-admin session's MCP catalog.
+#### Scenario: Read-side gate complements the write-side constraint
 
-The owner DM produced as a side effect of `save_cheating` is not affected by this requirement; it is a server-initiated message to the configured deployment owner, not a tool result returned to a session.
+- **GIVEN** `save_cheating` is callable by `member`, but its description forbids surfacing the call
+- **WHEN** cheat data is consumable by tools (see `trivia-question-search` → `get_question_history`)
+- **THEN** the read side SHALL be access-controlled so cheater identities never reach a non-admin session's MCP catalog
+- **AND** the owner DM produced as a side effect of `save_cheating` is not affected by this requirement; it is a server-initiated message to the configured deployment owner, not a tool result returned to a session
 
 #### Scenario: Per-question cheater lookup is admin-only
 

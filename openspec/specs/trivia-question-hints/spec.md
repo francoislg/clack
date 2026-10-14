@@ -8,7 +8,7 @@ Support for optional question hints at four configuration tiers (workspace, per-
 
 ### Requirement: Hint axis on TriviaConfig, TriviaGame, SeasonEntry, and SeasonFormatSlot
 
-The Trivia plugin's runtime configuration SHALL accept an optional `hint` axis at four tiers: workspace (`config.trivia.hint`), per-game (`config.trivia.games[i].hint`), per-season (`SeasonEntry.hint`), and per-slot (`SeasonFormatSlot.hint`). The axis SHALL have the shape:
+The Trivia plugin's runtime configuration SHALL accept an optional `hint` axis at four tiers: workspace, per-game, per-season, and per-slot. The axis SHALL have the shape:
 
 ```ts
 type HintMode = "none" | "button" | "inline";
@@ -20,7 +20,18 @@ interface TriviaHintConfig {
 }
 ```
 
-The parser SHALL validate `mode` against the three allowed values and SHALL validate `minDifficulty` against the three allowed bucket names. Invalid entries SHALL be dropped with a logged warning naming the tier and the violating field, matching the lenient drop-on-invalid policy used by the other cascading axes. When `mode === "none"`, the parser SHALL accept `minDifficulty` even though it has no runtime effect (storing it is a no-op the admin can use to "park" a threshold across enable/disable toggles).
+The parser SHALL validate `mode` against the three allowed values and `minDifficulty` against the three allowed bucket names. Invalid entries SHALL be dropped with a logged warning naming the tier and the violating field.
+
+#### Scenario: Tier locations
+
+- **WHEN** the config is loaded
+- **THEN** the `hint` axis is read from workspace (`config.trivia.hint`), per-game (`config.trivia.games[i].hint`), per-season (`SeasonEntry.hint`), and per-slot (`SeasonFormatSlot.hint`)
+
+#### Scenario: minDifficulty parked under mode none
+
+- **WHEN** a tier sets `hint = { mode: "none", minDifficulty: "hard" }`
+- **THEN** the parser accepts `minDifficulty` even though it has no runtime effect
+- **AND** storing it is a no-op the admin can use to "park" a threshold across enable/disable toggles
 
 #### Scenario: Valid hint config accepted at every tier
 
@@ -35,6 +46,7 @@ The parser SHALL validate `mode` against the three allowed values and SHALL vali
 - **WHEN** the config is loaded
 - **THEN** the `hint` field is dropped at that tier with a logged warning naming `popup` as not in `["none", "button", "inline"]`
 - **AND** the cascade for the remaining tiers is unaffected
+- **AND** this matches the lenient drop-on-invalid policy used by the other cascading axes
 
 #### Scenario: Invalid minDifficulty rejected
 
@@ -50,15 +62,7 @@ The parser SHALL validate `mode` against the three allowed values and SHALL vali
 
 ### Requirement: resolveHintConfig cascade ordering
 
-The Trivia plugin SHALL provide a `resolveHintConfig(slotIndex, season, game, workspace)` helper that returns the first tier in the cascade order to supply a `hint` value, falling back to the built-in default `{ mode: "none" }`. Resolution SHALL use whole-object replace per tier (no field-level merging between tiers).
-
-The cascade order SHALL be:
-
-1. `season.format.questions[slotIndex].hint` (when `slotIndex !== null` and the slot exists)
-2. `season.hint`
-3. `game.hint`
-4. `workspace.hint`
-5. `{ mode: "none" }`
+The Trivia plugin SHALL provide a `resolveHintConfig(slotIndex, season, game, workspace)` helper that returns the first tier in the cascade order to supply a `hint` value, using whole-object replace per tier. The cascade order SHALL be: `season.format.questions[slotIndex].hint` (when `slotIndex !== null` and the slot exists) → `season.hint` → `game.hint` → `workspace.hint` → the built-in default `{ mode: "none" }`.
 
 #### Scenario: Slot tier wins over season
 
@@ -66,6 +70,7 @@ The cascade order SHALL be:
 - **AND** `season.hint = { mode: "inline" }`
 - **WHEN** `resolveHintConfig(2, season, game, workspace)` is called
 - **THEN** the helper returns `{ mode: "button" }`
+- **AND** the slot's object replaces the lower tiers whole, with no field-level merging between tiers
 
 #### Scenario: Game tier wins when season absent
 
@@ -82,13 +87,19 @@ The cascade order SHALL be:
 
 ### Requirement: minDifficulty filter applied at get_ideas time
 
-The `get_ideas` tool SHALL, after rolling the question's difficulty bucket and resolving the hint config via `resolveHintConfig`, compute an `effectiveHintMode` value:
+The `get_ideas` tool SHALL, after rolling the question's difficulty bucket and resolving the hint config via `resolveHintConfig`, compute an `effectiveHintMode` by applying the resolved `minDifficulty` threshold to the resolved mode. The payload SHALL include `suggestedHintMode: "none" | "button" | "inline"` carrying `effectiveHintMode`.
 
-- When `resolved.mode === "none"`: `effectiveHintMode = "none"`.
-- When `resolved.mode !== "none"` and `resolved.minDifficulty` is absent: `effectiveHintMode = resolved.mode`.
-- When `resolved.mode !== "none"` and `resolved.minDifficulty` is set: `effectiveHintMode = resolved.mode` IFF the rolled difficulty bucket is at or above `resolved.minDifficulty` in the ordering `easy < medium < hard`; otherwise `effectiveHintMode = "none"`.
+#### Scenario: effectiveHintMode rule
 
-The `get_ideas` payload SHALL include `suggestedHintMode: "none" | "button" | "inline"` carrying the computed `effectiveHintMode`. When `suggestedHintMode !== "none"`, the payload SHALL ALSO include a `hintGuidance: string` field carrying constraints for Claude: write a single concise hint (≤140 chars) that nudges toward the answer WITHOUT stating or paraphrasing it, then self-review the draft and rewrite if it reveals too much.
+- **WHEN** `get_ideas` computes `effectiveHintMode`
+- **THEN** it is `"none"` when `resolved.mode === "none"`
+- **AND** it is `resolved.mode` when `resolved.mode !== "none"` and `resolved.minDifficulty` is absent
+- **AND** when `resolved.mode !== "none"` and `resolved.minDifficulty` is set, it is `resolved.mode` IFF the rolled difficulty bucket is at or above `resolved.minDifficulty` in the ordering `easy < medium < hard`, otherwise `"none"`
+
+#### Scenario: hintGuidance content
+
+- **WHEN** `suggestedHintMode !== "none"`
+- **THEN** the payload also includes a `hintGuidance: string` field carrying constraints for Claude: write a single concise hint (≤140 chars) that nudges toward the answer WITHOUT stating or paraphrasing it, then self-review the draft and rewrite if it reveals too much
 
 #### Scenario: Threshold suppresses hint on easy question
 
@@ -123,15 +134,7 @@ The `get_ideas` payload SHALL include `suggestedHintMode: "none" | "button" | "i
 
 ### Requirement: Hint drafting with self-review in the question-generation prompt
 
-The trivia plugin's question-generation prompt (`scheduledPrompts.ts`) SHALL include a hint-drafting step that fires AFTER the question + answer + explanation are settled but BEFORE `save_question` is called. The step SHALL be conditional on `suggestedHintMode !== "none"` and SHALL instruct Claude to:
-
-1. Draft a hint (≤140 chars) that nudges toward the answer without stating it.
-2. Self-review the draft: check whether it states the answer outright OR paraphrases it closely. If either, rewrite as a softer nudge that points to the semantic neighborhood without revealing the specific answer.
-3. Pass the final hint to `save_question` as `hint: { mode: suggestedHintMode, text: "<final text>" }`.
-
-The prompt SHALL include concrete examples of bad (answer-revealing) and good (semantically-adjacent) hints to anchor Claude's self-review. The prompt SHALL explicitly permit Claude to OMIT the hint entirely if no useful nudge exists for the question — better to ship no hint than a hint that gives away the answer.
-
-The self-review SHALL run inside the same Claude session as the question generation. NO separate Claude session, judge call, or post-save validation pass is required by this requirement.
+The trivia plugin's question-generation prompt (`scheduledPrompts.ts`) SHALL include a hint-drafting step that fires AFTER the question + answer + explanation are settled but BEFORE `save_question` is called. The step SHALL be conditional on `suggestedHintMode !== "none"`. The prompt SHALL explicitly permit Claude to OMIT the hint entirely if no useful nudge exists for the question.
 
 #### Scenario: Prompt includes hint step when suggestedHintMode is non-none
 
@@ -139,6 +142,18 @@ The self-review SHALL run inside the same Claude session as the question generat
 - **WHEN** the prompt is assembled
 - **THEN** the prompt includes a hint-drafting step instructing Claude to draft + self-review + pass `hint` to `save_question`
 - **AND** the step includes at least one bad-example and one good-example contrast
+- **AND** the examples are concrete bad (answer-revealing) and good (semantically-adjacent) hints that anchor Claude's self-review
+
+#### Scenario: Draft, self-review, and pass the hint
+
+- **WHEN** the hint-drafting step runs
+- **THEN** it instructs Claude to (1) draft a hint (≤140 chars) that nudges toward the answer without stating it; (2) self-review the draft, checking whether it states the answer outright OR paraphrases it closely, and if either, rewrite as a softer nudge that points to the semantic neighborhood without revealing the specific answer; (3) pass the final hint to `save_question` as `hint: { mode: suggestedHintMode, text: "<final text>" }`
+
+#### Scenario: Self-review stays in the generation session
+
+- **WHEN** Claude self-reviews a hint draft
+- **THEN** the self-review runs inside the same Claude session as the question generation
+- **AND** NO separate Claude session, judge call, or post-save validation pass is required
 
 #### Scenario: Prompt omits hint step when suggestedHintMode is none
 
@@ -152,18 +167,18 @@ The self-review SHALL run inside the same Claude session as the question generat
 - **WHEN** Claude decides no useful nudge exists for the question
 - **THEN** Claude calls `save_question` WITHOUT a `hint` field
 - **AND** the call succeeds (see `save_question` validation requirement)
+- **AND** this is the intended outcome: better to ship no hint than a hint that gives away the answer
 
 ### Requirement: save_question accepts and persists hint
 
-The `save_question` MCP tool SHALL accept an optional `hint` field of shape `{ mode: "button" | "inline"; text: string }`. Mode `"none"` SHALL be unrepresentable on input — to indicate no hint, the field MUST be omitted entirely.
+The `save_question` MCP tool SHALL accept an optional `hint` field of shape `{ mode: "button" | "inline"; text: string }`. Mode `"none"` SHALL be unrepresentable on input — to indicate no hint, the field MUST be omitted entirely. When `hint` is provided, `text` MUST be a string that, after trimming, is non-empty and ≤140 characters; failing values SHALL produce a structured error and reject the call.
 
-Validation rules:
+#### Scenario: Mode not cross-checked against the cascade
 
-- When `hint` is provided: `mode` MUST be either `"button"` or `"inline"`; `text` MUST be a string that, after trimming, is non-empty and ≤140 characters. Failing values SHALL produce a structured error and reject the call.
-- When `hint` is omitted: the question is stored without a hint. This SHALL be allowed even when `get_ideas` suggested a non-`"none"` mode (Claude may judge that no helpful hint exists).
-- The validator SHALL NOT cross-check `hint.mode` against the cascade-resolved mode at validation time — Claude is the source of truth for what mode to stamp on the record, since the cascade is advisory and the stamp is what later drives rendering.
-
-Persistence: the question record stored in `data/plugins/trivia/games/<game>/questions.json` SHALL gain an optional field `hint?: { mode: "button" | "inline"; text: string; clickedBy?: string[] }`. The `clickedBy` field SHALL be absent at save time (it is populated later by the hint button handler — see the click-tracking requirement). Existing records without the `hint` field SHALL load and post identically to today.
+- **GIVEN** the cascade resolves hint mode `"inline"`
+- **WHEN** `save_question` is called with `hint: { mode: "button", text: "..." }`
+- **THEN** the validator does not cross-check `hint.mode` against the cascade-resolved mode
+- **AND** Claude is the source of truth for what mode to stamp on the record, since the cascade is advisory and the stamp is what later drives rendering
 
 #### Scenario: Valid button hint accepted
 
@@ -198,27 +213,42 @@ Persistence: the question record stored in `data/plugins/trivia/games/<game>/que
 - **WHEN** `save_question(..., hint: { mode: "none", text: "anything" })` is called
 - **THEN** the call is rejected with a structured error stating `mode` must be `"button"` or `"inline"`
 
+### Requirement: Hint persisted on the question record
+
+The question record stored in `data/plugins/trivia/games/<game>/questions.json` SHALL gain an optional field `hint?: { mode: "button" | "inline"; text: string; clickedBy?: string[] }`. The `clickedBy` field SHALL be absent at save time; it is populated later by the hint button handler (see the click-tracking requirement).
+
+#### Scenario: Saved hint has no clickedBy
+
+- **WHEN** `save_question` persists a question with a `hint`
+- **THEN** the stored `hint` carries `mode` and `text` and no `clickedBy`
+
+#### Scenario: Records without a hint are unaffected
+
+- **GIVEN** an existing question record without the `hint` field
+- **WHEN** it is loaded and posted
+- **THEN** it loads and posts identically to a record of a deployment without hints
+
 ### Requirement: Hint button handler opens a modal and tracks clicks
 
-The Trivia plugin SHALL register a Slack action handler matching `plugin:trivia:hint:*` (where `*` is a question ID). On click, the handler SHALL:
+The Trivia plugin SHALL register a Slack action handler matching `plugin:trivia:hint:*` (where `*` is a question ID). On click, the handler SHALL acknowledge the action (`ack()`), parse the question ID from the action ID, resolve the game that owns the question, load the question record, and open a **modal** via `client.views.open` using the `trigger_id` from the action body. The handler SHALL NOT use `chat.postEphemeral` for any hint delivery.
 
-1. Acknowledge the action immediately (`ack()`).
-2. Parse the question ID from the action ID.
-3. Resolve the game that owns the question and load the question record.
-4. Open a **modal** via `client.views.open` using the `trigger_id` from the action body. The modal SHALL be display-only — it carries a Close button and NO submit button, so no `view_submission` event is produced and NO view handler is registered for it. When `record.hint` is present, the modal body SHALL contain the question statement alongside the hint text (`<localized "💡 Hint:"> <record.hint.text>`) so the clicker has context. The modal title SHALL come from a localized key.
-5. If `record.hint` is ABSENT (stale message, edited record), the handler SHALL open a modal whose body is the localized "No hint available for this question" message instead. The handler SHALL NOT throw.
-6. If the question's `hint.mode === "button"`, atomically update the question record to add the clicker's user ID to `hint.clickedBy`. The update SHALL dedupe — if the user is already in `clickedBy`, the array SHALL NOT be modified.
-7. Repeat clicks from the same user SHALL open a fresh modal but SHALL NOT add a duplicate entry to `clickedBy`.
+#### Scenario: Modal is display-only
 
-The handler SHALL NOT use `chat.postEphemeral` for any hint delivery. Ephemeral delivery is removed entirely.
+- **WHEN** the handler opens the hint modal
+- **THEN** the modal carries a Close button and NO submit button, so no `view_submission` event is produced and NO view handler is registered for it
+- **AND** when `record.hint` is present, the modal body contains the question statement alongside the hint text (`<localized "💡 Hint:"> <record.hint.text>`) so the clicker has context
+- **AND** the modal title comes from a localized key
 
-If the action body lacks a `trigger_id`, or the Slack client is unavailable, the handler SHALL log a warning and return without throwing (no modal can be opened in that case).
+#### Scenario: Modal strings are localized
 
-Click tracking SHALL be BUTTON-MODE ONLY. The handler SHALL NOT update `clickedBy` when `record.hint?.mode === "inline"` (which never produces a button click in the first place, but defensively).
+- **WHEN** the handler builds any modal string
+- **THEN** it goes through `sdk.t()` with keys registered in the plugin's dictionary (EN source of truth, FR translation)
 
-The handler SHALL NOT surface `clickedBy` data anywhere user-facing — no inclusion in reveal blocks, round summaries, leaderboard, or `submit_response` payloads. The field is internal analytics.
+#### Scenario: Slack client unavailable — handler returns without throwing
 
-All modal strings SHALL go through `sdk.t()` with keys registered in the plugin's dictionary (EN source of truth, FR translation).
+- **GIVEN** the Slack client is unavailable
+- **WHEN** a user clicks `plugin:trivia:hint:<questionId>`
+- **THEN** the handler logs a warning and returns without throwing (no modal can be opened in that case)
 
 #### Scenario: First click — modal opened, user added to clickedBy
 
@@ -248,6 +278,7 @@ All modal strings SHALL go through `sdk.t()` with keys registered in the plugin'
 - **WHEN** a user clicks `plugin:trivia:hint:<questionId>`
 - **THEN** a modal is opened with the localized "No hint available for this question" message
 - **AND** no error is thrown
+- **AND** the same fallback applies to an edited record whose `hint` was removed
 - **AND** no `clickedBy` mutation is attempted
 
 #### Scenario: Missing trigger_id — handler returns without throwing
@@ -269,3 +300,24 @@ All modal strings SHALL go through `sdk.t()` with keys registered in the plugin'
 
 - **WHEN** a user clicks `plugin:trivia:hint:<questionId>`
 - **THEN** the handler calls `ack()` before any other async work (modal open, question load, record update)
+
+### Requirement: Hint clicks are tracked for button mode only
+
+When the question's `hint.mode === "button"`, the hint button handler SHALL atomically update the question record to add the clicker's user ID to `hint.clickedBy`, deduped: if the user is already in `clickedBy`, the array SHALL NOT be modified, and a repeat click from the same user SHALL open a fresh modal without adding a duplicate entry. The handler SHALL NOT update `clickedBy` when `record.hint?.mode === "inline"`.
+
+#### Scenario: Inline hint never mutates clickedBy
+
+- **GIVEN** a question record whose `hint.mode` is `"inline"`
+- **WHEN** the hint button handler is invoked for it
+- **THEN** `clickedBy` is not updated
+- **AND** this guard is defensive, since inline mode never produces a button click in the first place
+
+### Requirement: clickedBy stays internal
+
+The hint button handler SHALL NOT surface `clickedBy` data anywhere user-facing — no inclusion in reveal blocks, round summaries, leaderboard, or `submit_response` payloads. The field is internal analytics.
+
+#### Scenario: clickedBy absent from leaderboard and responses
+
+- **GIVEN** a question whose `hint.clickedBy` is non-empty
+- **WHEN** the leaderboard is rendered or a `submit_response` payload is built
+- **THEN** neither contains `clickedBy` data

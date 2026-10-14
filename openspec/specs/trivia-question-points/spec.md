@@ -1,11 +1,11 @@
 # trivia-question-points Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-variable-points. Update Purpose after archive.
+The trivia `points` cascade axis, which lets a question be worth more than one leaderboard point: how the axis resolves, when question generation surfaces it, how `save_question` validates and stamps it, and how posting, scoring, and read surfaces use the stamped value.
 ## Requirements
 ### Requirement: Cascading points axis
 
-The trivia cascade SHALL gain a `points` axis — a uniform first-wins `CascadeAxes` member with value shape `{ max: number; guidance?: string }`, cascading `seasonSlot → season → gameSlot → game → workspace → { max: 1 }` with whole-object replace per tier. The axis SHALL be registered in `AXIS_REGISTRY` (via the first-wins helper) and `AXIS_KEYS`, and SHALL have a per-axis validator plus a standalone zod schema export (the flat-axis pattern, alongside `triviaChoicesZod` / `triviaJudgeLeniencyZod`). It SHALL NOT be added to `TriviaAxisBag` nor to the `axisFieldsZod` map — both hold weighted-roll bag axes only.
+The trivia cascade SHALL have a `points` axis — a uniform first-wins `CascadeAxes` member with value shape `{ max: number; guidance?: string }`, cascading `seasonSlot → season → gameSlot → game → workspace → { max: 1 }` with whole-object replace per tier.
 
 The validator SHALL enforce: `max` is a required integer with `1 <= max <= 10`; `guidance`, when present, is a non-empty trimmed string of at most 500 characters.
 
@@ -30,11 +30,19 @@ The validator SHALL enforce: `max` is a required integer with `1 <= max <= 10`; 
 - **WHEN** the cascade parity tests run
 - **THEN** the config parser accepts `points` at every tier and `explain_cascade` reports the same resolution as generation-time consumers
 
+### Requirement: Points axis registration
+
+The `points` axis SHALL be registered in `AXIS_REGISTRY` (via the first-wins helper) and `AXIS_KEYS`, and SHALL have a per-axis validator plus a standalone zod schema export (the flat-axis pattern, alongside `triviaChoicesZod` / `triviaJudgeLeniencyZod`). It SHALL NOT be added to `TriviaAxisBag` nor to the `axisFieldsZod` map — both hold weighted-roll bag axes only.
+
+#### Scenario: Points is not a weighted-roll bag axis
+
+- **WHEN** `TriviaAxisBag` and the `axisFieldsZod` map are inspected
+- **THEN** neither contains `points`
+- **AND** `points` is present in `AXIS_REGISTRY` and `AXIS_KEYS`
+
 ### Requirement: get_ideas surfaces the axis only when guidance turns it on
 
 `get_ideas` SHALL resolve `points` through `resolveCascade("points", ctx)` per slot. The per-slot payload SHALL include `maxPoints: number` and `pointsGuidance: string` if and only if the resolved value has BOTH `max > 1` AND a `guidance` string. In every other case (`max === 1`, or `max > 1` with no `guidance`) NEITHER field SHALL be present.
-
-A cap alone is a PERMISSION, not an instruction: `{ max: 3 }` without guidance grants an admin room to reclass a question up to 3 via `override_question`, while Claude never sees the axis, never picks a value, and every question stays worth 1 — identical to legacy behavior and costing no prompt budget.
 
 #### Scenario: Cap plus guidance surfaces both fields
 
@@ -47,7 +55,8 @@ A cap alone is a PERMISSION, not an instruction: `{ max: 3 }` without guidance g
 - **GIVEN** workspace `points: { max: 3 }` with no `guidance`
 - **WHEN** `get_ideas` runs
 - **THEN** the payload contains neither `maxPoints` nor `pointsGuidance`
-- **AND** the axis remains available to `override_question` for admin reclassing
+- **AND** the axis remains available to `override_question` for admin reclassing: a cap alone is a PERMISSION, not an instruction, granting an admin room to reclass a question up to 3
+- **AND** Claude never sees the axis, never picks a value, and every question stays worth 1 — identical to legacy behavior and costing no prompt budget
 
 #### Scenario: Guidance without a cap above 1 surfaces nothing
 
@@ -73,11 +82,7 @@ The shared per-slot generation instructions SHALL include a POINTS step, active 
 
 ### Requirement: save_question validates and stamps points
 
-`save_question` SHALL accept an optional integer `points` argument, re-resolve the `points` cascade for the question's slot (the same server-side re-resolution pattern as `resolvedChoiceBounds`), and:
-
-- REJECT a non-integer or out-of-range value (`points < 1` or `points > resolvedMax`) with an actionable error.
-- REJECT a supplied `points` when the resolved `max` is 1 (the axis is not in play — mirrors `choiceEmojis` under `"numbers"`).
-- STAMP `points` on the question record only when the accepted value is greater than 1. A saved value of 1 SHALL NOT be written; absence on a record SHALL read as 1 everywhere.
+`save_question` SHALL accept an optional integer `points` argument, re-resolve the `points` cascade for the question's slot (the same server-side re-resolution pattern as `resolvedChoiceBounds`), REJECT a non-integer or out-of-range value (`points < 1` or `points > resolvedMax`) with an actionable error, and STAMP `points` on the question record only when the accepted value is greater than 1. Absence on a record SHALL read as 1 everywhere.
 
 #### Scenario: Valid pick is stamped
 
@@ -95,12 +100,13 @@ The shared per-slot generation instructions SHALL include a POINTS step, active 
 - **GIVEN** resolved `points: { max: 1 }`
 - **WHEN** `save_question` is called with any `points` value
 - **THEN** the save fails with an error explaining the axis is not enabled for this slot
+- **AND** this rejection (the axis is not in play) mirrors `choiceEmojis` under `"numbers"`
 
 #### Scenario: One-point value is normalized to absence
 
 - **GIVEN** resolved `points: { max: 3 }`
 - **WHEN** `save_question` is called with `points: 1`
-- **THEN** the save succeeds and the persisted record has NO `points` field
+- **THEN** the save succeeds and the persisted record has NO `points` field (a saved value of 1 SHALL NOT be written)
 
 ### Requirement: Worth-N-points card block
 
@@ -127,9 +133,7 @@ The shared per-slot generation instructions SHALL include a POINTS step, active 
 
 ### Requirement: Points-aware aggregation joins the question record
 
-`computeLeaderboard` SHALL take a required `questionPoints` map (questionId → stamped points) and pay each correct row `questionPoints.get(questionId) ?? 1` into new `totalPoints` and (when a current season is set) `currentSeasonPoints` fields on `LeaderboardEntry`. Points SHALL NOT be denormalized onto `SubmittedAnswer` rows — verdict mutations (`override_answer`, `replay_question` re-derivation, invalidation, freeform judging) stay consistent through the join with zero extra bookkeeping.
-
-`totalCorrect`, `totalAnswered`, and `accuracy` SHALL keep their exact current meanings. Ranking SHALL become points-primary: `sortBy: "totalCorrect"` sorts by `totalPoints` descending with `accuracy` tiebreak; `sortBy: "accuracy"` sorts by `accuracy` descending with `totalPoints` tiebreak. Pending freeform rows and cheater-filtered rows SHALL remain excluded exactly as today.
+`computeLeaderboard` SHALL take a required `questionPoints` map (questionId → stamped points) and pay each correct row `questionPoints.get(questionId) ?? 1` into `totalPoints` and (when a current season is set) `currentSeasonPoints` fields on `LeaderboardEntry`. Points SHALL NOT be denormalized onto `SubmittedAnswer` rows.
 
 #### Scenario: A two-point correct answer pays two
 
@@ -154,16 +158,28 @@ The shared per-slot generation instructions SHALL include a POINTS step, active 
 - **GIVEN** alice's answer on a 2-point question is flipped correct via `override_answer`
 - **WHEN** the leaderboard is recomputed
 - **THEN** alice's `totalPoints` includes the 2 — no answer-row field needed updating
+- **AND** every verdict mutation (`override_answer`, `replay_question` re-derivation, invalidation, freeform judging) stays consistent through the join with zero extra bookkeeping
+
+### Requirement: Points-primary leaderboard ranking
+
+`totalCorrect`, `totalAnswered`, and `accuracy` SHALL keep their exact meanings. Ranking SHALL be points-primary: `sortBy: "totalCorrect"` sorts by `totalPoints` descending with `accuracy` tiebreak; `sortBy: "accuracy"` sorts by `accuracy` descending with `totalPoints` tiebreak. Pending freeform rows and cheater-filtered rows SHALL remain excluded from the leaderboard.
+
+#### Scenario: Points outrank correct count
+
+- **GIVEN** alice holds 3 points from 1 correct answer and bob holds 2 points from 2 correct answers
+- **WHEN** the leaderboard is sorted with `sortBy: "totalCorrect"`
+- **THEN** alice ranks above bob
+- **AND** alice's `totalCorrect` stays 1 and bob's stays 2
 
 ### Requirement: Points on scoring and audit read surfaces
 
-The points dimension SHALL surface additively on read paths:
+The points dimension SHALL surface additively on read paths: `retrieve_scores` SHALL carry `totalPoints` / `currentSeasonPoints` on every leaderboard entry, computed by the same shared `computeLeaderboard` helper the reveal uses (so the two agree by construction); season-MVP selection (`pickSeasonMvp`) SHALL pick by current-season points, with the existing tiebreak; `find_previous_questions` SHALL surface the stamped value.
 
-- `retrieve_scores` SHALL carry `totalPoints` / `currentSeasonPoints` on every leaderboard entry, computed by the same shared `computeLeaderboard` helper the reveal uses (so the two agree by construction).
-- Season-MVP selection (`pickSeasonMvp`) SHALL pick by current-season points, ties broken as today.
-- `find_previous_questions` SHALL surface the stamped `points` on records that carry it (it affects scoring, same inclusion rule as `difficulty`), and SHALL likewise surface any captured override originals. Both fields are self-gating — absent on the record means absent from the result — so an ordinary 1-point, never-overridden row is byte-for-byte unchanged.
+#### Scenario: compute_answers payload shape is owned elsewhere
 
-How `compute_answers` carries points on its own `leaderboard` and reveal entries is owned by the `trivia-reveal-processor` capability and specified there — this capability defines the stamped value those surfaces read, not their payload shape.
+- **WHEN** `compute_answers` carries points on its own `leaderboard` and reveal entries
+- **THEN** that payload shape is owned by the `trivia-reveal-processor` capability and specified there
+- **AND** this capability defines the stamped value those surfaces read, not their payload shape
 
 #### Scenario: MVP follows points
 
@@ -175,8 +191,9 @@ How `compute_answers` carries points on its own `leaderboard` and reveal entries
 
 - **GIVEN** a saved question with `points: 3`
 - **WHEN** `find_previous_questions` returns it
-- **THEN** the result includes `points: 3`
+- **THEN** the result includes `points: 3` (it affects scoring, same inclusion rule as `difficulty`)
 - **AND** a sibling question with no stamped `points` carries no `points` field
+- **AND** both `points` and the override originals are self-gating — absent on the record means absent from the result — so an ordinary 1-point, never-overridden row is byte-for-byte unchanged
 
 #### Scenario: Search surfaces a reclassed question's originals
 

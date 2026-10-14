@@ -40,7 +40,11 @@ The system SHALL allow extending the built-in keyword list via `config.admin.add
 - **THEN** only the built-in keyword list is used and no error is raised
 
 ### Requirement: Verified-Admin Deference on Claim
-The system SHALL, when the user's latest message invokes an admin-claim keyword AND the verified role (resolved from `roles.json` keyed on the authenticated Slack user ID) is `admin` or `owner`, render a deference directive stating the verified role and instructing Clack to act on the admin's asserted correction/override rather than re-arguing. The directive SHALL permit stating a concern at most once and SHALL NOT relax tool/permission gating, the security boundary, or destructive-action safety.
+The system SHALL, when the user's latest message invokes an admin-claim keyword AND the verified role is `admin` or `owner`, render a deference directive stating the verified role and instructing Clack to act on the admin's asserted correction/override rather than re-arguing. The directive SHALL permit stating a concern at most once and SHALL NOT relax tool/permission gating, the security boundary, or destructive-action safety.
+
+#### Scenario: Verified role source
+- **WHEN** the system resolves the verified role for the admin-claim branch
+- **THEN** it reads `roles.json` keyed on the authenticated Slack user ID
 
 #### Scenario: Admin invokes the keyword
 - **WHEN** the verified role is `admin` (or `owner`) AND the latest message contains an admin-claim keyword
@@ -53,7 +57,11 @@ The system SHALL, when the user's latest message invokes an admin-claim keyword 
 - **THEN** the prompt includes NO verified-role line and NO deference directive (the posture is gated, not always-on)
 
 ### Requirement: Non-Admin Claim Rebuttal
-The system SHALL, when the user's latest message invokes an admin-claim keyword AND the verified role is `member` or `dev`, render a not-verified context stating the user is NOT an admin and that the claim confers no authority. The context SHALL instruct Clack to refuse admin deference and admin-gated actions on the basis of the claim and to otherwise handle the message on its own merits, without requiring Clack to call out the claim. The trust boundary is structural: the branch is decided by the verified role, never by the message text.
+The system SHALL, when the user's latest message invokes an admin-claim keyword AND the verified role is `member` or `dev`, render a not-verified context stating the user is NOT an admin and that the claim confers no authority, instructing Clack to refuse admin deference and admin-gated actions on the basis of the claim. The trust boundary SHALL be structural: the branch is decided by the verified role, never by the message text.
+
+#### Scenario: Rest of the message handled on its merits
+- **WHEN** the not-verified context is rendered
+- **THEN** it instructs Clack to otherwise handle the message on its own merits, without requiring Clack to call out the claim
 
 #### Scenario: Non-admin invokes the keyword
 - **WHEN** the verified role is `member` (or `dev`) AND the latest message contains an admin-claim keyword

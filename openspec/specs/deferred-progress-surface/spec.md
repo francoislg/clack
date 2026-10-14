@@ -33,8 +33,6 @@ The underlying chat-stream handle SHALL still be constructed at wind-up, so stre
 
 A deferred surface SHALL commit on the first `tool_start` event whose tool resolves to a non-null tool label (i.e. the tool is not in the tool-mapping `hidden` set, and no `conditionalHidden` rule matches its arguments) AND whose label cannot still change once arguments arrive — that is, the event carries non-empty arguments, or the tool has no `conditionalHidden` rule at all. No other event SHALL commit the surface.
 
-On commit, the surface SHALL open with that tool's task in its first append — alongside the thinking row that heads every card — so a card never exists without a visible tool task on it.
-
 #### Scenario: Hidden tool does not commit
 
 - **GIVEN** an uncommitted deferred surface
@@ -74,17 +72,13 @@ On commit, the surface SHALL open with that tool's task in its first append — 
 
 - **GIVEN** an uncommitted deferred surface
 - **WHEN** a `tool_start` event arrives with real arguments and a non-null resolved label
-- **THEN** the surface opens with a single append carrying the thinking row and that tool's task in `in_progress` status
+- **THEN** the surface opens with a single append carrying the thinking row that heads every card and that tool's task in `in_progress` status
 - **AND** no separate "Acknowledged" append precedes it
 - **AND** the card is never rendered without a visible tool task
 
 ### Requirement: Deferral Applies To Proactive Triggers Only
 
-The system SHALL open a turn's progress surface in deferred mode when the turn is started by an incoming message whose trigger type is `autoRespond`, `threadReply`, or `channelReply`. For every other trigger type — `directMessages`, `mentions`, `reactions` — for every button-driven continuation (choice, retry, follow-up), regardless of the continued session's original trigger type, and for a plugin-started thread conversation (`sdk.startThreadConversation`), which borrows the `autoRespond` trigger type while a human is waiting — the surface SHALL open immediately as it does today.
-
-A caller that drives a turn with nobody waiting while using a user-initiated trigger type — the investigation engine's background rounds, which use `mentions` — SHALL request deferral explicitly, so the rule follows whether anyone is waiting rather than the borrowed trigger type.
-
-Because a proactive turn has no waiting requester, deferral SHALL NOT be bounded by an elapsed-time fallback.
+The system SHALL open a turn's progress surface in deferred mode when the turn is started by an incoming message whose trigger type is `autoRespond`, `threadReply`, or `channelReply`. For every other trigger type (`directMessages`, `mentions`, `reactions`), every button continuation (choice, retry, follow-up) whatever the session's original trigger type, and a plugin-started thread conversation (`sdk.startThreadConversation`), the surface SHALL open immediately.
 
 #### Scenario: Proactive trigger defers
 
@@ -106,6 +100,7 @@ Because a proactive turn has no waiting requester, deferral SHALL NOT be bounded
 
 - **WHEN** a plugin starts a thread conversation via `sdk.startThreadConversation` (e.g. the trivia "Tell me more" button)
 - **THEN** the resulting turn's progress surface opens immediately, even though the turn's trigger type is `autoRespond`
+- **AND** this holds because the conversation borrows the `autoRespond` trigger type while a human is waiting
 
 #### Scenario: Background investigation rounds defer
 
@@ -129,10 +124,27 @@ Because a proactive turn has no waiting requester, deferral SHALL NOT be bounded
 - **GIVEN** an uncommitted deferred surface
 - **WHEN** an arbitrary amount of time passes with no committing event
 - **THEN** the surface remains uncommitted and posts nothing
+- **AND** deferral has no elapsed-time fallback, because a proactive turn has no waiting requester
+
+### Requirement: Callers with nobody waiting request deferral explicitly
+
+A caller that drives a turn with nobody waiting while using a user-initiated trigger type — the investigation engine's background rounds, which use `mentions` — SHALL request deferral explicitly, so the rule follows whether anyone is waiting rather than the borrowed trigger type.
+
+#### Scenario: Background round asks for deferral
+
+- **WHEN** the investigation engine drives a background round with trigger type `mentions`
+- **THEN** it requests deferral explicitly instead of relying on the trigger type
 
 ### Requirement: An Uncommitted Surface Is Never Stopped Or Flushed
 
-Stopping a chat stream that has not started causes the Slack client to start it, and the streamer's stop path appends a completion task. Therefore, when a deferred surface is uncommitted, `stop()` SHALL be a no-op and SHALL NOT append, start, or finalize a stream. Teardown of an uncommitted surface — whether discarding (skip, cancel, mid-run switch) or freezing (error, safety net) — SHALL make no Slack call on the surface's behalf. This constrains only the progress surface: an error outcome still posts its error message through the orchestrator's own error path, independent of commit state.
+When a deferred surface is uncommitted, `stop()` SHALL be a no-op and SHALL NOT append, start, or finalize a stream. Teardown of an uncommitted surface — whether discarding (skip, cancel, mid-run switch) or freezing (error, safety net) — SHALL make no Slack call on the surface's behalf. This constrains only the progress surface: an error outcome still posts its error message through the orchestrator's own error path, independent of commit state.
+
+#### Scenario: stop() on an uncommitted surface is inert
+
+- **GIVEN** a turn with an uncommitted deferred surface
+- **WHEN** `stop()` is called
+- **THEN** nothing is appended, started, or finalized
+- **AND** this matters because stopping a chat stream that has not started causes the Slack client to start it, and the streamer's stop path appends a completion task
 
 #### Scenario: Discarding an uncommitted surface posts nothing
 

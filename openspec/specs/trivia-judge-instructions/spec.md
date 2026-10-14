@@ -1,11 +1,17 @@
 # trivia-judge-instructions Specification
 
 ## Purpose
-TBD - created by archiving change trivia-judge-evaluate. Update Purpose after archive.
+Defines the `judgeInstructions` cascade axis: admin free text that reaches the freeform reveal judge, resolved cumulatively at reveal time from each question's stamped coordinates. It covers how the judge prompt carries the text and states its authority per preset, and the MCP tools that set and surface it.
 ## Requirements
 ### Requirement: Cascading judgeInstructions Axis
 
-The trivia plugin SHALL support a `judgeInstructions` configuration axis: an OPTIONAL non-empty trimmed string settable on every cascade tier (`seasonSlot`, `seasonPhase`, `season`, `gameSlot`, `game`, workspace). It SHALL be a member of `CascadeAxes` registered in `AXIS_REGISTRY` and resolved only through `resolveCascade`. Resolution SHALL be CUMULATIVE: every non-empty tier is concatenated broadest-first, each segment tier-labeled, with the same labels, separators, and length bounds as `additionalInstructions`. When no tier sets it, the resolved value SHALL be absent.
+The trivia plugin SHALL support a `judgeInstructions` configuration axis: an OPTIONAL non-empty trimmed string settable on every cascade tier (`seasonSlot`, `seasonPhase`, `season`, `gameSlot`, `game`, workspace). It SHALL be a member of `CascadeAxes` registered in `AXIS_REGISTRY` and resolved only through `resolveCascade`. Resolution SHALL be CUMULATIVE. When no tier sets it, the resolved value SHALL be absent.
+
+#### Scenario: Cumulative resolution format
+
+- **WHEN** one or more tiers set `judgeInstructions`
+- **THEN** every non-empty tier is concatenated broadest-first, each segment tier-labeled
+- **AND** the labels, separators, and length bounds are the same as `additionalInstructions`
 
 #### Scenario: No tier sets the axis
 
@@ -54,7 +60,13 @@ The trivia plugin SHALL support a `judgeInstructions` configuration axis: an OPT
 
 ### Requirement: judgeInstructions in the Judge Prompt
 
-When the resolved `judgeInstructions` is present, the freeform judge prompt SHALL carry it under a labeled heading alongside the question, and the system prompt SHALL state its authority. Under the `evaluate` preset the instructions MAY widen or narrow what counts as a correct answer. Under `strict`, `strict-with-typos`, and `lenient` they SHALL only refine accepted forms and SHALL NOT override the expected answer. Under every preset they SHALL NOT disable the universal integrity rules or the output format. When absent, the prompt SHALL be identical to a prompt built without the axis.
+When the resolved `judgeInstructions` is present, the freeform judge prompt SHALL carry it under a labeled heading alongside the question, and the system prompt SHALL state its authority, which depends on the preset. Under every preset they SHALL NOT disable the universal integrity rules or the output format. When absent, the prompt SHALL be identical to a prompt built without the axis.
+
+#### Scenario: Authority per preset
+
+- **WHEN** resolved `judgeInstructions` are present
+- **THEN** under the `evaluate` preset the instructions MAY widen or narrow what counts as a correct answer
+- **AND** under `strict`, `strict-with-typos`, and `lenient` they only refine accepted forms and never override the expected answer
 
 #### Scenario: Instructions present under evaluate
 
@@ -75,7 +87,13 @@ When the resolved `judgeInstructions` is present, the freeform judge prompt SHAL
 
 ### Requirement: judgeInstructions MCP Read/Write Surface
 
-`upsert_game`, `upsert_season` (including its slot and phase tiers), and `set_workspace_config` SHALL each accept an OPTIONAL `judgeInstructions` argument, applying it to their tier and clearing it when passed null. `list_games`, `list_seasons`, and `explain_cascade` SHALL surface it. The argument descriptions SHALL state that it is the only free-text channel that reaches the freeform judge, and the `additionalInstructions` descriptions SHALL state that `additionalInstructions` does not reach the judge.
+`upsert_game`, `upsert_season` (including its slot and phase tiers), and `set_workspace_config` SHALL each accept an OPTIONAL `judgeInstructions` argument, applying it to their tier and clearing it when passed null. `list_games`, `list_seasons`, and `explain_cascade` SHALL surface it.
+
+#### Scenario: Descriptions separate the two instruction channels
+
+- **WHEN** the tool argument descriptions are read
+- **THEN** the `judgeInstructions` descriptions state that it is the only free-text channel that reaches the freeform judge
+- **AND** the `additionalInstructions` descriptions state that `additionalInstructions` does not reach the judge
 
 #### Scenario: Set and read back at the season tier
 

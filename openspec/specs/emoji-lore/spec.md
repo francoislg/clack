@@ -1,20 +1,17 @@
 # emoji-lore Specification
 
 ## Purpose
-TBD - created by archiving change add-emoji-lore. Update Purpose after archive.
+Covers the workspace emoji lore dictionary: its persisted store, the `describe_emoji` tool that records, corrects, or clears what a custom emoji means, the hint that flags unknown custom emojis when messages are read, and the compact index used to surface lore to Claude.
 ## Requirements
 ### Requirement: Emoji Lore Store
 
-The system SHALL persist a workspace emoji lore dictionary at `data/state/emoji-lore.json`, keyed by emoji name (no colons), built on the resilient record store (`createRecordStore`) with a graceful (permissive) zod entry schema. Each entry SHALL carry:
+The system SHALL persist a workspace emoji lore dictionary at `data/state/emoji-lore.json`, keyed by emoji name (no colons), built on the resilient record store (`createRecordStore`) with a graceful (permissive) zod entry schema. All mutations SHALL be serialized through a module-level write chain so concurrent writes cannot lose updates.
 
-- `name: string` — the emoji name, doubling as the record key
-- `meaning: string` — what the emoji means / when it is used
-- `tags: string[]` — free-text search hooks
-- `examples: Array<{ text: string; link?: string }>` — at most 3; `text` is a paraphrase of a usage situation (never a verbatim quote, never naming the reacting user); `link` is an optional Slack permalink to a source message
-- `source: "taught" | "observed"` — provenance
-- `updatedAt: string` — ISO timestamp stamped by the store on every write
+#### Scenario: Entry carries the lore fields
 
-All mutations SHALL be serialized through a module-level write chain so concurrent writes cannot lose updates.
+- **WHEN** an entry is stored
+- **THEN** it carries `name: string` (the emoji name, doubling as the record key), `meaning: string` (what the emoji means / when it is used), `tags: string[]` (free-text search hooks), `examples: Array<{ text: string; link?: string }>` (at most 3), `source: "taught" | "observed"` (provenance), and `updatedAt: string` (ISO timestamp stamped by the store on every write)
+- **AND** each example's `text` is a paraphrase of a usage situation (never a verbatim quote, never naming the reacting user), and `link` is an optional Slack permalink to a source message
 
 #### Scenario: Missing store file reads as empty
 
@@ -34,11 +31,12 @@ All mutations SHALL be serialized through a module-level write chain so concurre
 
 ### Requirement: describe_emoji Tool
 
-The system SHALL provide a `describe_emoji` MCP query tool, registered in query contexts for all roles, that upserts a lore entry. Args: `name` (required), `meaning` (required), `tags` (optional, default `[]`), `examples` (optional, max 3 — enforced by the schema), `source` (required: `"taught"` when a human stated the meaning, `"observed"` when inferred from usage). The tool description SHALL instruct Claude to paraphrase examples, never quote messages verbatim, and never name the reacting user.
+The system SHALL provide a `describe_emoji` MCP query tool, registered in query contexts for all roles, that upserts a lore entry. Args: `name` (required), `meaning` (required), `tags` (optional, default `[]`), `examples` (optional, max 3 — enforced by the schema), `source` (required: `"taught"` when a human stated the meaning, `"observed"` when inferred from usage).
 
-Provenance conflict rule: a `source: "observed"` write targeting an existing `source: "taught"` entry SHALL NOT be applied; the tool SHALL return the existing taught entry with a message instructing Claude to surface the discrepancy to the user instead of overwriting. `taught` writes SHALL always be applied.
+#### Scenario: Description sets the example rules
 
-The tool SHALL check `name` against the `EmojiCache`; when the emoji is not found in the workspace the entry is still saved and the result carries a warning (the cache may be up to 1h stale).
+- **WHEN** Claude reads the `describe_emoji` tool description
+- **THEN** it instructs Claude to paraphrase examples, never quote messages verbatim, and never name the reacting user
 
 #### Scenario: Taught lore is saved
 
@@ -81,16 +79,23 @@ The tool SHALL check `name` against the `EmojiCache`; when the emoji is not foun
 - **WHEN** Claude calls `describe_emoji` for a name absent from the `EmojiCache`
 - **THEN** the entry is saved
 - **AND** the result includes a warning that the emoji was not found in the workspace emoji list
+- **AND** the entry is still saved because the `EmojiCache` may be up to 1h stale
 
 ### Requirement: Unknown-Emoji Lore Hint on Message Reading
 
-The `fetch_channel_messages` and `fetch_slack_message` tools SHALL scan fetched messages for custom-emoji usage and check the seen names against the lore store. When at least one seen custom emoji has no lore entry, the tool result SHALL carry a single compact `lore_hint` string listing the unknown names (capped at 5, with an overflow count) and inviting Claude to capture their meaning via `describe_emoji` with `source: "observed"` if the surrounding conversation reveals it. The hint SHALL be phrased as optional and SHALL be absent when every seen custom emoji already has lore or when no custom emojis are present.
+The `fetch_channel_messages` and `fetch_slack_message` tools SHALL scan fetched messages for custom-emoji usage and check the seen names against the lore store. When at least one seen custom emoji has no lore entry, the tool result SHALL carry a single compact `lore_hint` string listing the unknown names (capped at 5, with an overflow count) and inviting Claude to capture their meaning via `describe_emoji` with `source: "observed"`.
 
-Extraction SHALL: (1) collect names from each message's `reactions[].emoji` field; (2) scan message text for `:name:` tokens, where a token qualifies only if BOTH the character immediately before the opening colon and the character immediately after the closing colon are non-digits (or absent at a string boundary), AND the name is not composed entirely of digits; (3) deduplicate; (4) retain only names present in the `EmojiCache`.
+#### Scenario: Hint is optional and conditional
 
-The two text rules exist because clock times and ISO timestamps (`19:48:30`) would otherwise match, and are the single largest source of candidate names in real message data. The `EmojiCache` intersection remains the authoritative filter for what is a custom emoji; the text rules are a pre-filter that keeps timestamp fragments from ever reaching it.
+- **WHEN** a `lore_hint` is emitted
+- **THEN** it is phrased as optional, inviting capture only if the surrounding conversation reveals the meaning
+- **AND** it is absent when every seen custom emoji already has lore or when no custom emojis are present
 
-The hint SHALL NOT attempt to detect contradictory usage of emojis that already have lore — that judgment is reserved for the casual-talk engagement run's observe-and-distill clause.
+#### Scenario: Hint ignores contradictory usage of known lore
+
+- **GIVEN** a seen custom emoji already has lore but is used differently in the fetched messages
+- **WHEN** the tool builds its result
+- **THEN** the hint does not attempt to detect the contradiction; that judgment is reserved for the casual-talk engagement run's observe-and-distill clause
 
 #### Scenario: Hint on unknown custom emoji
 
@@ -136,6 +141,16 @@ The hint SHALL NOT attempt to detect contradictory usage of emojis that already 
 - **GIVEN** 8 distinct custom emojis with no lore appear in the fetched messages
 - **THEN** the `lore_hint` names at most 5 of them and states how many more were omitted
 
+### Requirement: Custom-Emoji Name Extraction
+
+Custom-emoji extraction SHALL: (1) collect names from each message's `reactions[].emoji` field; (2) scan message text for `:name:` tokens, where a token qualifies only if BOTH the character immediately before the opening colon and the character immediately after the closing colon are non-digits (or absent at a string boundary), AND the name is not composed entirely of digits; (3) deduplicate; (4) retain only names present in the `EmojiCache`.
+
+#### Scenario: Text rules pre-filter timestamp fragments
+
+- **WHEN** message text contains clock times or ISO timestamps (`19:48:30`)
+- **THEN** the two text rules keep them from matching, since they would otherwise be the single largest source of candidate names in real message data
+- **AND** the `EmojiCache` intersection remains the authoritative filter for what is a custom emoji, with the text rules a pre-filter that keeps timestamp fragments from ever reaching it
+
 ### Requirement: Compact Lore Index Rendering
 
 The lore module SHALL expose a compact index form of the store for prompt-adjacent consumption: an array of `{ name, meaning, tags }` objects — `examples`, `source`, and `updatedAt` excluded. The `find_emoji` tool surfaces it via `lore_only: true` (see the `find-emoji-tool` delta); example links remain store-only audit context reachable through a normal (non-`lore_only`) lookup.
@@ -148,13 +163,12 @@ The lore module SHALL expose a compact index form of the store for prompt-adjace
 
 ### Requirement: Lore Deletion via describe_emoji
 
-The `describe_emoji` tool SHALL accept an optional `clear: boolean`. When `clear` is `true`, the tool deletes the lore entry for `name` and ignores `meaning`, `tags`, `examples`, and `source`. When `clear` is absent or `false`, the tool behaves as an upsert and `meaning` is required.
+The `describe_emoji` tool SHALL accept an optional `clear: boolean`. When `clear` is `true`, the tool deletes the lore entry for `name` and ignores `meaning`, `tags`, `examples`, and `source`. When `clear` is absent or `false`, the tool behaves as an upsert and `meaning` is required. A clear SHALL be exempt from the taught-wins provenance rule — it may delete a `taught` entry.
 
-`meaning` SHALL be optional in the declared schema, with the pairing enforced by the handler: a non-clear call missing `meaning` SHALL return an error result naming the missing field.
+#### Scenario: Description scopes clearing to human requests
 
-A clear SHALL be exempt from the taught-wins provenance rule — it may delete a `taught` entry. That rule guards against a machine inference silently OVERWRITING a human's stated meaning; a deletion is explicit and targeted, and is the only recourse for lore that is wrong rather than stale. The tool description SHALL scope clearing to human-initiated requests rather than autonomous observation.
-
-Clearing a name with no stored entry SHALL succeed rather than error, since the caller's intent is already satisfied.
+- **WHEN** Claude reads the `describe_emoji` tool description
+- **THEN** it scopes clearing to human-initiated requests rather than autonomous observation
 
 #### Scenario: Clear removes an entry
 
@@ -168,12 +182,13 @@ Clearing a name with no stored entry SHALL succeed rather than error, since the 
 - **GIVEN** a stored entry for `crisis_cat` with `source: "taught"`
 - **WHEN** Claude calls `describe_emoji` with `clear: true`
 - **THEN** the entry is removed (the provenance guard does not apply to deletion)
+- **AND** this holds because the taught-wins rule guards against a machine inference silently OVERWRITING a human's stated meaning, while a deletion is explicit and targeted and is the only recourse for lore that is wrong rather than stale
 
 #### Scenario: Clearing an absent entry succeeds
 
 - **GIVEN** the store has no entry for `never_existed`
 - **WHEN** Claude calls `describe_emoji` with `name: "never_existed"` and `clear: true`
-- **THEN** the result reports success and no error is raised
+- **THEN** the result reports success and no error is raised, since the caller's intent is already satisfied
 
 #### Scenario: Clear ignores the write fields
 
@@ -185,6 +200,7 @@ Clearing a name with no stored entry SHALL succeed rather than error, since the 
 - **WHEN** Claude calls `describe_emoji` without `clear` and without `meaning`
 - **THEN** the tool returns an error result naming `meaning` as required
 - **AND** no store mutation occurs
+- **AND** `meaning` is optional in the declared schema, with the pairing enforced by the handler
 
 #### Scenario: Clear normalizes the name
 

@@ -6,11 +6,7 @@ Persist a per-thread delivery mode so that engaged sessions can suppress the liv
 ## Requirements
 ### Requirement: Per-Thread Delivery Mode
 
-The system SHALL persist a per-thread delivery mode on `SessionContext` named `deliveryMode`, with values `"streamer"` and `"invisible"`. An absent value SHALL read as `"streamer"`. The mode SHALL govern ONLY whether a live progress surface (thinking / tool-progress card) is shown for the turn; it SHALL NOT determine where the primary response lands. The landing target (in-thread vs. top-level) SHALL be derived from session/turn context independently of `deliveryMode`, so a reply to an engaged thread lands in that thread under either mode.
-
-At the start of every turn that resolves an existing session, the system SHALL select the turn's initial delivery handler from the resolved session's `deliveryMode`: `"invisible"` selects the silent handler (no live thinking / tool-progress card), and `"streamer"` (or absent) selects the streaming handler (the live `SlackStreamer` card). A trigger that already requests `silentThinking` (e.g. cron) SHALL select the silent handler regardless of `deliveryMode`.
-
-This selection SHALL happen at one central point so that every path reusing an engaged session (thread auto-respond, and any future engaged-session reuse) honors the mode without per-call-site wiring.
+The system SHALL persist a per-thread delivery mode on `SessionContext` named `deliveryMode`, with values `"streamer"` and `"invisible"`; an absent value SHALL read as `"streamer"`. The mode SHALL govern ONLY whether a live progress surface (thinking / tool-progress card) is shown for the turn; the landing target (in-thread vs. top-level) SHALL be derived from session/turn context independently of `deliveryMode`.
 
 #### Scenario: Invisible thread suppresses the streamer on a reply but stays in-thread
 
@@ -30,6 +26,22 @@ This selection SHALL happen at one central point so that every path reusing an e
 
 - **WHEN** a fresh mention or DM creates a session with no `deliveryMode`
 - **THEN** the streaming handler is selected (default `"streamer"` behavior is preserved)
+
+### Requirement: Central Delivery Handler Selection Per Turn
+
+At the start of every turn that resolves an existing session, the system SHALL select the turn's initial delivery handler from the session's `deliveryMode`, at one central point so every path reusing an engaged session (thread auto-respond, and any future engaged-session reuse) honors the mode without per-call-site wiring. A trigger that already requests `silentThinking` (e.g. cron) SHALL select the silent handler regardless of `deliveryMode`.
+
+#### Scenario: Mode maps to a handler
+
+- **WHEN** a turn resolves an existing session
+- **THEN** `"invisible"` selects the silent handler (no live thinking / tool-progress card)
+- **AND** `"streamer"` (or absent) selects the streaming handler (the live `SlackStreamer` card)
+
+#### Scenario: silentThinking trigger overrides the mode
+
+- **GIVEN** a session with `deliveryMode` absent or `"streamer"`
+- **WHEN** a trigger that requests `silentThinking` (e.g. cron) resolves it
+- **THEN** the silent handler is selected
 
 ### Requirement: Seeding Delivery Mode On Engagement
 
@@ -57,17 +69,27 @@ When `default_delivery_mode` is omitted, the seeded session SHALL carry no expli
 
 ### Requirement: Switching Delivery Mode Mid-Conversation
 
-The `submit_response` tool SHALL expose a top-level `default_delivery_mode` field (`"streamer" | "invisible"`) wherever the `attention_level` dial is available (engaged-thread contexts: mentions, reactions, auto-respond, thread-reply). When present, the system SHALL persist it as the resolved session's `deliveryMode`.
-
-A mode change persisted via this `submit_response` field SHALL take effect on the **next** turn for that thread, not the current one — the current turn's initial handler is selected before Claude runs. The system SHALL persist the change on a successful turn and on a skipped turn (mirroring `attention_level`), and SHALL NOT persist it when delivery fails. Same-turn (in-flight) switching is provided separately by the `switch_delivery_context` tool (see the `switch-delivery-context-tool` capability); the two coexist — the `submit_response` field persists only, the tool both switches now and persists.
+The `submit_response` tool SHALL expose a top-level `default_delivery_mode` field (`"streamer" | "invisible"`) wherever the `attention_level` dial is available (engaged-thread contexts: mentions, reactions, auto-respond, thread-reply). When present, the system SHALL persist it as the resolved session's `deliveryMode`, taking effect on the **next** turn for that thread, not the current one.
 
 #### Scenario: Casual thread switched to streamer for work (next turn)
 
 - **GIVEN** an engaged session with `deliveryMode: "invisible"`
 - **WHEN** Claude answers a reply and sets `default_delivery_mode: "streamer"` on its `submit_response`
 - **THEN** the session is updated to `deliveryMode: "streamer"`
-- **AND** that answer turn was still delivered silently (the field did not retroactively show a card)
+- **AND** that answer turn was still delivered silently (the field did not retroactively show a card), because the current turn's initial handler is selected before Claude runs
 - **AND** the next reply in the thread shows the live streamer card
+
+#### Scenario: Failed delivery persists no mode change
+
+- **WHEN** Claude sets `default_delivery_mode` on its `submit_response` and delivery fails
+- **THEN** the session's `deliveryMode` is not changed
+- **AND** the change is persisted on a successful turn and on a skipped turn (mirroring `attention_level`)
+
+#### Scenario: Coexists with switch_delivery_context
+
+- **WHEN** the delivery mode needs to change within the current turn
+- **THEN** same-turn (in-flight) switching is provided separately by the `switch_delivery_context` tool (see the `switch-delivery-context-tool` capability)
+- **AND** the `submit_response` field persists only, while the tool both switches now and persists
 
 #### Scenario: Switch on a skip turn
 

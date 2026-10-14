@@ -8,15 +8,18 @@ Prevent credential values from leaking into logs, persisted data, Slack messages
 
 ### Requirement: Known-credential registry
 
-The system SHALL keep an in-memory registry of credential values:
-- every value loaded from the credentials `.env`, refreshed on hot reload;
-- the full content of every other file in the credentials directory's `auth/` folder, plus a PEM's base64 body and any embedded `private_key` value;
-- the Slack bot token, app token and signing secret;
-- each GitHub installation token when minted.
+The system SHALL keep an in-memory registry of credential values from the credentials directory, the Slack credentials, and minted GitHub installation tokens, and SHALL export `registerSecret` for other components to add runtime credentials. Values shorter than 8 characters SHALL be ignored. The registry SHALL only grow for the life of the process and SHALL never be persisted or logged.
 
-`registerSecret` SHALL be exported for other components to add runtime credentials.
+#### Scenario: Registered credential sources
 
-Multi-line values SHALL be registered both raw and JSON-escaped. Values shorter than 8 characters SHALL be ignored. The registry SHALL only grow for the life of the process: a value removed from the `.env` stays registered. The registry SHALL never be persisted or logged.
+- **WHEN** the registry is populated
+- **THEN** it holds every value loaded from the credentials `.env` (refreshed on hot reload), and the full content of every other file in the credentials directory's `auth/` folder plus a PEM's base64 body and any embedded `private_key` value
+- **AND** it holds the Slack bot token, app token and signing secret, and each GitHub installation token when minted
+
+#### Scenario: Multi-line value registered in both forms
+
+- **WHEN** a multi-line value is registered
+- **THEN** it is registered both raw and JSON-escaped
 
 #### Scenario: Hot-reloaded value
 
@@ -26,7 +29,7 @@ Multi-line values SHALL be registered both raw and JSON-escaped. Values shorter 
 #### Scenario: Rotated-out value
 
 - **WHEN** a value is removed from the credentials `.env` and the watcher reloads
-- **THEN** text containing the old value is still scrubbed
+- **THEN** text containing the old value is still scrubbed (a value removed from the `.env` stays registered)
 
 #### Scenario: Private key inside a serialized tool call
 
@@ -35,7 +38,13 @@ Multi-line values SHALL be registered both raw and JSON-escaped. Values shorter 
 
 ### Requirement: Credential values scrubbed before persistence, logging and Slack display
 
-`scrub(text)` SHALL replace every exact occurrence of a registered value with `[redacted]`, and only exact occurrences. It SHALL be applied to the text and blocks of every message Clack posts from a run (`submit_response` and its additional messages and thread replies, `post_to`, `upload_file` content), captured tool-call args and results, conversation-trace entries, error-report files, error DM text and attachments, task-card details, MCP diagnose output and Claude stderr logs. At every site it SHALL run on the complete text before any truncation, and streamed sources SHALL be scrubbed on assembled text (stderr per complete line), never per chunk.
+`scrub(text)` SHALL replace every exact occurrence of a registered value with `[redacted]`, and only exact occurrences, at every site where a run's output is posted, persisted, or logged. At every site it SHALL run on the complete text before any truncation, and streamed sources SHALL be scrubbed on assembled text (stderr per complete line), never per chunk.
+
+#### Scenario: Scrub sites
+
+- **WHEN** a run produces output
+- **THEN** `scrub` is applied to the text and blocks of every message Clack posts from the run (`submit_response` and its additional messages and thread replies, `post_to`, `upload_file` content)
+- **AND** it is applied to captured tool-call args and results, conversation-trace entries, error-report files, error DM text and attachments, task-card details, MCP diagnose output and Claude stderr logs
 
 #### Scenario: MCP error echoes a token on a task card
 

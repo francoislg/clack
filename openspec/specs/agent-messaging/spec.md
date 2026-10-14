@@ -1,7 +1,7 @@
 # agent-messaging Specification
 
 ## Purpose
-TBD - created by archiving change migrate-to-agent-messaging. Update Purpose after archive.
+Direct-message support under Slack's Agent messaging experience (`dmType: "agent"`): the Bolt 5 SDK baseline, DM-open detection, static suggested prompts in the manifest, user turns without `thread_ts`, best-effort live status and titles, and a classic DM mode that stays view-agnostic.
 ## Requirements
 ### Requirement: Supported SDK Baseline
 
@@ -62,15 +62,26 @@ The system SHALL process a DM user turn delivered as a `message` event in an `im
 
 ### Requirement: Best-Effort Live Status And Title
 
-The system MAY provide live status and thread title via the typed `assistant.threads.setStatus` / `assistant.threads.setTitle` Web API methods (retained under the `assistant:write` scope), driven from the agent event handlers rather than Bolt's `Assistant` middleware. These calls are **best-effort and probe-gated**: they SHALL be attempted only after a live probe confirms Slack accepts the resolved thread root (`thread_ts || message ts`) under agent_view, and a failure SHALL never fail or delay the DM turn (log at debug and continue). Channel-context tracking (`assistantCurrentChannelId`) is NOT provided under agent mode — `assistant_thread_context_changed` has no confirmed agent_view equivalent, and the session field simply stays unset.
+The system MAY provide live status and thread title via the typed `assistant.threads.setStatus` / `assistant.threads.setTitle` Web API methods. These calls are **best-effort and probe-gated**: they SHALL be attempted only after a live probe confirms Slack accepts the resolved thread root under agent_view, and a failure SHALL never fail or delay the DM turn. Channel-context tracking (`assistantCurrentChannelId`) is NOT provided under agent mode.
+
+#### Scenario: Status calls come from the agent handlers
+- **WHEN** live status or a thread title is set in agent mode
+- **THEN** the call is driven from the agent event handlers rather than Bolt's `Assistant` middleware
+- **AND** uses the methods retained under the `assistant:write` scope
+
+#### Scenario: Probe uses the resolved thread root
+- **WHEN** the live probe runs
+- **THEN** the thread root it checks is resolved as `thread_ts || message ts`
 
 #### Scenario: Status failure never breaks the turn
 - **WHEN** a DM turn is being processed and a `setStatus` or `setTitle` call fails
 - **THEN** the turn still completes and the answer is delivered
+- **AND** the failure is logged at debug and processing continues
 
 #### Scenario: No channel-context tracking in agent mode
 - **WHEN** a DM session runs under `dmType: "agent"`
-- **THEN** `assistantCurrentChannelId` is never written for that session
+- **THEN** `assistantCurrentChannelId` is never written for that session and simply stays unset
+- **AND** this is because `assistant_thread_context_changed` has no confirmed agent_view equivalent
 
 ### Requirement: Classic DM Mode Remains View-Agnostic
 

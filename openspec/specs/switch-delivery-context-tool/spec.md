@@ -8,11 +8,13 @@ Expose an MCP tool that allows Claude to switch between streaming and silent del
 
 ### Requirement: switch_delivery_context Tool
 
-The system SHALL expose an MCP tool `switch_delivery_context` that takes a delivery mode (`"streamer" | "invisible"`) and switches the in-flight delivery for the current turn immediately. The tool SHALL be available only on interactive triggers (mentions, reactions, direct messages, auto-respond, thread replies) and SHALL be absent in channelless cron and worker contexts, where there is no live streaming surface to switch.
+The system SHALL expose an MCP tool `switch_delivery_context`, available only on interactive triggers, that takes a delivery mode (`"streamer" | "invisible"`) and switches the in-flight delivery for the current turn immediately by calling a `deliveryControl.switchTo(mode)` handle provided by the delivery orchestrator — it SHALL NOT manipulate any streamer directly. The tool SHALL return a `textResult` so Claude continues the turn.
 
-When invoked, the tool SHALL call a `deliveryControl.switchTo(mode)` handle provided by the delivery orchestrator — it SHALL NOT manipulate any streamer directly. `switchTo(mode)` SHALL perform `setDelivery(handlerFor(mode))` AND persist the new mode as the session's `deliveryMode` so subsequent turns follow it. The tool SHALL return a `textResult` so Claude continues the turn (it is not a terminator).
+#### Scenario: switchTo swaps delivery and persists the mode
 
-`switchTo` SHALL be idempotent: switching to the mode already active SHALL be a no-op (no surface teardown/recreation, no redundant persistence write).
+- **WHEN** `deliveryControl.switchTo(mode)` runs
+- **THEN** it performs `setDelivery(handlerFor(mode))`
+- **AND** it persists the new mode as the session's `deliveryMode` so subsequent turns follow it
 
 #### Scenario: Switching invisible→streamer surfaces the card on this turn
 
@@ -20,7 +22,7 @@ When invoked, the tool SHALL call a `deliveryControl.switchTo(mode)` handle prov
 - **WHEN** Claude calls `switch_delivery_context("streamer")` mid-turn
 - **THEN** a streaming card is wound up immediately and captures subsequent tool events
 - **AND** the session's `deliveryMode` is persisted as `"streamer"`
-- **AND** the turn continues (the tool returned a non-terminal result)
+- **AND** the turn continues (the tool returned a non-terminal result; it is not a terminator)
 
 #### Scenario: Switching streamer→invisible removes the card and goes silent
 
@@ -33,10 +35,11 @@ When invoked, the tool SHALL call a `deliveryControl.switchTo(mode)` handle prov
 
 - **GIVEN** an interactive turn currently in streaming mode
 - **WHEN** Claude calls `switch_delivery_context("streamer")`
-- **THEN** no surface is torn down or recreated and nothing is re-persisted
+- **THEN** no surface is torn down or recreated and nothing is re-persisted (`switchTo` is idempotent)
 
 #### Scenario: Tool is absent in non-interactive contexts
 
 - **GIVEN** a channelless cron run or a worker-mode turn
 - **WHEN** the tool schema is assembled
-- **THEN** `switch_delivery_context` is not offered
+- **THEN** `switch_delivery_context` is not offered, since there is no live streaming surface to switch
+- **AND** it is offered only on the interactive triggers: mentions, reactions, direct messages, auto-respond, and thread replies

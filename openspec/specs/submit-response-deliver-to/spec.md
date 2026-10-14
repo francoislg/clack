@@ -8,18 +8,24 @@ Define the `deliver_to` field structure, delivery semantics, and per-entry contr
 
 ### Requirement: deliver_to Field Shape
 
-The `submit_response` tool's `"optional-post-to"` schema SHALL expose a `deliver_to` field: an array of destination entries. Each entry SHALL have:
+The `submit_response` tool's `"optional-post-to"` schema SHALL expose a `deliver_to` field: an array of destination entries, each with a REQUIRED `channel` (string, the explicit destination channel id), an optional `thread_ts` (string), and a REQUIRED `response` — the shared message-payload entity defined by the `shared-message-payload` capability. `response.blocks` SHALL be a non-empty array, and `response` SHALL NOT contain `skip_response`, a nested `deliver_to`, or `additional_messages`.
 
-- `channel` (string, REQUIRED) — the explicit destination channel id. There is no bound channel to fall back to, so omitting it SHALL be a validation error.
-- `thread_ts` (string, optional) — when present, the entry's message is posted as a reply into that thread; when absent, it is posted top-level in `channel`.
-- `response` (REQUIRED) — the shared message-payload entity (`blocks` + optional `thread_replies` + optional `actions` + optional `suppress_unfurls` + optional `reactions`), as defined by the `shared-message-payload` capability.
+#### Scenario: Entry response payload fields
 
-`response` SHALL NOT contain `skip_response` or a nested `deliver_to` (no recursion), and SHALL NOT contain `additional_messages` (multiple top-level messages in one channel are expressed as multiple `deliver_to` entries with the same `channel`). A `post_to` action inside `response.actions` SHALL be rejected, mirroring the existing no-nested-`post_to` rule that applies to other actions arrays. `response.blocks` SHALL be a non-empty array.
+- **WHEN** an entry carries its `response`
+- **THEN** the payload is `blocks` + optional `thread_replies` + optional `actions` + optional `suppress_unfurls` + optional `reactions`
+- **AND** a nested `deliver_to` is excluded because there is no recursion
+
+#### Scenario: Several top-level messages in one channel
+
+- **WHEN** Claude needs multiple top-level messages in one channel
+- **THEN** it expresses them as multiple `deliver_to` entries with the same `channel`, since `response` carries no `additional_messages`
 
 #### Scenario: Entry requires an explicit channel
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ response: { blocks: [...] } }] })` (no `channel`)
 - **THEN** Zod rejects the call for the missing required `channel`
+- **AND** there is no bound channel to fall back to
 
 #### Scenario: Entry posts top-level when thread_ts is absent
 
@@ -39,13 +45,22 @@ The `submit_response` tool's `"optional-post-to"` schema SHALL expose a `deliver
 #### Scenario: Nested post_to inside an entry's actions is rejected
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ channel: "C1", response: { blocks: [...], actions: [{ type: "post_to", channel: "C2", blocks: [...] }] } }] })`
-- **THEN** validation rejects the nested `post_to` (same rule that forbids `post_to` nested inside other actions arrays)
+- **THEN** validation rejects the nested `post_to` (same rule that forbids `post_to` nested inside other actions arrays — the no-nested-`post_to` rule)
 
 ### Requirement: Per-Entry Delivery Semantics
 
-Each `deliver_to` entry SHALL be delivered through the SAME message-delivery routine used by the normal bound-channel primary (the `shared-message-payload` delivery), targeting the entry's `channel`/`thread_ts`. Delivery SHALL NOT route through the staged-button `post_to` auto-execute path, and SHALL NOT require an `auto` flag — a `deliver_to` entry is always delivered immediately.
+Each `deliver_to` entry SHALL be delivered immediately, in array order, through the SAME message-delivery routine used by the normal bound-channel primary (the `shared-message-payload` delivery), targeting the entry's `channel`/`thread_ts`, and SHALL NOT route through the staged-button `post_to` auto-execute path. If a Slack post fails for an entry, the routine SHALL surface the error and the run SHALL be recorded as an error.
 
-Entries SHALL be delivered in array order. The message-payload's nested `thread_replies` and `actions` SHALL be honored per entry exactly as they are for a normal primary. `actions` are rendered as interactive buttons on the posted message (clicked later by users) — they are NOT auto-executed between entries. If a Slack post fails for an entry, the routine SHALL surface the error and the run SHALL be recorded as an error (not a success).
+#### Scenario: Entry delivers without an auto flag
+
+- **WHEN** a `deliver_to` entry carries no `auto` flag
+- **THEN** delivery SHALL NOT require an `auto` flag — a `deliver_to` entry is always delivered immediately
+
+#### Scenario: Entry payload honored like a normal primary
+
+- **WHEN** an entry's `response` carries nested `thread_replies` and `actions`
+- **THEN** they are honored per entry exactly as they are for a normal primary
+- **AND** `actions` are rendered as interactive buttons on the posted message (clicked later by users) — they are NOT auto-executed between entries
 
 #### Scenario: Multiple entries to different channels each deliver
 
@@ -86,22 +101,29 @@ A run that delivers via `deliver_to` SHALL be recorded with `status: "success"` 
 
 ### Requirement: Deliver-or-Skip-or-Error
 
-In `"optional-post-to"` mode the handler SHALL resolve to exactly one of three outcomes and SHALL NEVER silently succeed without delivering:
+In `"optional-post-to"` mode the handler SHALL resolve to exactly one of three outcomes — deliver, skip, or error — and SHALL NEVER silently succeed without delivering. A present deliverable SHALL always take precedence over the skip flag.
 
-- non-empty `deliver_to` → deliver and record success.
-- `skip_response: true` with no/empty `deliver_to` → record a skip.
-- non-empty `deliver_to` AND `skip_response: true` together → DELIVER; `deliver_to` wins and `skip_response` is ignored. A present deliverable always takes precedence over the skip flag (the prompt tells Claude not to set both, but the handler must not drop the post if it does).
-- neither `deliver_to` nor `skip_response` → return an error to Claude (`recordError`) instructing it to provide `deliver_to` or `skip_response`.
+#### Scenario: Non-empty deliver_to delivers
+
+- **WHEN** Claude calls `submit_response` with a non-empty `deliver_to` and no `skip_response`
+- **THEN** the handler delivers and records success
+
+#### Scenario: Skip with no deliverable
+
+- **WHEN** Claude calls `submit_response` with `skip_response: true` and no or empty `deliver_to`
+- **THEN** the handler records a skip
 
 #### Scenario: deliver_to and skip_response together still delivers
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ channel: "C1", response: { blocks: [...] } }], skip_response: true })`
-- **THEN** the entry is delivered to `C1` and the run records success (the `skip_response` is ignored, not honored)
+- **THEN** the entry is delivered to `C1` and the run records success (`deliver_to` wins; the `skip_response` is ignored, not honored)
+- **AND** the prompt tells Claude not to set both, but the handler does not drop the post if it does
 
 #### Scenario: Neither field is a hard error
 
 - **WHEN** Claude calls `submit_response({})` in `optional-post-to` mode
 - **THEN** the handler returns an error (not a success, not a silent skip)
+- **AND** the error is returned to Claude via `recordError`, instructing it to provide `deliver_to` or `skip_response`
 
 #### Scenario: Empty deliver_to array with no skip is a hard error
 
@@ -110,14 +132,43 @@ In `"optional-post-to"` mode the handler SHALL resolve to exactly one of three o
 
 ### Requirement: deliver_to Entry Thread Engagement
 
-Each `deliver_to` entry SHALL accept engagement fields that govern engagement of the entry's destination thread:
+Each `deliver_to` entry SHALL accept an optional `attention_level` (`"off" | "low" | "medium" | "high" | "always"`, default `"off"`) and a **required** `creation_context` string. When `attention_level` is non-`"off"`, the handler SHALL, after the entry's message is delivered successfully, register an engaged thread session (per the `engaged-thread-registration` capability) for the destination, storing `creation_context` as its `creationContext`.
 
-- `attention_level` (`"off" | "low" | "medium" | "high" | "always"`, optional, default `"off"`) — the attention level seeded onto the destination thread. This is distinct from the existing top-level `submit_response.attention_level`, which governs the CURRENT session's own thread; the per-entry field governs the explicit destination thread the entry posts into (the only one that matters for a channelless run, whose own session is synthetic).
-- `creation_context` (string, **required**) — the provenance/background this message is being posted with: why it's being posted, facts to remember for later, and how to handle replies. Not shown to users. Stored as the seeded session's `creationContext` and surfaced to both the pre-analysis judge and the answer turn.
+#### Scenario: Per-entry attention_level governs the destination thread
 
-When `attention_level` is absent or `"off"`, delivery behaves exactly as today (no session is seeded for the destination — fire-and-forget), and `creation_context` — while still required at the schema level — has no seeded session to attach to. When `attention_level` is non-`"off"`, the handler SHALL — after the entry's message is delivered successfully — register an engaged thread session (per the `engaged-thread-registration` capability) for the destination, keyed to the entry's `thread_ts` when present, otherwise to the posted message's timestamp (the new thread root). `creation_context` SHALL be stored as that session's `creationContext`.
+- **WHEN** a `deliver_to` entry carries `attention_level`
+- **THEN** it is the attention level seeded onto the entry's destination thread
+- **AND** it is distinct from the top-level `submit_response.attention_level`, which governs the CURRENT session's own thread; the per-entry field governs the explicit destination thread the entry posts into (the only one that matters for a channelless run, whose own session is synthetic)
 
-Seeding SHALL be best-effort and non-fatal: a failed delivery SHALL NOT seed a session, and the seeding SHALL NOT affect the delivery result reported to Claude (a seeding failure SHALL be logged, not surfaced as a delivery error). In particular, when the post succeeded but no root timestamp is available to key the session on (the Slack response carried no `ts` AND the entry had no `thread_ts`), the handler SHALL skip seeding and log it, leaving the delivery reported as successful.
+#### Scenario: creation_context carries the post's provenance
+
+- **WHEN** a `deliver_to` entry carries `creation_context`
+- **THEN** it holds the provenance/background this message is being posted with: why it's being posted, facts to remember for later, and how to handle replies
+- **AND** it is not shown to users
+- **AND** it is stored as the seeded session's `creationContext` and surfaced to both the pre-analysis judge and the answer turn
+
+#### Scenario: Off attention leaves creation_context unattached
+
+- **WHEN** an entry's `attention_level` is absent or `"off"`
+- **THEN** delivery seeds no session for the destination (fire-and-forget)
+- **AND** `creation_context` — while still required at the schema level — has no seeded session to attach to
+
+#### Scenario: Seeded session is keyed to the thread root
+
+- **WHEN** an entry with a non-`"off"` `attention_level` is delivered successfully
+- **THEN** the engaged session is keyed to the entry's `thread_ts` when present, otherwise to the posted message's timestamp (the new thread root)
+
+#### Scenario: Seeding failure does not affect the delivery result
+
+- **WHEN** seeding the engaged session fails after a successful delivery
+- **THEN** the failure is logged, not surfaced as a delivery error
+- **AND** the delivery result reported to Claude is unchanged (seeding is best-effort and non-fatal)
+
+#### Scenario: Missing root timestamp skips seeding
+
+- **WHEN** the post succeeded but no root timestamp is available to key the session on (the Slack response carried no `ts` AND the entry had no `thread_ts`)
+- **THEN** the handler skips seeding and logs it
+- **AND** the delivery is reported as successful
 
 #### Scenario: Default omitted attention_level preserves fire-and-forget
 
@@ -125,7 +176,7 @@ Seeding SHALL be best-effort and non-fatal: a failed delivery SHALL NOT seed a s
 - **THEN** the message is delivered
 - **AND** no engaged thread session is seeded for `C1`
 
-#### Scenario: High attention on a thread reply seeds the parent thread
+#### Scenario: High attention on a thread reply
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ channel: "C1", thread_ts: "1700000000.000100", attention_level: "high", creation_context: "…", response: { blocks: [...] } }] })`
 - **THEN** the reply is delivered under `1700000000.000100`

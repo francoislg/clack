@@ -6,7 +6,13 @@ Per-repo service containers for tester ("test this PR") runs: a repository decla
 ## Requirements
 ### Requirement: Per-repo service declaration file
 
-A repository MAY declare service containers its tester runs need in `data/configuration/<repo>/tester_services.json` (or the `default_configuration` tier), resolved through the two-tier instruction chain. The file SHALL be validated with a zod schema: `services` is an array of entries with required `name` (`/^[a-z0-9-]+$/`, unique within the file), `image` (non-empty string), `memoryMb` (positive integer), `port` (1–65535), and optional `env` (string→string map), `args` (string array), `tmpfs` (string array of absolute container paths, each starting with `/`).
+A repository MAY declare service containers its tester runs need in `data/configuration/<repo>/tester_services.json` (or the `default_configuration` tier), resolved through the two-tier instruction chain. The file SHALL be validated with a zod schema.
+
+#### Scenario: Schema fields
+
+- **WHEN** `tester_services.json` is validated
+- **THEN** `services` is an array of entries with required `name` (`/^[a-z0-9-]+$/`, unique within the file), `image` (non-empty string), `memoryMb` (positive integer), and `port` (1–65535)
+- **AND** optional `env` (string→string map), `args` (string array), and `tmpfs` (string array of absolute container paths, each starting with `/`)
 
 #### Scenario: File absent
 
@@ -26,7 +32,13 @@ A repository MAY declare service containers its tester runs need in `data/config
 
 ### Requirement: Docker control plane is a restricted socket proxy used by core code only
 
-Service containers SHALL be managed through a `docker-socket-proxy` sidecar that exposes only container and image endpoints (`CONTAINERS=1`, `POST=1`, `IMAGES=1`; exec, volumes, and host endpoints denied). The proxy SHALL join the `clack` docker network, SHALL NOT be port-mapped to the host, and SHALL be reachable only via `tester.dockerProxyUrl` (a single workspace-wide key — one proxy serves all repos). No Claude-facing tool (query, worker, or tester toolbelt) SHALL expose docker operations; only core lifecycle code calls the proxy.
+Service containers SHALL be managed through a `docker-socket-proxy` sidecar that exposes only container and image endpoints (`CONTAINERS=1`, `POST=1`, `IMAGES=1`; exec, volumes, and host endpoints denied), reachable only via `tester.dockerProxyUrl`. No Claude-facing tool (query, worker, or tester toolbelt) SHALL expose docker operations; only core lifecycle code calls the proxy.
+
+#### Scenario: Proxy network placement
+
+- **WHEN** the proxy sidecar runs
+- **THEN** it joins the `clack` docker network and is NOT port-mapped to the host
+- **AND** `tester.dockerProxyUrl` is a single workspace-wide key — one proxy serves all repos
 
 #### Scenario: Proxy required when services are declared
 
@@ -69,17 +81,7 @@ The system SHALL enforce three guards before provisioning: (1) every declared `i
 
 ### Requirement: Services are provisioned before acquisition and ready before the run starts
 
-After the tester slot is claimed and before any worktree is acquired, the system SHALL ensure each declared service: remove any stale `clack-svc-<repo>-*` container, pull the image if absent, create the container with a hard memory cap (`memoryMb` as both memory and memory-swap), declared tmpfs mounts, env, args, and `NetworkMode: "clack"`, start it, and probe readiness — a service is ready when a TCP connection to `clack-svc-<repo>-<name>:<port>` is accepted — within a 60-second bounded wait per service. Provisioning is all-or-nothing: if any service fails to pull, create, start, or become ready, ALL containers provisioned for the run SHALL be torn down, the run SHALL abort with a clear error, and the tester slot SHALL be released — a partial service set never reaches the tester. Service provisioning relies on the tester slot for serialization; runs beyond the slot cap are rejected before provisioning begins.
-
-#### Scenario: Cold start
-
-- **WHEN** a tester run starts for a repo declaring MySQL and Redis and no service containers exist
-- **THEN** both containers are created on the `clack` network with their declared memory caps and are TCP-reachable before the worktree is acquired
-
-#### Scenario: Stale container from a crashed prior run
-
-- **WHEN** a `clack-svc-<repo>-<name>` container already exists at provisioning time
-- **THEN** it is removed and recreated fresh, so the run starts from a clean (empty) service state
+After the tester slot is claimed and before any worktree is acquired, the system SHALL provision each declared service and wait for it to be ready, all-or-nothing: if any service fails to pull, create, start, or become ready, ALL containers provisioned for the run SHALL be torn down, the run SHALL abort with a clear error, and the tester slot SHALL be released.
 
 #### Scenario: Readiness timeout
 
@@ -90,11 +92,27 @@ After the tester slot is claimed and before any worktree is acquired, the system
 
 - **WHEN** pulling a declared image fails (network error, image not found)
 - **THEN** the run aborts with an error naming the image, any already-provisioned containers are torn down, and the tester slot is released
+- **AND** a partial service set never reaches the tester
 
 #### Scenario: Concurrent run rejected before provisioning
 
 - **WHEN** a tester run is requested while the slot cap is already held
 - **THEN** it is rejected by the existing tester-slot gate before any service provisioning starts, so concurrent runs never contend for the same service containers
+- **AND** service provisioning relies on the tester slot for serialization
+
+### Requirement: Service provisioning steps
+
+For each declared service the system SHALL remove any stale `clack-svc-<repo>-*` container, pull the image if absent, create the container with a hard memory cap (`memoryMb` as both memory and memory-swap), declared tmpfs mounts, env, args, and `NetworkMode: "clack"`, start it, and probe readiness — ready when a TCP connection to `clack-svc-<repo>-<name>:<port>` is accepted — within a 60-second bounded wait per service.
+
+#### Scenario: Cold start
+
+- **WHEN** a tester run starts for a repo declaring MySQL and Redis and no service containers exist
+- **THEN** both containers are created on the `clack` network with their declared memory caps and are TCP-reachable before the worktree is acquired
+
+#### Scenario: Stale container from a crashed prior run
+
+- **WHEN** a `clack-svc-<repo>-<name>` container already exists at provisioning time
+- **THEN** it is removed and recreated fresh, so the run starts from a clean (empty) service state
 
 ### Requirement: Services are torn down on every run exit path
 

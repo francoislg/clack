@@ -8,9 +8,7 @@ The buttons appended to a revealed trivia question's card (the "post-game button
 
 ### Requirement: Post-game buttons are defined in a single registry
 
-The trivia plugin SHALL define the set of buttons appended to a revealed question's card in one declarative registry. Each registry entry SHALL declare: a stable `key`, a localized label, a `block_id` derivation, an `action_id` derivation, an enablement predicate, a lifecycle of `persistent` or `one-shot`, and a click behavior. The registry SHALL be the single source of truth for which post-game buttons exist; the reveal renderer, the boot-time handler installer, and the click-time remover SHALL all be driven by it. Adding a new post-game button SHALL require only a new registry entry (plus its click behavior) — with no edits to the renderer, installer, or remover.
-
-The initial registry SHALL contain exactly two entries: `see-answer` (`persistent`) and `tell-me-more` (`one-shot`).
+The trivia plugin SHALL define the set of buttons appended to a revealed question's card in one declarative registry, the single source of truth for which buttons exist, driving the reveal renderer, the boot-time handler installer, and the click-time remover. Each entry SHALL declare a stable `key`, a localized label, `block_id` and `action_id` derivations, an enablement predicate, a lifecycle of `persistent` or `one-shot`, and a click behavior.
 
 #### Scenario: Registry drives the full set
 
@@ -22,6 +20,11 @@ The initial registry SHALL contain exactly two entries: `see-answer` (`persisten
 
 - **WHEN** a new post-game button is introduced by adding one registry entry with its key, label, lifecycle, enablement, and click behavior
 - **THEN** the button is rendered, its handler installed, and (if `one-shot`) its removal handled, with no change to the shared renderer, installer, or remover
+
+#### Scenario: Initial registry entries
+
+- **WHEN** the registry is loaded
+- **THEN** it contains exactly two entries: `see-answer` (`persistent`) and `tell-me-more` (`one-shot`)
 
 ### Requirement: Post-game buttons render as a contiguous section below the reveal footer
 
@@ -59,7 +62,7 @@ For each registry entry the plugin SHALL register exactly one Slack action handl
 
 ### Requirement: One-shot removal preserves sibling buttons and the footer
 
-The shared remover SHALL statically remove a `one-shot` button by filtering out the block whose `block_id` matches that entry's derivation for the question, leaving every other post-game button (including all `persistent` buttons) and the reveal footer intact. When the targeted block is already absent, the remover SHALL report no removal and the click handler SHALL treat it as a no-op (no duplicate side effects). Removal SHALL be applied via `chat.update` so it is visible to all viewers of the shared card.
+The shared remover SHALL statically remove a `one-shot` button by filtering out the block whose `block_id` matches that entry's derivation for the question, leaving every other post-game button (including all `persistent` buttons) and the reveal footer intact. When the targeted block is already absent, the remover SHALL report no removal and the click handler SHALL treat it as a no-op (no duplicate side effects).
 
 #### Scenario: One-shot removal keeps the persistent button
 

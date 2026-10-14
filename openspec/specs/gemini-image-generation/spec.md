@@ -34,7 +34,12 @@ The `generate_image` tool SHALL accept an input image reference (an uploaded Sla
 
 ### Requirement: Stored unshared delivery
 
-The `generate_image` tool SHALL deliver its result by uploading the image to Slack **unshared** — via `files.uploadV2` with no `channel_id`, so the file is owned by the bot and posted to no channel — and SHALL return a text envelope containing the file handle `{ fileId, permalink }`. The tool SHALL NOT accept a `deliver`, `channel`, or `thread_ts` argument, SHALL NOT post the image to any channel, and SHALL NOT return the image bytes inline. Because delivery never targets a channel, the tool behaves identically in DMs, channels, and channelless runs.
+The `generate_image` tool SHALL deliver its result by uploading the image to Slack **unshared** — via `files.uploadV2` with no `channel_id`, so the file is owned by the bot and posted to no channel — and SHALL return a text envelope containing the file handle `{ fileId, permalink }`. The tool SHALL NOT accept a `deliver`, `channel`, or `thread_ts` argument, SHALL NOT post the image to any channel, and SHALL NOT return the image bytes inline.
+
+#### Scenario: Same behavior in every context
+
+- **WHEN** `generate_image` runs in a DM, a channel, or a channelless run
+- **THEN** it behaves identically, because delivery never targets a channel
 
 #### Scenario: Image stored and handle returned
 

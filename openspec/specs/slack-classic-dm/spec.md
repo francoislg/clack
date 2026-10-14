@@ -50,7 +50,19 @@ The system SHALL register a single `app.event("message")` listener when `directM
 
 ### Requirement: Classic DM Event Filtering
 
-The classic DM handler SHALL filter `message` events at the listener boundary so that only user-authored DMs reach `processMessage`. Filtering rules: `channel_type === "im"`, no `bot_id`, `subtype` is either absent or one of `"file_share"` / `"thread_broadcast"` / `"me_message"`, and at least one of `text` or `files` is present. Slack stamps those three subtypes on ordinary user-authored messages — respectively one carrying an uploaded file, a thread reply also sent to the channel, and a `/me` message — so such events are user DMs and MUST be admitted. `bot_message` SHALL remain rejected here even though the auto-respond listener admits it, because the DM pipeline must never answer a bot.
+The classic DM handler SHALL filter `message` events at the listener boundary so that only user-authored DMs reach `processMessage`. Filtering rules: `channel_type === "im"`, no `bot_id`, `subtype` is either absent or one of `"file_share"` / `"thread_broadcast"` / `"me_message"`, and at least one of `text` or `files` is present.
+
+#### Scenario: Admitted subtypes are user-authored DMs
+
+- **GIVEN** Slack stamps `"file_share"`, `"thread_broadcast"`, and `"me_message"` on ordinary user-authored messages — respectively one carrying an uploaded file, a thread reply also sent to the channel, and a `/me` message
+- **WHEN** the classic handler receives a DM `message` event with one of those subtypes
+- **THEN** the event is a user DM and MUST be admitted
+
+#### Scenario: bot_message rejected despite auto-respond admitting it
+
+- **WHEN** the classic handler receives a DM `message` event with `subtype: "bot_message"`
+- **THEN** the handler SHALL reject it, even though the auto-respond listener admits `bot_message`
+- **AND** the reason is that the DM pipeline must never answer a bot
 
 #### Scenario: Non-DM channel types ignored
 

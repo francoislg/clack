@@ -1,36 +1,11 @@
 # plugin-cron-reconciliation Specification
 
 ## Purpose
-TBD - created by archiving change plugin-managed-schedules. Update Purpose after archive.
+Declarative plugin-managed cron jobs: the `sdk.reconcileCronJobs` API that brings a plugin's persisted, system-owned cron jobs into agreement with its specs on every plugin init, plus the `pluginManaged` marker, the legacy-row boot migration, and spec field passthrough.
 ## Requirements
 ### Requirement: Declarative Reconcile API On ClackSdk
 
-The system SHALL expose `sdk.reconcileCronJobs(ownerKey: string, specs: CronJobSpec[]): Promise<void>` on the `ClackSdk` interface. The method SHALL declaratively bring the persisted cron jobs into agreement with `specs[]`: jobs matching `(plugin === ownerKey, specKey === spec.specKey)` are updated in place; entries in `specs[]` without a match are created; and existing jobs with `plugin === ownerKey` whose `specKey` does not appear in `specs[]` are deleted.
-
-Jobs created (or updated) via `reconcileCronJobs` SHALL persist as system-owned: `createdBy` is `null`, `systemActor` is `"plugin:<ownerKey>"`, and `pluginManaged` is `true`. The plugin name SHALL NOT be stored in the `createdBy` field (the legacy shape produced by earlier implementations is rewritten at boot by a one-shot migration).
-
-A `CronJobSpec` is the minimal set of fields a plugin author authoritatively controls:
-
-```ts
-interface CronJobSpec {
-  specKey: string;          // unique within ownerKey
-  cronExpression: string;
-  channel?: string;         // Slack channel ID (pre-resolved by the plugin) — OPTIONAL
-                            //   omit for channelless jobs that decide delivery at fire time via post_to
-  prompt: string;           // already-interpolated, full text
-  timezone: string;         // IANA tz
-  name?: string;            // optional 1-80 char human-readable label for displays
-  requiredTools?: string[];
-  skipConditions?: string;
-  submitResponseMode?: "always" | "optional" | "skipped";
-  skipDates?: SkipDate[];
-  attachedTopics?: string[];
-}
-```
-
-When `spec.channel` is present, it SHALL be validated by the `isChannelId` check (`C…` / `G…` / `D…`); an invalid value SHALL cause the spec to be skipped with a logged warning, exactly as today. When `spec.channel` is absent, the `isChannelId` check SHALL be bypassed and the spec SHALL be accepted as a channelless job — the absence is intentional and is the explicit contract for plugins that decide delivery at fire time.
-
-When `spec.name` is present, it SHALL be passed through to `createJob` (for new entries) and applied to the persisted `name` field (for in-place updates), mirroring the resolution rules used for other spec fields. When `spec.name` is absent, the persisted `name` field SHALL be left unchanged on in-place updates and absent on new entries.
+The system SHALL expose `sdk.reconcileCronJobs(ownerKey: string, specs: CronJobSpec[]): Promise<void>` on `ClackSdk`, declaratively bringing the persisted cron jobs into agreement with `specs[]`: jobs matching `(plugin === ownerKey, specKey === spec.specKey)` are updated in place; entries in `specs[]` without a match are created; existing jobs with `plugin === ownerKey` whose `specKey` does not appear in `specs[]` are deleted.
 
 #### Scenario: Empty specs deletes all owner-managed jobs
 
@@ -118,6 +93,74 @@ When `spec.name` is present, it SHALL be passed through to `createJob` (for new 
 - **THEN** the persisted state on disk is byte-for-byte identical (no spurious writes)
 - **AND** no Slack DMs or log warnings are emitted
 
+### Requirement: Reconciled Jobs Are System-Owned
+
+Jobs created (or updated) via `reconcileCronJobs` SHALL persist as system-owned: `createdBy` is `null`, `systemActor` is `"plugin:<ownerKey>"`, and `pluginManaged` is `true`. The plugin name SHALL NOT be stored in the `createdBy` field.
+
+#### Scenario: Reconciled job carries the system-owned identity
+
+- **WHEN** `sdk.reconcileCronJobs("trivia", specs)` creates or updates a job
+- **THEN** the job has `createdBy: null`, `systemActor: "plugin:trivia"`, and `pluginManaged: true`
+- **AND** `"trivia"` is not stored in `createdBy`
+
+#### Scenario: Legacy createdBy shape is rewritten at boot
+
+- **GIVEN** a row persisted in the legacy shape produced by earlier implementations, with the plugin name in `createdBy`
+- **WHEN** the application boots
+- **THEN** a one-shot migration rewrites it to the system-owned shape
+
+### Requirement: CronJobSpec Fields
+
+A `CronJobSpec` SHALL be the minimal set of fields a plugin author authoritatively controls:
+
+```ts
+interface CronJobSpec {
+  specKey: string;          // unique within ownerKey
+  cronExpression: string;
+  channel?: string;         // Slack channel ID (pre-resolved by the plugin) — OPTIONAL
+                            //   omit for channelless jobs that decide delivery at fire time via post_to
+  prompt: string;           // already-interpolated, full text
+  timezone: string;         // IANA tz
+  name?: string;            // optional 1-80 char human-readable label for displays
+  requiredTools?: string[];
+  skipConditions?: string;
+  submitResponseMode?: "always" | "optional" | "skipped";
+  skipDates?: SkipDate[];
+  attachedTopics?: string[];
+}
+```
+
+#### Scenario: Spec carries required and optional fields
+
+- **WHEN** a plugin builds a `CronJobSpec`
+- **THEN** `specKey` (unique within `ownerKey`), `cronExpression`, `prompt` (already-interpolated, full text), and `timezone` (IANA tz) are required
+- **AND** `channel`, `name`, `requiredTools`, `skipConditions`, `submitResponseMode`, `skipDates`, and `attachedTopics` are optional
+
+### Requirement: Spec Channel Validation And Channelless Jobs
+
+When `spec.channel` is present, it SHALL be validated by the `isChannelId` check (`C…` / `G…` / `D…`); an invalid value SHALL cause the spec to be skipped with a logged warning. When `spec.channel` is absent, the `isChannelId` check SHALL be bypassed and the spec SHALL be accepted as a channelless job.
+
+#### Scenario: Invalid channel skips the spec
+
+- **WHEN** a spec carries a `channel` that fails the `isChannelId` check
+- **THEN** that spec is skipped with a logged warning, like any other invalid spec
+
+#### Scenario: Absent channel is a channelless job
+
+- **WHEN** a spec omits `channel`
+- **THEN** the `isChannelId` check is bypassed and the spec is accepted as a channelless job
+- **AND** the absence is intentional and is the explicit contract for plugins that decide delivery at fire time
+
+### Requirement: Spec Name Passthrough
+
+When `spec.name` is present, it SHALL be passed through to `createJob` (for new entries) and applied to the persisted `name` field (for in-place updates), mirroring the resolution rules used for other spec fields. When `spec.name` is absent, the persisted `name` field SHALL be left unchanged on in-place updates and absent on new entries.
+
+#### Scenario: New spec without a name has no name
+
+- **GIVEN** no cron jobs exist with `plugin === "trivia"`
+- **WHEN** a spec without a `name` field is reconciled
+- **THEN** the created job has no `name` field
+
 ### Requirement: pluginManaged Field On CronJob
 
 The `CronJob` data model SHALL include an optional `pluginManaged: boolean` field. The field is `true` for jobs created via `reconcileCronJobs` and absent (or `false`) for user-created jobs. The cron scheduler tick treats `pluginManaged` jobs identically to user-created jobs at execution time — the field only governs Home Tab presentation and edit gates.
@@ -194,7 +237,7 @@ The migration SHALL be guarded by the existing `data/state/migration-version.jso
 
 ### Requirement: Reconcile Is Gated By Plugin Self-Check, Not By Config Field
 
-Plugins that call `sdk.reconcileCronJobs(...)` SHALL be responsible for refusing to do so when `sdk.capabilities.crons` is `false`. The `reconcileCronJobs` method itself SHALL NOT silently no-op or throw based on the `config.cron.enabled` value; if a plugin chooses to call it while crons are disabled, the persistence happens as normal and the jobs simply do not tick (the scheduler is not running). The recommended pattern is for the plugin to check `sdk.capabilities.crons` first and call `sdk.error(reason)` + `return` when it is `false`.
+Plugins that call `sdk.reconcileCronJobs(...)` SHALL be responsible for refusing to do so when `sdk.capabilities.crons` is `false`. The `reconcileCronJobs` method itself SHALL NOT silently no-op or throw based on the `config.cron.enabled` value.
 
 #### Scenario: Plugin self-checks and bows out
 
@@ -205,6 +248,7 @@ Plugins that call `sdk.reconcileCronJobs(...)` SHALL be responsible for refusing
 - **AND** call `sdk.error("Trivia requires the cron scheduler. Enable it via \`config.cron.enabled: true\`.")`
 - **AND** return without invoking `sdk.reconcileCronJobs`
 - **AND** no trivia entries are added to `data/state/cron-jobs.json`
+- **AND** this is the recommended pattern: check `sdk.capabilities.crons` first and call `sdk.error(reason)` + `return` when it is `false`
 
 #### Scenario: Plugin without self-check persists dead jobs
 
@@ -212,6 +256,7 @@ Plugins that call `sdk.reconcileCronJobs(...)` SHALL be responsible for refusing
 - **AND** a plugin does NOT check `sdk.capabilities.crons`
 - **WHEN** the plugin's init calls `sdk.reconcileCronJobs("p", specs)`
 - **THEN** the SDK SHALL reconcile the persisted jobs as documented
+- **AND** the persistence happens as normal
 - **AND** the jobs SHALL NOT fire because the scheduler is not running
 - **AND** no error is raised by the SDK
 

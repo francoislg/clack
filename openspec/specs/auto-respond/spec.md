@@ -244,7 +244,11 @@ The system SHALL log auto-respond trigger events for operational monitoring.
 
 The system SHALL provide CRUD operations for auto-respond rules. Rules MAY be managed from the Home Tab or from chat via the auto-respond rule tools (see `auto-respond-rule-tools`). Both surfaces mutate the same store via the same CRUD functions in `src/autoRespond.ts` and MUST produce identical persisted state for equivalent operations.
 
-Update operations SHALL follow partial-patch semantics: fields omitted from the update patch are preserved, fields present with an empty string or empty array are explicitly cleared.
+#### Scenario: Updates follow partial-patch semantics
+
+- **WHEN** a rule is updated
+- **THEN** fields omitted from the update patch are preserved
+- **AND** fields present with an empty string or empty array are explicitly cleared
 
 #### Scenario: Create a rule
 - **WHEN** an admin creates a new rule with channels and optional user filters
@@ -395,7 +399,12 @@ When a response is delivered top-level via `post_top_level: true`, the system SH
 
 ### Requirement: Auto-Respond Event Admission by Subtype
 
-The auto-respond `message` listener SHALL admit events whose `subtype` is `undefined`, `"bot_message"`, `"file_share"`, `"thread_broadcast"`, or `"me_message"`, and SHALL discard every other subtype. The latter three are stamped by Slack on ordinary user-authored messages — respectively one carrying an uploaded file, a thread reply also sent to the channel, and a `/me` message — so such events MUST be treated as regular user messages and proceed to the full auto-respond pipeline: thread-session lookup, ephemeral-conversation resolution, standing-rule matching, and pre-analysis.
+The auto-respond `message` listener SHALL admit events whose `subtype` is `undefined`, `"bot_message"`, `"file_share"`, `"thread_broadcast"`, or `"me_message"`, and SHALL discard every other subtype. `file_share`, `thread_broadcast`, and `me_message` events MUST be treated as regular user messages and proceed to the full auto-respond pipeline.
+
+#### Scenario: Slack-stamped user subtypes run the full pipeline
+
+- **WHEN** an event carries `"file_share"`, `"thread_broadcast"`, or `"me_message"` — stamped by Slack on ordinary user-authored messages: respectively one carrying an uploaded file, a thread reply also sent to the channel, and a `/me` message
+- **THEN** it proceeds to the full auto-respond pipeline: thread-session lookup, ephemeral-conversation resolution, standing-rule matching, and pre-analysis
 
 #### Scenario: File-share message admitted for rule matching
 
@@ -443,7 +452,13 @@ The auto-respond `message` listener SHALL admit events whose `subtype` is `undef
 
 The Home Tab "Add Rule" and "Edit Rule" modals SHALL include an optional attention-level select, and the Home Tab rule summary SHALL surface a rule's configured level. A rule created or edited from the Home Tab SHALL be able to set, change, and clear `attentionLevel`.
 
-The select SHALL offer the four settable rungs (`always | high | medium | low`) plus a default choice that clears the field, and SHALL NOT offer `"off"` — a rule may never seed a disengaged session. Option text SHALL describe thread follow-up behaviour (see the `attention-level` capability).
+The select SHALL offer the four settable rungs (`always | high | medium | low`) plus a default choice that clears the field, and SHALL NOT offer `"off"`.
+
+#### Scenario: Option text and the absent off rung
+
+- **WHEN** the attention-level select is rendered
+- **THEN** its option text describes thread follow-up behaviour (see the `attention-level` capability)
+- **AND** `"off"` is absent because a rule may never seed a disengaged session
 
 #### Scenario: Attention level field displayed
 

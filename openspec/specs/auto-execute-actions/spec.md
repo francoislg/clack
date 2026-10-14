@@ -174,14 +174,26 @@ The system SHALL only auto-execute ref-based actions for users with the dev role
 
 ### Requirement: post_to Thread Engagement
 
-The `post_to` action SHALL accept the same engagement fields as a `deliver_to` entry:
+The `post_to` action SHALL accept the same engagement fields as a `deliver_to` entry: `attention_level` (`"off" | "low" | "medium" | "high" | "always"`, optional, default `"off"`) and a required string `creation_context`. On a successful cross-post (auto-executed or on click) with a non-`"off"` `attention_level`, the system SHALL register an engaged thread session (per the `engaged-thread-registration` capability) for its destination.
 
-- `attention_level` (`"off" | "low" | "medium" | "high" | "always"`, optional, default `"off"`).
-- `creation_context` (string, **required**) — the provenance/background this message is posted with: why it's being posted, facts to remember for later, and how to handle replies. Not shown to users. Stored as the seeded session's `creationContext` and surfaced to both the pre-analysis judge and the answer turn.
+#### Scenario: creation_context carries the post's provenance
 
-When a `post_to` action is auto-executed (or executed on click) with a non-`"off"` `attention_level`, the system SHALL — after the cross-posted message is delivered successfully — register an engaged thread session (per the `engaged-thread-registration` capability) for the action's destination, keyed to the action's `thread_ts` when present, otherwise to the posted message's timestamp. `creation_context` SHALL be stored as that session's `creationContext`.
+- **WHEN** a `post_to` action carries a `creation_context`
+- **THEN** it holds the provenance/background the message is posted with: why it's being posted, facts to remember for later, and how to handle replies
+- **AND** it is not shown to users
+- **AND** it is stored as the seeded session's `creationContext` and surfaced to both the pre-analysis judge and the answer turn
 
-When `attention_level` is absent or `"off"`, `post_to` behaves exactly as today (`creation_context` has no seeded session to attach to).
+#### Scenario: Engaged session keyed to the action's thread_ts
+
+- **WHEN** a `post_to` action with a non-`"off"` `attention_level` carries a `thread_ts`
+- **THEN** the engaged session is keyed to the action's `thread_ts`
+- **AND** without a `thread_ts` it is keyed to the posted message's timestamp
+
+#### Scenario: attention_level "off" does not engage
+
+- **WHEN** a `post_to` action with `attention_level: "off"` is executed
+- **THEN** `post_to` behaves as a plain cross-post with no engaged session seeded
+- **AND** `creation_context` has no seeded session to attach to
 
 #### Scenario: Default post_to does not engage
 

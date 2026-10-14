@@ -6,13 +6,7 @@ The trivia plugin exposes a `compute_answers` MCP tool that computes scored answ
 ## Requirements
 ### Requirement: `compute_answers` MCP tool
 
-The trivia plugin SHALL register the reveal-compute tool under the name `compute_answers` (callable as `mcp__trivia__compute_answers`), at the `admin` tier. It SHALL be the renamed successor of `process_reveal_answers`: every retained requirement in this capability — batch selection, reading scored rows from `answers.json`, the discriminated `voters` payload, the freeform per-answer judge, the leaderboard/`roundSummary`/`seasonStatus` payload, `processedAt` stamping, `asOf` handling, reprocess mode, and the idempotency of repeated default-mode calls — SHALL continue to describe `compute_answers` unchanged under the new name.
-
-Two responsibilities that previously lived inside the tool are removed (see the REMOVED requirements below): the tool SHALL NOT edit any Slack message (card edits move to `refresh_question_cards` in `trivia-card-projection`), and the tool SHALL NOT perform season rollover (rollover moves to `end_season`). The tool SHALL still **report** `seasonStatus` (including `isLastFireOfSeason`) so the caller can decide whether to invoke rollover.
-
-For boolean and choice questions, the tool SHALL derive scored answers by **reading `games/<game>/answers.json` directly** (the rows already written by the button-click handlers); the tool SHALL NOT derive scoring from Slack message reactions. For freeform questions, the tool SHALL continue to read `answers.json` and assign verdicts via the per-answer reveal judge (see the "Freeform Reveal Invokes Per-Answer Judge" requirement).
-
-For ALL formats, the tool SHALL fetch the question's Slack message reactions purely as commentary signal — the bot's own user ID and every flagged cheater for the question SHALL be stripped from reaction lists, and the remaining per-user emoji sets SHALL be surfaced in the payload's `reactions` field for the reveal renderer to riff on.
+The trivia plugin SHALL register the reveal-compute tool under the name `compute_answers` (callable as `mcp__trivia__compute_answers`), at the `admin` tier. It SHALL be the renamed successor of `process_reveal_answers`, and every retained requirement in this capability SHALL describe `compute_answers` under that name.
 
 The returned payload SHALL have the following shape:
 
@@ -77,31 +71,6 @@ type ProcessRevealResult = {
   };
 };
 ```
-
-For each reveal entry, the tool SHALL read the question's stamped `revealResponses` value (defaulting to `"yes"` for legacy rows that pre-date this proposal) and SHALL emit the corresponding `voters` shape. `revealResponses` governs ONLY this per-question `voters` DISPLAY shape — it has no effect on `roundSummary`, the leaderboard, or any aggregate:
-
-- `"yes"`: full voter buckets with names; freeform Voters in `correct[]` and `incorrect[]` carry `answerText`.
-- `"just-correctness"`: full voter buckets with names; freeform Voters in `correct[]` and `incorrect[]` have NO `answerText` field. The freeform judge still runs end-to-end (to score every submission); only the typed text is filtered from the payload.
-- `"no"`: ONLY the `reactions` array is emitted. The `correct`, `incorrect`, and `noAnswer` fields SHALL be physically absent from the payload variant.
-
-The `roundSummary` field SHALL ALWAYS be present in the payload — it is a per-player AGGREGATE scoreboard derived from the SCORED ANSWERS (the same source as `leaderboard`), NOT from the redacted `voters` payload, and is therefore INDEPENDENT of every entry's `revealResponses`. Its `perPlayer` array SHALL be empty only when nobody answered any revealed question this fire. See the "Per-fire round summary in payload" requirement for the full shape and computation.
-
-The leaderboard and per-entry `reactions` list SHALL be present regardless of any reveal entry's `revealResponses` value — these aggregates do not disclose per-question correctness.
-
-The tool SHALL exclude the bot's own user ID and every user ID flagged as a cheater for the relevant question from EVERY field of the returned payload — `correct`, `incorrect`, `noAnswer`, `reactions`, and the `roundSummary` aggregate. These exclusions SHALL be structural — the renderer SHALL NOT be required to filter the payload further. The tool SHALL determine the bot's user ID at call time (e.g. via `client.auth.test()`); it SHALL NOT hardcode a specific value.
-
-The tool SHALL NOT void or specially classify "multi-react" voters (users who reacted with multiple numbered or thumb emoji). Reactions are no longer interpreted as votes; multiple reactions are just multiple emoji in that user's `reactions[].emojis` array.
-
-The tool SHALL classify users as follows:
-
-- A user with a row in `answers.json` for this question whose `correct === true` lands in `voters.correct`.
-- A user with a row in `answers.json` for this question whose `correct === false` lands in `voters.incorrect`.
-- A user with NO row in `answers.json` for this question AND at least one reaction on the message lands in `voters.noAnswer`.
-- A user with at least one reaction on the message lands in `voters.reactions` with their full emoji set, regardless of whether they also have an `answers.json` row.
-
-A user who answered correctly AND reacted appears in BOTH `voters.correct` AND `voters.reactions` — the buckets are not mutually exclusive.
-
-For freeform questions, the per-answer reveal judge runs and writes verdicts into `answers.json` before the buckets are assembled.
 
 #### Scenario: Tool is registered as compute_answers
 
@@ -226,24 +195,96 @@ For freeform questions, the per-answer reveal judge runs and writes verdicts int
 - **THEN** U1 appears in `voters.correct` (the button click is the source of truth; reactions don't void anything)
 - **AND** U1's `voters.reactions` entry has `emojis: ["+1", "-1"]` (or any order)
 
+#### Scenario: Retained requirements describe compute_answers
+
+- **WHEN** this capability's retained requirements are applied
+- **THEN** batch selection, reading scored rows from `answers.json`, the discriminated `voters` payload, the freeform per-answer judge, the leaderboard/`roundSummary`/`seasonStatus` payload, `processedAt` stamping, `asOf` handling, reprocess mode, and the idempotency of repeated default-mode calls all describe `compute_answers` unchanged under the new name
+
+### Requirement: `compute_answers` edits no Slack message and performs no season rollover
+
+The tool SHALL NOT edit any Slack message; card edits belong to `refresh_question_cards` in `trivia-card-projection`. The tool SHALL NOT perform season rollover; rollover belongs to `end_season`. The tool SHALL still **report** `seasonStatus` (including `isLastFireOfSeason`) so the caller can decide whether to invoke rollover.
+
+#### Scenario: Last fire of a season is reported, not rolled over
+
+- **GIVEN** seasons are enabled and today's reveal is the season's last fire
+- **WHEN** `compute_answers({ game })` is called
+- **THEN** `seasonStatus.isLastFireOfSeason` is `true`
+- **AND** the tool performs no season rollover and edits no Slack message
+
+### Requirement: `compute_answers` scores from answers.json
+
+For boolean and choice questions, the tool SHALL derive scored answers by **reading `games/<game>/answers.json` directly** (the rows already written by the button-click handlers) and SHALL NOT derive scoring from Slack message reactions. For freeform questions, the tool SHALL read `answers.json` and assign verdicts via the per-answer reveal judge (see the "Freeform Reveal Invokes Per-Answer Judge" requirement).
+
+#### Scenario: Freeform verdicts are written before the buckets are assembled
+
+- **GIVEN** a freeform question with pending rows in `answers.json`
+- **WHEN** `compute_answers({ game })` is called
+- **THEN** the per-answer reveal judge runs and writes its verdicts into `answers.json`
+- **AND** the `voters` buckets are assembled after those verdicts are written
+
+### Requirement: `compute_answers` surfaces reactions as commentary and excludes the bot and cheaters
+
+For ALL formats, the tool SHALL fetch the question's Slack message reactions purely as commentary signal, surfacing each user's emoji set in the payload's `reactions` field for the reveal renderer to riff on. The tool SHALL exclude the bot's own user ID and every user ID flagged as a cheater for the relevant question from EVERY field of the returned payload: `correct`, `incorrect`, `noAnswer`, `reactions`, and the `roundSummary` aggregate.
+
+#### Scenario: Exclusions are structural
+
+- **GIVEN** a user flagged as a cheater for a revealed question who has a scored answer and a reaction on it
+- **WHEN** `compute_answers` returns
+- **THEN** the cheater is absent from `roundSummary.perPlayer` as well as from every `voters` field
+- **AND** the renderer is not required to filter the payload further
+
+#### Scenario: Bot user ID is resolved at call time
+
+- **WHEN** `compute_answers` runs
+- **THEN** the tool determines the bot's user ID at call time (e.g. via `client.auth.test()`)
+- **AND** no specific bot user ID is hardcoded
+
+#### Scenario: Multi-react voters are not voided
+
+- **WHEN** a user reacted with multiple numbered or thumb emoji
+- **THEN** the tool does not void or specially classify that user as a "multi-react" voter
+- **AND** reactions are not interpreted as votes; multiple reactions are just multiple emoji in that user's `reactions[].emojis` array
+
+### Requirement: `compute_answers` voters shape follows the stamped revealResponses
+
+For each reveal entry, the tool SHALL read the question's stamped `revealResponses` value (defaulting to `"yes"` for legacy rows without it) and SHALL emit the corresponding `voters` shape. `revealResponses` SHALL govern ONLY this per-question `voters` DISPLAY shape and SHALL have no effect on `roundSummary`, the leaderboard, or any aggregate.
+
+#### Scenario: Question stamped revealResponses="yes" carries freeform answerText
+
+- **GIVEN** a freeform question stamped `revealResponses: "yes"` with judged rows `{ U1: correct, U2: incorrect }`
+- **WHEN** `compute_answers` runs
+- **THEN** the Voters in `voters.correct` and `voters.incorrect` carry `answerText`
+
+#### Scenario: Freeform answerText follows the disclosure mode
+
+- **WHEN** a freeform reveal entry is emitted
+- **THEN** under `"yes"` its Voters in `correct[]` and `incorrect[]` carry `answerText`
+- **AND** under `"just-correctness"` its Voters in `correct[]` and `incorrect[]` have NO `answerText` field, while the freeform judge still runs end-to-end to score every submission; only the typed text is filtered from the payload
+- **AND** under `"no"` only the `reactions` array is emitted and the `correct`, `incorrect`, and `noAnswer` fields are physically absent
+- **AND** the leaderboard and per-entry `reactions` list are present regardless of `revealResponses`, since these aggregates do not disclose per-question correctness
+
+#### Scenario: Users are classified into buckets
+
+- **WHEN** `compute_answers` assembles a reveal entry's `voters`
+- **THEN** a user with a row in `answers.json` for this question whose `correct === true` lands in `voters.correct`, and one whose `correct === false` lands in `voters.incorrect`
+- **AND** a user with NO row in `answers.json` for this question AND at least one reaction on the message lands in `voters.noAnswer`
+- **AND** a user with at least one reaction on the message lands in `voters.reactions` with their full emoji set, regardless of whether they also have an `answers.json` row
+- **AND** a user who answered correctly AND reacted appears in BOTH `voters.correct` AND `voters.reactions` — the buckets are not mutually exclusive
+
+### Requirement: `compute_answers` always returns a roundSummary
+
+The `roundSummary` field SHALL ALWAYS be present in the payload. It SHALL be a per-player AGGREGATE scoreboard derived from the SCORED ANSWERS (the same source as `leaderboard`), NOT from the redacted `voters` payload, and SHALL therefore be INDEPENDENT of every entry's `revealResponses`. See the "Per-fire round summary in payload" requirement for the full shape and computation.
+
+#### Scenario: perPlayer is empty only when nobody answered
+
+- **GIVEN** a fire whose revealed questions have no scored answer from anyone
+- **WHEN** `compute_answers` returns
+- **THEN** `roundSummary` is present with `perPlayer: []`
+- **AND** on a fire where at least one player answered a revealed question, `perPlayer` is not empty
+
 ### Requirement: Default-mode processes the oldest unprocessed question
 
-When `reprocessQuestionIds` is absent or an empty array, the tool SHALL process EVERY question belonging to the OLDEST pending BATCH for the named game. The selection algorithm SHALL be:
-
-1. Build the pending set: questions where `postedAt !== undefined` AND `processedAt === undefined`.
-2. Group the pending set by `batchId`. Every question whose `batchId === undefined` (legacy or otherwise) SHALL form its own singleton group of size 1, keyed by the question's `id` (so two undefined-`batchId` rows do NOT merge into the same group).
-3. For each group, compute its `minPostedAt = min(question.postedAt for question in group)`.
-4. Select the group with the smallest `minPostedAt`. Ties broken by lexicographic comparison of the group key (`batchId` or question id).
-5. Sort the selected group's questions by `postedAt` ascending and process them in that order.
-6. Stamp `processedAt = (ctx.asOf ?? Date.now())` on EACH processed question before returning.
-
-The tool SHALL emit the processed group as the `reveals` array, in `postedAt`-ascending order. `reveals.length` SHALL equal the size of the selected group — typically `1` for a single-question season, or `N` for an N-slot season `format`.
-
-The tool SHALL NOT process more than one batch per default-mode call. Pending batches other than the selected one SHALL remain untouched (their `processedAt` stays `undefined`), to be drained one batch per fire on successive cron ticks.
-
-When the pending set is empty, the tool SHALL return `reveals: []`, an up-to-date `leaderboard`, the `roundSummary` with `totalQuestions: 0`, and the `seasonStatus` if seasons are enabled.
-
-The selection algorithm SHALL NOT inspect or filter by `season`. A pending batch tagged for a prior season remains eligible for selection if it is the oldest pending batch. This is an **accepted degenerate case**: when a reveal fire is the season's last fire (per the cron schedule) AND the oldest pending batch belongs to a prior season (because that batch's own reveal fire failed before today's season rollover), the season-rollover branch runs against the prior-season batch's reveal. The accepted recovery path is admin intervention via `reprocessQuestionIds` after the fact. See `design.md` Decision 5 for the rationale.
+When `reprocessQuestionIds` is absent or an empty array, the tool SHALL process EVERY question of the OLDEST pending BATCH for the named game and no other. Pending questions (`postedAt !== undefined` AND `processedAt === undefined`) SHALL be grouped by `batchId`; the group with the smallest `minPostedAt` SHALL be emitted as `reveals` in `postedAt`-ascending order, with `processedAt = (ctx.asOf ?? Date.now())` stamped on each before returning.
 
 #### Scenario: One pending batch with three questions is revealed in full
 
@@ -302,6 +343,7 @@ The selection algorithm SHALL NOT inspect or filter by `season`. A pending batch
 - **THEN** `reveals` is `[]`
 - **AND** `leaderboard` still reflects the current standings for this game
 - **AND** `roundSummary.totalQuestions` is `0` and `roundSummary.perPlayer` is `[]`
+- **AND** `seasonStatus` is returned when seasons are enabled
 - **AND** the call does not throw
 
 #### Scenario: Selected batch is processed without regard to season tag
@@ -313,37 +355,39 @@ The selection algorithm SHALL NOT inspect or filter by `season`. A pending batch
 - **AND** `reveals` contains batch A's rows
 - **AND** any season-rollover branch fires per its existing logic (`isLastFireOfSeason` derived from the cron schedule, not from the processed batch's season)
 
+### Requirement: Default-mode batch grouping and tie-break
+
+Every pending question with `batchId === undefined`, legacy or not, SHALL form its own singleton group, keyed by the question's `id`. Each group's `minPostedAt` SHALL be `min(question.postedAt for question in group)`, and ties SHALL be broken by lexicographic comparison of the group key (`batchId` or question id). `reveals.length` SHALL equal the size of the selected group.
+
+#### Scenario: Tied legacy singletons — lexicographically-smaller id wins
+
+- **GIVEN** pending legacy questions `"q-aaaa"` and `"q-bbbb"`, both without `batchId` and with identical `postedAt`
+- **WHEN** `compute_answers({ game: "main" })` is called
+- **THEN** `reveals` contains only `"q-aaaa"`
+- **AND** `"q-bbbb"` remains pending
+
+#### Scenario: N-slot format reveals N questions
+
+- **GIVEN** a season `format` with N slots whose posted batch is the oldest pending batch
+- **WHEN** `compute_answers({ game: "main" })` is called
+- **THEN** `reveals.length` is `N`
+- **AND** for a single-question season, `reveals.length` is typically `1`
+
+### Requirement: Default-mode selection ignores the season tag
+
+The selection algorithm SHALL NOT inspect or filter by `season`: a pending batch tagged for a prior season SHALL remain eligible if it is the oldest pending batch. When a reveal fire is the season's last fire (per the cron schedule) AND the oldest pending batch belongs to a prior season, the season-rollover branch SHALL run against the prior-season batch's reveal — an **accepted degenerate case** (see `design.md` Decision 5 for the rationale).
+
+#### Scenario: Last fire selects a prior-season batch
+
+- **GIVEN** today's reveal fire is the season's last fire
+- **AND** the oldest pending batch belongs to a prior season because that batch's own reveal fire failed before today's season rollover
+- **WHEN** `compute_answers({ game: "main" })` is called
+- **THEN** the season-rollover branch runs against the prior-season batch's reveal
+- **AND** the accepted recovery path is admin intervention via `reprocessQuestionIds` after the fact
+
 ### Requirement: `override_answer` admin tool sets a verdict by hand
 
-The Trivia plugin SHALL expose an `override_answer` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that sets the correctness verdict on a single retained answer row by hand, or restores a previously-overridden row to its machine verdict.
-
-The tool SHALL accept:
-
-- `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability (unknown → structured "unknown game" error; disabled → structured "game is disabled" error).
-- `questionId` (string, required) — the question within the named game whose answer row is being corrected.
-- `userId` (string, required) — the Slack user ID whose answer row is being corrected, or a `team:<name>` owner key for a shared-buzzer team slot.
-- `correct` (boolean, optional) — the verdict to set; required in **override mode**.
-- `reason` (string, optional) — a human-readable explanation, stored as the row's `judgeReason`; required (non-empty) in **override mode**.
-- `restore` (boolean, optional) — when `true`, selects **restore mode**.
-
-The two call shapes are mutually exclusive and SHALL be enforced in the handler (a flat input shape cannot express the either-or; the tool description SHALL document both shapes):
-
-- **Override mode** (`restore` not set / falsey): `correct` and a non-empty `reason` are both required; the tool SHALL reject the call with a structured validation error when either is missing.
-- **Restore mode** (`restore: true`): `correct`/`reason` are ignored.
-
-The tool SHALL refuse, with a structured error, unless the targeted question has been revealed (`processedAt` is set). A question that has not been revealed has no verdict to override or restore.
-
-When the targeted `(userId, questionId)` answer row does not exist, the tool SHALL return a structured "answer not found" error and mutate nothing.
-
-**Override mode** — on success the tool SHALL, via `updateAnswer`, set the row's `correct` to the requested value, set `judgeReason` to the provided `reason`, and remove `judgeExplanation` (the admin's `reason` is now the row's record). It SHALL capture the pre-override verdict into `originalVerdict` as `{ correct, judgeReason?, judgeExplanation? }` **only when `originalVerdict` is absent** — the first override snapshots the machine's original verdict, and subsequent overrides leave `originalVerdict` untouched so the original judgment is never lost.
-
-**Restore mode** — when the row has no `originalVerdict`, the tool SHALL return a structured "nothing to restore" error and mutate nothing. Otherwise it SHALL, via `updateAnswer`, set `correct`, `judgeReason`, and `judgeExplanation` back to the captured `originalVerdict` values (absent when not captured) and delete `originalVerdict`, so the row re-enters normal reprocess re-derivation.
-
-A `team:<name>` owner key SHALL apply both modes to that team's slot exactly as to an individual row.
-
-In both modes the raw submission (`answer` / `answerIndex` / `answerText`) SHALL NOT be modified.
-
-The tool result SHALL report that the verdict was overridden and SHALL indicate that the already-posted reveal card can be refreshed via the existing reprocess flow (`compute_answers` reprocess → `refresh_question_cards`).
+The Trivia plugin SHALL expose an `override_answer` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that sets the correctness verdict on a single retained answer row by hand (**override mode**), or restores a previously-overridden row to its machine verdict (**restore mode**). The tool result SHALL report that the verdict was overridden.
 
 #### Scenario: Overriding a revealed freeform verdict captures the original
 
@@ -359,6 +403,12 @@ The tool result SHALL report that the verdict was overridden and SHALL indicate 
 - **WHEN** `override_answer({ ..., correct: false, reason: "manual B" })` is called again
 - **THEN** the row becomes `{ correct: false, judgeReason: "manual B", originalVerdict: { correct: false, judgeReason: "too-broad", judgeExplanation: "E1" } }`
 - **AND** `originalVerdict` still holds the machine's original verdict (NOT the intermediate manual value)
+
+#### Scenario: Override write captures the original verdict once
+
+- **WHEN** an override-mode call succeeds
+- **THEN** via `updateAnswer` the row's `correct` is set to the requested value, `judgeReason` to the provided `reason`, and `judgeExplanation` is removed (the admin's `reason` is now the row's record)
+- **AND** the pre-override verdict is captured into `originalVerdict` as `{ correct, judgeReason?, judgeExplanation? }` **only when `originalVerdict` is absent**, so the original judgment is never lost
 
 #### Scenario: Override refused before reveal
 
@@ -408,11 +458,37 @@ The tool result SHALL report that the verdict was overridden and SHALL indicate 
 - **AND** it is NOT registered behind the `trivia:management` integration (it appears in an admin session's catalog without `attach_integration`)
 - **AND** a session whose user role is below `admin` does not see the tool in its MCP catalog
 
+### Requirement: `override_answer` input shapes
+
+`override_answer` SHALL take required strings `game`, `questionId` (within that game) and `userId` (a Slack user ID, or a `team:<name>` owner key for a shared-buzzer team slot), plus optional `correct` (boolean verdict to set), `reason` (string, stored as the row's `judgeReason`) and `restore` (boolean; `true` selects restore mode). The two call shapes SHALL be mutually exclusive, enforced in the handler, and documented in the tool description.
+
+#### Scenario: Unknown or disabled game is rejected
+
+- **WHEN** `override_answer` is called with a `game` validated against `config.trivia.games[]` per the `trivia-games` capability
+- **THEN** an unknown game returns a structured "unknown game" error
+- **AND** a disabled game returns a structured "game is disabled" error
+
+#### Scenario: Restore mode ignores correct and reason
+
+- **GIVEN** an overridden row on a revealed question
+- **WHEN** `override_answer` is called with `restore: true` and also `correct` and `reason`
+- **THEN** `correct` and `reason` are ignored and the row is restored
+
+#### Scenario: Both modes write via updateAnswer and keep the raw submission
+
+- **WHEN** an override or a restore succeeds on a boolean, choice, or freeform row
+- **THEN** the row is written via `updateAnswer`
+- **AND** its raw submission (`answer` / `answerIndex` / `answerText`) is not modified
+
+#### Scenario: Restore leaves uncaptured fields absent
+
+- **GIVEN** an overridden row whose `originalVerdict` is `{ correct: false }` with no `judgeReason` or `judgeExplanation`
+- **WHEN** `override_answer({ ..., restore: true })` is called
+- **THEN** the row has `correct: false` and no `judgeReason`, `judgeExplanation`, or `originalVerdict`
+
 ### Requirement: Reprocess preserves manually-overridden verdicts
 
-In reprocess mode, for any retained `SubmittedAnswer` row that has `originalVerdict` set (i.e. it was manually overridden via `override_answer`), the tool SHALL NOT re-derive the verdict (no boolean/choice recompute against the key, no freeform re-judge). The row's stored `correct` and `judgeReason` SHALL be left in place. The row SHALL still be included in the projected reveal buckets using its stored verdict, so a subsequent `refresh_question_cards` renders the manual override rather than a re-derived value.
-
-Rows without `originalVerdict` (the default) SHALL be re-derived exactly as specified by the existing reprocess semantics.
+In reprocess mode, for any retained `SubmittedAnswer` row that has `originalVerdict` set (i.e. it was manually overridden via `override_answer`), the tool SHALL NOT re-derive the verdict (no boolean/choice recompute against the key, no freeform re-judge) and SHALL leave the row's stored `correct` and `judgeReason` in place. Rows without `originalVerdict` (the default) SHALL be re-derived exactly as specified by the existing reprocess semantics.
 
 #### Scenario: Reprocess skips re-judging an overridden freeform row
 
@@ -421,6 +497,7 @@ Rows without `originalVerdict` (the default) SHALL be re-derived exactly as spec
 - **THEN** U1's row is NOT re-judged — it keeps `correct: true` and its `originalVerdict`
 - **AND** U2's row IS re-judged under the current leniency
 - **AND** U1 appears in the projected `correct` bucket and U2 in the bucket its re-derived verdict dictates
+- **AND** a subsequent `refresh_question_cards` renders U1's manual override rather than a re-derived value
 - **AND** `reveals[0].wasReprocessed === true`
 
 #### Scenario: Reprocess skips re-deriving an overridden boolean row
@@ -439,21 +516,7 @@ Rows without `originalVerdict` (the default) SHALL be re-derived exactly as spec
 
 ### Requirement: Reprocess mode re-derives verdicts on retained answers (never deletes)
 
-The tool SHALL enter reprocess mode when EITHER `reprocessQuestionIds` is a non-empty array OR `reprocessBatchId` is a non-empty string. The set of targeted questions SHALL be the UNION of: every id listed in `reprocessQuestionIds`, and — when `reprocessBatchId` is set — every question whose `batchId` equals it (plus the single legacy row whose `id` equals it when no `batchId` matches, mirroring `refresh_question_cards`'s batch selection).
-
-Reprocess SHALL refuse any targeted question whose `processedAt` is unset: the question has never been revealed, so there is nothing to RE-process, and stamping `processedAt` on it would both leak its answer through the card projector and silently remove it from default-mode selection. Such a target SHALL be recorded as a per-id error ("not yet revealed — nothing to reprocess") and skipped WITHOUT any write (no re-stamp, no verdict change, no `processedAt`), while the remaining targets still process. Never-revealed questions are handled by the default-mode reveal flow instead.
-
-For EACH remaining targeted question, in `postedAt`-ascending order, the tool SHALL:
-
-1. Re-resolve the question's config-derived frozen fields from the LIVE cascade and re-stamp them on the question record BEFORE scoring: `revealResponses` for every answer format, and `judgeLeniency` for freeform questions only. The cascade context for each question SHALL be rebuilt from that question's OWN stamped `slot.index` and `season` (the identity `post_questions` used to stamp it) via `buildCascadeContext`; questions with no stamped `slot`/`season` resolve through the game/workspace tiers. A re-stamp whose resolved value equals the stamped value is a harmless overwrite. If context rebuild or resolution throws for a question, the tool SHALL record a per-id error and skip that question WITHOUT overwriting its stamped value or scoring it (reusing the per-id error path), and SHALL continue with the remaining targets.
-2. Bring the question's verdicts in line with its CURRENT key / config on EVERY retained `SubmittedAnswer` row whose `questionId` matches, written in place via `updateAnswer`:
-   - boolean: `correct = (row.answer === question.isTrue)`;
-   - choice: `correct = (row.answerIndex === question.correctIndex)`;
-   - freeform: re-judge EVERY retained row via the per-answer reveal judge using the re-stamped `judgeLeniency`, overwriting each verdict in place (default reveal judges only never-judged `correct === undefined` rows).
-3. Stamp `processedAt = Date.now()` on the question (overwriting the prior value).
-4. Include the resulting reveal in the returned `reveals[]` with `wasReprocessed: true`.
-
-The raw submission (`answer` / `answerIndex` / `answerText`) is the canonical record and SHALL NOT be deleted or modified by reprocess — only the derived `correct` verdict and the re-stamped `revealResponses` / `judgeLeniency` are recomputed. Boolean/choice re-derivation is a full assignment that flips a verdict in EITHER direction: a stale `correct: true` becomes `false` when the raw answer no longer matches the corrected key, and a stale `correct: false` becomes `true` when it does. The intent of reprocess mode is "bring an already-revealed question fully in line with the CURRENT answer key AND CURRENT config" — e.g. after an admin fixes a wrong `isTrue` / `correctIndex`, corrects a settled outcome, completes a reopen-recovery, or changes `revealResponses` / `judgeLeniency` and wants the already-posted batch updated.
+The tool SHALL enter reprocess mode when EITHER `reprocessQuestionIds` is a non-empty array OR `reprocessBatchId` is a non-empty string. It SHALL process the targeted questions in `postedAt`-ascending order, overwriting each one's `processedAt` with `Date.now()` and returning each reveal with `wasReprocessed: true`. The raw submission (`answer` / `answerIndex` / `answerText`), the canonical record, SHALL NOT be deleted or modified.
 
 #### Scenario: Reprocess refuses a never-revealed question
 
@@ -529,13 +592,65 @@ The raw submission (`answer` / `answerIndex` / `answerText`) is the canonical re
 - **THEN** the targeted set is the union `{Q1, Q2, Q3}`, each reprocessed in `postedAt`-ascending order
 - **AND** each returned reveal has `wasReprocessed === true`
 
+### Requirement: Reprocess refuses never-revealed questions
+
+Reprocess SHALL refuse any targeted question whose `processedAt` is unset: it has never been revealed, so there is nothing to RE-process, and stamping `processedAt` on it would both leak its answer through the card projector and silently remove it from default-mode selection. Such a target SHALL be recorded as a per-id error ("not yet revealed — nothing to reprocess") and skipped WITHOUT any write, while the remaining targets still process.
+
+#### Scenario: A refused target is left to the default-mode reveal
+
+- **GIVEN** a targeted question `Q1` with no `processedAt`
+- **WHEN** reprocess runs
+- **THEN** `Q1` gets no re-stamp, no verdict change, and no `processedAt`
+- **AND** `Q1` is revealed later by the default-mode reveal flow
+
+### Requirement: Reprocess re-stamps config-derived frozen fields
+
+Before scoring each target, reprocess SHALL re-resolve the question's config-derived frozen fields from the LIVE cascade and re-stamp them on the question record: `revealResponses` for every answer format, and `judgeLeniency` for freeform questions only. The cascade context SHALL be rebuilt via `buildCascadeContext` from that question's OWN stamped `slot.index` and `season` (the identity `post_questions` used to stamp it).
+
+#### Scenario: Question without a stamped slot or season
+
+- **GIVEN** a targeted question with no stamped `slot`/`season`
+- **WHEN** reprocess re-resolves its frozen fields
+- **THEN** they resolve through the game/workspace tiers
+
+#### Scenario: Unchanged resolved value
+
+- **GIVEN** a targeted question whose resolved value equals its stamped value
+- **WHEN** reprocess re-stamps it
+- **THEN** the re-stamp is a harmless overwrite
+
+#### Scenario: Context rebuild or resolution throws
+
+- **GIVEN** targets `Q1` and `Q2`, where context rebuild or resolution throws for `Q1`
+- **WHEN** reprocess runs
+- **THEN** the tool records a per-id error for `Q1` (reusing the per-id error path) and skips it WITHOUT overwriting its stamped value or scoring it
+- **AND** `Q2` is still reprocessed
+
+### Requirement: Reprocess re-derives every retained verdict
+
+Reprocess SHALL bring the question's verdicts in line with its CURRENT key / config on EVERY retained `SubmittedAnswer` row whose `questionId` matches, written in place via `updateAnswer`: boolean `correct = (row.answer === question.isTrue)`; choice `correct = (row.answerIndex === question.correctIndex)`; freeform re-judges EVERY retained row via the per-answer reveal judge using the re-stamped `judgeLeniency`, overwriting each verdict in place.
+
+#### Scenario: Freeform reprocess re-judges already-judged rows
+
+- **GIVEN** a revealed freeform question whose retained rows all carry a verdict
+- **WHEN** it is reprocessed
+- **THEN** every row is re-judged, whereas the default reveal judges only never-judged `correct === undefined` rows
+
+#### Scenario: Choice verdicts are fully reassigned
+
+- **GIVEN** a revealed choice question whose `correctIndex` was corrected after reveal, with a row whose stale `correct: false` now matches the key
+- **WHEN** it is reprocessed
+- **THEN** the row becomes `correct: true`, and a stale `correct: true` row that no longer matches becomes `false`
+
+#### Scenario: Reprocess brings a revealed question in line with current key and config
+
+- **WHEN** an admin fixes a wrong `isTrue` / `correctIndex`, corrects a settled outcome, completes a reopen-recovery, or changes `revealResponses` / `judgeLeniency`, then reprocesses the already-posted batch
+- **THEN** the already-revealed questions are brought fully in line with the CURRENT answer key AND CURRENT config
+- **AND** only the derived `correct` verdicts and the re-stamped `revealResponses` / `judgeLeniency` are recomputed
+
 ### Requirement: Tool internally composes leaderboard and season-status logic
 
-The tool SHALL internally invoke shared helpers — equivalent to the implementations behind `retrieve_scores` and `check_season_status` — to populate the `leaderboard` and `seasonStatus` fields of its return value. Specifically:
-
-- The `leaderboard` field SHALL be the result of the same aggregation logic used by the `retrieve_scores` tool (a shared `computeLeaderboard` helper SHALL be the single source of truth for ranking, and both tools SHALL call it).
-- The `seasonStatus` field SHALL be populated when and only when `trivia.seasons.enabled === true`. Its `currentSlug` and `isLastFireOfSeason` values SHALL be computed identically to the `check_season_status` MCP tool.
-- When `seasons.enabled` is `false`, the `seasonStatus` field SHALL be omitted from the return value.
+The tool SHALL populate `leaderboard` and `seasonStatus` via shared helpers equivalent to those behind `retrieve_scores` and `check_season_status`. A shared `computeLeaderboard` helper, called by both tools, SHALL be the single source of truth for ranking. `seasonStatus` SHALL be populated when and only when `trivia.seasons.enabled === true`, with `currentSlug` and `isLastFireOfSeason` computed identically to the `check_season_status` MCP tool.
 
 #### Scenario: Leaderboard matches retrieve_scores for the same game
 
@@ -558,7 +673,7 @@ The tool SHALL internally invoke shared helpers — equivalent to the implementa
 
 ### Requirement: Per-fire round summary in payload
 
-The `ProcessRevealResult` payload returned by `compute_answers` SHALL ALWAYS include a `roundSummary` field describing each player's correctness across this fire's revealed questions. It is a per-player AGGREGATE — never individual per-question responses — and is derived from the SCORED ANSWERS (the same `answers.json` source as `leaderboard`), so it is INDEPENDENT of every entry's `revealResponses` (which governs only per-question display):
+The `ProcessRevealResult` payload returned by `compute_answers` SHALL ALWAYS include, in EVERY reveal mode and combination of modes, a `roundSummary` field describing each player's correctness across this fire's revealed questions. It SHALL be a per-player AGGREGATE — never individual per-question responses — derived from the SCORED ANSWERS (the same `answers.json` source as `leaderboard`), INDEPENDENT of every entry's `revealResponses`:
 
 ```ts
 roundSummary: {
@@ -574,18 +689,6 @@ roundSummary: {
   }>;
 }
 ```
-
-The field SHALL be present in EVERY reveal mode and combination of modes. `perPlayer` SHALL be empty (`[]`) only when nobody submitted a scored answer to any revealed question this fire — including when `reveals` is empty (then `totalQuestions` is `0`). A reveal entry's `revealResponses` mode SHALL NOT affect whether a player appears in `roundSummary` or their counts: a player who answered a `"just-winners"` or `"no"` question is tallied exactly as one who answered a `"yes"` question.
-
-The scoring filter SHALL be identical to the leaderboard's: cheaters (per the question's `cheats.json`), the bot, and pending (pre-judge) freeform rows are excluded. Cheating handling is orthogonal to the reveal — cheated answers are always ignored.
-
-`perPlayer` SHALL include only players with `answered >= 1` — players who did not answer any revealed question this fire SHALL NOT be present.
-
-`perPlayer` SHALL be sorted by `points` descending, ties broken by `displayName` ascending (case-insensitive, locale-sensitive comparison). When every revealed question is worth 1 point, `points` equals `correct` for every player, so the ordering is identical to the pre-points sort.
-
-`roundMvp: true` SHALL be set on EVERY player tied for the highest `points` value in `perPlayer`. When no player has `points > 0`, `roundMvp` SHALL be absent from all entries. When every revealed question is worth 1 point this reduces exactly to the pre-points highest-`correct` rule.
-
-`perfectRound: true` SHALL be set on a player's entry IFF `roundSummary.totalQuestions >= 3` AND that player's `correct === totalQuestions` (they answered every revealed question correctly) — point weights play no role in perfection. When `totalQuestions < 3`, `perfectRound` SHALL be absent from ALL entries, regardless of any player's correctness. `perfectRound` is orthogonal to `roundMvp`: a perfect-round player is necessarily an MVP under uniform weights, but on a weighted fire a non-perfect player holding a high-value question may out-point a perfect player — `roundMvp` follows `points`, `perfectRound` follows completeness.
 
 #### Scenario: roundSummary present in every mode, computed from scored answers
 
@@ -638,6 +741,15 @@ The scoring filter SHALL be identical to the leaderboard's: cheaters (per the qu
 - **AND** dave answered neither
 - **WHEN** `compute_answers` returns
 - **THEN** dave does NOT appear in `roundSummary.perPlayer`
+
+#### Scenario: perPlayer membership and flag rules
+
+- **WHEN** `compute_answers` builds `roundSummary.perPlayer`
+- **THEN** it includes only players with `answered >= 1`
+- **AND** `roundMvp: true` is set on EVERY player tied for the highest `points` value, and is absent from all entries when no player has `points > 0`
+- **AND** `perfectRound: true` is set IFF `roundSummary.totalQuestions >= 3` AND that player's `correct === totalQuestions` — point weights play no role in perfection
+- **AND** when `totalQuestions < 3`, `perfectRound` is absent from ALL entries, regardless of any player's correctness
+- **AND** `perfectRound` is orthogonal to `roundMvp`: a perfect-round player is necessarily an MVP under uniform weights, but on a weighted fire a non-perfect player holding a high-value question may out-point a perfect player — `roundMvp` follows `points`, `perfectRound` follows completeness
 
 #### Scenario: Round MVPs share the title on a tie
 
@@ -699,11 +811,39 @@ The scoring filter SHALL be identical to the leaderboard's: cheaters (per the qu
 - **THEN** alice carries `perfectRound: true` and `roundMvp: true` (5 is the top `points`)
 - **AND** bob carries neither
 
+### Requirement: Round summary scoring filter and ordering
+
+The `roundSummary` scoring filter SHALL be identical to the leaderboard's: cheaters (per the question's `cheats.json`), the bot, and pending (pre-judge) freeform rows are excluded, and cheated answers are always ignored, orthogonally to the reveal. `perPlayer` SHALL be sorted by `points` descending, ties broken by `displayName` ascending (case-insensitive, locale-sensitive comparison).
+
+#### Scenario: Bot and pending freeform rows are not tallied
+
+- **GIVEN** a revealed fire with an answer row from the bot and a freeform row still pending judgment
+- **WHEN** `compute_answers` returns
+- **THEN** neither row counts toward any `roundSummary.perPlayer` entry
+
+#### Scenario: Points ties are ordered by displayName
+
+- **GIVEN** players "bob" and "Alice" with equal `points`
+- **WHEN** `compute_answers` returns
+- **THEN** "Alice" precedes "bob" in `roundSummary.perPlayer`
+
+#### Scenario: Uniform weights reduce to the correct-count rules
+
+- **GIVEN** a fire where every revealed question is worth 1 point
+- **WHEN** `compute_answers` returns
+- **THEN** `points` equals `correct` for every player, so the ordering is identical to sorting by `correct`
+- **AND** `roundMvp` reduces exactly to the highest-`correct` rule
+
 ### Requirement: `processedAt` field on TriviaQuestion
 
-The `TriviaQuestion` type SHALL gain an optional `processedAt?: number` field (epoch milliseconds). The field SHALL be stamped by `compute_answers` when (a) processing the oldest pending question in default mode, or (b) reprocessing a question via `reprocessQuestionIds`. Legacy rows lacking the field SHALL NOT be retroactively populated by reads — they remain `undefined` until explicitly set by a write or by a one-shot back-fill at deploy time (see migration plan in the change's design document).
+The `TriviaQuestion` type SHALL carry an optional `processedAt?: number` field (epoch milliseconds), stamped by `compute_answers` when (a) processing the oldest pending question in default mode, or (b) reprocessing a question via `reprocessQuestionIds`. The default-mode question selection filter SHALL be `(question.postedAt !== undefined) AND (question.processedAt === undefined)`.
 
-The default-mode question selection filter SHALL be `(question.postedAt !== undefined) AND (question.processedAt === undefined)`.
+#### Scenario: Legacy rows are not populated by reads
+
+- **GIVEN** a legacy question row lacking `processedAt`
+- **WHEN** the row is read
+- **THEN** `processedAt` is not retroactively populated and remains `undefined`
+- **AND** it is only set explicitly by a write or by a one-shot back-fill at deploy time (see migration plan in the change's design document)
 
 #### Scenario: processedAt is stamped on default-mode processing
 
@@ -725,9 +865,7 @@ The default-mode question selection filter SHALL be `(question.postedAt !== unde
 
 ### Requirement: `asOf` flows from tool context, not tool arguments
 
-The shared `QueryToolContext` type SHALL gain an optional `asOf?: Date` field. The cron scheduler (in `executeJob` / `executeDynamicJob`) SHALL populate it when the job is being replayed with an explicit `asOf` parameter. The `compute_answers` tool SHALL read this context value to define its effective "now" for `processedAt`-stamping and for the season-status computation. The tool's Zod argument schema SHALL NOT include an `asOf` parameter — the value is always sourced from context.
-
-When `ctx.asOf` is absent, the tool SHALL use real wall-clock `Date.now()`.
+The shared `QueryToolContext` type SHALL carry an optional `asOf?: Date`, populated by the cron scheduler (`executeJob` / `executeDynamicJob`) when a job is replayed with an explicit `asOf`. `compute_answers` SHALL read it as its effective "now" for `processedAt`-stamping and the season-status computation, using wall-clock `Date.now()` when `ctx.asOf` is absent. Its Zod argument schema SHALL NOT include an `asOf` parameter.
 
 #### Scenario: Tool reads asOf from context during replay
 
@@ -743,16 +881,22 @@ When `ctx.asOf` is absent, the tool SHALL use real wall-clock `Date.now()`.
 
 ### Requirement: Idempotency of repeated default-mode calls
 
-In default mode, the tool SHALL be safe to call repeatedly without unintended side effects. After a successful default-mode call that processed question Q, a second default-mode call on the same game SHALL return `reveals: []` (because Q now has `processedAt` set) — it SHALL NOT redo Q's processing, SHALL NOT re-write Q's answers, and SHALL NOT re-stamp Q's `processedAt`.
-
-A repeated call MAY still observe other side-effecting changes if new state has accrued between calls (e.g. new questions posted, new cheats flagged, new season transitions) — idempotency applies to the previously-processed question, not to the entire system state.
+In default mode, the tool SHALL be safe to call repeatedly without unintended side effects: after a successful default-mode call that processed question Q, a second default-mode call on the same game SHALL NOT redo Q's processing, SHALL NOT re-write Q's answers, and SHALL NOT re-stamp Q's `processedAt`. Idempotency SHALL apply to the previously-processed question, not to the entire system state.
 
 #### Scenario: Second default-mode call after a successful first call returns empty reveals
 
 - **GIVEN** the first call processed question Q and stamped its `processedAt`
 - **WHEN** a second default-mode call is made immediately afterward and no other questions are pending
-- **THEN** `reveals` is `[]`
+- **THEN** `reveals` is `[]` (because Q now has `processedAt` set)
 - **AND** Q's `processedAt` is unchanged from the value stamped by the first call
+- **AND** Q's answers are not re-written
+
+#### Scenario: Repeated call observes newly accrued state
+
+- **GIVEN** new state has accrued since the first call (e.g. new questions posted, new cheats flagged, new season transitions)
+- **WHEN** a second default-mode call is made
+- **THEN** the call MAY observe those side-effecting changes
+- **AND** Q itself is still not reprocessed
 
 ### Requirement: Tool registration retains existing hot-path tools for ad-hoc use
 
@@ -766,7 +910,13 @@ The introduction of `compute_answers` SHALL NOT remove the registration of any e
 
 ### Requirement: Freeform Judge Prompt Multi-Guess Rule
 
-The reveal-time judge prompt SHALL instruct the model to mark as `correct: false` (with reason `multiple-guess`) any answer that hedges between two or more distinct guesses (e.g. `"Paris or London"`, `"either A or B"`, `"A | B | C"`), even when one of the guesses matches the expected answer. The prompt SHALL explicitly carve out single-answer-with-qualifier forms — `"Tokyo, Japan"`, `"Paris (capital of France)"`, `"rock and roll"` — as valid single-guess answers that should be judged on their merit.
+The reveal-time judge prompt SHALL instruct the model to mark as `correct: false` (with reason `multiple-guess`) any answer that hedges between two or more distinct guesses, even when one of the guesses matches the expected answer. The prompt SHALL explicitly carve out single-answer-with-qualifier forms as valid single-guess answers that should be judged on their merit.
+
+#### Scenario: Hedge forms the prompt names
+
+- **WHEN** the judge prompt describes the multi-guess rule
+- **THEN** it gives hedges such as `"Paris or London"`, `"either A or B"`, and `"A | B | C"` as examples
+- **AND** it carves out `"Tokyo, Japan"`, `"Paris (capital of France)"`, and `"rock and roll"` as single-answer-with-qualifier forms
 
 #### Scenario: Multi-guess marked incorrect
 
@@ -813,12 +963,7 @@ For freeform reveal entries in the payload produced by `compute_answers`, every 
 
 ### Requirement: Reveal steps are atomic and independently replayable
 
-The reveal SHALL be decomposable into steps that each do one thing and are individually safe to retry, so that an admin can re-run any single step without corrupting state. The following invariants SHALL hold:
-
-1. **Raw inputs are never overwritten or deleted — only read.** The raw submission data in `answers.json` (button choice / chosen index / typed freeform `answerText`) is the immutable source of truth. The reveal flow derives the `correct` verdict FROM it and SHALL NOT overwrite the raw submission with the verdict, and SHALL NOT delete answer rows under ANY circumstance — the trivia data layer exposes NO answer-deletion API. Re-judging is possible only because the raw submission is retained: for freeform from the retained `answerText`, and for boolean/choice by re-deriving `correct` from the retained `answer` / `answerIndex` against the question's current key (see "Reprocess mode re-derives verdicts on retained answers").
-2. **Every reveal-tool write overwrites or re-derives, never appends.** Re-running `compute_answers` on the same batch re-derives the verdict and replaces it in place; it SHALL NOT accumulate duplicate rows or double-count.
-3. **`processedAt` is informational and SHALL NOT gate a reprocess.** Reprocess mode (`reprocessQuestionIds`) SHALL operate regardless of whether `processedAt` is already set.
-4. **Re-judging touches only pending rows.** `compute_answers` SHALL judge a freeform submission only when its `correct` is `undefined`; rows already carrying a verdict SHALL be reused, so re-running `compute_answers` after a disclosure-mode re-stamp makes no new judge call.
+The reveal SHALL be decomposable into steps that each do one thing and are individually safe to retry, so that an admin can re-run any single step without corrupting state. **Every reveal-tool write overwrites or re-derives, never appends:** re-running `compute_answers` on the same batch SHALL re-derive the verdict and replace it in place, and SHALL NOT accumulate duplicate rows or double-count.
 
 #### Scenario: Re-running compute after a judge fix re-derives from retained raw text
 
@@ -840,9 +985,36 @@ The reveal SHALL be decomposable into steps that each do one thing and are indiv
 - **WHEN** the same batch is reprocessed
 - **THEN** `answers.json` contains no duplicated rows for those questions and the leaderboard totals are unchanged
 
+### Requirement: Raw answer inputs are never overwritten or deleted
+
+The raw submission data in `answers.json` (button choice / chosen index / typed freeform `answerText`) SHALL be the immutable source of truth, only ever read. The reveal flow SHALL derive the `correct` verdict FROM it, SHALL NOT overwrite the raw submission with the verdict, and SHALL NOT delete answer rows under ANY circumstance; the trivia data layer SHALL expose NO answer-deletion API.
+
+#### Scenario: Boolean and choice re-derivation uses the retained raw answer
+
+- **GIVEN** a revealed boolean or choice question whose key is corrected
+- **WHEN** it is re-judged
+- **THEN** `correct` is re-derived from the retained `answer` / `answerIndex` against the question's current key (see "Reprocess mode re-derives verdicts on retained answers")
+- **AND** for freeform, re-judging works from the retained `answerText`, which is possible only because the raw submission is retained
+
+### Requirement: `processedAt` does not gate reprocess and re-judging touches only pending rows
+
+`processedAt` SHALL be informational and SHALL NOT gate a reprocess: reprocess mode (`reprocessQuestionIds`) SHALL operate regardless of whether `processedAt` is already set. `compute_answers` SHALL judge a freeform submission only when its `correct` is `undefined`; rows already carrying a verdict SHALL be reused.
+
+#### Scenario: Reprocess runs on an already-processed question
+
+- **GIVEN** a question whose `processedAt` is already set
+- **WHEN** `compute_answers` is called with `reprocessQuestionIds` naming it
+- **THEN** reprocess operates on it
+
+#### Scenario: Re-running after a disclosure-mode re-stamp makes no new judge call
+
+- **GIVEN** a freeform question whose rows all carry a verdict
+- **WHEN** `compute_answers` is re-run after a disclosure-mode re-stamp
+- **THEN** the existing verdicts are reused and no new judge call is made
+
 ### Requirement: `"just-winners"` reveal-disclosure variant
 
-The `compute_answers` payload's `voters` discriminated union SHALL support a fourth variant for questions stamped `revealResponses: "just-winners"`. This variant names the correct voters only and reduces the incorrect and no-answer voters to anonymous counts, while preserving the reactions commentary:
+The `compute_answers` payload's `voters` discriminated union SHALL support a fourth variant for questions stamped `revealResponses: "just-winners"`, which names the correct voters only and reduces the incorrect and no-answer voters to anonymous counts, while preserving the reactions commentary:
 
 ```ts
 | { revealResponses: "just-winners";
@@ -851,12 +1023,6 @@ The `compute_answers` payload's `voters` discriminated union SHALL support a fou
     noAnswerCount: number;    // count of reacted-but-did-not-answer voters; NO names
     reactions: Array<{ userId: string; displayName: string; emojis: string[] }> }
 ```
-
-The `incorrect` and `noAnswer` named arrays SHALL be physically absent from this variant — only the integer counts are emitted. Bot and flagged cheaters SHALL be excluded from `correct`, the counts, and `reactions`, identical to the other modes. Freeform correct voters SHALL retain their typed `answerText` (the winning answer is celebratory and about to be revealed); no incorrect or no-answer typed text SHALL ever be emitted because those voters are not named.
-
-The `incorrectCount` SHALL equal the number of voters whose `answers.json` row scored `correct === false` (after bot/cheater exclusion); `noAnswerCount` SHALL equal the number of users who reacted but have no scored answer row (after bot/cheater exclusion).
-
-The `"just-winners"` mode governs ONLY this per-question `voters` DISPLAY shape. It SHALL NOT suppress or alter `roundSummary`: a player who answered a `"just-winners"` question is tallied in the aggregate scoreboard exactly as for any other mode, because `roundSummary` is derived from the scored answers, not from the redacted `voters` payload.
 
 #### Scenario: Boolean question stamped just-winners names winners and counts missers
 
@@ -872,9 +1038,9 @@ The `"just-winners"` mode governs ONLY this per-question `voters` DISPLAY shape.
 
 - **GIVEN** a freeform question `Q2` stamped `revealResponses: "just-winners"` with rows `{ U1: "Paris" (correct), U2: "London" (wrong) }`
 - **WHEN** `compute_answers` processes `Q2`
-- **THEN** `voters.correct` contains a Voter for U1 carrying `answerText: "Paris"`
+- **THEN** `voters.correct` contains a Voter for U1 carrying `answerText: "Paris"` (the winning answer is celebratory and about to be revealed)
 - **AND** `voters.incorrectCount === 1`
-- **AND** no field of the payload contains the string `"London"`
+- **AND** no field of the payload contains the string `"London"` (incorrect and no-answer voters are not named, so their typed text is never emitted)
 
 #### Scenario: Everyone missed — winners bucket empty, miss count positive
 
@@ -889,16 +1055,22 @@ The `"just-winners"` mode governs ONLY this per-question `voters` DISPLAY shape.
 - **WHEN** `compute_answers` returns the payload
 - **THEN** the top-level `roundSummary` field is present
 - **AND** U1's `roundSummary.perPlayer` entry counts the `"just-winners"` question in both `answered` and `correct`
+- **AND** `roundSummary` is not suppressed or altered by the `"just-winners"` mode, which governs ONLY the per-question `voters` DISPLAY shape
+
+### Requirement: `"just-winners"` counts exclude the bot and cheaters
+
+In the `"just-winners"` variant, the bot and flagged cheaters SHALL be excluded from `correct`, the counts, and `reactions`, identical to the other modes. `incorrectCount` SHALL equal the number of voters whose `answers.json` row scored `correct === false`, and `noAnswerCount` SHALL equal the number of users who reacted but have no scored answer row, both after bot/cheater exclusion.
+
+#### Scenario: Flagged cheater is not counted
+
+- **GIVEN** a question stamped `revealResponses: "just-winners"` where U1 answered wrong, U2 answered wrong but is a flagged cheater, and the bot reacted without answering
+- **WHEN** `compute_answers` processes it
+- **THEN** `voters.incorrectCount === 1` and `voters.noAnswerCount === 0`
+- **AND** neither U2 nor the bot appears in `voters.correct` or `voters.reactions`
 
 ### Requirement: Freeform Reveal Invokes Per-Answer Judge
 
-`compute_answers` SHALL detect any freeform questions in the batch it is about to process. For each freeform question with at least one pending `SubmittedAnswer` row (`correct === undefined`), the tool SHALL group the pending submissions by normalized answer text and judge EACH distinct answer with its OWN `sdk.askClaude` call — there is no single batched prompt and no echoed per-row key — sharing that verdict across every submission in the group. A distinct answer whose normalized text matches the expected answer SHALL short-circuit to `{ correct: true, reason: "exact-match" }` with no model call. Model calls use a small/fast model (Haiku-class) by default and a Sonnet-class model for questions stamped `judgeLeniency: "evaluate"`. Each call's prompt SHALL include the question's `statement`, `expectedAnswer`, `acceptableAnswers[]` (if any), `gradingNotes` (if any), and the single `answerText` under judgment.
-
-Each call SHALL be instructed to return `{ correct: boolean, reason?: string, explanation: string }`, where `explanation` is one sentence (at most 200 characters) naming the clue, rule, or key match that decided the verdict, for accepted and rejected answers alike. The parser SHALL require `correct` as before; it SHALL keep `explanation` when it is a non-empty string, truncating it to 200 characters, and SHALL treat a missing, empty, or non-string `explanation` as absent without failing the parse or retrying.
-
-For each judged submission the tool SHALL write, through the answering strategy's `applyVerdict` (the answer row, or the team slot under `answeringType: "byTeam"`), `correct`, `judgeReason` (the `reason`), and `judgeExplanation` (the `explanation`). Every judge write SHALL set both reason fields, so a re-judge without a reason or explanation clears a stale one. Per-answer calls MAY run with bounded concurrency. Answer data without `judgeExplanation` SHALL read as before.
-
-When the batch contains no freeform questions, OR when every freeform question in the batch has zero pending rows, NO `sdk.askClaude` call SHALL be made.
+For each freeform question in the batch with at least one pending `SubmittedAnswer` row (`correct === undefined`), `compute_answers` SHALL group the pending submissions by normalized answer text and judge EACH distinct answer with its OWN `sdk.askClaude` call — no single batched prompt and no echoed per-row key — sharing that verdict across every submission in the group.
 
 #### Scenario: One judge call per distinct pending answer
 
@@ -937,7 +1109,7 @@ When the batch contains no freeform questions, OR when every freeform question i
 #### Scenario: Exact match carries no explanation
 
 - **WHEN** a pending answer normalizes to the expected answer
-- **THEN** no judge call is made for it and the row is written with `judgeReason: "exact-match"` and no `judgeExplanation`
+- **THEN** no judge call is made for it and the row is written with `correct: true`, `judgeReason: "exact-match"` and no `judgeExplanation`
 
 #### Scenario: No freeform in batch — no judge call
 
@@ -956,6 +1128,42 @@ When the batch contains no freeform questions, OR when every freeform question i
 
 - **WHEN** `compute_answers` returns the reveal payload for a freeform question whose rows carry explanations
 - **THEN** no voter entry in the payload contains `judgeExplanation`
+
+### Requirement: Freeform judge call model and prompt
+
+Judge model calls SHALL use a small/fast model (Haiku-class) by default and a Sonnet-class model for questions stamped `judgeLeniency: "evaluate"`. Each call's prompt SHALL include the question's `statement`, `expectedAnswer`, `acceptableAnswers[]` (if any), `gradingNotes` (if any), and the single `answerText` under judgment, and SHALL instruct the model to return `{ correct: boolean, reason?: string, explanation: string }`.
+
+#### Scenario: Evaluate questions use a Sonnet-class model
+
+- **GIVEN** a batch with one freeform question stamped `judgeLeniency: "evaluate"` and one with any other leniency
+- **WHEN** both have pending answers judged
+- **THEN** the `"evaluate"` question's calls use a Sonnet-class model and the other's use a small/fast (Haiku-class) model
+
+#### Scenario: Explanation instruction
+
+- **WHEN** a judge call's prompt is built
+- **THEN** it asks for an `explanation` of one sentence (at most 200 characters) naming the clue, rule, or key match that decided the verdict, for accepted and rejected answers alike
+
+### Requirement: Freeform judge verdict parsing and writes
+
+The judge parser SHALL require `correct`, keep a non-empty string `explanation` truncated to 200 characters, and treat a missing, empty, or non-string `explanation` as absent without failing the parse or retrying. For each judged submission the tool SHALL write `correct`, `judgeReason` (the `reason`), and `judgeExplanation` (the `explanation`) through the answering strategy's `applyVerdict`, setting both reason fields on every judge write.
+
+#### Scenario: Team slot verdicts go through applyVerdict
+
+- **GIVEN** a freeform question with `answeringType: "byTeam"` and a pending team slot
+- **WHEN** the slot's answer is judged
+- **THEN** the verdict is written to the team slot through `applyVerdict` (an individual question's verdict is written to the answer row)
+
+#### Scenario: Missing correct fails the parse
+
+- **WHEN** a judge call returns a response with no `correct`
+- **THEN** the parse fails
+
+#### Scenario: Concurrency and legacy rows
+
+- **WHEN** several distinct answers are judged
+- **THEN** the per-answer calls MAY run with bounded concurrency
+- **AND** answer data without `judgeExplanation` reads normally, as a row with no explanation
 
 ### Requirement: `compute_answers` resolves and returns `includeRevealInQuestions`
 
@@ -1036,7 +1244,7 @@ A question carrying `invalidated: true` SHALL be surfaced in the payload's `inva
 
 ### Requirement: Leaderboard and reveal payload carry point totals
 
-The `leaderboard` field of `ProcessRevealResult` SHALL carry `totalPoints` and (when a current season is set) `currentSeasonPoints` on every entry, computed by the shared `computeLeaderboard` helper's points join (questionId → stamped `points`, absence reads 1). Each reveal entry SHALL include `points: number` when its question's stamped value exceeds 1 and omit the field otherwise, and the reveal-prompt directives SHALL document both additions and instruct rendering point totals in the leaderboard table's score cells.
+The `leaderboard` field of `ProcessRevealResult` SHALL carry `totalPoints` and (when a current season is set) `currentSeasonPoints` on every entry, computed by the shared `computeLeaderboard` helper's points join (questionId → stamped `points`, absence reads 1). Each reveal entry SHALL include `points: number` when its question's stamped value exceeds 1 and omit the field otherwise.
 
 #### Scenario: Leaderboard entries expose point totals
 
@@ -1051,14 +1259,25 @@ The `leaderboard` field of `ProcessRevealResult` SHALL carry `totalPoints` and (
 - **WHEN** `compute_answers` reveals the batch
 - **THEN** the first reveal entry includes `points: 2` and the second includes no `points` field
 
+#### Scenario: Reveal-prompt directives cover point totals
+
+- **WHEN** the reveal prompt is built
+- **THEN** its directives document the leaderboard point totals and the per-entry `points` field
+- **AND** they instruct rendering point totals in the leaderboard table's score cells
+
 ### Requirement: Reveal payload carries team standings and team-grouped voters when teams mode is on
 
-`compute_answers` SHALL resolve the effective teams config live at reveal time (same pattern as `tagPlayers`). When teams mode is effectively ON, the payload SHALL additionally include: `teamStandings` (per team: this-round points, current-season points, and all-time points when the team name matches prior stamped rosters), the resolved `teamsScoring` mode, free-agent individual entries, and a `finaleIndividuals: true` signal on the season's last fire when effective `teamsFinaleIndividuals` is `true`. "Last fire" SHALL be determined by the existing season-status mechanism (`isLastFireBeforeSeasonEnd`: the game's next `revealCron` fire lands after the season's `expectedEndAt`) — the same gate that drives the `allTimeRow` end-of-season surface — evaluated at reveal time, so an `expectedEndAt` edit between question and reveal is honored by the reveal. When teams mode is OFF, the payload SHALL be byte-identical to pre-feature behavior.
+`compute_answers` SHALL resolve the effective teams config live at reveal time (same pattern as `tagPlayers`). When teams mode is effectively ON, the payload SHALL additionally include `teamStandings` (per team: this-round, current-season, and all-time points), the resolved `teamsScoring` mode, and free-agent individual entries. When teams mode is OFF, the payload SHALL be byte-identical to pre-feature behavior.
 
 #### Scenario: Teams-on payload
 
 - **WHEN** `compute_answers` runs for a game whose effective `teamsEnabled` is `true` with a non-empty roster
 - **THEN** the result includes `teamStandings` computed via the resolved scoring strategy, alongside the existing individual `leaderboard`
+
+#### Scenario: Team all-time points need a name match
+
+- **WHEN** `compute_answers` runs with teams mode on
+- **THEN** a team's `teamStandings` entry carries all-time points only when the team name matches prior stamped rosters
 
 #### Scenario: Teams-off payload unchanged
 
@@ -1069,6 +1288,16 @@ The `leaderboard` field of `ProcessRevealResult` SHALL carry `totalPoints` and (
 
 - **WHEN** the reveal is the season's last fire and effective `teamsFinaleIndividuals` is `true`
 - **THEN** the payload instructs the prompt to append the classic individual leaderboard below the team tables
+
+### Requirement: Teams finale-individuals signal on the season's last fire
+
+When teams mode is effectively ON and effective `teamsFinaleIndividuals` is `true`, the payload SHALL include a `finaleIndividuals: true` signal on the season's last fire. "Last fire" SHALL be determined by the existing season-status mechanism (`isLastFireBeforeSeasonEnd`: the game's next `revealCron` fire lands after the season's `expectedEndAt`) — the same gate that drives the `allTimeRow` end-of-season surface — evaluated at reveal time.
+
+#### Scenario: expectedEndAt edit between question and reveal is honored
+
+- **GIVEN** teams mode ON with effective `teamsFinaleIndividuals: true`, and the season's `expectedEndAt` is edited after the question is posted so that the game's next `revealCron` fire lands after it
+- **WHEN** `compute_answers` runs the reveal
+- **THEN** the payload carries `finaleIndividuals: true`
 
 ### Requirement: Voter buckets group by team verdict
 
@@ -1086,20 +1315,21 @@ When teams mode is ON, each reveal entry's voter buckets SHALL present teams ins
 
 ### Requirement: `compute_answers` reports seasonless wind-down eligibility
 
-The `compute_answers` payload SHALL include an optional `windDown: { eligible: true }` field — the seasonless analog of `seasonStatus.isLastFireOfSeason` — emitted IF AND ONLY IF all of:
-
-1. The game has NO active season (seasons disabled workspace-wide, or the game's timeline is in a gap).
-2. The game's `disableAfterRound` is `true`.
-3. After this call's processing, zero unrevealed posted questions remain for the game (the board is cleared).
-
-When any condition fails, the field SHALL be absent (never `{ eligible: false }`). The field is REPORT-ONLY: `compute_answers` performs no config mutation and no disable — the caller invokes `end_season` separately, whose seasonless branch performs the wind-down (mirroring the existing report-only `seasonStatus` / rollover split). When the game has an active season, `windDown` SHALL be absent regardless of the flag — the season branch of `end_season` owns wind-down there, gated by `isLastFireOfSeason`.
+The `compute_answers` payload SHALL include an optional `windDown: { eligible: true }` field — the seasonless analog of `seasonStatus.isLastFireOfSeason` — IF AND ONLY IF the game has NO active season, the game's `disableAfterRound` is `true`, and after this call's processing zero unrevealed posted questions remain for the game (the board is cleared). Otherwise the field SHALL be absent (never `{ eligible: false }`).
 
 #### Scenario: Eligible after a board-clearing seasonless reveal
 
 - **GIVEN** a seasonless game with `disableAfterRound: true`
 - **WHEN** `compute_answers` processes the last unrevealed question
 - **THEN** the payload carries `windDown: { eligible: true }`
-- **AND** the tool performs no config write
+- **AND** the tool performs no config write and no disable
+- **AND** the caller invokes `end_season` separately, whose seasonless branch performs the wind-down (mirroring the existing report-only `seasonStatus` / rollover split)
+
+#### Scenario: No active season covers disabled seasons and timeline gaps
+
+- **GIVEN** a game with `disableAfterRound: true` whose board is cleared, where seasons are disabled workspace-wide OR the game's timeline is in a gap
+- **WHEN** `compute_answers` runs
+- **THEN** the game counts as having no active season and the payload carries `windDown: { eligible: true }`
 
 #### Scenario: Absent while questions remain
 
@@ -1117,11 +1347,11 @@ When any condition fails, the field SHALL be absent (never `{ eligible: false }`
 
 - **GIVEN** a game with an active season and `disableAfterRound: true`
 - **WHEN** `compute_answers` runs
-- **THEN** the payload carries no `windDown` field (the seasons path owns wind-down via `end_season`)
+- **THEN** the payload carries no `windDown` field regardless of the flag (the season branch of `end_season` owns wind-down there, gated by `isLastFireOfSeason`)
 
 ### Requirement: Freeform Voters Flag Alternate Solves
 
-In the `compute_answers` / `process_reveal_answers` result, each entry of a freeform question's `voters.correct[]` whose stored `judgeReason` is `alternate-solve` SHALL carry `alternateSolve: true`. Entries for answers accepted on the key SHALL NOT carry the field. The flag SHALL be present whenever the `correct` bucket itself is present for the question's `revealResponses` mode, including the mode that withholds `answerText`; it SHALL be absent when the mode exposes no correct/incorrect buckets. In teams mode, a `teamVoters.correctTeams[]` entry SHALL carry `alternateSolve: true` when any member's accepted answer was an alternate solve, plus `alternateAnswerTexts: string[]` naming those answers when the mode exposes answer text; flagged free agents keep their own flag. The tool description SHALL document these fields.
+In the `compute_answers` / `process_reveal_answers` result, each entry of a freeform question's `voters.correct[]` whose stored `judgeReason` is `alternate-solve` SHALL carry `alternateSolve: true` whenever the `correct` bucket itself is present for the question's `revealResponses` mode. In teams mode, a `teamVoters.correctTeams[]` entry SHALL carry `alternateSolve: true` when any member's accepted answer was an alternate solve.
 
 #### Scenario: Alternate solve flagged
 
@@ -1152,6 +1382,17 @@ In the `compute_answers` / `process_reveal_answers` result, each entry of a free
 
 - **WHEN** the same question is revealed under `"just-correctness"`
 - **THEN** the team entry carries `alternateSolve: true` and no `alternateAnswerTexts`
+
+#### Scenario: Free agent keeps its own flag
+
+- **WHEN** a teams-mode freeform question is revealed and a free agent's correct row has `judgeReason: "alternate-solve"`
+- **THEN** the free agent's own entry carries `alternateSolve: true`
+
+#### Scenario: Tool description documents the fields
+
+- **WHEN** the `compute_answers` tool description is read
+- **THEN** it documents `alternateSolve` and `alternateAnswerTexts`
+- **AND** `alternateAnswerTexts: string[]` names a team's alternate-solve answers only when the mode exposes answer text
 
 #### Scenario: Boolean and choice questions unaffected
 

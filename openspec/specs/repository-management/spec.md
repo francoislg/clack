@@ -1,7 +1,7 @@
 # repository-management Specification
 
 ## Purpose
-TBD - created by archiving change add-slack-reaction-bot. Update Purpose after archive.
+Covers how Clack manages the repositories it answers about: configuration, cloning with GitHub App authentication, storage location, periodic sync, on-demand history deepening, and the worktree lifecycle and branch naming used for code changes.
 ## Requirements
 ### Requirement: Repository Cloning
 The system SHALL clone configured repositories to the local filesystem on startup.

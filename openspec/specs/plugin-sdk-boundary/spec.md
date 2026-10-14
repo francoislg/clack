@@ -8,7 +8,13 @@ Defines the three-layer plugin architecture (plugins / plugins-sdk / plugins-cor
 
 ### Requirement: Three-Layer Plugin Architecture
 
-The plugin subsystem SHALL be laid out in three sibling directories: `src/plugins/` contains ONLY plugin directories (plus `CLAUDE.md`); `src/plugins-sdk/` is the plugin-facing SDK — its top-level files are the importable surface (`sdk.ts` façade, `testHelpers.ts` test surface, and the leaf modules `toolResults.ts`, `zodResult.ts`, `imageSearchResult.ts`), while `plugins-sdk/internal/` holds the implementation (`factory.ts`, `cron.ts`, `messaging.ts`, `users.ts`, `memory.ts`) that plugins can never import; `src/plugins-core/` holds the core-facing plugin loader (`registry.ts`, `state.ts`) and the boundary guard.
+The plugin subsystem SHALL be laid out in three sibling directories: `src/plugins/` contains ONLY plugin directories (plus `CLAUDE.md`); `src/plugins-sdk/` is the plugin-facing SDK — its top-level files are the importable surface, while `plugins-sdk/internal/` holds the implementation that plugins can never import; `src/plugins-core/` holds the core-facing plugin loader (`registry.ts`, `state.ts`) and the boundary guard.
+
+#### Scenario: plugins-sdk file layout
+
+- **WHEN** the `src/plugins-sdk/` directory is listed
+- **THEN** its top-level importable surface is the `sdk.ts` façade, the `testHelpers.ts` test surface, and the leaf modules `toolResults.ts`, `zodResult.ts`, `imageSearchResult.ts`
+- **AND** `plugins-sdk/internal/` holds the implementation (`factory.ts`, `cron.ts`, `messaging.ts`, `users.ts`, `memory.ts`)
 
 #### Scenario: plugins/ holds only plugins
 
@@ -56,7 +62,17 @@ A file under `src/plugins/<name>/**` (where `<name>` is any directory of `src/pl
 
 ### Requirement: Static Boundary Guard Test
 
-The repository SHALL contain a guard test (`src/plugins-core/pluginBoundary.guard.test.ts`) that statically enforces the one-surface rule by extracting every import/export-from/dynamic-import specifier from every `*.ts` file under `src/plugins/<name>/**` and resolving relative specifiers against the importing file's location. The guard SHALL have an empty exception list and SHALL NOT provide any per-file exemption mechanism beyond the two structural rules (integration-test exemption, plugins-sdk surface definition). The guard runs as part of `npm test`, which the pre-commit hook executes — a violation is uncommittable.
+The repository SHALL contain a guard test (`src/plugins-core/pluginBoundary.guard.test.ts`) that statically enforces the one-surface rule by extracting every import/export-from/dynamic-import specifier from every `*.ts` file under `src/plugins/<name>/**` and resolving relative specifiers against the importing file's location. The guard SHALL have an empty exception list.
+
+#### Scenario: No per-file exemption mechanism
+
+- **WHEN** a plugin file violates the one-surface rule
+- **THEN** no per-file exemption mechanism is available beyond the two structural rules (integration-test exemption, plugins-sdk surface definition)
+
+#### Scenario: Violation is uncommittable
+
+- **WHEN** a commit is attempted with a boundary violation
+- **THEN** the guard runs as part of `npm test`, which the pre-commit hook executes, so the commit is rejected
 
 #### Scenario: Guard resolves rather than pattern-matches
 
@@ -70,7 +86,12 @@ The repository SHALL contain a guard test (`src/plugins-core/pluginBoundary.guar
 
 ### Requirement: In-Editor Boundary Lint (partial, non-authoritative)
 
-The oxlint config SHALL carry a `no-restricted-imports` override scoped to `src/plugins/**/*.ts` banning specifier patterns `**/plugins-sdk/internal/**` and `**/plugins-core/**`, with messages pointing at the guard and the grow-the-surface remedy, and `*.integration.test.ts` files exempt (existing override ordering). This is in-editor feedback only for the two textually-unambiguous cases; the guard test is the authority, because general escape detection is resolution-dependent (a text pattern cannot distinguish a plugin's own `tools/` or `slack.ts` from core directories of the same name).
+The oxlint config SHALL carry a `no-restricted-imports` override scoped to `src/plugins/**/*.ts` banning specifier patterns `**/plugins-sdk/internal/**` and `**/plugins-core/**`, with messages pointing at the guard and the grow-the-surface remedy, and `*.integration.test.ts` files exempt (existing override ordering). The guard test SHALL remain the authority.
+
+#### Scenario: Lint covers only the textually-unambiguous cases
+
+- **WHEN** a plugin file escapes the boundary through any other specifier
+- **THEN** the lint gives no feedback; it is in-editor feedback only for the two textually-unambiguous cases, because general escape detection is resolution-dependent (a text pattern cannot distinguish a plugin's own `tools/` or `slack.ts` from core directories of the same name)
 
 #### Scenario: Lint flags an internal import as you type
 
@@ -79,9 +100,12 @@ The oxlint config SHALL carry a `no-restricted-imports` override scoped to `src/
 
 ### Requirement: SDK Surface Layout and Leaf Discipline
 
-`src/plugins-sdk/` SHALL expose the plugin-facing surface at its top level: the `sdk.ts` façade, the `testHelpers.ts` test surface, and the pure leaf modules. Leaf modules (`toolResults.ts`, `zodResult.ts`, `imageSearchResult.ts`) SHALL import nothing that resolves inside `src/` (npm packages and node builtins only), enforced by the guard (which also fails if its leaf list names a missing file). Everything in `plugins-sdk/internal/` is bridge code and MAY import bot core.
+`src/plugins-sdk/` SHALL expose the plugin-facing surface at its top level: the `sdk.ts` façade, the `testHelpers.ts` test surface, and the pure leaf modules. Leaf modules (`toolResults.ts`, `zodResult.ts`, `imageSearchResult.ts`) SHALL import nothing that resolves inside `src/` (npm packages and node builtins only), enforced by the guard. Everything in `plugins-sdk/internal/` is bridge code and MAY import bot core.
 
-Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**: only `import type` declarations and pure modules (leaves, zod-schema-level Slack block tooling), never a value import that evaluates the bot-core module graph — this is what makes value-importing the façade safe from any plugin file. The SDK implementation (`createClackSdk` and its core wiring) lives in `plugins-sdk/internal/factory.ts` and is consumed by core (`plugins-core/registry.ts`), never by plugins.
+#### Scenario: Leaf list names a missing file
+
+- **WHEN** the guard's leaf list names a file that does not exist
+- **THEN** the boundary guard test fails
 
 #### Scenario: Leaf gains a core import
 
@@ -93,9 +117,25 @@ Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**:
 - **WHEN** `src/plugins-sdk/internal/factory.ts` imports `src/config.js`
 - **THEN** the guard does not flag it (internal is the sanctioned core-facing layer)
 
+### Requirement: Import-Time Light SDK Façade
+
+Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**: only `import type` declarations and pure modules (leaves, zod-schema-level Slack block tooling), never a value import that evaluates the bot-core module graph — this is what makes value-importing the façade safe from any plugin file.
+
+#### Scenario: SDK implementation lives in internal
+
+- **WHEN** the SDK instance is constructed
+- **THEN** the implementation (`createClackSdk` and its core wiring) lives in `plugins-sdk/internal/factory.ts` and is consumed by core (`plugins-core/registry.ts`), never by plugins
+
 ### Requirement: SDK Façade Module Surface
 
-`src/plugins-sdk/sdk.ts` SHALL export, at module level, every pure helper and type that plugin code legitimately needs, so a plugin developer can get everything from one import. The façade SHALL include at minimum: `textResult`, `errorResult`, `MAX_TOOL_OUTPUT_CHARS` (from `toolResults.ts`); `zodErrorToResult` + `Result` (from `zodResult.ts`); the image-search result contract (from `imageSearchResult.ts`); the block tooling `BlockSchema`, `ALLOWED_BLOCK_TYPES`, `validateBlocks`, `postStructuredMessage`, `notificationText`, plus the `Block` and `SlackBlocks` types (from `src/slack/`); and the cron persistence types `CronJob`, `SkipDate`, `CreateCronJobParams`, `UpdateCronJobParams` (type re-exports from `src/cronJobs.ts`, used by plugin tests to type fake cron deps). Re-exports SHALL preserve the original public names and signatures.
+`src/plugins-sdk/sdk.ts` SHALL export, at module level, every pure helper and type that plugin code legitimately needs, so a plugin developer can get everything from one import. Re-exports SHALL preserve the original public names and signatures.
+
+#### Scenario: Minimum façade exports
+
+- **WHEN** a plugin imports from the façade
+- **THEN** it finds at minimum: `textResult`, `errorResult`, `MAX_TOOL_OUTPUT_CHARS` (from `toolResults.ts`); `zodErrorToResult` + `Result` (from `zodResult.ts`); the image-search result contract (from `imageSearchResult.ts`)
+- **AND** the block tooling `BlockSchema`, `ALLOWED_BLOCK_TYPES`, `validateBlocks`, `postStructuredMessage`, `notificationText`, plus the `Block` and `SlackBlocks` types (from `src/slack/`)
+- **AND** the cron persistence types `CronJob`, `SkipDate`, `CreateCronJobParams`, `UpdateCronJobParams` (type re-exports from `src/cronJobs.ts`, used by plugin tests to type fake cron deps)
 
 #### Scenario: Plugin builds a tool result via the façade
 
@@ -114,7 +154,7 @@ Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**:
 
 ### Requirement: Single Implementation for Shared Helpers
 
-`textResult`/`errorResult`/`MAX_TOOL_OUTPUT_CHARS` SHALL have exactly one implementation, in `src/plugins-sdk/toolResults.ts`; `src/tools/helpers.ts` SHALL delegate to it (re-export) so existing core call sites are unchanged. Likewise `parseToolResult`/`toolResultText` SHALL have exactly one implementation, in `src/plugins-sdk/testHelpers.ts`, with `src/tools/testHelpers.ts` delegating. The per-plugin duplicate copies of `textResult`/`errorResult` (formerly in `src/plugins/casual-talk/helpers.ts` and `src/plugins/idler/helpers.ts`) SHALL be removed, with their call sites switched to the SDK surface.
+`textResult`/`errorResult`/`MAX_TOOL_OUTPUT_CHARS` SHALL have exactly one implementation, in `src/plugins-sdk/toolResults.ts`; `src/tools/helpers.ts` SHALL delegate to it (re-export) so existing core call sites are unchanged. Likewise `parseToolResult`/`toolResultText` SHALL have exactly one implementation, in `src/plugins-sdk/testHelpers.ts`, with `src/tools/testHelpers.ts` delegating.
 
 #### Scenario: Core and plugin share one envelope implementation
 
@@ -125,6 +165,7 @@ Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**:
 
 - **WHEN** the repository is searched for `export function textResult`
 - **THEN** exactly one definition exists (`src/plugins-sdk/toolResults.ts`)
+- **AND** `src/plugins/casual-talk/helpers.ts` and `src/plugins/idler/helpers.ts` hold no copy of `textResult`/`errorResult`; their call sites use the SDK surface
 
 ### Requirement: Test-Helper Surface
 
@@ -137,7 +178,17 @@ Despite being the surface's anchor, `sdk.ts` SHALL remain **import-time light**:
 
 ### Requirement: Documented Boundary With Sanctioned Façade Exception
 
-`src/plugins/CLAUDE.md` SHALL state the one-surface rule in its hard-rules section, name the guard test as the enforcement mechanism (replacing the "a future lint/check may enforce these rules" wording), and document that the façade's export block in `plugins-sdk/sdk.ts` is the single sanctioned exception to the repository's no-re-export rule. The documented remedy for a missing capability SHALL be growing the SDK surface (module export if pure, instance member wired through `internal/factory.ts` if stateful), never adding a guard exception.
+`src/plugins/CLAUDE.md` SHALL state the one-surface rule in its hard-rules section, name the guard test as the enforcement mechanism, and document that the façade's export block in `plugins-sdk/sdk.ts` is the single sanctioned exception to the repository's no-re-export rule. The documented remedy for a missing capability SHALL be growing the SDK surface, never adding a guard exception.
+
+#### Scenario: Documented remedy for a missing capability
+
+- **WHEN** a developer reads the documented remedy for a missing capability
+- **THEN** it is a module export if the capability is pure, or an instance member wired through `internal/factory.ts` if stateful
+
+#### Scenario: Enforcement is stated, not deferred
+
+- **WHEN** a developer reads the hard-rules section of `src/plugins/CLAUDE.md`
+- **THEN** it names the guard test as the enforcement mechanism and does not carry the "a future lint/check may enforce these rules" wording
 
 #### Scenario: Docs match enforcement
 

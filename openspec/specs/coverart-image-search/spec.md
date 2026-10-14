@@ -5,12 +5,13 @@ Keyless album-cover MCP tool for visual trivia: `find_album` resolves a query th
 ## Requirements
 ### Requirement: Single keyless album-cover MCP tool
 
-The plugin SHALL expose one MCP tool, `find_album`, on its always-on default server. It SHALL accept one required argument `query: string` (non-empty, ≤ 200 characters; longer queries SHALL be rejected with a structured error). The tool's DESCRIPTION SHALL identify it as a keyless album-cover source backed by MusicBrainz + the Cover Art Archive, good for "what album is this cover?" with an `artist album` or album-title query, so trivia — which discovers image sources by description, not by tool name — selects it for music-cover categories. The plugin SHALL be keyless: it loads and operates with no API key and no configuration.
+The plugin SHALL expose one MCP tool, `find_album`, on its always-on default server. It SHALL accept one required argument `query: string` (non-empty, ≤ 200 characters; longer queries SHALL be rejected with a structured error). The tool's DESCRIPTION SHALL identify it as a keyless album-cover source backed by MusicBrainz + the Cover Art Archive. The plugin SHALL be keyless: it loads and operates with no API key and no configuration.
 
 #### Scenario: Album-cover category routes to find_album
 
 - **GIVEN** trivia's visual research subflow has a rolled music-cover category
-- **AND** `find_album`'s description is present in Claude's tool list
+- **AND** `find_album`'s description is present in Claude's tool list, describing it as good for "what album is this cover?" with an `artist album` or album-title query
+- **AND** trivia discovers image sources by description, not by tool name
 - **WHEN** Claude reads the descriptions to pick a tool
 - **THEN** Claude calls `find_album` with a query naming the album (e.g. `"Pink Floyd Dark Side of the Moon"`)
 
@@ -26,13 +27,13 @@ The plugin SHALL expose one MCP tool, `find_album`, on its always-on default ser
 
 ### Requirement: Two-hop resolution — MusicBrainz release-group then Cover Art Archive
 
-`find_album` SHALL resolve a cover as follows:
+`find_album` SHALL search MusicBrainz `release-group` for the query, then iterate the returned release-groups in rank order, fetching each one's Cover Art Archive front cover and selecting the first that returns an image. It SHALL attempt the CAA fetch on at most the first 3 candidate release-groups, and SHALL return `{ kind: "notFound" }` when none in that budget yields a cover or when MusicBrainz returns zero release-groups.
 
-1. Search MusicBrainz `release-group` for the query (`https://musicbrainz.org/ws/2/release-group/?query=<enc>&fmt=json&limit=10`).
-2. Iterate the returned release-groups in rank order; for each, fetch `https://coverartarchive.org/release-group/<mbid>/front-500`.
-3. The first release-group whose CAA fetch returns an image is selected. A release-group with no cover art (CAA 404) SHALL cause the plugin to advance to the next candidate.
-4. The plugin SHALL attempt the CAA fetch on at most the first 3 candidate release-groups; when none in that budget yields a cover, it SHALL return `{ kind: "notFound" }`.
-5. When MusicBrainz returns zero release-groups, the tool SHALL return `{ kind: "notFound" }`.
+#### Scenario: Request URLs
+
+- **WHEN** `find_album` resolves a query
+- **THEN** the search request is `https://musicbrainz.org/ws/2/release-group/?query=<enc>&fmt=json&limit=10`
+- **AND** each candidate's cover fetch is `https://coverartarchive.org/release-group/<mbid>/front-500`
 
 #### Scenario: Top release-group has a cover
 
@@ -44,7 +45,7 @@ The plugin SHALL expose one MCP tool, `find_album`, on its always-on default ser
 
 - **GIVEN** MusicBrainz's top release-group (MBID `a`) returns CAA 404 and the 2nd (MBID `b`) has a cover
 - **WHEN** `find_album` iterates
-- **THEN** the 2nd is selected; `subjectId` is `coverart:rg-b`
+- **THEN** the 2nd is selected; `subjectId` is `coverart:rg-b` (a release-group with no cover art, CAA 404, makes the plugin advance to the next candidate)
 
 #### Scenario: No cover within the budget — notFound
 
@@ -58,12 +59,19 @@ The plugin SHALL expose one MCP tool, `find_album`, on its always-on default ser
 
 ### Requirement: Multimodal data-mode return per the visual-questions contract
 
-On success, `find_album` SHALL return a multimodal MCP tool result containing:
+On success, `find_album` SHALL return a multimodal MCP tool result containing an **image content block** in data mode and a **text content block** with JSON metadata. `imageUrl` SHALL be the canonical CAA cover URL (`https://coverartarchive.org/release-group/<mbid>/front-500` — NOT the post-redirect target) whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks.
 
-1. An **image content block** in data mode: `{ "type": "image", "data": "<base64 of the downloaded CAA cover>", "mimeType": "image/<jpeg|png|webp>" }` (MIME from `Content-Type`, fallback to the URL extension).
-2. A **text content block** with JSON metadata: `{ "source": "coverart", "subjectId": "coverart:rg-<mbid>", "title": "<artist> – <album>", "imageUrl": "<CAA cover URL>", "license": "unknown", "attribution": "via Cover Art Archive", "format": "data" }`.
+#### Scenario: Content block shapes
 
-`imageUrl` SHALL be the canonical CAA cover URL (`https://coverartarchive.org/release-group/<mbid>/front-500` — NOT the post-redirect target, so the same album always yields the same `imageUrl`) whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks.
+- **WHEN** `find_album` succeeds
+- **THEN** the image block is `{ "type": "image", "data": "<base64 of the downloaded CAA cover>", "mimeType": "image/<jpeg|png|webp>" }` (MIME from `Content-Type`, fallback to the URL extension)
+- **AND** the text block is `{ "source": "coverart", "subjectId": "coverart:rg-<mbid>", "title": "<artist> – <album>", "imageUrl": "<CAA cover URL>", "license": "unknown", "attribution": "via Cover Art Archive", "format": "data" }`
+
+#### Scenario: Same album yields the same imageUrl
+
+- **GIVEN** the CAA cover URL redirects to another location
+- **WHEN** `find_album` resolves the same album twice
+- **THEN** both results carry the same canonical `imageUrl`, not the post-redirect target
 
 #### Scenario: Successful album lookup is multimodal
 
@@ -135,15 +143,16 @@ On selecting a cover, the plugin SHALL download the CAA image bytes, detecting M
 
 ### Requirement: Structured error returns on failure
 
-The plugin SHALL return a structured error (matching the visual-questions `SourceError` shape) on every failure mode and SHALL NOT throw out of the tool call:
+The plugin SHALL return a structured error (matching the visual-questions `SourceError` shape) on every failure mode and SHALL NOT throw out of the tool call. The plugin SHALL NOT return `keyMissing` (it is keyless).
 
-- `notFound` — zero MusicBrainz results, or no cover within the candidate budget.
-- `rateLimit` — 429/503 persists after bounded retries (MusicBrainz or CAA).
-- `network` — 5xx (after retry), timeout, connection failure, or an image-download transport failure.
-- `unsupportedFormat` — selected cover is SVG or exceeds the 5 MB cap.
-- `unknown` — 200 with valid JSON but a missing/malformed `release-groups` array, or a non-image download `Content-Type`.
+#### Scenario: Failure mode to error kind
 
-The plugin SHALL NOT return `keyMissing` (it is keyless).
+- **WHEN** a `find_album` call fails
+- **THEN** zero MusicBrainz results, or no cover within the candidate budget, yields `notFound`
+- **AND** 429/503 persisting after bounded retries (MusicBrainz or CAA) yields `rateLimit`
+- **AND** 5xx (after retry), timeout, connection failure, or an image-download transport failure yields `network`
+- **AND** a selected cover that is SVG or exceeds the 5 MB cap yields `unsupportedFormat`
+- **AND** a 200 with valid JSON but a missing/malformed `release-groups` array, or a non-image download `Content-Type`, yields `unknown`
 
 #### Scenario: MusicBrainz 5xx — network
 

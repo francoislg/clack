@@ -89,31 +89,45 @@ The body of the `trivia:management` admin instruction SHALL document all seven c
 
 ### Requirement: Management instruction covers correcting an already-posted batch
 
-The `TRIVIA_MANAGEMENT_INSTRUCTION` SHALL include guidance for applying a config change to an ALREADY-POSTED batch. The guidance SHALL state that:
-
-- Config edits via `upsert_game` / `upsert_season` / `set_workspace_config` (including `revealResponses` and `judgeLeniency`) take effect for FUTURE batches only — they do NOT retroactively change a batch that is already posted, and that is the default, intended behavior.
-- Reprocessing an already-posted batch is a SEPARATE, EXPLICIT, admin-initiated action. The instruction SHALL direct Claude to reprocess ONLY when the admin explicitly asks to update/fix/re-apply something to already-posted questions, and SHALL forbid reprocessing automatically, as a follow-up to a plain config edit, or on Claude's own initiative. After a normal config edit Claude SHALL NOT reprocess — at most it may note the change affects future batches and offer to update the posted batch.
-- When the admin explicitly asks, the path is: `compute_answers` in reprocess mode targeting that batch (`reprocessBatchId`, or `reprocessQuestionIds`), then `refresh_question_cards` with the returned `batchId`. Reprocessing re-stamps the current `revealResponses` / `judgeLeniency` and (for freeform) re-judges the retained answers.
-- The reveal cron SHALL NOT be re-run via `run_scheduled_message_now` to apply a config change to a posted batch.
-- A change to a posted batch SHALL NOT be reported as done unless it was actually reprocessed (no claiming an effect the tools did not produce).
+The `TRIVIA_MANAGEMENT_INSTRUCTION` SHALL include guidance for applying a config change to an ALREADY-POSTED batch, stating that config edits via `upsert_game` / `upsert_season` / `set_workspace_config` (including `revealResponses` and `judgeLeniency`) take effect for FUTURE batches only: they do NOT retroactively change a batch that is already posted, and that is the default, intended behavior.
 
 #### Scenario: Instruction documents the reprocess path and prohibitions
 
 - **WHEN** the assembled `TRIVIA_MANAGEMENT_INSTRUCTION` is inspected
 - **THEN** it contains a section on correcting an already-posted batch that names the `compute_answers` reprocess → `refresh_question_cards` flow
 - **AND** it states that config edits only affect future batches
-- **AND** it prohibits using `run_scheduled_message_now` to apply a config change to a posted batch
-- **AND** it instructs not to claim a posted batch changed unless it was reprocessed
+- **AND** it prohibits re-running the reveal cron via `run_scheduled_message_now` to apply a config change to a posted batch
+- **AND** it instructs not to report a change to a posted batch as done unless it was actually reprocessed (no claiming an effect the tools did not produce)
+
+#### Scenario: Instruction details the explicit reprocess path
+
+- **WHEN** the assembled `TRIVIA_MANAGEMENT_INSTRUCTION` is inspected
+- **THEN** it gives the path for an explicit admin request: `compute_answers` in reprocess mode targeting that batch (`reprocessBatchId`, or `reprocessQuestionIds`), then `refresh_question_cards` with the returned `batchId`
+- **AND** it states that reprocessing re-stamps the current `revealResponses` / `judgeLeniency` and (for freeform) re-judges the retained answers
 
 #### Scenario: Instruction gates reprocessing to explicit admin requests only
 
 - **WHEN** the assembled `TRIVIA_MANAGEMENT_INSTRUCTION` is inspected
 - **THEN** it states reprocessing a posted batch is a separate, explicit, admin-initiated action
-- **AND** it forbids reprocessing automatically or as a follow-up to a plain config edit
+- **AND** it directs Claude to reprocess ONLY when the admin explicitly asks to update/fix/re-apply something to already-posted questions
+- **AND** it forbids reprocessing automatically, as a follow-up to a plain config edit, or on Claude's own initiative
+- **AND** after a normal config edit it directs Claude not to reprocess, at most noting the change affects future batches and offering to update the posted batch
 
 ### Requirement: Upsert tools accept the four teams fields
 
-`upsert_game`, `upsert_season`, and `set_workspace_config` SHALL accept `teams`, `teamsEnabled`, `teamsFinaleIndividuals`, and `teamsScoring` at their respective tiers with the standard semantics: omit keeps the existing value, explicit `null` clears the field from that tier, and a provided value is validated (roster validation per trivia-teams; `teamsScoring` must be a registered mode) then replaces. Writing `teamsEnabled: true` without a roster at that tier SHALL be accepted as valid staging (the roster may live at, or later arrive at, another tier); the empty-effective-roster check is a RUNTIME gate surfaced as a `list_games` warning, never a write-time rejection. Shadowing detection SHALL cover the teams fields, so a game-tier write masked by a season-tier value returns `shadowedBy`.
+`upsert_game`, `upsert_season`, and `set_workspace_config` SHALL accept `teams`, `teamsEnabled`, `teamsFinaleIndividuals`, and `teamsScoring` at their respective tiers with the standard semantics: omit keeps the existing value, explicit `null` clears the field from that tier, and a provided value is validated then replaces. Shadowing detection SHALL cover the teams fields, so a game-tier write masked by a season-tier value returns `shadowedBy`.
+
+#### Scenario: Provided values are validated before replacing
+
+- **WHEN** an admin provides a value for one of the teams fields
+- **THEN** a roster is validated per trivia-teams and `teamsScoring` must be a registered mode
+- **AND** a valid value replaces the existing one at that tier
+
+#### Scenario: Enabling without a roster is valid staging
+
+- **WHEN** an admin writes `teamsEnabled: true` without a roster at that tier
+- **THEN** the write is accepted as valid staging (the roster may live at, or later arrive at, another tier)
+- **AND** the empty-effective-roster check is a RUNTIME gate surfaced as a `list_games` warning, never a write-time rejection
 
 #### Scenario: Set roster and enable on the current season
 

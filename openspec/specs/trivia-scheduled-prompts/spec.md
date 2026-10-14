@@ -10,17 +10,6 @@ The trivia plugin generates its scheduled-run prompts (question posting, answer 
 
 Cron jobs reconciled by `sdk.reconcileCronJobs("trivia", specs)` from `config.trivia.games[]` SHALL carry full prompts inlined by `buildGameSpecs()`. Each spec's `prompt` SHALL embed the game's `name` at the top (`"Game: <name>. ..."`) and pass `game: "<name>"` literally to every trivia tool call referenced in the prompt's step sequence.
 
-The prompt text itself SHALL come from constants in `src/plugins/trivia/scheduledPrompts.ts`:
-
-- `SEND_QUESTIONS_INSTRUCTIONS` for the question-posting spec (`<name>:question`). Unchanged: this prompt remains the substantive Claude-driven flow for generating, validating, and posting a new question.
-- `PROCESS_REVEAL_INSTRUCTIONS` for the reveal spec (`<name>:reveal`). This is a **renderer brief**, not a step-by-step orchestration prompt. It SHALL direct Claude to perform exactly two actions: (a) call `process_reveal_answers(game: "<name>")` and read its returned payload, then (b) render the payload as a Slack reveal using the Game Show Presenter persona via `submit_response`.
-
-Each constant SHALL contain a `{game}` placeholder (used at every tool-call step that takes a `game` arg, plus a header line). `buildGameSpecs()` SHALL substitute `{game}` with the spec's `name` before assigning to `CronJobSpec.prompt`.
-
-The persona directive ("PERSONA: You are a charismatic Game Show Presenter!...") SHALL be preserved at the top of both prompt constants. The substantive step flow for the question post (research, polarity self-check, duplicate check, difficulty gate, save, format, deliver) SHALL be preserved. For the reveal, the prompt is now structurally short — the deterministic work (find the pending question, fetch reactions, exclude bot + cheaters + multi-react voters, score answers, fetch the leaderboard, run season rollover when applicable) is performed inside `process_reveal_answers`; the prompt SHALL NOT enumerate these steps.
-
-The `getProcessResponsesInstructions(seasonsEnabled)` function, the `buildSeasonsAwarePrompt()` helper, the `SEASONS_CHECK_STEP` constant, and the `SEASONS_LEADERBOARD_OVERRIDE` constant SHALL be removed. The reveal prompt is no longer seasons-aware via prompt mutation; seasons-specific rendering decisions are driven by the `seasonStatus` field of the tool's returned payload.
-
 #### Scenario: buildGameSpecs substitutes the game name into both prompts
 
 - **GIVEN** `config.trivia.games[]` contains `{ name: "main", questionCron: "0 9 * * *", revealCron: "0 17 * * *", timezone: "UTC", channel: "C123", enabled: true }`
@@ -42,36 +31,97 @@ The `getProcessResponsesInstructions(seasonsEnabled)` function, the `buildSeason
 - **THEN** the `main:question` spec's prompt contains `game: "main"` and NOT `game: "sandbox"`
 - **AND** the `sandbox:question` spec's prompt contains `game: "sandbox"` and NOT `game: "main"`
 
+#### Scenario: Question spec prompt comes from SEND_QUESTIONS_INSTRUCTIONS
+
+- **WHEN** `buildGameSpecs()` builds the question-posting spec (`<name>:question`)
+- **THEN** its prompt text comes from the `SEND_QUESTIONS_INSTRUCTIONS` constant in `src/plugins/trivia/scheduledPrompts.ts`
+- **AND** this prompt is the substantive Claude-driven flow for generating, validating, and posting a new question
+- **AND** the substantive step flow for the question post (research, polarity self-check, duplicate check, difficulty gate, save, format, deliver) SHALL be preserved
+
+#### Scenario: Reveal spec prompt is a renderer brief
+
+- **WHEN** `buildGameSpecs()` builds the reveal spec (`<name>:reveal`)
+- **THEN** its prompt text comes from the `PROCESS_REVEAL_INSTRUCTIONS` constant in `src/plugins/trivia/scheduledPrompts.ts`
+- **AND** it is a **renderer brief**, not a step-by-step orchestration prompt
+- **AND** it SHALL direct Claude to perform exactly two actions: (a) call `process_reveal_answers(game: "<name>")` and read its returned payload, then (b) render the payload as a Slack reveal using the Game Show Presenter persona via `submit_response`
+
+#### Scenario: Prompt constants carry a {game} placeholder
+
+- **WHEN** `buildGameSpecs()` assigns a prompt constant to `CronJobSpec.prompt`
+- **THEN** each constant SHALL contain a `{game}` placeholder (used at every tool-call step that takes a `game` arg, plus a header line)
+- **AND** `buildGameSpecs()` SHALL substitute `{game}` with the spec's `name` before assigning to `CronJobSpec.prompt`
+
+#### Scenario: Prompt constants open with the persona directive
+
+- **WHEN** either prompt constant is read
+- **THEN** the persona directive ("PERSONA: You are a charismatic Game Show Presenter!...") SHALL be preserved at the top of both prompt constants
+
+#### Scenario: Reveal prompt does not enumerate deterministic reveal steps
+
+- **WHEN** the reveal prompt is built
+- **THEN** it is structurally short — the deterministic work (find the pending question, fetch reactions, exclude bot + cheaters + multi-react voters, score answers, fetch the leaderboard, run season rollover when applicable) is performed inside `process_reveal_answers`
+- **AND** the prompt SHALL NOT enumerate these steps
+
+#### Scenario: Reveal prompt is not seasons-aware via prompt mutation
+
+- **WHEN** the reveal prompt is built with seasons enabled
+- **THEN** the `getProcessResponsesInstructions(seasonsEnabled)` function, the `buildSeasonsAwarePrompt()` helper, the `SEASONS_CHECK_STEP` constant, and the `SEASONS_LEADERBOARD_OVERRIDE` constant SHALL NOT exist
+- **AND** the reveal prompt is not seasons-aware via prompt mutation; seasons-specific rendering decisions are driven by the `seasonStatus` field of the tool's returned payload
+
 ### Requirement: Question-posting prompt step flow
 
-The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain a numbered step flow that opens with the Game Show Presenter persona directive and a "Game: {game}" header, then directs Claude through:
+The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain a numbered step flow that opens with the Game Show Presenter persona directive and a "Game: {game}" header, then directs Claude through eleven steps in order: get ideas, write the statement, polarity self-check, duplicate check, research, difficulty gate, emojis, save, format, post, terminate. The prompt SHALL NOT instruct Claude to pass `reactions: [...]` to any tool.
 
-1. **Get category ideas and suggestions** — Call `get_ideas(game: "{game}")`. Read `suggestedAnswer` and `suggestedDifficulty`. Pick one category from `categories.ideas`.
-2. **Write a statement with the correct polarity from the start** — branch on `suggestedAnswer`; never write true then flip.
-3. **Polarity self-check** — explicitly verify the statement's actual truth matches `suggestedAnswer`; rewrite if not.
-4. **Check for duplicates** — Call `find_previous_questions({ keywords: [...], match: "any" })`. The call SHALL OMIT the `games` argument so the scan spans every game (duplicate facts in sibling games still count as duplicates) and SHALL NOT pass a `categories` argument (duplicate detection stays cross-category). The keyword list SHALL include the question's **primary subject** — the specific entity the question hinges on, i.e. the part that VARIES within its category, NOT the template words the category shares (for the category "country that is a primary producer of X" the subject is `X` itself, e.g. `coffee`, not "country"/"producer") — PLUS the **answer** as a recall aid, PLUS 1–3 further distinctive terms (names, numbers, rare nouns). The answer is included to widen the candidate net, NOT as a duplication verdict: a prior row sharing the same answer in a DIFFERENT context (different subject/framing) is NOT a duplicate. For each returned row, inspect its `matchedKeywords` and `statement` to decide whether the row covers the same underlying fact in any framing or polarity; if any candidate is a duplicate, return to step 2 and write a different statement. If the result set is uninformatively wide (many rows matching only on common words), re-call with sharper keywords while retaining the primary subject.
-5. **Validate through research** — confirm the statement is actually true/false.
-6. **Difficulty gate (strict membership + one-shot reframe)** — self-rate 1–10. The bucket's `suggestedDifficultyRange` `[min, max]` from `get_ideas` IS the strict accept bound (no separate threshold). Rating inside `[min, max]` → proceed. Rating EXACTLY `min - 1` or `max + 1` (one point off) → REFRAME ONCE; for boolean flows, re-run the polarity self-check on the reframed statement before re-rating. If v2 lies inside the range → proceed; if v2 still outside → REJECT and re-call `get_ideas`. Rating two or more points outside `[min, max]` → REJECT immediately and re-call `get_ideas`.
-7. **Choose emojis** relating to the topic.
-8. **Save via `save_question(game: "{game}", category, statement, isTrue, emojis)`** — retain `questionId`.
-9. **Format using Block Kit — FOUR-BLOCK + actions layout** — build the question card blocks. The layout is:
-   - `header` — show banner (slot-0 of multi-slot uses a calmer date-stamped round opener).
-   - `section` — warm-up patter (topical-flag-required for `questionType: "topical"`).
-   - `card` — title `{ <emoji> <Category> }`, optional `subtitle: "Current News"` for topical, body `{ <statement> }`.
-   - `context` — closer line nudging users to vote.
+#### Scenario: Steps 1–3 set the statement's polarity
 
-   The prompt SHALL NOT instruct Claude to include an inline "answer options" text block (the legacy block #4). Affordances live entirely in the appended `actions` block that `post_questions` adds automatically. For boolean: `👍 TRUE` and `👎 FALSE` buttons. For choice: `1️⃣ <choice0>` … `4️⃣ <choiceN>` buttons. For freeform: an `Answer` button.
+- **WHEN** the step flow is inspected
+- **THEN** step 1 (**Get category ideas and suggestions**) calls `get_ideas(game: "{game}")`, reads `suggestedAnswer` and `suggestedDifficulty`, and picks one category from `categories.ideas`
+- **AND** step 2 (**Write a statement with the correct polarity from the start**) branches on `suggestedAnswer` and never writes true then flips
+- **AND** step 3 (**Polarity self-check**) explicitly verifies the statement's actual truth matches `suggestedAnswer` and rewrites if not
 
-   The prompt SHALL warn Claude to keep choice text reasonably concise so the button labels (75-char cap) render readably; the card body always carries the full statement when truncation occurs.
+#### Scenario: Step 4 duplicate-check details
 
-10. **Post via `post_questions(game: "{game}", items: [{ questionId, blocks }])`** — the tool resolves the channel from game config, appends the answer-buttons actions block automatically (sized to the question's `answersFormat`), and stamps `liveAnswersVisible` on the question record. The prompt SHALL NOT instruct Claude to specify a channel, a `reactions` list, or to add buttons manually. When the call returns one or more `results[].ok === false` entries, make a follow-up `post_questions` call carrying only the failed items AND pass `appendToPreviousBatch: true` so the retried items share the original batch's `batchId` and reveal together with the original successes.
-11. **Terminate via `submit_response({ skip_response: true })`** — no user-facing reply is needed.
+- **WHEN** step 4 (**Check for duplicates**) is inspected
+- **THEN** it calls `find_previous_questions({ keywords: [...], match: "any" })`, OMITTING the `games` argument so the scan spans every game (duplicate facts in sibling games still count as duplicates), and passing no `categories` argument (duplicate detection stays cross-category)
+- **AND** the keyword list includes the question's **primary subject** — the specific entity the question hinges on, i.e. the part that VARIES within its category, NOT the template words the category shares (for the category "country that is a primary producer of X" the subject is `X` itself, e.g. `coffee`, not "country"/"producer") — PLUS the **answer** as a recall aid, PLUS 1–3 further distinctive terms (names, numbers, rare nouns)
+- **AND** the answer widens the candidate net and is NOT a duplication verdict: a prior row sharing the same answer in a DIFFERENT context (different subject/framing) is NOT a duplicate
+- **AND** for each returned row, Claude inspects its `matchedKeywords` and `statement` to decide whether the row covers the same underlying fact in any framing or polarity; if any candidate is a duplicate, Claude returns to step 2 and writes a different statement
+- **AND** if the result set is uninformatively wide (many rows matching only on common words), Claude re-calls with sharper keywords while retaining the primary subject
 
-The prompt SHALL invite Claude to invent a style each day and include at least one concrete example for inspiration.
+#### Scenario: Steps 5–8 research, rate, decorate, and save
 
-The prompt SHALL NOT instruct Claude to pass `reactions: [...]` to any tool. Reactions are no longer auto-attached.
+- **WHEN** steps 5–8 are inspected
+- **THEN** step 5 (**Validate through research**) confirms the statement is actually true/false
+- **AND** step 6 (**Difficulty gate (strict membership + one-shot reframe)**) self-rates 1–10, with the bucket's `suggestedDifficultyRange` `[min, max]` from `get_ideas` as the strict accept bound (no separate threshold): inside `[min, max]` → proceed; EXACTLY `min - 1` or `max + 1` → REFRAME ONCE (for boolean flows, re-run the polarity self-check on the reframed statement before re-rating), then proceed if v2 lies inside the range or REJECT and re-call `get_ideas` if v2 is still outside; two or more points outside → REJECT immediately and re-call `get_ideas`
+- **AND** step 7 (**Choose emojis**) chooses emojis relating to the topic
+- **AND** step 8 saves via `save_question(game: "{game}", category, statement, isTrue, emojis)` and retains `questionId`
 
-The prompt SHALL NOT instruct Claude to render the legacy block #4 ("👍 TRUE • 👎 FALSE" inline text, or "1️⃣ Beatles · 2️⃣ Zeppelin · …" inline choice text). Those are replaced by the appended `actions` block.
+#### Scenario: Step 9 FOUR-BLOCK layout and button affordances
+
+- **WHEN** step 9 (**Format using Block Kit — FOUR-BLOCK + actions layout**) is inspected
+- **THEN** the layout is: `header` — show banner (slot-0 of multi-slot uses a calmer date-stamped round opener); `section` — warm-up patter (topical-flag-required for `questionType: "topical"`); `card` — title `{ <emoji> <Category> }`, optional `subtitle: "Current News"` for topical, body `{ <statement> }`; `context` — closer line nudging users to vote
+- **AND** affordances live entirely in the `actions` block that `post_questions` appends automatically: `👍 TRUE` and `👎 FALSE` buttons for boolean, `1️⃣ <choice0>` … `4️⃣ <choiceN>` buttons for choice, and an `Answer` button for freeform
+- **AND** the prompt does NOT instruct Claude to render the legacy inline "answer options" block #4 ("👍 TRUE • 👎 FALSE" inline text, or "1️⃣ Beatles · 2️⃣ Zeppelin · …" inline choice text)
+
+#### Scenario: Step 10 post behavior
+
+- **WHEN** step 10 (**Post via `post_questions(game: "{game}", items: [{ questionId, blocks }])`**) is inspected
+- **THEN** the tool resolves the channel from game config, appends the answer-buttons actions block automatically (sized to the question's `answersFormat`), and stamps `liveAnswersVisible` on the question record
+- **AND** the prompt does NOT instruct Claude to specify a channel, a `reactions` list, or to add buttons manually
+- **AND** when the call returns one or more `results[].ok === false` entries, Claude makes a follow-up `post_questions` call carrying only the failed items AND passes `appendToPreviousBatch: true` so the retried items share the original batch's `batchId` and reveal together with the original successes
+- **AND** step 11 (**Terminate via `submit_response({ skip_response: true })`**) needs no user-facing reply
+
+#### Scenario: Reactions are not auto-attached
+
+- **WHEN** the prompt content is inspected
+- **THEN** it does not instruct Claude to pass `reactions: [...]` to any tool
+- **AND** reactions are not auto-attached to the posted question
+
+#### Scenario: Prompt invites a daily style
+
+- **WHEN** the prompt content is inspected
+- **THEN** it invites Claude to invent a style each day
+- **AND** it includes at least one concrete example for inspiration
 
 #### Scenario: Prompt content includes the game header and game-scoped tool calls except for duplicate detection
 
@@ -149,11 +199,20 @@ The prompt SHALL NOT instruct Claude to render the legacy block #4 ("👍 TRUE �
 
 ### Requirement: Emoji selection non-spoiler gate
 
-The scheduled question-generation prompt SHALL define a shared **EMOJI SELECTION GATE** that constrains the `emojis` field so it never reveals the answer. The gate SHALL follow the same shared-definition pattern as the prompt's other gates (`DUPLICATE CHECK GATE`, `DIFFICULTY GATE`, `STATEMENT–CHOICES NON-OVERLAP GATE`, `HINT DRAFTING GATE`): defined once and invoked from each generation path by wording such as "apply the EMOJI SELECTION GATE (shared definition above)."
+The scheduled question-generation prompt SHALL define a shared **EMOJI SELECTION GATE**, defined once, that constrains the `emojis` field so it never reveals the answer: emojis decorate the **category** and SHALL NOT depict the answer or the question's specific subject. Every emoji-selection step across all generation paths SHALL invoke this gate in place of free-form "choose emojis relating to the topic" wording.
 
-The gate SHALL instruct Claude that the per-question `emojis` decorate the **category** (the card title renders `<emoji> <Category>`), and SHALL forbid any emoji that depicts the answer or the question's specific subject — e.g. a country-flag emoji on a question about that country's flag, an animal emoji whose species is the answer, or a landmark emoji that identifies the answer. When a topic-literal emoji would leak the answer, the gate SHALL direct Claude to fall back to a category-level or generic emoji (e.g. 🌍/🏳️ for a geography/flag question, not 🇪🇨). This mirrors the non-spoiler treatment already required for `media.altText` on visual questions.
+#### Scenario: Gate follows the shared-definition pattern
 
-Every emoji-selection step across all generation paths — fact boolean, fact choice, fact freeform, and the visual choice/boolean/freeform paths — SHALL invoke this gate in place of free-form "choose emojis relating to the topic" wording.
+- **WHEN** the EMOJI SELECTION GATE is inspected
+- **THEN** it follows the same shared-definition pattern as the prompt's other gates (`DUPLICATE CHECK GATE`, `DIFFICULTY GATE`, `STATEMENT–CHOICES NON-OVERLAP GATE`, `HINT DRAFTING GATE`): defined once and invoked from each generation path by wording such as "apply the EMOJI SELECTION GATE (shared definition above)."
+
+#### Scenario: Gate examples and fallback
+
+- **WHEN** the EMOJI SELECTION GATE text is rendered into the prompt
+- **THEN** it explains that the card title renders `<emoji> <Category>`
+- **AND** its forbidden examples include a country-flag emoji on a question about that country's flag, an animal emoji whose species is the answer, and a landmark emoji that identifies the answer
+- **AND** its fallback example is 🌍/🏳️ for a geography/flag question, not 🇪🇨
+- **AND** the gate mirrors the non-spoiler treatment required for `media.altText` on visual questions
 
 #### Scenario: Gate is defined once and referenced by every path
 
@@ -170,7 +229,7 @@ Every emoji-selection step across all generation paths — fact boolean, fact ch
 
 ### Requirement: Six-Way Generation Matrix
 
-The scheduled question-posting prompt SHALL dispatch on the cross product of `suggestedAnswersFormat × suggestedQuestionType`, where `suggestedAnswersFormat ∈ { "boolean", "choice", "freeform" }` and `suggestedQuestionType ∈ { "fact", "topical" }`, producing six explicit generation paths:
+The scheduled question-posting prompt SHALL dispatch on the cross product of `suggestedAnswersFormat × suggestedQuestionType`, producing six explicit generation paths:
 
 ```
               boolean             choice              freeform
@@ -178,15 +237,26 @@ fact     │ BOOLEAN_FACT      │ CHOICE_FACT       │ FREEFORM_FACT       │
 topical  │ BOOLEAN_TOPICAL   │ CHOICE_TOPICAL    │ FREEFORM_TOPICAL    │
 ```
 
-The two freeform paths (`FREEFORM_FACT_FLOW_STEPS`, `FREEFORM_TOPICAL_FLOW_STEPS`) SHALL instruct Claude to:
+The two freeform paths (`FREEFORM_FACT_FLOW_STEPS`, `FREEFORM_TOPICAL_FLOW_STEPS`) SHALL instruct Claude to write a `statement`, an `expectedAnswer`, optional `acceptableAnswers` and `gradingNotes`, and save with `answersFormat: "freeform"`.
 
-1. Write the question's `statement` in the same plain-statement style as boolean/choice paths.
-2. Write the canonical `expectedAnswer: string` — the shortest correct form Claude would accept as a 100%-perfect answer.
-3. OPTIONALLY enumerate `acceptableAnswers: string[]` — semantic variants and reasonable rephrasings Claude would also accept (e.g. canonical-plus-common-forms).
-4. OPTIONALLY add `gradingNotes: string` — a one-sentence hint to the reveal-time judge about acceptable answer forms or specific judging considerations.
-5. Call `save_question` with `answersFormat: "freeform"` plus the fields above (and the existing common fields: `questionType`, `category`, `emojis`, etc.).
+#### Scenario: Dispatch axis values
 
-The `FREEFORM_TOPICAL_FLOW_STEPS` path SHALL additionally run the same WebSearch research step and `sourceUrl` capture as the existing `BOOLEAN_TOPICAL` and `CHOICE_TOPICAL` paths — descending through `contextPriority` the same way.
+- **WHEN** the dispatch is inspected
+- **THEN** `suggestedAnswersFormat ∈ { "boolean", "choice", "freeform" }` and `suggestedQuestionType ∈ { "fact", "topical" }`
+
+#### Scenario: Freeform path steps
+
+- **WHEN** a freeform path body is inspected
+- **THEN** it instructs Claude to write the question's `statement` in the same plain-statement style as boolean/choice paths
+- **AND** to write the canonical `expectedAnswer: string` — the shortest correct form Claude would accept as a 100%-perfect answer
+- **AND** OPTIONALLY to enumerate `acceptableAnswers: string[]` — semantic variants and reasonable rephrasings Claude would also accept (e.g. canonical-plus-common-forms)
+- **AND** OPTIONALLY to add `gradingNotes: string` — a one-sentence hint to the reveal-time judge about acceptable answer forms or specific judging considerations
+- **AND** to call `save_question` with `answersFormat: "freeform"` plus the fields above (and the common fields: `questionType`, `category`, `emojis`, etc.)
+
+#### Scenario: Topical-freeform research matches the other topical paths
+
+- **WHEN** `FREEFORM_TOPICAL_FLOW_STEPS` is inspected
+- **THEN** it runs the same WebSearch research step and `sourceUrl` capture as the `BOOLEAN_TOPICAL` and `CHOICE_TOPICAL` paths, descending through `contextPriority` the same way
 
 #### Scenario: Fact-freeform dispatch
 
@@ -210,16 +280,27 @@ The `FREEFORM_TOPICAL_FLOW_STEPS` path SHALL additionally run the same WebSearch
 
 ### Requirement: Question-posting prompt renders a new-season opener on first fire
 
-The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain an opener branch that fires at the top of the question-cron flow whenever the `get_ideas` response carries `firstFireOfSeason: true`. The branch SHALL instruct Claude to prepend, ABOVE the normal question content blocks, exactly two ceremonial Block Kit blocks:
+The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain an opener branch at the top of the question-cron flow that, whenever the `get_ideas` response carries `firstFireOfSeason: true`, instructs Claude to prepend exactly two ceremonial Block Kit blocks (a `header` and a `section`) ABOVE the normal question content blocks, and renders no opener blocks when `firstFireOfSeason` is `false`.
 
-1. A `header` block whose text begins with a literal `"🆕 NEW SEASON"` prefix (Unicode characters, NOT `:new:` shortcode). Claude MAY append the season slug or theme to that prefix in a short flourish (e.g. `"🆕 NEW SEASON: HALLOWEEN SPOOKTACULAR"`).
-2. A `section` block of in-persona prose that (a) names the current season's slug, (b) when AND ONLY WHEN the `get_ideas` response includes a non-empty `theme` field, mentions the theme verbatim in one short line. When `theme` is absent, the section MUST NOT mention any theme, MUST NOT speculate about one, and MUST NOT enumerate the season's categories as a stand-in.
+#### Scenario: Opener header block
 
-The branch SHALL be silent (no opener blocks rendered) when `firstFireOfSeason` is `false`. The branch SHALL apply to BOTH outer flows (single-question and multi-slot): the two ceremonial blocks live above the entire question-content payload regardless of how many slots follow.
+- **WHEN** the opener branch's `header` block instruction is inspected
+- **THEN** the header text begins with a literal `"🆕 NEW SEASON"` prefix (Unicode characters, NOT `:new:` shortcode)
+- **AND** Claude MAY append the season slug or theme to that prefix in a short flourish (e.g. `"🆕 NEW SEASON: HALLOWEEN SPOOKTACULAR"`)
 
-The branch SHALL NOT introduce any new tool calls; it consumes data that `get_ideas` already returns on its existing invocation. The branch SHALL NOT call `submit_response` differently — termination remains `submit_response({ skip_response: true })` after `post_questions`.
+#### Scenario: Opener section block
 
-The opener SHALL fire on the FIRST question-cron fire of any season that has no saved questions stamped to it — independent of whether that season was created by `applySeasonRollover` (auto-continuation), pre-staged by an admin via `upsert_season`, or seeded as the starter season on a freshly-bootstrapped game. The detection is purely a function of `firstFireOfSeason` in the `get_ideas` payload, never any persisted "announced" flag.
+- **WHEN** the opener branch's `section` block instruction is inspected
+- **THEN** the section is in-persona prose that names the current season's slug
+- **AND** when AND ONLY WHEN the `get_ideas` response includes a non-empty `theme` field, it mentions the theme verbatim in one short line
+- **AND** when `theme` is absent, the section MUST NOT mention any theme, MUST NOT speculate about one, and MUST NOT enumerate the season's categories as a stand-in
+
+#### Scenario: Opener fires on a season with no saved questions
+
+- **GIVEN** a season that has no saved questions stamped to it, whether created by `applySeasonRollover` (auto-continuation), pre-staged by an admin via `upsert_season`, or seeded as the starter season on a freshly-bootstrapped game
+- **WHEN** the season's FIRST question-cron fire runs
+- **THEN** the opener fires
+- **AND** the detection is purely a function of `firstFireOfSeason` in the `get_ideas` payload, never any persisted "announced" flag
 
 #### Scenario: Opener branch present in question-posting prompt
 
@@ -251,17 +332,29 @@ The opener SHALL fire on the FIRST question-cron fire of any season that has no 
 
 - **WHEN** the `SEND_QUESTIONS_INSTRUCTIONS` constant is inspected
 - **THEN** the opener branch does NOT instruct Claude to call any tool beyond the existing question-posting tool set (`get_ideas`, `find_previous_questions`, `save_question`, `post_questions`, `submit_response`)
-- **AND** the run still terminates with `submit_response({ skip_response: true })`
+- **AND** it consumes data that `get_ideas` already returns on its existing invocation
+- **AND** the run still terminates with `submit_response({ skip_response: true })` after `post_questions`
 
 ### Requirement: Question-posting prompt instructs retry-with-appendToPreviousBatch
 
-The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain an explicit retry clause attached to the `post_questions` step (step 10). The clause SHALL tell Claude that when a `post_questions` call returns one or more `results[].ok === false` entries, Claude SHALL make a follow-up `post_questions` call carrying only the failed items AND pass `appendToPreviousBatch: true` so the retried items share the original batch's `batchId` and reveal together with the original successes.
+The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain an explicit retry clause on the `post_questions` step (step 10): when a call returns one or more `results[].ok === false` entries, Claude SHALL make a follow-up `post_questions` call carrying only the failed items AND pass `appendToPreviousBatch: true` so the retried items share the original batch's `batchId` and reveal with the original successes.
 
-The clause SHALL name the flag (`appendToPreviousBatch`) literally and SHALL state the value (`true`) literally so the prompt is unambiguous.
+#### Scenario: Flag and value are literal
 
-The clause SHALL NOT instruct Claude to extract a `batchId` value from the prior response and pass it as a string. The batch-identifier handling is internal to the tool; Claude only flips the boolean.
+- **WHEN** the retry clause is inspected
+- **THEN** it names the flag (`appendToPreviousBatch`) literally and states the value (`true`) literally so the prompt is unambiguous
 
-The clause SHALL apply to BOTH outer flows (single-question and multi-slot). In the single-question flow it covers the rare case of one item failing in isolation; in the multi-slot flow it covers the common case of one slot's blocks being rejected while sibling slots post successfully.
+#### Scenario: Batch-identifier handling stays internal
+
+- **WHEN** the retry clause is inspected
+- **THEN** it does not instruct Claude to extract a `batchId` value from the prior response and pass it as a string
+- **AND** the batch-identifier handling is internal to the tool; Claude only flips the boolean
+
+#### Scenario: Retry cases per outer flow
+
+- **WHEN** the retry clause applies
+- **THEN** in the single-question flow it covers the rare case of one item failing in isolation
+- **AND** in the multi-slot flow it covers the common case of one slot's blocks being rejected while sibling slots post successfully
 
 #### Scenario: Prompt names appendToPreviousBatch in the retry clause
 
@@ -283,33 +376,62 @@ The clause SHALL apply to BOTH outer flows (single-question and multi-slot). In 
 
 ### Requirement: Answer-reveal prompt step flow
 
-The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL open with the Game Show Presenter persona directive and a "Game: {game}" header, then direct Claude through a renderer flow consisting of these steps, in order:
+The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL open with the Game Show Presenter persona directive and a "Game: {game}" header, then direct Claude through four renderer steps in order: call `compute_answers`, call `refresh_question_cards`, call `end_season` on the round's final fire only, and render via `submit_response`. It SHALL state that scoring is NOT derived from Slack reactions.
 
-1. **Call `compute_answers(game: "{game}")`** and read its returned payload. The prompt SHALL describe the payload's shape (the `reveals[]`, the processed `batchId`, `leaderboard`, `roundSummary`, and optional `seasonStatus` fields) so Claude can render it without inventing structure. The prompt SHALL describe each reveal entry's `voters` as a discriminated union on `voters.revealResponses` with three variants:
-   - `"yes"` → `voters` carries `correct`, `incorrect`, `noAnswer`, `reactions`. Freeform Voters in `correct[]` and `incorrect[]` carry an `answerText` field that SHOULD be quoted in the reveal.
-   - `"just-correctness"` → `voters` carries `correct`, `incorrect`, `noAnswer`, `reactions`. Freeform Voters DO NOT carry `answerText`. The prompt SHALL instruct Claude to enumerate the named voters (e.g. "Alice and Carol nailed it; Bob missed it") but SHALL NOT quote any typed freeform text — and SHALL note that the text is not in the payload to quote.
-   - `"no"` → `voters` carries ONLY `reactions`. The `correct`, `incorrect`, and `noAnswer` fields are physically absent. The prompt SHALL instruct Claude to render the answer plus reactions commentary plus the leaderboard, and NOT to invent or speculate about who voted what.
+#### Scenario: Step 1 describes the payload shape
 
-   The prompt SHALL describe `voters.reactions` as carrying every reactor's FULL emoji set, with bot + cheaters already excluded. The prompt SHALL describe `roundSummary` as ALWAYS present and INDEPENDENT of `revealResponses` (it is the per-player scoreboard aggregate, not a per-question display) — its `perPlayer` array is empty only when nobody answered this round.
+- **WHEN** step 1 (**Call `compute_answers(game: "{game}")`**) is inspected
+- **THEN** it directs Claude to read the returned payload and describes its shape (the `reveals[]`, the processed `batchId`, `leaderboard`, `roundSummary`, and optional `seasonStatus` fields) so Claude can render it without inventing structure
+- **AND** it describes each reveal entry's `voters` as a discriminated union on `voters.revealResponses` with three variants
+- **AND** it describes `voters.reactions` as carrying every reactor's FULL emoji set, with bot + cheaters already excluded
+- **AND** it describes `roundSummary` as the per-player scoreboard aggregate, not a per-question display
 
-2. **Call `refresh_question_cards(game: "{game}", batchId: <the batchId returned by `compute_answers`>)`** to edit each revealed question's original card into its final static state. The prompt SHALL instruct Claude to pass through the `batchId` that `compute_answers` reported, and SHALL state that this step performs the deterministic card edit (it does not score, judge, or post a new message). When `compute_answers` returned `reveals: []`, Claude SHALL skip this step.
+#### Scenario: Voter variant details
 
-3. **On the round's final fire only, call `end_season(...)`** when `seasonStatus.isLastFireOfSeason === true` OR the payload carries `windDown: { eligible: true }` (the seasonless final-reveal report). The prompt SHALL state that `end_season` is idempotent (safe if the close already happened), self-guarding (a call outside either gate is refused server-side), and that `compute_answers` itself performs no rollover. When neither gate holds, Claude SHALL skip this step. The prompt SHALL direct Claude to read the `end_season` result: when it carries `gameDisabled: true`, the finale closer SHALL be a series wrap (the game is over for good — no "see you next season" and no next-season preview); otherwise the normal season-handoff closer applies.
+- **WHEN** the three `voters` variants are inspected
+- **THEN** in `"yes"`, `voters` carries `correct`, `incorrect`, `noAnswer`, `reactions`, and freeform Voters in `correct[]` and `incorrect[]` carry an `answerText` field that SHOULD be quoted in the reveal
+- **AND** in `"just-correctness"`, `voters` carries `correct`, `incorrect`, `noAnswer`, `reactions`, freeform Voters DO NOT carry `answerText`, and Claude enumerates the named voters (e.g. "Alice and Carol nailed it; Bob missed it") without quoting any typed freeform text, which is not in the payload to quote
+- **AND** in `"no"`, `voters` carries ONLY `reactions`, the `correct`, `incorrect`, and `noAnswer` fields are physically absent, and Claude renders the answer plus reactions commentary plus the leaderboard without inventing or speculating about who voted what
 
-4. **Render the payload via `submit_response`** using the Game Show Presenter voice and Block Kit conventions:
-   - A `header` block announcing the verdict (e.g. "🎯 THE ANSWER IS TRUE!", "🎲 IT'S FALSE!", or the equivalent for choice; for freeform, the canonical `expectedAnswer`).
-   - A `section` block explaining WHY using the question's facts.
-   - A `divider` block.
-   - For `revealResponses === "yes"`: one `section` block per non-empty voter situation: `correct`, `incorrect`, `noAnswer`. Empty situations SHALL be omitted. Quote freeform `answerText` inline when present.
-   - For `revealResponses === "just-correctness"`: one `section` block per non-empty voter situation: `correct`, `incorrect`, `noAnswer`. Empty situations SHALL be omitted. Enumerate named voters WITHOUT quoting any freeform text.
-   - For `revealResponses === "no"`: NO voter-situation sections. Skip directly to the reactions / closer / leaderboard.
-   - A `section` block for `reactions` commentary — Claude SHALL freely riff on each reactor's emoji set, treating reactions as pure flavor. For `"yes"` and `"just-correctness"` modes, Claude MAY join on `userId` to correlate reactions with each user's answer when interesting (e.g. "Alice clutched the right answer AND dropped a 🎯"). For `"no"` mode, Claude SHALL NOT correlate reactions with answers (the per-user answer data is not in the payload).
-   - A `context` block as a closer that introduces the leaderboard.
-   - A top-level `table` parameter rendering the leaderboard.
+#### Scenario: Step 2 refreshes the question cards
 
-The prompt SHALL explicitly state that scoring is NOT derived from Slack reactions — the `correct` / `incorrect` buckets are the source of truth (when present) and reactions are commentary only. The prompt SHALL NOT instruct Claude to interpret reactions as votes, classify "fence-sitters" by counting `:+1:` + `:-1:`, or void "multi-react voters" on choice questions.
+- **WHEN** step 2 is inspected
+- **THEN** it directs Claude to call `refresh_question_cards(game: "{game}", batchId: <the batchId returned by `compute_answers`>)`, passing through the reported `batchId`, to edit each revealed question's original card into its final static state
+- **AND** it states this step performs the deterministic card edit and does not score, judge, or post a new message
+- **AND** Claude skips this step when `compute_answers` returned `reveals: []`
 
-The prompt SHALL explicitly state that Claude SHALL NOT invent or speculate about per-user participation when the `voters` variant does not include those buckets (`"no"` mode) — the payload boundary is the gate.
+#### Scenario: Step 3 end_season guarantees
+
+- **WHEN** step 3 is inspected
+- **THEN** it calls `end_season(...)` when `seasonStatus.isLastFireOfSeason === true` OR the payload carries `windDown: { eligible: true }` (the seasonless final-reveal report), and is skipped when neither gate holds
+- **AND** it states `end_season` is idempotent (safe if the close already happened) and self-guarding (a call outside either gate is refused server-side), and that `compute_answers` itself performs no rollover
+- **AND** a series-wrap closer (the game is over for good) follows an `end_season` result with `gameDisabled: true`; otherwise the normal season-handoff closer applies
+
+#### Scenario: Step 4 render layout
+
+- **WHEN** step 4 (**Render the payload via `submit_response`**) is inspected
+- **THEN** it uses the Game Show Presenter voice and Block Kit conventions: a `header` block announcing the verdict (e.g. "🎯 THE ANSWER IS TRUE!", "🎲 IT'S FALSE!", or the equivalent for choice; for freeform, the canonical `expectedAnswer`), a `section` block explaining WHY using the question's facts, and a `divider` block
+- **AND** for `"yes"` and `"just-correctness"` it renders one `section` block per non-empty voter situation (`correct`, `incorrect`, `noAnswer`), omitting empty situations — quoting freeform `answerText` inline when present in `"yes"`, enumerating named voters WITHOUT quoting any freeform text in `"just-correctness"`
+- **AND** for `"no"` it renders NO voter-situation sections and skips directly to the reactions / closer / leaderboard
+- **AND** it ends with a `context` block as a closer that introduces the leaderboard, and a top-level `table` parameter rendering the leaderboard
+
+#### Scenario: Reactions commentary and correlation
+
+- **WHEN** the reactions `section` block instruction is inspected
+- **THEN** Claude freely riffs on each reactor's emoji set, treating reactions as pure flavor
+- **AND** in `"yes"` and `"just-correctness"` modes Claude MAY join on `userId` to correlate reactions with each user's answer when interesting (e.g. "Alice clutched the right answer AND dropped a 🎯")
+- **AND** in `"no"` mode Claude does not correlate reactions with answers (the per-user answer data is not in the payload)
+
+#### Scenario: Reactions are never votes
+
+- **WHEN** the prompt's scoring statements are inspected
+- **THEN** the `correct` / `incorrect` buckets are the source of truth (when present) and reactions are commentary only
+- **AND** the prompt does not instruct Claude to interpret reactions as votes, classify "fence-sitters" by counting `:+1:` + `:-1:`, or void "multi-react voters" on choice questions
+
+#### Scenario: Payload boundary is the gate
+
+- **WHEN** the `voters` variant does not include the per-user buckets (`"no"` mode)
+- **THEN** the prompt explicitly states that Claude does not invent or speculate about per-user participation
 
 #### Scenario: Reveal prompt describes the discriminated voter shape
 
@@ -367,10 +489,20 @@ The prompt SHALL explicitly state that Claude SHALL NOT invent or speculate abou
 
 ### Requirement: requiredTools per spec
 
-The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec containing ONLY tools called on 100% of valid runs of that spec (the `submit_response` gate force-calls every listed tool, so a conditional tool would be forced on runs where it does not apply):
+The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec containing ONLY tools called on 100% of valid runs of that spec (the `submit_response` gate force-calls every listed tool, so a conditional tool would be forced on runs where it does not apply).
 
-- For `<game>:question` (question-posting): `["mcp__trivia__get_ideas", "mcp__trivia__post_questions"]` when the game is NOT flexible, and `["mcp__trivia__get_ideas"]` when `game.format?.flexible === true` (a flexible fire may legitimately post zero questions). `save_question`, `find_previous_questions`, and `find_previous_subjects` SHALL NOT appear — they are skipped by some generation paths (predictions skip the dedup gate; staged-pool slots skip `save_question`; `find_previous_subjects` runs only in the image subflow).
-- For `<game>:reveal` (reveal): `["mcp__trivia__compute_answers"]`. `compute_answers` is the only tool called on every reveal (including an empty batch). `refresh_question_cards`, `end_season`, `settle_question`, and `set_reveal_narrative` SHALL NOT appear — each is invoked by the reveal prompt only conditionally. `submit_answers`, `process_reveal_answers`, and `start_new_season` SHALL NOT appear (removed/renamed).
+#### Scenario: Conditional question-path tools are not required
+
+- **WHEN** `buildGameSpecs` produces a `<game>:question` spec
+- **THEN** `requiredTools` does not include `save_question`, `find_previous_questions`, or `find_previous_subjects`, because some generation paths skip them (predictions skip the dedup gate; staged-pool slots skip `save_question`; `find_previous_subjects` runs only in the image subflow)
+- **AND** a flexible game (`game.format?.flexible === true`) omits `post_questions` because a flexible fire may legitimately post zero questions
+
+#### Scenario: Reveal spec lists only the always-called tool
+
+- **WHEN** `buildGameSpecs` produces a `<game>:reveal` spec
+- **THEN** `compute_answers` is required because it is the only tool called on every reveal (including an empty batch)
+- **AND** `refresh_question_cards`, `end_season`, `settle_question`, and `set_reveal_narrative` are not required because the reveal prompt invokes each only conditionally
+- **AND** `submit_answers`, `process_reveal_answers`, and `start_new_season` do not appear (removed/renamed)
 
 #### Scenario: Non-flexible question spec requires get_ideas and post_questions
 
@@ -393,13 +525,25 @@ The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec cont
 
 ### Requirement: Reveal prompt branches on reveals.length
 
-The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL explicitly branch on `reveals.length`:
+The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL explicitly branch on `reveals.length`: `0` posts nothing, `1` uses the SINGLE-QUESTION layout, and `> 1` uses the MULTI-QUESTION layout. The `This Round` row's presence SHALL be gated solely on `roundSummary.perPlayer` being non-empty — NOT on `reveals.length` and NOT on any entry's `revealResponses` mode.
 
-- `reveals.length === 0`: POST NOTHING — terminate the run with `submit_response({ skip_response: true })`. No acknowledgement and no leaderboard render when there is no batch to reveal; a silent skip is preferred over a "nothing to reveal" message.
-- `reveals.length === 1`: SINGLE-QUESTION layout — full per-voter-bucket sections (`correct`, `incorrect`, `noAnswer`) plus reactions commentary plus the leaderboard. The `This Round` leaderboard row SHALL be rendered whenever `roundSummary.perPlayer` is non-empty, per "Reveal table leads with This Round".
-- `reveals.length > 1`: MULTI-QUESTION layout — brief per-question verdicts; the per-player round scoreboard is carried by the `This Round` leaderboard-table row (not a prose block). Trades verbose voter-bucket sections for the aggregate `This Round` row. The prompt SHALL NOT instruct a prose "Round Summary" `section` block, which would duplicate that row.
+#### Scenario: Silent skip on an empty batch
 
-The `This Round` row's presence SHALL be gated solely on `roundSummary.perPlayer` being non-empty — NOT on `reveals.length` and NOT on any entry's `revealResponses` mode.
+- **WHEN** `reveals.length === 0`
+- **THEN** the run terminates with `submit_response({ skip_response: true })`, with no acknowledgement and no leaderboard render
+- **AND** a silent skip is preferred over a "nothing to reveal" message
+
+#### Scenario: Single-question layout contents
+
+- **WHEN** `reveals.length === 1`
+- **THEN** the layout carries full per-voter-bucket sections (`correct`, `incorrect`, `noAnswer`) plus reactions commentary plus the leaderboard
+- **AND** the `This Round` row follows "Reveal table leads with This Round"
+
+#### Scenario: Multi-question layout contents
+
+- **WHEN** `reveals.length > 1`
+- **THEN** the layout carries brief per-question verdicts, and the per-player round scoreboard is carried by the `This Round` leaderboard-table row (not a prose block), trading verbose voter-bucket sections for that aggregate row
+- **AND** the prompt does not instruct a prose "Round Summary" `section` block, which would duplicate that row
 
 #### Scenario: Single-question branch describes the new voter buckets
 
@@ -424,7 +568,7 @@ The `This Round` row's presence SHALL be gated solely on `roundSummary.perPlayer
 
 `buildGameSpecs` SHALL NOT read any per-game `seasons.json` file when generating cron specs. Spec generation SHALL be a pure function of `config.trivia.games[]` (and the global `trivia.seasons.enabled` flag, for the optional behavior described in `trivia-seasons`).
 
-Format-driven branching SHALL happen ENTIRELY at run time, inside `get_ideas`'s payload and the prompt's interpretation of that payload. Mutating a season's `format` via `upsert_season` SHALL NOT require any cron-spec reconcile — the change is visible on the next question-cron fire.
+Format-driven branching SHALL happen ENTIRELY at run time, inside `get_ideas`'s payload and the prompt's interpretation of that payload.
 
 #### Scenario: buildGameSpecs output is independent of seasons.json content
 
@@ -452,19 +596,32 @@ When `buildGameSpecs` is called, for each game whose `revealCron` would fire bef
 
 ### Requirement: Legacy Trivia Cron Migration
 
-A blocking migration SHALL run at boot to convert pre-existing dispatcher-style trivia cron jobs into `config.trivia.games[]` entries and delete them from `cron-jobs.json`. The migration SHALL be idempotent and safe to run multiple times.
+A blocking migration SHALL run at boot to convert pre-existing dispatcher-style trivia cron jobs into `config.trivia.games[]` entries and delete them from `cron-jobs.json`. The migration SHALL be idempotent and safe to run multiple times. It SHALL also move legacy flat-file trivia data into a per-game directory, and SHALL leave inline fat-prompt legacy cron jobs (whose `prompt` does NOT match a dispatcher pattern) untouched.
 
-A cron job is considered a candidate iff `plugin === "trivia"` AND `prompt` matches one of the known dispatcher patterns (`"Call send_questions_instructions and follow"` or `"Call process_responses_instructions and follow"`).
+#### Scenario: Candidate detection
 
-For each pair of candidates sharing the same `channel` (one question + one reveal), the migration SHALL:
+- **WHEN** the migration scans `cron-jobs.json`
+- **THEN** a cron job is a candidate iff `plugin === "trivia"` AND `prompt` matches one of the known dispatcher patterns (`"Call send_questions_instructions and follow"` or `"Call process_responses_instructions and follow"`)
 
-1. Derive a `name` (e.g., `"legacy-<channel>"`, lowercased).
-2. Append a `TriviaGame` entry to `config.trivia.games[]` with `channel`, `questionCron`, `revealCron`, and `timezone`.
-3. Delete both source jobs from `cron-jobs.json`.
+#### Scenario: Conversion steps for a candidate pair
 
-The same migration ALSO moves any legacy flat-file trivia data (`data/plugins/trivia/{questions,answers,cheats,seasons}.json`) into a per-game directory under `data/plugins/trivia/games/<target>/`. The target is selected in this order: first newly-created `legacy-<channel>` from this run, else first pre-existing `config.trivia.games[]` entry, else a fallback `initialgame` entry with placeholder crons and `enabled: false`. See the `trivia-games` capability for the full data-move contract.
+- **WHEN** two candidates share the same `channel` (one question + one reveal)
+- **THEN** the migration derives a `name` (e.g., `"legacy-<channel>"`, lowercased)
+- **AND** appends a `TriviaGame` entry to `config.trivia.games[]` with `channel`, `questionCron`, `revealCron`, and `timezone`
+- **AND** deletes both source jobs from `cron-jobs.json`
 
-Inline fat-prompt legacy cron jobs (whose `prompt` does NOT match a dispatcher pattern) SHALL be left untouched by the migration. Such jobs, on first scheduled fire post-upgrade, will fail at the first `mcp__trivia__*` tool call because the tool now requires a `game` argument the inline prompt does not pass. Operators SHALL delete and re-create these jobs by adding entries to `config.trivia.games[]`.
+#### Scenario: Legacy flat-file data moves to a per-game directory
+
+- **WHEN** legacy flat-file trivia data (`data/plugins/trivia/{questions,answers,cheats,seasons}.json`) exists
+- **THEN** the migration moves it into `data/plugins/trivia/games/<target>/`
+- **AND** the target is, in order: the first newly-created `legacy-<channel>` from this run, else the first pre-existing `config.trivia.games[]` entry, else a fallback `initialgame` entry with placeholder crons and `enabled: false`
+- **AND** the full data-move contract is defined by the `trivia-games` capability
+
+#### Scenario: Operators re-create inline legacy jobs
+
+- **WHEN** an inline fat-prompt legacy job fires after the upgrade
+- **THEN** it fails at the first `mcp__trivia__*` tool call because the tool requires a `game` argument the inline prompt does not pass
+- **AND** operators delete and re-create such jobs by adding entries to `config.trivia.games[]`
 
 #### Scenario: Dispatcher pair migrates cleanly
 
@@ -498,14 +655,21 @@ Inline fat-prompt legacy cron jobs (whose `prompt` does NOT match a dispatcher p
 
 ### Requirement: Answer-reveal prompt renders the `"just-winners"` variant
 
-The answer-reveal prompt SHALL describe a fourth `voters` discriminated-union variant keyed on `voters.revealResponses === "just-winners"`, carrying `correct` (named voters), `incorrectCount` (integer), `noAnswerCount` (integer), and `reactions`. The prompt SHALL instruct Claude to:
+The answer-reveal prompt SHALL describe a fourth `voters` discriminated-union variant keyed on `voters.revealResponses === "just-winners"`, carrying `correct` (named voters), `incorrectCount` (integer), `noAnswerCount` (integer), and `reactions`. The prompt SHALL forbid naming or guessing any incorrect or no-answer voter in this mode — the payload carries no such names.
 
-- Name and celebrate the `correct` voters (e.g. "<@U1> and <@U2> got it right — nice!"), quoting freeform `answerText` when present.
-- Render an ANONYMOUS miss line derived from the counts (e.g. `*(3 others missed it)*`) WITHOUT naming, speculating about, or implying the identity of any misser.
-- When `correct` is empty and `incorrectCount > 0`, render an "everyone got fooled / nobody nailed it" closer instead of a winners line.
-- Preserve the reactions commentary exactly as in the other modes.
+#### Scenario: just-winners rendering instructions
 
-The prompt SHALL forbid naming or guessing any incorrect or no-answer voter in this mode — the payload carries no such names. This branch SHALL apply in both the single-question and multi-question reveal layouts, and SHALL participate in the same `roundSummary`-absent / no-"This Round"-row gate as the `"just-correctness"` and `"no"` modes.
+- **WHEN** the `"just-winners"` branch is inspected
+- **THEN** it instructs Claude to name and celebrate the `correct` voters (e.g. "<@U1> and <@U2> got it right — nice!"), quoting freeform `answerText` when present
+- **AND** to render an ANONYMOUS miss line derived from the counts (e.g. `*(3 others missed it)*`) WITHOUT naming, speculating about, or implying the identity of any misser
+- **AND** when `correct` is empty and `incorrectCount > 0`, to render an "everyone got fooled / nobody nailed it" closer instead of a winners line
+- **AND** to preserve the reactions commentary exactly as in the other modes
+
+#### Scenario: just-winners applies to both layouts and shares the row gate
+
+- **WHEN** the `"just-winners"` branch is inspected
+- **THEN** it applies in both the single-question and multi-question reveal layouts
+- **AND** it participates in the same `roundSummary`-absent / no-"This Round"-row gate as the `"just-correctness"` and `"no"` modes
 
 #### Scenario: Winners named, missers counted
 
@@ -522,17 +686,32 @@ The prompt SHALL forbid naming or guessing any incorrect or no-answer voter in t
 
 ### Requirement: Admin instructions preserve prompt structure by default, override only on explicit structural intent
 
-The scheduled-prompt ADMIN GUIDANCE clauses (both the generation path that consumes `get_ideas`'s `instructions` / `additionalInstructions`, and the reveal path that consumes `process_reveal_answers`'s `instructions` / `additionalInstructions`) SHALL direct Claude to treat the post as a set of independent, individually-addressable structural blocks and to apply each admin instruction as follows:
+The scheduled-prompt ADMIN GUIDANCE clauses (both the generation path that consumes `get_ideas`'s `instructions` / `additionalInstructions`, and the reveal path that consumes `process_reveal_answers`'s `instructions` / `additionalInstructions`) SHALL direct Claude to treat the post as a set of independent, individually-addressable structural blocks, preserving block structure unless an instruction is explicitly structural.
 
-- When an instruction does NOT explicitly call for a structural change, Claude SHALL preserve the prompt's block structure exactly (no block added, removed, replaced, or reordered) and SHALL apply the instruction only to the content/tone of the block(s) it names, or to overall tone when it names no specific block.
-- When an instruction EXPLICITLY calls for a structural change — adding, removing, replacing, or reordering a block, or omitting the leaderboard table — Claude SHALL make exactly that change and nothing more, and that explicit instruction SHALL take priority over the prompt's default layout.
-- An instruction that names a single block SHALL affect only that block; it SHALL NOT alter sibling blocks.
+#### Scenario: Application rules for admin instructions
 
-The generation-path clause SHALL NOT instruct Claude to apply admin instructions to "any other aspect" of the generated question; its scope SHALL be limited to content and tone except where an instruction explicitly requests a structural change.
+- **WHEN** an instruction does NOT explicitly call for a structural change
+- **THEN** Claude preserves the prompt's block structure exactly (no block added, removed, replaced, or reordered) and applies the instruction only to the content/tone of the block(s) it names, or to overall tone when it names no specific block
+- **WHEN** an instruction EXPLICITLY calls for a structural change — adding, removing, replacing, or reordering a block, or omitting the leaderboard table
+- **THEN** Claude makes exactly that change and nothing more, and that explicit instruction takes priority over the prompt's default layout
+- **AND** an instruction that names a single block affects only that block and does not alter sibling blocks
 
-The clauses SHALL state that the answer buttons appended by `post_questions` (boolean / choice / freeform affordances) are tool-owned and are NOT removable by an admin instruction; the leaderboard `table` argument to `submit_response` is Claude-authored and SHALL be omitted when an instruction explicitly requests its removal.
+#### Scenario: Generation-path clause scope
 
-The block labels in the question-card layout SHALL be worded so that common admin terms for the warm-up patter `section` block — "preamble", "opener", "warm-up" — map unambiguously to that block.
+- **WHEN** the generation-path clause is inspected
+- **THEN** it does not instruct Claude to apply admin instructions to "any other aspect" of the generated question
+- **AND** its scope is limited to content and tone except where an instruction explicitly requests a structural change
+
+#### Scenario: Tool-owned buttons versus Claude-authored table
+
+- **WHEN** the clauses are inspected
+- **THEN** they state that the answer buttons appended by `post_questions` (boolean / choice / freeform affordances) are tool-owned and NOT removable by an admin instruction
+- **AND** that the leaderboard `table` argument to `submit_response` is Claude-authored and is omitted when an instruction explicitly requests its removal
+
+#### Scenario: Admin terms map to the warm-up patter block
+
+- **WHEN** the question-card layout's block labels are inspected
+- **THEN** they are worded so that common admin terms for the warm-up patter `section` block — "preamble", "opener", "warm-up" — map unambiguously to that block
 
 #### Scenario: Non-structural instruction preserves the card and table
 
@@ -567,13 +746,25 @@ The block labels in the question-card layout SHALL be worded so that common admi
 
 ### Requirement: Reveal leaderboard labels are localized via the trivia dictionary
 
-The reveal prompt SHALL be constructed with its leaderboard structural label tokens already rendered in the configured language, sourced from the trivia i18n dictionary (`sdk.t()` / the registered `en`/`fr` tables), NOT emitted as fixed English literals for Claude to translate. This applies to every leaderboard row-label cell the prompt dictates: `This Round`, `Current Season`, `All Time`, and the seasons-off totals labels. Because the built prompt already carries the configured language's label, Claude copies the dictated token verbatim into the Slack `table` cell — the same verbatim-copy behavior that previously leaked English now delivers the localized label.
+The reveal prompt SHALL be built with every leaderboard row-label token it dictates (`This Round`, `Current Season`, `All Time`, and the seasons-off totals labels) already rendered in the configured language from the trivia i18n dictionary (`sdk.t()` / the registered `en`/`fr` tables), NOT emitted as fixed English literals for Claude to translate. Language-neutral cells SHALL NOT be routed through the dictionary.
 
-The reveal prompt SHALL therefore be produced by a builder function (evaluated at cron-reconcile time, after the plugin translator is wired) rather than being a fixed string constant for the localized portions, so its labels resolve against the configured language via the plugin translator (the same `sdk.t` surface, accessed through the plugin's module-level `t`). The worked table examples embedded in the prompt SHALL render their label cells from the same dictionary as the instruction text, so a non-English workspace's examples show the localized labels and Claude cannot anchor on English example cells.
+#### Scenario: Claude copies the localized label verbatim
 
-The medal glyphs (`🥇`/`🥈`/`🥉`/`🎀`), the `String(...)` numeric value cells, the em-dash `"—"`, the single-space names-header label `" "`, and player `displayName` cells are language-neutral and SHALL NOT be routed through the dictionary. Free prose around the table (closers, transitions, per-question verdicts) continues to rely on the LANGUAGE directive.
+- **WHEN** Claude renders the leaderboard from the built prompt
+- **THEN** it copies the dictated token verbatim into the Slack `table` cell, and that verbatim copy delivers the configured language's label
 
-When the configured language is English the dictionary values equal the prior literals (`This Round`, `Current Season`, `All Time`), so the built prompt and resulting output are byte-identical to the pre-change behavior.
+#### Scenario: Builder resolves labels at cron-reconcile time
+
+- **WHEN** the reveal prompt is produced
+- **THEN** it comes from a builder function evaluated at cron-reconcile time, after the plugin translator is wired, rather than a fixed string constant for the localized portions
+- **AND** its labels resolve against the configured language via the plugin translator (the same `sdk.t` surface, accessed through the plugin's module-level `t`)
+- **AND** the worked table examples embedded in the prompt render their label cells from the same dictionary as the instruction text, so a non-English workspace's examples show the localized labels and Claude cannot anchor on English example cells
+
+#### Scenario: Language-neutral cells and free prose
+
+- **WHEN** the prompt's table instructions are inspected
+- **THEN** the medal glyphs (`🥇`/`🥈`/`🥉`/`🎀`), the `String(...)` numeric value cells, the em-dash `"—"`, the single-space names-header label `" "`, and player `displayName` cells are language-neutral and not routed through the dictionary
+- **AND** free prose around the table (closers, transitions, per-question verdicts) relies on the LANGUAGE directive
 
 #### Scenario: Built reveal prompt carries localized labels in a French workspace
 
@@ -588,21 +779,37 @@ When the configured language is English the dictionary values equal the prior li
 - **GIVEN** the configured language is English
 - **WHEN** the reveal prompt is built
 - **THEN** the leaderboard row labels resolve to `This Round`, `Current Season`, and `All Time` exactly as before the change
+- **AND** because the English dictionary values equal those literals, the built prompt and resulting output are byte-identical to a prompt carrying the English literals
 
 ### Requirement: Reveal table leads with This Round
 
-The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL describe a `This Round` leaderboard-table row that is rendered as the FIRST data row (immediately below the names header, ABOVE `Current Season` / `All Time`) whenever `roundSummary.perPlayer` is non-empty. The `This Round` label cell SHALL be the configured language's value for that label, sourced from the trivia i18n dictionary when the prompt is built — NOT a fixed English literal. (See "Reveal leaderboard labels are localized via the trivia dictionary" for the full localization rule covering every row label.)
+The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL describe a `This Round` leaderboard-table row, sourced from `roundSummary.perPlayer`, rendered as the FIRST data row (immediately below the names header, ABOVE `Current Season` / `All Time`) whenever `roundSummary.perPlayer` is non-empty. The whole table's COLUMN ORDER SHALL be decided ONCE and shared by every row.
 
-The row SHALL be sourced from `roundSummary.perPlayer`: for each player column, look up the entry by `userId`; render `String(correct)` when present, or the literal Unicode em-dash `"—"` when the player is on the leaderboard but absent from `roundSummary.perPlayer`. The empty string `""` SHALL NOT be used — Slack rejects empty `raw_text` cells with `invalid_blocks`.
+#### Scenario: This Round label is localized
 
-The prompt SHALL instruct that when a player's `roundSummary.perPlayer` entry carries `perfectRound: true`, that player's `This Round` cell SHALL have a trailing `" ⭐"` (a single space then the Unicode star `⭐`) appended AFTER the medal-and-score content (e.g. `"🥇 3 ⭐"`). The star SHALL be appended only in the `This Round` row and only for entries whose `perfectRound` flag is set; the prompt SHALL NOT re-derive perfection from `correct`/`totalQuestions` itself. Cells rendered as the em-dash `"—"`, and cells for players without `perfectRound`, SHALL NOT carry the star. The star is orthogonal to the dense-rank medal — a perfect cell keeps its `🥇` medal and gains the trailing `⭐`.
+- **WHEN** the reveal prompt is built
+- **THEN** the `This Round` label cell is the configured language's value for that label, sourced from the trivia i18n dictionary — NOT a fixed English literal
+- **AND** "Reveal leaderboard labels are localized via the trivia dictionary" holds the full localization rule covering every row label
 
-The whole table's COLUMN ORDER SHALL be decided ONCE and shared by every row (the Slack `table` block requires uniform column widths; a player owns exactly one column across all rows):
+#### Scenario: This Round cell values
 
-1. When `roundSummary.perPlayer` is non-empty, order columns by `roundSummary.perPlayer` order (already `correct`-descending), then append any remaining present players (on the leaderboard but absent from `perPlayer`) ordered by `currentSeasonCorrect` descending. Em-dash / absent-this-round players sort LAST.
-2. When `roundSummary.perPlayer` is empty, order columns by `currentSeasonCorrect` descending (the existing leaderboard order).
+- **WHEN** the prompt's `This Round` cell instructions are inspected
+- **THEN** for each player column Claude looks up the `roundSummary.perPlayer` entry by `userId` and renders `String(correct)` when present, or the literal Unicode em-dash `"—"` when the player is on the leaderboard but absent from `roundSummary.perPlayer`
+- **AND** the empty string `""` is never used, because Slack rejects empty `raw_text` cells with `invalid_blocks`
 
-The prompt SHALL instruct that every row (names header, This Round, Current Season, All Time) fills cells in that single shared column order, and SHALL explicitly forbid sorting any single row's cells independently. A consequence SHALL be stated: the leftmost column is the round leader, which need not be the season or all-time leader.
+#### Scenario: Star is orthogonal to the medal
+
+- **WHEN** a `perfectRound: true` player's `This Round` cell is rendered
+- **THEN** the trailing `" ⭐"` is a single space then the Unicode star `⭐`
+- **AND** the cell keeps its dense-rank `🥇` medal and gains the trailing `⭐`
+
+#### Scenario: Shared column order rules
+
+- **WHEN** the prompt's column-order instructions are inspected
+- **THEN** a single order is shared by every row because the Slack `table` block requires uniform column widths and a player owns exactly one column across all rows
+- **AND** when `roundSummary.perPlayer` is non-empty, columns follow `roundSummary.perPlayer` order (already `correct`-descending), then any remaining present players (on the leaderboard but absent from `perPlayer`) ordered by `currentSeasonCorrect` descending, with em-dash / absent-this-round players LAST
+- **AND** when `roundSummary.perPlayer` is empty, columns follow `currentSeasonCorrect` descending (the existing leaderboard order)
+- **AND** every row (names header, This Round, Current Season, All Time) fills cells in that single order, sorting any single row's cells independently is forbidden, and the prompt states that the leftmost column is the round leader, which need not be the season or all-time leader
 
 #### Scenario: This Round is the top data row and drives column order
 
@@ -649,13 +856,23 @@ The prompt SHALL instruct that every row (names header, This Round, Current Seas
 
 ### Requirement: Dense-rank medal assignment across leaderboard rows
 
-The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL describe a SINGLE medal-assignment rule applied independently to each medaled leaderboard row (`This Round`, `Current Season`, `All Time`) and reused by the season-finale podium and All-Time table (see `trivia-seasons`):
+The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL describe a SINGLE medal-assignment rule, ranking by DISTINCT value descending, applied independently to each medaled leaderboard row (`This Round`, `Current Season`, `All Time`) and reused by the season-finale podium and All-Time table (see `trivia-seasons`).
 
-- Rank by DISTINCT value, descending: the 1st distinct value receives `"🥇 "`, the 2nd `"🥈 "`, the 3rd `"🥉 "`, the 4th `"🎀 "`.
-- Every cell holding a given value receives that value's medal — ties SHARE a medal (e.g. two players at the top value both get `"🥇 "`).
-- Cells with value `0`, em-dash cells, and absent players SHALL NEVER receive a medal — even to fill an otherwise-empty top-4 slot.
-- Fewer than 4 distinct medal-eligible values → assign medals only for the distinct values that exist.
-- Medals SHALL use the Unicode characters, NOT Slack shortcodes (`:first_place_medal:` / `:ribbon:` render as literal text inside `table` cells).
+#### Scenario: Medal per distinct value
+
+- **WHEN** the medal rule is inspected
+- **THEN** the 1st distinct value receives `"🥇 "`, the 2nd `"🥈 "`, the 3rd `"🥉 "`, the 4th `"🎀 "`
+- **AND** every cell holding a given value receives that value's medal — ties SHARE a medal (e.g. two players at the top value both get `"🥇 "`)
+
+#### Scenario: Ineligible cells never fill a slot
+
+- **WHEN** a row has fewer than four medal-eligible values
+- **THEN** cells with value `0`, em-dash cells, and absent players never receive a medal, even to fill an otherwise-empty top-4 slot
+
+#### Scenario: Medals use Unicode characters
+
+- **WHEN** medals are rendered into `table` cells
+- **THEN** they use the Unicode characters, NOT Slack shortcodes, because `:first_place_medal:` / `:ribbon:` render as literal text inside `table` cells
 
 #### Scenario: Tie at the top shares gold
 
@@ -676,14 +893,18 @@ The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL describe a SINGLE medal-assignm
 
 ### Requirement: Empty correct bucket renders expanded answer detail
 
-When a reveal entry's `correct` bucket is empty (no player answered correctly), the `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL instruct Claude to replace misser-naming with an EXPANDED explanation of the correct answer — a "nobody got it — here's the full story" treatment that teaches the room about the answer, rather than listing who got it wrong.
+When a reveal entry's `correct` bucket is empty (no player answered correctly), the `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL instruct Claude to replace misser-naming with an EXPANDED explanation of the correct answer — a "nobody got it — here's the full story" treatment that teaches the room about the answer, rather than listing who got it wrong. This SHALL apply to every `revealResponses` mode that exposes whether anyone was correct.
 
-This SHALL apply to every `revealResponses` mode that exposes whether anyone was correct:
+#### Scenario: Per-mode placement of the expanded detail
 
-- In `"yes"` and `"just-correctness"` modes (named buckets), the expanded detail SHALL stand in place of the INCORRECT name-listing section.
-- In `"just-winners"` mode (counts only), the expanded detail SHALL accompany the existing anonymous "everyone got fooled / nobody nailed it" line; no misser names exist to list.
+- **WHEN** `correct` is empty
+- **THEN** in `"yes"` and `"just-correctness"` modes (named buckets) the expanded detail stands in place of the INCORRECT name-listing section
+- **AND** in `"just-winners"` mode (counts only) it accompanies the anonymous "everyone got fooled / nobody nailed it" line, since no misser names exist to list
 
-The expanded detail SHALL NOT name or imply any misser beyond what the mode already permits. The treatment is appropriate whether players tried and all missed or nobody answered at all (both leave `correct` empty).
+#### Scenario: Expanded detail names no extra misser
+
+- **WHEN** the expanded detail is rendered, whether players tried and all missed or nobody answered at all (both leave `correct` empty)
+- **THEN** it names or implies no misser beyond what the mode already permits
 
 #### Scenario: Named-bucket mode swaps misser list for answer detail
 
@@ -698,12 +919,13 @@ The expanded detail SHALL NOT name or imply any misser beyond what the mode alre
 
 ### Requirement: Trivia Plugin Self-Disables When Crons Are Off
 
-The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before performing any registrations. When the capability is `false`, the plugin SHALL:
+The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before performing any registrations. When the capability is `false`, the plugin SHALL call `sdk.error` exactly once with a reason naming `config.cron.enabled`, then return from init without calling `sdk.reconcileCronJobs`, `sdk.registerTool`, `sdk.addInstruction`, `sdk.addTopicInstruction`, or `sdk.registerIntegration`.
 
-- Call `sdk.error("Trivia requires the cron scheduler. Enable it via \`config.cron.enabled: true\`.")` exactly once.
-- Return from init without calling `sdk.reconcileCronJobs`, `sdk.registerTool`, `sdk.addInstruction`, `sdk.addTopicInstruction`, or `sdk.registerIntegration`.
+#### Scenario: Reason text names the config key
 
-The user-visible reason text SHALL name the config key (`config.cron.enabled`) so an admin reading the Home Tab error banner can fix the misconfiguration without consulting external docs.
+- **WHEN** the plugin bows out because crons are disabled
+- **THEN** it calls `sdk.error("Trivia requires the cron scheduler. Enable it via \`config.cron.enabled: true\`.")`
+- **AND** the user-visible reason text names the config key (`config.cron.enabled`) so an admin reading the Home Tab error banner can fix the misconfiguration without consulting external docs
 
 #### Scenario: Trivia init bows out when crons disabled
 
@@ -732,7 +954,13 @@ The user-visible reason text SHALL name the config key (`config.cron.enabled`) s
 
 ### Requirement: Reveal prompt authors per-card narrative when `includeRevealInQuestions` is yes
 
-`PROCESS_REVEAL_INSTRUCTIONS` SHALL branch on the payload's `includeRevealInQuestions`. When `"yes"`, for EACH revealed question the prompt SHALL instruct Claude to call `set_reveal_narrative({ game, questionId, revealBlocks })` with that question's narrative (verdict, WHY, the fun-fact comment, and — when nobody got it — the expanded "nobody cracked it" teaching) BEFORE `refresh_question_cards` projects the cards, so each card shows facts + that narrative. When `"no"`, the prompt SHALL NOT author card narrative (today's flow). The `revealBlocks` SHALL contain only narrative, never the deterministic facts (which `refresh_question_cards` renders from `answers.json`).
+`PROCESS_REVEAL_INSTRUCTIONS` SHALL branch on the payload's `includeRevealInQuestions`. When `"yes"`, for EACH revealed question it SHALL instruct Claude to call `set_reveal_narrative({ game, questionId, revealBlocks })` with that question's narrative BEFORE `refresh_question_cards` projects the cards. When `"no"`, the prompt SHALL NOT author card narrative.
+
+#### Scenario: Narrative content and card result
+
+- **WHEN** the `"yes"` branch's `set_reveal_narrative` call is inspected
+- **THEN** the narrative carries the verdict, WHY, the fun-fact comment, and — when nobody got it — the expanded "nobody cracked it" teaching, so each card shows facts + that narrative
+- **AND** `revealBlocks` contains only narrative, never the deterministic facts (which `refresh_question_cards` renders from `answers.json`)
 
 #### Scenario: Prompt describes the yes branch
 
@@ -742,13 +970,20 @@ The user-visible reason text SHALL name the config key (`config.cron.enabled`) s
 
 ### Requirement: Reveal prompt branches the summary on `finalRevealSummary`
 
-`PROCESS_REVEAL_INSTRUCTIONS` SHALL branch the closing-summary rendering on the payload's `finalRevealSummary`, with type-gated instructions so each branch is a single linear path. The leaderboard `table` SHALL be posted top-level in every branch; only the verdict/WHY/voter narrative varies:
+`PROCESS_REVEAL_INSTRUCTIONS` SHALL branch the closing-summary rendering on the payload's `finalRevealSummary` (`"yes"`, `"no"`, `"in-thread"`), with type-gated instructions so each branch is a single linear path. The leaderboard `table` SHALL be posted top-level in every branch; only the verdict/WHY/voter narrative varies.
 
-- **`"yes"`** → today's flow: narrative blocks + leaderboard `table` in one top-level `submit_response`.
-- **`"no"`** → a top-level `submit_response` carrying the leaderboard `table` and a brief closer only; NO verdict/WHY/voter narrative blocks.
-- **`"in-thread"`** → a top-level `submit_response` whose blocks carry the leaderboard `table` and a localized "see the responses in thread!" pointer (`sdk.t()`), with the full verdict/WHY/voter narrative supplied as `thread_replies` (posted as a threaded reply under the primary).
+#### Scenario: Branch contents
 
-On the season's last fire the finale (podium + gated all-time table) SHALL be rendered top-level in every branch (per `trivia-final-reveal-summary`); in `"in-thread"` the day's per-question verdicts still go to `thread_replies` while the finale stays top-level.
+- **WHEN** the three branches are inspected
+- **THEN** `"yes"` posts the narrative blocks + leaderboard `table` in one top-level `submit_response`
+- **AND** `"no"` posts a top-level `submit_response` carrying the leaderboard `table` and a brief closer only, with NO verdict/WHY/voter narrative blocks
+- **AND** `"in-thread"` posts a top-level `submit_response` whose blocks carry the leaderboard `table` and a localized "see the responses in thread!" pointer (`sdk.t()`), with the full verdict/WHY/voter narrative supplied as `thread_replies` (posted as a threaded reply under the primary)
+
+#### Scenario: Finale stays top-level in every branch
+
+- **WHEN** the season's last fire renders
+- **THEN** the finale (podium + gated all-time table) is rendered top-level in every branch (per `trivia-final-reveal-summary`)
+- **AND** in `"in-thread"` the day's per-question verdicts still go to `thread_replies` while the finale stays top-level
 
 #### Scenario: Prompt describes all three summary branches
 
@@ -771,18 +1006,37 @@ On the season's last fire the finale (podium + gated all-time table) SHALL be re
 
 ### Requirement: Puzzle-quality gate
 
-The scheduled question-generation prompt SHALL define a shared **PUZZLE QUALITY GATE** that constrains question quality across every generation path. The gate SHALL follow the same shared-definition pattern as the prompt's other gates (`DUPLICATE CHECK GATE`, `DIFFICULTY GATE`, `EMOJI SELECTION GATE`): defined exactly once and invoked from each path body by wording such as "apply the PUZZLE QUALITY GATE (shared definition above)." Every text and visual path body — fact/topical × boolean/choice/freeform — SHALL invoke the gate immediately before its `save_question` step.
+The scheduled question-generation prompt SHALL define a shared **PUZZLE QUALITY GATE**, defined exactly once and invoked immediately before the `save_question` step of every text and visual path body (fact/topical × boolean/choice/freeform). The gate SHALL instruct Claude to reason explicitly (not merely assert "pass") about the question as a puzzle, evaluating at minimum six checks and revising or re-rolling on failure.
 
-The gate SHALL instruct Claude to reason explicitly (not merely assert "pass") about the question as a puzzle, evaluating at minimum six checks and revising or re-rolling on failure:
+#### Scenario: Gate follows the shared-definition pattern
 
-1. **Solvable by knowing, not guessing** — a knowledgeable player could reason to the answer; the question SHALL NOT reduce to a coin-flip or to recalling an isolated datum disconnected from understanding (an exact year, a raw figure, a one-off statistic). This check carries the principle of the former boolean-only `AVOID YEAR/DATE ANCHORING` block and applies it to every format.
-2. **No surface tell** — stripped of its truth value, the question's phrasing, specificity, length, or confidence SHALL NOT tilt a clueless player toward the answer. The gate SHALL state the per-format manifestation inline: boolean — a true and a false framing must read equally plausible; choice — the correct option must not stand out from the distractors in length, specificity, or confidence; freeform — the prompt must not telegraph the answer.
-3. **Doubt fits the difficulty** — the answer SHALL be genuinely ambiguous on the surface yet resolvable by a player with relevant knowledge and reasoning; difficulty SHALL come from that ambiguity, never from obscurity or memorization.
-4. **Flavor never leaks** — surfaced non-question text (patter, subtitle, emojis, hint, alt text) SHALL NOT narrow or reveal the answer. This check reinforces the existing post-time **NO-SPOILER GATE** rather than restating it; it SHALL reference that gate, not duplicate its prose.
-5. **Worth caring about** — the subject SHALL be something the audience would plausibly find interesting or relevant (for topical, genuinely salient).
-6. **Not computable from the question** — the answer SHALL NOT follow from arithmetic on numbers the question itself supplies (or the event it describes), alone or combined with today's date (anniversaries, "N years after", ages, durations, unit conversions). Arithmetic whose inputs are the knowledge being tested (e.g. the squares on a chessboard) SHALL remain allowed.
+- **WHEN** the PUZZLE QUALITY GATE is inspected
+- **THEN** it follows the same shared-definition pattern as the prompt's other gates (`DUPLICATE CHECK GATE`, `DIFFICULTY GATE`, `EMOJI SELECTION GATE`), invoked from each path body by wording such as "apply the PUZZLE QUALITY GATE (shared definition above)."
 
-The gate SHALL instruct Claude that, when a question cannot be fixed to pass, re-rolling is preferred over shipping a weak question. The check-1 principle SHALL be expressed once in this shared gate — including at least one worked example contrasting a bad isolated-datum question with a good knowledge-resolvable reframe — so it applies to choice and freeform paths as well as boolean.
+#### Scenario: Check 1 — solvable by knowing, not guessing
+
+- **WHEN** check 1 is inspected
+- **THEN** it requires that a knowledgeable player could reason to the answer, and that the question not reduce to a coin-flip or to recalling an isolated datum disconnected from understanding (an exact year, a raw figure, a one-off statistic)
+- **AND** it carries the `AVOID YEAR/DATE ANCHORING` principle and applies it to every format, expressed once in this shared gate so it applies to choice and freeform paths as well as boolean
+
+#### Scenario: Check 2 — no surface tell
+
+- **WHEN** check 2 is inspected
+- **THEN** it requires that, stripped of its truth value, the question's phrasing, specificity, length, or confidence not tilt a clueless player toward the answer
+- **AND** it states the per-format manifestation inline: boolean — a true and a false framing must read equally plausible; choice — the correct option must not stand out from the distractors in length, specificity, or confidence; freeform — the prompt must not telegraph the answer
+
+#### Scenario: Checks 3 to 5 — doubt, flavor, interest
+
+- **WHEN** checks 3, 4, and 5 are inspected
+- **THEN** check 3 (**Doubt fits the difficulty**) requires the answer to be genuinely ambiguous on the surface yet resolvable by a player with relevant knowledge and reasoning, with difficulty coming from that ambiguity, never from obscurity or memorization
+- **AND** check 4 (**Flavor never leaks**) requires that surfaced non-question text (patter, subtitle, emojis, hint, alt text) not narrow or reveal the answer, reinforcing the post-time **NO-SPOILER GATE** by reference rather than restating it
+- **AND** check 5 (**Worth caring about**) requires a subject the audience would plausibly find interesting or relevant (for topical, genuinely salient)
+
+#### Scenario: Check 6 — not computable from the question
+
+- **WHEN** check 6 is inspected
+- **THEN** it requires that the answer not follow from arithmetic on numbers the question itself supplies (or the event it describes), alone or combined with today's date (anniversaries, "N years after", ages, durations, unit conversions)
+- **AND** arithmetic whose inputs are the knowledge being tested (e.g. the squares on a chessboard) remains allowed
 
 #### Scenario: Gate is defined once and referenced by every path
 
@@ -828,17 +1082,34 @@ The gate SHALL instruct Claude that, when a question cannot be fixed to pass, re
 
 ### Requirement: Difficulty is expressed as doubt, not obscurity
 
-The scheduled question-generation prompt SHALL frame question difficulty as the amount of genuine doubt a knowledgeable player experiences — not as the rarity of the underlying fact. The `DIFFICULTY GATE`'s reframe levers SHALL NOT direct Claude to raise difficulty by selecting a more obscure fact; for boolean paths the levers SHALL instead adjust the plausibility of the statement (more recognizable/plausible for easier, more subtle and ambiguous-either-way for harder). The strict-membership band mechanics (`suggestedDifficultyRange` `[min, max]`, one-shot reframe, re-roll) SHALL be preserved unchanged.
+The scheduled question-generation prompt SHALL frame question difficulty as the amount of genuine doubt a knowledgeable player experiences — not as the rarity of the underlying fact. The `DIFFICULTY GATE`'s reframe levers SHALL NOT direct Claude to raise difficulty by selecting a more obscure fact; for boolean paths they SHALL adjust the plausibility of the statement instead. The strict-membership band mechanics SHALL be preserved unchanged.
 
 #### Scenario: Boolean difficulty levers target doubt
 
 - **WHEN** the difficulty-gate reframe levers are inspected
-- **THEN** for boolean paths they instruct Claude to make the statement more or less plausibly either-way to dial difficulty
+- **THEN** for boolean paths they instruct Claude to make the statement more or less plausibly either-way to dial difficulty — more recognizable/plausible for easier, more subtle and ambiguous-either-way for harder
 - **AND** they do NOT instruct Claude to raise boolean difficulty by choosing a more obscure fact
+
+#### Scenario: Band mechanics are unchanged
+
+- **WHEN** the `DIFFICULTY GATE` is inspected
+- **THEN** it keeps the strict-membership band mechanics: `suggestedDifficultyRange` `[min, max]`, one-shot reframe, and re-roll
 
 ### Requirement: Question-posting prompt has a prediction generation path
 
-When a slot resolves `questionType: "prediction"`, the question-posting prompt SHALL drive a PREDICTION MODIFIER on top of the answer-shape path body: Claude uses `WebSearch` to find an UPCOMING event whose outcome resolves before the reveal and is objectively checkable, captures a `sourceUrl`, drafts a `boolean` / `choice` / `freeform` question about that future outcome, and saves it via `save_question` WITHOUT an answer key (no `isTrue` / `correctIndex` / `expectedAnswer`). The answer-key gates (polarity self-check, distractor plausibility) are skipped; the difficulty and duplicate gates still apply. This path is additive — the fact/topical paths are unchanged.
+When a slot resolves `questionType: "prediction"`, the question-posting prompt SHALL drive a PREDICTION MODIFIER on top of the answer-shape path body: Claude uses `WebSearch` to find an UPCOMING event, drafts a question about its future outcome, and saves it via `save_question` WITHOUT an answer key. This path is additive — the fact/topical paths are unchanged.
+
+#### Scenario: Prediction event and question requirements
+
+- **WHEN** the prediction path is inspected
+- **THEN** the event's outcome resolves before the reveal and is objectively checkable, and Claude captures a `sourceUrl`
+- **AND** the question may be `boolean` / `choice` / `freeform`, saved with no `isTrue` / `correctIndex` / `expectedAnswer`
+
+#### Scenario: Gates on the prediction path
+
+- **WHEN** the prediction path is inspected
+- **THEN** the answer-key gates (polarity self-check, distractor plausibility) are skipped
+- **AND** the difficulty and duplicate gates still apply
 
 #### Scenario: prediction path researches an upcoming event and saves no key
 
@@ -885,15 +1156,21 @@ Every scheduled prompt and admin runbook the trivia plugin ships (`scheduledProm
 
 ### Requirement: Reveal prompt teaches the invalidation recovery flow
 
-The reveal prompt's prediction-decision step SHALL explicitly document that invalidation is reversible: when instructing Claude to invalidate an undecided prediction (outcome unavailable or unresolvable), it SHALL include that an admin can later reverse the decision with `settle_question({ reopen: true })`. The admin runbook (`triviaCheckInstruction.ts`) SHALL document the full recovery sequence for a wrongly-invalidated question that had already been revealed:
+The reveal prompt's prediction-decision step SHALL explicitly document that invalidation is reversible: when instructing Claude to invalidate an undecided prediction (outcome unavailable or unresolvable), it SHALL include that an admin can later reverse the decision with `settle_question({ reopen: true })`. The admin runbook (`triviaCheckInstruction.ts`) SHALL document the full recovery sequence for a wrongly-invalidated question.
 
-1. `settle_question({ reopen: true })` — clear the invalidation;
-2. `refresh_question_cards([id])` — restore the card to its live/locked look;
-3. once the outcome is known (predictions): `settle_question({ outcome })`;
-4. `compute_answers({ reprocessQuestionIds: [id] })` — re-derive the verdicts;
-5. `refresh_question_cards([id])` — repaint the card with the corrected results footer.
+#### Scenario: Recovery steps for an already-revealed question
 
-For a question invalidated BEFORE its reveal, the runbook SHALL note that steps 4–5 are unnecessary: after reopen + repaint (steps 1–2) it reveals normally with its batch through the scheduled reveal flow.
+- **WHEN** the runbook's recovery sequence for a wrongly-invalidated, already-revealed question is inspected
+- **THEN** step 1 is `settle_question({ reopen: true })` — clear the invalidation
+- **AND** step 2 is `refresh_question_cards([id])` — restore the card to its live/locked look
+- **AND** step 3, once the outcome is known (predictions), is `settle_question({ outcome })`
+- **AND** step 4 is `compute_answers({ reprocessQuestionIds: [id] })` — re-derive the verdicts
+- **AND** step 5 is `refresh_question_cards([id])` — repaint the card with the corrected results footer
+
+#### Scenario: Question invalidated before its reveal
+
+- **WHEN** the runbook covers a question invalidated BEFORE its reveal
+- **THEN** it notes that steps 4–5 are unnecessary: after reopen + repaint (steps 1–2) the question reveals normally with its batch through the scheduled reveal flow
 
 #### Scenario: Invalidation guidance mentions reversibility
 
@@ -907,7 +1184,14 @@ For a question invalidated BEFORE its reveal, the runbook SHALL note that steps 
 
 ### Requirement: Reveal prompt carries a teams-mode standings table contract
 
-The reveal prompt SHALL include a TEAMS MODE section, active only when the payload carries `teamStandings`, directing Claude to render ONE standings table with: team columns first (ordered by current-season points desc), free-agent columns after (individual counts), the usual rows (This Round, Current Season, and All Time under its existing `allTimeRow` gating), and the per-cell All Time rule — a team's All Time cell renders its accumulated value only when the payload provides one (name matched prior seasons), otherwise the cell is empty. Individual player columns for team members SHALL NOT appear. When the payload signals `finaleIndividuals`, the prompt SHALL direct Claude to append the classic individual leaderboard table below the team tables. When the payload has no `teamStandings`, the existing individual table contract applies unchanged.
+The reveal prompt SHALL include a TEAMS MODE section, active only when the payload carries `teamStandings`, directing Claude to render ONE standings table in which individual player columns for team members SHALL NOT appear. When the payload signals `finaleIndividuals`, Claude SHALL append the classic individual leaderboard table below the team tables. Without `teamStandings`, the existing individual table contract applies unchanged.
+
+#### Scenario: Teams table columns and rows
+
+- **WHEN** the TEAMS MODE section is inspected
+- **THEN** team columns come first (ordered by current-season points desc) and free-agent columns after (individual counts)
+- **AND** the usual rows appear: This Round, Current Season, and All Time under its existing `allTimeRow` gating
+- **AND** a team's All Time cell renders its accumulated value only when the payload provides one (name matched prior seasons), otherwise the cell is empty
 
 #### Scenario: Teams-first table
 

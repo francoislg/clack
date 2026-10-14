@@ -171,14 +171,7 @@ The project SHALL include a Claude Code skill for scaffolding new migrations.
 
 ### Requirement: Boot Migration Rewrites Legacy Cron Config Fields
 
-The system SHALL include a one-shot blocking boot migration that rewrites legacy cron-related top-level fields in `data/config.json` into the new `cron` namespace. Specifically:
-
-- A top-level `allowScheduledMessages: boolean` field SHALL be moved to `cron.userSchedules: boolean`. The legacy field SHALL be removed after the rewrite.
-- A top-level `scheduledMessagesMaxRunHistory: number` field SHALL be moved to `cron.maxRunHistory: number`. The legacy field SHALL be removed after the rewrite.
-
-If the new `cron` namespace already contains a value for a target field, the migration SHALL prefer the new value and SHALL only delete the legacy field (no overwrite). If neither the legacy field nor the new field is present, the migration SHALL leave the config file unchanged for that key (no defaults are written; the absence drives the default-value handling at runtime).
-
-The migration SHALL be guarded by the existing `data/state/migration-version.json` mechanism and run exactly once per deployment. The migration SHALL log a single info-level message naming both old and new keys.
+The system SHALL include a one-shot blocking boot migration that rewrites legacy cron-related top-level fields in `data/config.json` into the `cron` namespace: `allowScheduledMessages: boolean` moves to `cron.userSchedules: boolean` and `scheduledMessagesMaxRunHistory: number` moves to `cron.maxRunHistory: number`, each legacy field then removed. The migration SHALL be guarded by the existing `data/state/migration-version.json` mechanism.
 
 #### Scenario: Legacy allowScheduledMessages: true is migrated
 
@@ -213,19 +206,24 @@ The migration SHALL be guarded by the existing `data/state/migration-version.jso
 
 - **GIVEN** `data/config.json` contains both `"allowScheduledMessages": false` and `"cron": { "userSchedules": true }`
 - **WHEN** the boot migration runs
-- **THEN** the resulting `cron.userSchedules` remains `true` (new value preserved)
-- **AND** the top-level `allowScheduledMessages` field is removed
+- **THEN** the resulting `cron.userSchedules` remains `true` (new value preserved, no overwrite)
+- **AND** the top-level `allowScheduledMessages` field is removed (the only change for that key)
 
 #### Scenario: No legacy or new fields present
 
 - **GIVEN** `data/config.json` contains neither legacy field nor a `cron` block
 - **WHEN** the boot migration runs
-- **THEN** the file is unchanged with respect to these keys
+- **THEN** the file is unchanged with respect to these keys (no defaults are written; the absence drives the default-value handling at runtime)
 - **AND** the migration version is still incremented (the migration ran, just no-op)
+
+#### Scenario: Migration logs the key rename
+
+- **WHEN** the boot migration runs
+- **THEN** it logs a single info-level message naming both old and new keys
 
 #### Scenario: Migration runs only once
 
 - **GIVEN** the migration has already run (the migration-version sentinel is set)
 - **WHEN** the application boots again
 - **THEN** the migration SHALL NOT re-run
-- **AND** the config file is unchanged by this migration
+- **AND** the config file is unchanged by this migration (it runs exactly once per deployment)

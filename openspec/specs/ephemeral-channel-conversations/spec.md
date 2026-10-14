@@ -6,9 +6,14 @@ Ephemeral channel-conversation windows: when Clack posts a top-level channel mes
 
 ### Requirement: Ephemeral Rule Shape
 
-The system SHALL represent a followed channel conversation as an auto-respond rule with `kind: "ephemeral"`, carrying `expiresAt` (epoch ms, sliding window end), `attentionLevel` (the live dial: `"high" | "medium" | "low"`), `sessionIds` (ordered conversation ledger, anchor first), `anchorText` (the seeding post's text, truncated to ~500 characters), and optionally `creationContext` (the destination's provenance/background, surfaced to both the pre-analysis judge and the responding turn). A rule without `kind` SHALL read as a standing rule.
+The system SHALL represent a followed channel conversation as an auto-respond rule with `kind: "ephemeral"`, carrying `expiresAt`, `attentionLevel`, `sessionIds`, `anchorText`, and optionally `creationContext`. A rule without `kind` SHALL read as a standing rule. The rule schema SHALL be a graceful (permissive) reader that accepts a legacy `followUpContext` field on already-persisted rules and treats it as `creationContext`.
 
-The rule schema is a graceful (permissive) reader: it SHALL accept a legacy `followUpContext` field on already-persisted rules and treat it as `creationContext`, so a rule seeded just before a deploy does not lose its guidance.
+#### Scenario: Ephemeral rule fields
+- **WHEN** an ephemeral rule is persisted
+- **THEN** `expiresAt` is epoch ms (the sliding window end) and `attentionLevel` is the live dial (`"high" | "medium" | "low"`)
+- **AND** `sessionIds` is the ordered conversation ledger, anchor first
+- **AND** `anchorText` is the seeding post's text, truncated to ~500 characters
+- **AND** `creationContext`, when present, is the destination's provenance/background, surfaced to both the pre-analysis judge and the responding turn
 
 #### Scenario: Ephemeral rule created by seeding
 - **WHEN** a top-level post opts into channel following
@@ -23,6 +28,7 @@ The rule schema is a graceful (permissive) reader: it SHALL accept a legacy `fol
 - **GIVEN** a persisted ephemeral rule that carries a legacy `followUpContext` string and no `creationContext`
 - **WHEN** the rule is loaded
 - **THEN** its `creationContext` resolves to the legacy value
+- **AND** a rule seeded just before a deploy does not lose its guidance
 
 ### Requirement: Opt-In Seeding at Post Time
 
@@ -44,7 +50,11 @@ The system SHALL create an ephemeral rule only when Claude explicitly opts a top
 
 ### Requirement: Channel Continuation Judge
 
-The system SHALL evaluate every top-level message in a channel with an ephemeral rule through a channel-continuation pre-analysis variant that asks whether the message is part of the conversation the anchor post started, treating unrelatedness as the default prior. The judge SHALL receive the rule's `anchorText`, recent channel history (up to 10 messages preceding the evaluated one, mirroring the standing-rule gate's enrichment), the message author, and the elapsed time since the bot's last message in the channel, and SHALL return `respond`, `skip`, or `stop`, keyed by the rule's current `attentionLevel`.
+The system SHALL evaluate every top-level message in a channel with an ephemeral rule through a channel-continuation pre-analysis variant that asks whether the message is part of the conversation the anchor post started, treating unrelatedness as the default prior. The judge SHALL return `respond`, `skip`, or `stop`, keyed by the rule's current `attentionLevel`.
+
+#### Scenario: Judge inputs
+- **WHEN** the judge evaluates a top-level message
+- **THEN** it receives the rule's `anchorText`, recent channel history (up to 10 messages preceding the evaluated one, mirroring the standing-rule gate's enrichment), the message author, and the elapsed time since the bot's last message in the channel
 
 #### Scenario: Judge runs even past expiry
 - **WHEN** a top-level message arrives after the rule's `expiresAt` has passed
@@ -87,7 +97,17 @@ The system SHALL manage the ephemeral rule's lifecycle entirely at message-trigg
 
 ### Requirement: Anchor Session Continuation
 
-The system SHALL route a `respond` verdict as a continuation of the anchor session (`sessionIds[0]`): the turn resumes the session's SDK conversation and uses trigger type `"channelReply"`. Delivery follows the existing top-level-trigger machinery: a `post_top_level` response posts top-level in the channel (and, per the existing follow-up-session mechanism, seeds a thread session for replies under the new post), while the default delivery threads under the user's message; in both cases the newly seeded thread session joins the rule's ledger.
+The system SHALL route a `respond` verdict as a continuation of the anchor session (`sessionIds[0]`): the turn resumes the session's SDK conversation and uses trigger type `"channelReply"`. Delivery SHALL follow the existing top-level-trigger machinery, and the thread session that delivery seeds SHALL join the rule's ledger.
+
+#### Scenario: Top-level delivery
+- **WHEN** a channel continuation turn delivers a `post_top_level` response
+- **THEN** it posts top-level in the channel
+- **AND** per the existing follow-up-session mechanism, it seeds a thread session for replies under the new post, which joins the rule's ledger
+
+#### Scenario: Default delivery threads under the user's message
+- **WHEN** a channel continuation turn uses the default delivery
+- **THEN** the response threads under the user's message
+- **AND** the newly seeded thread session joins the rule's ledger
 
 #### Scenario: Conversation memory persists
 - **WHEN** a user replies top-level and the judge returns `respond`

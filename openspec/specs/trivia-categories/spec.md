@@ -25,18 +25,7 @@ The system SHALL seed `categories.json` with 50 hardcoded categories on first pl
 
 ### Requirement: Add categories tool
 
-The system SHALL provide an `add_categories` MCP tool (dev+ role) that appends categories with deduplication.
-
-The tool SHALL accept an optional `target` argument (string) controlling where the additions land:
-
-- `"current"`: appends to the currently-active season's `categories` array (resolved via `findCurrentSeason(state, now)`). When `now` falls in a timeline gap, this resolves to a warned no-op — Claude is informed there is no current season to mutate.
-- `"default"`: appends to `categories.json` only (the persistent baseline that future seasons seed from).
-- `"both"` (default): appends to BOTH the currently-active season AND `categories.json`.
-- **Any other string**: interpreted as a season slug. Appends to that season's `categories` array. If the slug does not match any entry on the timeline, the tool returns a not-found error.
-
-When `trivia.seasons.enabled` is `false`, the `target` argument SHALL be silently ignored and the tool SHALL operate on `categories.json` alone (legacy behavior).
-
-Deduplication SHALL be applied independently per target.
+The system SHALL provide an `add_categories` MCP tool (dev+ role) that appends categories with deduplication applied independently per target. Its optional string `target` argument SHALL control where the additions land: `"current"` (the currently-active season's `categories` array), `"default"` (`categories.json` only), `"both"` (default: BOTH the currently-active season AND `categories.json`), or any other string, interpreted as a season slug.
 
 #### Scenario: Add new categories (default target)
 
@@ -47,26 +36,26 @@ Deduplication SHALL be applied independently per target.
 #### Scenario: Add to current season only
 
 - **WHEN** `add_categories` is called with `["Cephalopods"]` and `target: "current"`, seasons are enabled
-- **THEN** "Cephalopods" is appended to `seasons.json#currentCategories`
+- **THEN** "Cephalopods" is appended to `seasons.json#currentCategories` (the current season is resolved via `findCurrentSeason(state, now)`)
 - **AND** `categories.json` is unchanged
 
 #### Scenario: Add to default baseline only
 
 - **WHEN** `add_categories` is called with `["Future Topic"]` and `target: "default"`, seasons are enabled
-- **THEN** "Future Topic" is appended to `categories.json`
+- **THEN** "Future Topic" is appended to `categories.json` (the persistent baseline that future seasons seed from)
 - **AND** `seasons.json#currentCategories` is unchanged (the current season does NOT gain the new category)
 
 #### Scenario: Add duplicate category
 
 - **WHEN** `add_categories` is called with `["Science"]` (default target) and "Science" already exists in both pools
-- **THEN** the duplicate is skipped for both
+- **THEN** the duplicate is skipped for both (deduplication is applied independently per target)
 - **AND** the result indicates each was already present
 
 #### Scenario: Seasons disabled — target argument ignored
 
 - **GIVEN** `trivia.seasons.enabled` is `false`
 - **WHEN** `add_categories` is called with `["Foo"]` and any `target` value
-- **THEN** "Foo" is appended to `categories.json`
+- **THEN** the `target` argument is silently ignored and "Foo" is appended to `categories.json`
 - **AND** no other side effects occur
 
 #### Scenario: Add to a queued future season by slug
@@ -79,7 +68,7 @@ Deduplication SHALL be applied independently per target.
 #### Scenario: Target slug not found returns an error
 
 - **WHEN** `add_categories(["Foo"], target: "nonexistent-slug")` is called
-- **THEN** the tool returns a not-found error
+- **THEN** the tool returns a not-found error (the slug matches no entry on the timeline)
 - **AND** no file is mutated
 
 #### Scenario: target "current" during a gap is a warned no-op
@@ -96,17 +85,7 @@ Deduplication SHALL be applied independently per target.
 
 ### Requirement: Remove categories tool
 
-The system SHALL provide a `remove_categories` MCP tool (dev+ role) that removes categories by exact match.
-
-The tool SHALL accept an optional `target` argument with the same semantics as `add_categories`: `"current"` (default), `"default"`, `"both"`, or any specific season slug.
-
-When `trivia.seasons.enabled` is `false`, the `target` argument SHALL be silently ignored and the tool SHALL operate on `categories.json` alone.
-
-The `categories.json` (global) pool SHALL NOT be emptied. If a `"default"` or `"both"`-targeted removal would bring `categories.json` to zero entries, the tool SHALL return a structured error and SHALL NOT mutate any file. The global pool is the floor of the cascade — emptying it would leave inheritance-style seasons without any pool to resolve to.
-
-When a removal targets the current season OR a specific season slug AND the removal would empty that season's `categories` array, the tool SHALL drop the `categories` field from that entry (rather than rejecting the call). The season then participates in the cascade (`slot → season → game → global`). The response SHALL signal the field-drop explicitly via a `cleared` marker so Claude can distinguish "removed last item, season inherits now" from "removed some items, season still has a pool".
-
-The tool's response shape SHALL be (fields conditional on the target):
+The system SHALL provide a `remove_categories` MCP tool (dev+ role) that removes categories by exact match, taking an optional `target` argument with the same semantics as `add_categories`: `"current"` (default), `"default"`, `"both"`, or any specific season slug. It SHALL never empty the `categories.json` (global) pool, and SHALL respond with this shape (fields conditional on the target):
 
 ```
 {
@@ -117,7 +96,11 @@ The tool's response shape SHALL be (fields conditional on the target):
 }
 ```
 
-The `cleared` key SHALL appear if and only if at least one targeted season had its `categories` field dropped. `totals` for a cleared target SHALL be `0` (not omitted) so Claude can see the resulting state.
+#### Scenario: Seasons disabled — target argument ignored on removal
+
+- **GIVEN** `trivia.seasons.enabled` is `false`
+- **WHEN** `remove_categories` is called with any `target` value
+- **THEN** the `target` argument is silently ignored and the tool operates on `categories.json` alone
 
 #### Scenario: Remove existing category (default target)
 
@@ -140,10 +123,16 @@ The `cleared` key SHALL appear if and only if at least one targeted season had i
 
 - **GIVEN** `seasons.json` current entry has `categories: ["Only Topic"]` and seasons are enabled
 - **WHEN** `remove_categories` is called with `["Only Topic"]` and `target: "current"`
-- **THEN** the call succeeds
+- **THEN** the call succeeds (an emptied season's `categories` field is dropped rather than the call being rejected; this applies when the removal targets the current season OR a specific season slug)
 - **AND** the current season's entry no longer has a `categories` field on disk
-- **AND** the response includes `cleared: { current: true }`
-- **AND** subsequent reads resolve the pool via the cascade (game's `categories` if set, else `categories.json`)
+- **AND** the response includes `cleared: { current: true }`, so Claude can distinguish "removed last item, season inherits now" from "removed some items, season still has a pool"
+- **AND** the response's `totals` for the cleared target is `0` (not omitted), so Claude can see the resulting state
+- **AND** subsequent reads resolve the pool via the cascade (game's `categories` if set, else `categories.json`) — the season participates in the cascade `slot → season → game → global`
+
+#### Scenario: cleared appears only when a field is dropped
+
+- **WHEN** a `remove_categories` call drops no targeted season's `categories` field
+- **THEN** the response has no `cleared` key (it appears if and only if at least one targeted season had its `categories` field dropped)
 
 #### Scenario: Removing the last slug-targeted category drops the field
 
@@ -159,6 +148,7 @@ The `cleared` key SHALL appear if and only if at least one targeted season had i
 - **WHEN** `remove_categories` is called with `["Last Topic"]` and `target: "default"` or `"both"`
 - **THEN** the tool returns a structured error indicating the global pool cannot be emptied
 - **AND** no file is mutated
+- **AND** the reason is that the global pool is the floor of the cascade — emptying it would leave inheritance-style seasons without any pool to resolve to
 
 #### Scenario: Seasons disabled — last global category removal still rejected
 
@@ -176,11 +166,7 @@ The `cleared` key SHALL appear if and only if at least one targeted season had i
 
 ### Requirement: Get ideas tool
 
-The system SHALL provide a `get_ideas` MCP tool (member role) that returns category suggestions for the next trivia question alongside server-computed hints that bias the question's truth value, difficulty, answer format, source type (fact vs topical), and lens.
-
-The tool SHALL accept an optional `slot: number` argument (default `0`).
-
-The tool SHALL return an object with the following shape:
+The system SHALL provide a `get_ideas` MCP tool (member role) that returns category suggestions for the next trivia question alongside server-computed hints that bias the question's truth value, difficulty, answer format, source type (fact vs topical), and lens. The tool SHALL accept an optional `slot: number` argument (default `0`) and SHALL return an object with the following shape:
 
 ```
 {
@@ -198,36 +184,6 @@ The tool SHALL return an object with the following shape:
   slot: number;
 }
 ```
-
-The `format` field SHALL be:
-
-- `null` when the active season has no `format` field, OR when seasons are disabled, OR when `findCurrentSeason` returns `null`.
-- A meta object describing the active season's format otherwise. `slotCount` is `format.questions.length`. `slots[i].label` is the slot's label (omitted when absent). `slots[i].categories` is the slot's **fully-resolved** category pool via the cascade `slot.categories → season.categories → game.categories → categories.json` — never an empty array.
-
-The `format` meta SHALL be byte-stable across calls within the same season as long as the inputs to the cascade are unchanged.
-
-The `slot` field in the response SHALL echo back the request's `slot` argument (default `0`) for unambiguous correlation when Claude is iterating through slots.
-
-The tool SHALL validate `slot`:
-
-- When the active season has a `format`, `slot` MUST be in `[0, format.questions.length)`. Out-of-range values are rejected with a "slot index out of range" error.
-- When the active season has no `format`, `slot` MUST be `0` (or omitted). Any other value is rejected with a "season has no format" error.
-
-`suggestedAnswer`, `suggestedDifficulty`, `suggestedAnswersFormat`, `suggestedChoiceCount` / `suggestedCorrectIndex`, `suggestedQuestionType`, and `contextPriority` SHALL all be rolled FRESHLY ON EVERY CALL. The tool SHALL NOT cache or pre-roll suggestions across slot indices.
-
-`firstFireOfSeason` and `theme` SHALL be derived deterministically from persisted state on each call (no caching, no pre-rolling).
-
-When the active season has a `format`, the tool SHALL read its source category pool from the **resolved** cascade for the requested slot: `slot.categories → season.categories → game.categories → categories.json`. When the active season has no `format`, the tool SHALL read from the cascade rooted at the season level: `season.categories → game.categories → categories.json`. When seasons are disabled OR `findCurrentSeason` returns `null` (gap), the tool SHALL read from `categories.json` (legacy / fallback behavior).
-
-The `categories.source` field SHALL be `"slot"`, `"season"`, `"game"`, or `"global"` — the tier that the cascade resolver returned for this call. This surfaces inheritance state directly to Claude. When the active season has a `format`, `source` MAY be any of the four values. When the active season has no `format`, `source` is restricted to `"season" | "game" | "global"` (the slot tier is unreachable without a format).
-
-`categories.ideas` SHALL contain up to 5 random categories drawn from the active source pool, excluding categories used in the last `min(10, floor(activePoolSize / 3))` questions. `categories.total` SHALL be the total number of categories in the active source pool. `categories.excluded` SHALL be the count of recently-used categories filtered out.
-
-Categories themselves remain flat (`string[]`) — there is no per-category weight on this axis.
-
-`suggestedAnswer` SHALL be sampled uniformly at random (50/50). `suggestedDifficulty` SHALL be sampled by weighted-random pick from the resolved `difficultyRatio` axis. `suggestedAnswersFormat` SHALL be sampled from the active `answersFormat` weights. `suggestedQuestionType` SHALL be sampled from the active `questionType` weights independently of `suggestedAnswersFormat`. `contextPriority`, when returned, SHALL be a weighted-random ordering of every configured context.
-
-The 1–10 bucket-to-range mapping (e.g. `easy: [4, 6]`, `medium: [7, 8]`, `hard: [9, 10]` for boolean/choice; freeform shifted -2 per bucket) SHALL be returned as `suggestedDifficultyRange` per the active per-format `difficulty` cascade. The rolled bucket's `[min, max]` IS the strict accept bound at the DIFFICULTY GATE — there is no separate reject-below threshold. The `get_ideas` response SHALL NOT carry a `minimumDifficultyThreshold` field.
 
 #### Scenario: Result shape with sufficient pool
 
@@ -364,13 +320,91 @@ The 1–10 bucket-to-range mapping (e.g. `easy: [4, 6]`, `medium: [7, 8]`, `hard
 - **WHEN** `get_ideas(game: "main")` is called
 - **THEN** the response object has no `theme` key at all (NOT `theme: null`, NOT `theme: ""`))
 
+#### Scenario: Format meta is null without an active season format
+
+- **GIVEN** the active season has no `format` field, OR seasons are disabled, OR `findCurrentSeason` returns `null`
+- **WHEN** `get_ideas` is called
+- **THEN** the `format` field is `null`
+
+#### Scenario: Format meta describes the active season's format
+
+- **GIVEN** the active season has a `format`
+- **WHEN** `get_ideas` is called
+- **THEN** the `format` field is a meta object describing the active season's format
+- **AND** `slotCount` is `format.questions.length`
+- **AND** `slots[i].label` is the slot's label (omitted when absent)
+- **AND** `slots[i].categories` is the slot's **fully-resolved** category pool via the cascade `slot.categories → season.categories → game.categories → categories.json` — never an empty array
+- **AND** the `format` meta is byte-stable across calls within the same season as long as the inputs to the cascade are unchanged
+
+#### Scenario: Response echoes the slot argument
+
+- **WHEN** `get_ideas` is called
+- **THEN** the `slot` field in the response echoes back the request's `slot` argument (default `0`) for unambiguous correlation when Claude is iterating through slots
+
+#### Scenario: Slot argument validation rules
+
+- **WHEN** the active season has a `format`
+- **THEN** `slot` MUST be in `[0, format.questions.length)`, and out-of-range values are rejected with a "slot index out of range" error
+- **WHEN** the active season has no `format`
+- **THEN** `slot` MUST be `0` (or omitted), and any other value is rejected with a "season has no format" error
+
+#### Scenario: Suggestions are never cached or pre-rolled
+
+- **WHEN** `get_ideas` is called
+- **THEN** `suggestedAnswer`, `suggestedDifficulty`, `suggestedAnswersFormat`, `suggestedChoiceCount` / `suggestedCorrectIndex`, `suggestedQuestionType`, and `contextPriority` are all rolled FRESHLY ON EVERY CALL
+- **AND** the tool does not cache or pre-roll suggestions across slot indices
+- **AND** `firstFireOfSeason` and `theme` are derived deterministically from persisted state on each call (no caching, no pre-rolling)
+
+#### Scenario: Source category pool follows the cascade
+
+- **WHEN** the active season has a `format`
+- **THEN** the tool reads its source category pool from the **resolved** cascade for the requested slot: `slot.categories → season.categories → game.categories → categories.json`
+- **WHEN** the active season has no `format`
+- **THEN** the tool reads from the cascade rooted at the season level: `season.categories → game.categories → categories.json`
+- **WHEN** seasons are disabled OR `findCurrentSeason` returns `null` (gap)
+- **THEN** the tool reads from `categories.json` (legacy / fallback behavior)
+
+#### Scenario: categories.source names the resolving tier
+
+- **WHEN** `get_ideas` is called
+- **THEN** `categories.source` is `"slot"`, `"season"`, `"game"`, or `"global"` — the tier that the cascade resolver returned for this call, surfacing inheritance state directly to Claude
+- **AND** when the active season has a `format`, `source` MAY be any of the four values
+- **AND** when the active season has no `format`, `source` is restricted to `"season" | "game" | "global"` (the slot tier is unreachable without a format)
+
+#### Scenario: Category ideas exclude recently used categories
+
+- **WHEN** `get_ideas` is called
+- **THEN** `categories.ideas` contains up to 5 random categories drawn from the active source pool, excluding categories used in the last `min(10, floor(activePoolSize / 3))` questions
+- **AND** `categories.total` is the total number of categories in the active source pool
+- **AND** `categories.excluded` is the count of recently-used categories filtered out
+
+#### Scenario: Categories carry no weight
+
+- **WHEN** `get_ideas` draws category ideas
+- **THEN** categories themselves remain flat (`string[]`) — there is no per-category weight on this axis
+
+#### Scenario: suggestedDifficulty is sampled from difficultyRatio
+
+- **WHEN** `get_ideas` is called
+- **THEN** `suggestedDifficulty` is sampled by weighted-random pick from the resolved `difficultyRatio` axis
+
+#### Scenario: Format, source type and lens suggestions are sampled from weights
+
+- **WHEN** `get_ideas` is called
+- **THEN** `suggestedAnswersFormat` is sampled from the active `answersFormat` weights
+- **AND** `suggestedQuestionType` is sampled from the active `questionType` weights independently of `suggestedAnswersFormat`
+- **AND** `contextPriority`, when returned, is a weighted-random ordering of every configured context
+
+#### Scenario: Difficulty range is returned per the difficulty cascade
+
+- **WHEN** `get_ideas` is called
+- **THEN** the 1–10 bucket-to-range mapping (e.g. `easy: [4, 6]`, `medium: [7, 8]`, `hard: [9, 10]` for boolean/choice; freeform shifted -2 per bucket) is returned as `suggestedDifficultyRange` per the active per-format `difficulty` cascade
+- **AND** the rolled bucket's `[min, max]` IS the strict accept bound at the DIFFICULTY GATE — there is no separate reject-below threshold
+- **AND** the `get_ideas` response does not carry a `minimumDifficultyThreshold` field
+
 ### Requirement: save_question validates category
 
-The `save_question` tool SHALL reject questions whose category is not in the active source pool. The active source pool SHALL be resolved by the cascade `season.categories → game.categories → categories.json`, with the following ordering rules:
-
-1. When `trivia.seasons.enabled` is `true` AND `findCurrentSeason(state, now)` returns a season, the active source pool is that season's `categories`.
-2. Otherwise (seasons disabled or in a gap), the active source pool is the game's `categories` if `config.trivia.games[<game>].categories` is set.
-3. Otherwise, the active source pool is `categories.json`.
+The `save_question` tool SHALL reject questions whose category is not in the active source pool, resolved by the cascade `season.categories → game.categories → categories.json`: that season's `categories` when `trivia.seasons.enabled` is `true` AND `findCurrentSeason(state, now)` returns a season; otherwise (seasons disabled or in a gap) the game's `categories` if `config.trivia.games[<game>].categories` is set; otherwise `categories.json`.
 
 #### Scenario: Valid category (seasons enabled)
 

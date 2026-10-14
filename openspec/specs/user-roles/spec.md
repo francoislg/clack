@@ -1,7 +1,7 @@
 # user-roles Specification
 
 ## Purpose
-TBD - created by archiving change add-user-roles. Update Purpose after archive.
+Covers the user role system: roles persisted in `data/state/roles.json`, the owner > admin > dev > member hierarchy plus the internal `system` tier, ownership claim and transfer, role assignment, disabled-user detection, and role-gated change requests with audit logging.
 ## Requirements
 ### Requirement: Role Storage
 
@@ -170,11 +170,13 @@ The system SHALL log change request attempts for security auditing.
 
 ### Requirement: System Role Tier
 
-The system SHALL recognize a `"system"` role as a fifth `UserRole` value, sitting at the top of the role hierarchy and reserved for internal use by the bot's own automation (e.g. plugin-managed cron jobs).
+The system SHALL recognize a `"system"` role as a fifth `UserRole` value at the top of the role hierarchy, reserved for internal use by the bot's own automation (e.g. plugin-managed cron jobs). It SHALL be internal-only: it MUST NOT be assignable by any user-facing API, returned by `getRole(userId)`, or shown in any role-selection UI. `meetsMinimumRole(role, minRole)` SHALL treat `"system"` as greater than every other tier.
 
-The system role SHALL be internal-only: it MUST NOT be assignable by any user-facing API, MUST NOT be returned by `getRole(userId)` regardless of any value stored in `roles.json`, and MUST NOT appear in any role-selection UI (Home Tab pickers, role-management dropdowns, etc.).
+#### Scenario: Owner-pinned operations compare against "owner" exactly
 
-Hierarchy comparisons via `meetsMinimumRole(role, minRole)` SHALL treat `"system"` as greater than every other tier — i.e. `meetsMinimumRole("system", "owner") === true`, `meetsMinimumRole("system", "admin") === true`, and so on. The set of literal equality checks that pin operations to a human owner (ownership transfer, claim-from-disabled, role assignment, change-of-ownership flows) SHALL continue to compare against the string `"owner"` exactly, so that a `"system"` actor is correctly excluded from those operations.
+- **WHEN** an operation is pinned to a human owner (ownership transfer, claim-from-disabled, role assignment, change-of-ownership flows)
+- **THEN** its literal equality check SHALL compare against the string `"owner"` exactly
+- **AND** a `"system"` actor is excluded from those operations
 
 #### Scenario: System role sits above owner in hierarchy
 

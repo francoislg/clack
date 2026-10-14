@@ -8,14 +8,18 @@ Image-medium questions for the Trivia plugin, enabling identification, claim, an
 
 ### Requirement: promptMedium axis on question records and configuration
 
-The system SHALL persist `promptMedium: "text" | "image"` on every newly-written `TriviaQuestion` record. When a stored record carries no `promptMedium` field, the system SHALL read it as `"text"`. The system SHALL accept a `promptMedium` weight map of the shape `Record<"text" | "image", number>` (non-negative integer weights) at three cascade tiers: `config.trivia.promptMedium`, `SeasonEntry.promptMedium`, and `SeasonFormatSlot.promptMedium`. Resolution priority on each `get_ideas` call SHALL be:
+The system SHALL persist `promptMedium: "text" | "image"` on every newly-written `TriviaQuestion` record. The system SHALL accept a `promptMedium` weight map of the shape `Record<"text" | "image", number>` (non-negative integer weights) at three cascade tiers: `config.trivia.promptMedium`, `SeasonEntry.promptMedium`, and `SeasonFormatSlot.promptMedium`, and SHALL reject maps with all-zero weights or keys other than `"text"` and `"image"`.
 
-1. Slot's `promptMedium` (when the active season has a `format` and the resolved slot has the field).
-2. Season's `promptMedium` (when set on the current `SeasonEntry`).
-3. `config.trivia.promptMedium`.
-4. Default `{ text: 1, image: 0 }` — equivalent to pre-change behavior.
+#### Scenario: Resolution priority on each get_ideas call
 
-The system SHALL re-read these sources on every `get_ideas` call (no caching). The system SHALL reject configurations whose `promptMedium` maps have all-zero weights or contain keys other than `"text"` and `"image"`.
+- **WHEN** `get_ideas` resolves the `promptMedium` weights
+- **THEN** it uses, in priority order: (1) the slot's `promptMedium` (when the active season has a `format` and the resolved slot has the field); (2) the season's `promptMedium` (when set on the current `SeasonEntry`); (3) `config.trivia.promptMedium`; (4) the default `{ text: 1, image: 0 }` (text-only generation)
+- **AND** it re-reads these sources on every `get_ideas` call (no caching)
+
+#### Scenario: Invalid weight maps are rejected
+
+- **WHEN** a configuration sets a `promptMedium` map whose weights are all zero, or that contains a key other than `"text"` and `"image"`
+- **THEN** the system rejects the configuration
 
 #### Scenario: Legacy record without promptMedium reads as text
 
@@ -39,11 +43,7 @@ The system SHALL re-read these sources on every `get_ideas` call (no caching). T
 
 ### Requirement: media field on image-medium questions
 
-When `TriviaQuestion.promptMedium === "image"`, the record SHALL carry a `media: { kind: "image", url: string, altText: string, subjectId: string, title: string, license?: string, attribution?: string }` field. When `promptMedium` is `"text"` (or absent), the record SHALL NOT carry a `media` field.
-
-The `slackFileId` / `slackFileUrl` fields are REMOVED — there is no Slack re-hosting, so nothing stamps them. The question-generation prompt builds a Block Kit `image` block from `media.url` (the upstream public URL the image-search tool returned in its metadata block) directly into the blocks it hands to `post_questions`; `post_questions` posts it as-is. Records persisted before this change that still carry those keys deserialize harmlessly (the extra keys are ignored).
-
-`media.subjectId` SHALL be a source-namespaced identifier of the form `"<source>:<id>"` (e.g., `"wikidata:Q243"`, `"commons:File:Eiffel_Tower.jpg"`, `"tmdb:m-550"`, `"brave:<hash>"`) — whatever the originating image-search plugin returned. Trivia does NOT constrain the namespace or the id format; `find_previous_subjects` matches the exact stored string. `media.url` SHALL be an HTTPS URL. `media.altText` SHALL be non-empty (used for accessibility and as the rendered Slack `alt_text`).
+When `TriviaQuestion.promptMedium === "image"`, the record SHALL carry a `media: { kind: "image", url: string, altText: string, subjectId: string, title: string, license?: string, attribution?: string }` field. When `promptMedium` is `"text"` (or absent), the record SHALL NOT carry a `media` field. `media.url` SHALL be an HTTPS URL. `media.altText` SHALL be non-empty (used for accessibility and as the rendered Slack `alt_text`).
 
 #### Scenario: Image-medium question carries media
 
@@ -55,13 +55,45 @@ The `slackFileId` / `slackFileUrl` fields are REMOVED — there is no Slack re-h
 - **WHEN** `save_question` is called with `promptMedium: "text"` (or absent) and a `media` argument
 - **THEN** the tool returns an error explaining that media is only allowed on image-medium questions
 
+#### Scenario: subjectId is source-namespaced
+
+- **WHEN** an image-medium record stores `media.subjectId`
+- **THEN** it is a source-namespaced identifier of the form `"<source>:<id>"` (e.g., `"wikidata:Q243"`, `"commons:File:Eiffel_Tower.jpg"`, `"tmdb:m-550"`, `"brave:<hash>"`) — whatever the originating image-search plugin returned
+- **AND** Trivia does NOT constrain the namespace or the id format; `find_previous_subjects` matches the exact stored string
+
+### Requirement: Image block built from media.url without Slack re-hosting
+
+The system SHALL NOT re-host question images in Slack, so nothing stamps the `slackFileId` / `slackFileUrl` fields. The question-generation prompt SHALL build a Block Kit `image` block from `media.url` (the upstream public URL the image-search tool returned in its metadata block) directly into the blocks it hands to `post_questions`, and `post_questions` SHALL post it as-is.
+
+#### Scenario: Image block posted as-is
+
+- **GIVEN** an image-medium question with `media.url`
+- **WHEN** the question-generation prompt builds the blocks and calls `post_questions`
+- **THEN** the blocks include a Block Kit `image` block built from `media.url`, and `post_questions` posts it as-is
+
+#### Scenario: Stored records with Slack file keys deserialize harmlessly
+
+- **GIVEN** a stored record that carries `slackFileId` / `slackFileUrl` keys
+- **WHEN** the record is read
+- **THEN** it deserializes harmlessly (the extra keys are ignored)
+
 ### Requirement: image medium combines freely with all three answer formats
 
 The `promptMedium` and `answersFormat` axes SHALL roll independently in `get_ideas`. All six combinations of `promptMedium × answersFormat` SHALL be permitted: `image + choice` (identification template + N options), `image + boolean` (claim template), and `image + freeform` (typed-identification template) are all first-class shapes. The system SHALL NOT impose a cross-axis constraint at `get_ideas`, at `save_question`, or anywhere else.
 
-The image+boolean shape uses a *claim-based* template: the image is evidence, and the statement asserts an identity or property about it ("This is the flag of Ecuador. T/F"). The distractor lives in the claim — typically a swap to a confusable subject when the rolled polarity is FALSE.
+#### Scenario: Image + boolean uses a claim-based template
 
-The image+freeform shape uses a *typed-identification* template: a templated prompt ("Who is this?", "What animal is this?", "Which landmark is shown?") + text input. `expectedAnswer` is the subject's canonical title from the image-search tool's metadata block (`title` field). `acceptableAnswers` MAY enumerate observed variants (e.g., "Eiffel Tower" / "La Tour Eiffel"). The reveal-time Haiku judge (from the freeform proposal) handles spelling forgiveness and multi-guess rejection.
+- **WHEN** Claude writes an image+boolean question
+- **THEN** it uses a *claim-based* template: the image is evidence, and the statement asserts an identity or property about it ("This is the flag of Ecuador. T/F")
+- **AND** the distractor lives in the claim — typically a swap to a confusable subject when the rolled polarity is FALSE
+
+#### Scenario: Image + freeform uses a typed-identification template
+
+- **WHEN** Claude writes an image+freeform question
+- **THEN** it uses a *typed-identification* template: a templated prompt ("Who is this?", "What animal is this?", "Which landmark is shown?") + text input
+- **AND** `expectedAnswer` is the subject's canonical title from the image-search tool's metadata block (`title` field)
+- **AND** `acceptableAnswers` MAY enumerate observed variants (e.g., "Eiffel Tower" / "La Tour Eiffel")
+- **AND** the reveal-time Haiku judge (from the freeform proposal) handles spelling forgiveness and multi-guess rejection
 
 #### Scenario: All three image-medium combinations roll naturally
 
@@ -86,9 +118,17 @@ The image+freeform shape uses a *typed-identification* template: a templated pro
 
 ### Requirement: image medium reuses the standard category pool
 
-Image-medium questions SHALL draw `categories.ideas` from the existing `data/plugins/trivia/categories.json` pool, using the same season/slot category cascade and recent-exclusion window as text-medium questions. The system SHALL NOT maintain a separate visual category pool, SHALL NOT add a `pool` argument to `add_categories`/`remove_categories`, and SHALL NOT perform any `get_ideas`-side empty-pool fallback for image rolls. `get_ideas` SHALL roll `suggestedPromptMedium` independently of category selection and return category ideas from the same pool regardless of the rolled medium.
+Image-medium questions SHALL draw `categories.ideas` from the existing `data/plugins/trivia/categories.json` pool, using the same season/slot category cascade and recent-exclusion window as text-medium questions. `get_ideas` SHALL roll `suggestedPromptMedium` independently of category selection and return category ideas from the same pool regardless of the rolled medium.
 
-When an image roll lands on a category for which no usable visual subject can be found, the prompt's visual research subflow SHALL handle it via its re-roll budget (re-roll candidates, then re-roll to a different category in `categories.ideas`, then fall back to text-medium) — see the image-inspection and retry-budget requirements below.
+#### Scenario: No separate visual pool
+
+- **WHEN** an image roll needs categories
+- **THEN** the system maintains no separate visual category pool, `add_categories`/`remove_categories` take no `pool` argument, and `get_ideas` performs no empty-pool fallback for image rolls
+
+#### Scenario: Unusable visual subject is handled by the re-roll budget
+
+- **WHEN** an image roll lands on a category for which no usable visual subject can be found
+- **THEN** the prompt's visual research subflow handles it via its re-roll budget (re-roll candidates, then re-roll to a different category in `categories.ideas`, then fall back to text-medium) — see the image-inspection and retry-budget requirements below
 
 #### Scenario: Image roll draws from the standard pool
 
@@ -105,69 +145,13 @@ When an image roll lands on a category for which no usable visual subject can be
 
 ### Requirement: external image-search MCP tool contract
 
-Image sources are external Clack plugins that expose MCP tools. The trivia plugin does NOT contain any image-source code, registry, or router. Each image-search plugin is delivered as its own OpenSpec change (`add-commons-image-search-plugin`, `add-brave-image-search-plugin`, etc.). This requirement documents the contract those plugins MUST follow so the trivia prompt can use them uniformly.
+Image sources SHALL be external Clack plugins that expose MCP tools, each delivered as its own OpenSpec change (`add-commons-image-search-plugin`, `add-brave-image-search-plugin`, etc.). The trivia plugin SHALL NOT contain any image-source code, registry, router, or priority table. This requirement and the image-search requirements after it document the contract those plugins MUST follow so the trivia prompt can use them uniformly.
 
-**Tool discovery — by description, not by name.** The trivia visual-research subflow SHALL discover image sources by reading each available tool's **description**, NOT by matching a substring in the tool's name. A tool is an image source when its description identifies it as one for trivia: it accepts a subject `query` and returns an image inline plus the metadata block defined below. Tool names are NOT load-bearing for discovery. Plugin authors SHOULD give image tools a recognizable name (e.g. ending in `-image-search`) as a human-readability aid, but the binding signals are the description and the return/error contract. (Built-in plugins register under hyphenated server names, so their tools resolve to e.g. `mcp__commons-image-search__find_subject` and `mcp__brave-image-search__find_image` — the Agent SDK uses the MCP server name verbatim, with no hyphen→underscore conversion.)
+#### Scenario: Plugins own their transport concerns
 
-**Argument contract.** Each image-search tool SHALL accept at minimum:
-
-- `query: string` (required, non-empty, ≤ 200 characters) — the subject hint. Tools SHALL reject empty or oversized queries with a structured error.
-
-Tools MAY accept additional optional arguments (e.g., `category: string`, `imageKind: "poster" | "still"`) — the trivia prompt is agnostic to these; it reads the tool's description to determine how to invoke it.
-
-**Return contract — multimodal data-mode result.** On success, an image-search tool SHALL return a multimodal MCP tool result containing both:
-
-1. **An image content block** carrying the downloaded bytes, in the MCP `CallToolResult` image shape:
-
-   ```
-   { type: "image", data: "<base64>", mimeType: "image/<jpeg|png|webp|gif>" }
-   ```
-
-   The plugin downloads the upstream image, base64-encodes it (≤ 5 MB, raster formats only — SVG rejected), and returns it inline so Claude can inspect the pixels. **There is no URL-source mode.** The MCP tool-result content union expresses an image only as `{ type: "image", data, mimeType }`; `source: { type: "url", url }` is the Anthropic Messages-API shape, not an MCP tool-result shape, so plugins cannot return a URL-source image block (see design.md Decision 5).
-
-2. **A text content block** carrying metadata JSON:
-
-   ```
-   { "source": "<plugin-name>",
-     "subjectId": "<source-namespaced-id>",
-     "title": "<canonical title>",
-     "imageUrl": "<upstream HTTPS URL — always populated>",
-     "license": "<license string, optional, may be 'unknown'>",
-     "attribution": "<attribution string, optional>",
-     "format": "data" }
-   ```
-
-`imageUrl` SHALL always be populated (`post_questions` uses it later to re-fetch and upload to Slack with a neutral filename — the plugin downloaded the bytes for Claude's inspection; `post_questions` re-fetches them for the upload). The `format` field is always `"data"` today; it is retained as a forward-compat discriminator in case a future transport adds a URL-source variant.
-
-**Source-namespaced `subjectId`.** Each plugin SHALL prefix its `subjectId` with a stable identifier for the source. Examples plugins SHOULD follow:
-
-- `commons:File:Eiffel_Tower.jpg` or `wikidata:Q243`
-- `tmdb:m-550` (movie), `tmdb:tv-1399` (series), `tmdb:p-287` (person)
-- `inaturalist:46327`
-- `mbid:550e8400-...` (Cover Art Archive / MusicBrainz UUIDs)
-- `jikan:1`, `jikan:c-1`
-- `openlibrary:OL27448M`
-- `nasa:PIA12345`
-- `met:436532`
-- `brave:<sha256-of-imageUrl, first 12 chars>` (generic search, URL hash since no native ID)
-
-**Cross-namespace matching is NOT performed.** `tmdb:m-550` and `wikidata:Q172241` are distinct keys even if they refer to the same subject. Trivia's `find_previous_subjects` matches exact strings.
-
-**Error contract.** On failure, the tool SHALL return a structured error result with `kind` in the discriminated union:
-
-```
-{ kind: "notFound" | "rateLimit" | "network" | "tooLarge" | "unsupportedFormat" | "unknown" | "keyMissing", message: string }
-```
-
-An oversized image (over the plugin's byte cap) MAY be reported as either `tooLarge` or `unsupportedFormat` — the shipped Commons and Brave plugins fold the >5 MB case into `unsupportedFormat`. Trivia treats every error kind identically (re-roll), so the distinction is informational. `keyMissing` is returned when the plugin's required API key is unset — the trivia prompt treats this as "tool unavailable for this run" and tries the next available image-search tool.
-
-**No trivia-internal registry / router / priority table.** Each plugin is responsible for its own:
-- HTTP fetching and byte download (every plugin is data-mode — see the return contract).
-- Rate limit / retry / backoff handling.
-- License + attribution metadata extraction.
-- Key configuration and key-missing handling.
-
-The trivia plugin neither knows the list of available image-search plugins nor routes between them. Claude inspects its tool list at runtime and picks the appropriate tool for the rolled category based on tool descriptions.
+- **WHEN** an image-search plugin serves a request
+- **THEN** the plugin is responsible for its own HTTP fetching and byte download (every plugin is data-mode — see the return contract), rate limit / retry / backoff handling, license + attribution metadata extraction, and key configuration and key-missing handling
+- **AND** the trivia plugin neither knows the list of available image-search plugins nor routes between them; Claude inspects its tool list at runtime and picks the appropriate tool for the rolled category based on tool descriptions
 
 #### Scenario: Image-search plugin returns a data-mode multimodal result
 
@@ -194,20 +178,121 @@ The trivia plugin neither knows the list of available image-search plugins nor r
 - **WHEN** the visual research subflow reaches its tool-selection step
 - **THEN** the subflow aborts the visual path without consuming the retry budget and falls back to the text-medium prompt path for the same `answersFormat × questionType`; no errors surface to end users
 
+### Requirement: Image-search tool discovery by description
+
+The trivia visual-research subflow SHALL discover image sources by reading each available tool's **description**, NOT by matching a substring in the tool's name. A tool is an image source when its description identifies it as one for trivia: it accepts a subject `query` and returns an image inline plus the metadata block defined by the return contract. Tool names are NOT load-bearing for discovery.
+
+#### Scenario: Tool names are a readability aid only
+
+- **WHEN** a plugin author names an image tool
+- **THEN** they SHOULD give it a recognizable name (e.g. ending in `-image-search`) as a human-readability aid
+- **AND** the binding signals for discovery are the description and the return/error contract
+
+#### Scenario: Built-in tool names use the server name verbatim
+
+- **GIVEN** built-in plugins register under hyphenated server names
+- **WHEN** their tools are exposed to Claude
+- **THEN** they resolve to e.g. `mcp__commons-image-search__find_subject` and `mcp__brave-image-search__find_image` — the Agent SDK uses the MCP server name verbatim, with no hyphen→underscore conversion
+
+### Requirement: Image-search tool argument contract
+
+Each image-search tool SHALL accept at minimum `query: string` (required, non-empty, ≤ 200 characters) — the subject hint — and SHALL reject empty or oversized queries with a structured error. Tools MAY accept additional optional arguments (e.g., `category: string`, `imageKind: "poster" | "still"`); the trivia prompt is agnostic to these and reads the tool's description to determine how to invoke it.
+
+#### Scenario: Empty or oversized query is rejected
+
+- **WHEN** an image-search tool is called with an empty `query` or one longer than 200 characters
+- **THEN** the tool returns a structured error
+
+### Requirement: Image-search tool return contract
+
+On success, an image-search tool SHALL return a multimodal MCP tool result containing both:
+
+1. **An image content block** carrying the downloaded bytes, in the MCP `CallToolResult` image shape:
+
+   ```
+   { type: "image", data: "<base64>", mimeType: "image/<jpeg|png|webp|gif>" }
+   ```
+
+2. **A text content block** carrying metadata JSON, whose `imageUrl` SHALL always be populated:
+
+   ```
+   { "source": "<plugin-name>",
+     "subjectId": "<source-namespaced-id>",
+     "title": "<canonical title>",
+     "imageUrl": "<upstream HTTPS URL — always populated>",
+     "license": "<license string, optional, may be 'unknown'>",
+     "attribution": "<attribution string, optional>",
+     "format": "data" }
+   ```
+
+#### Scenario: Image bytes are returned inline
+
+- **WHEN** an image-search tool succeeds
+- **THEN** the plugin downloads the upstream image, base64-encodes it (≤ 5 MB, raster formats only — SVG rejected), and returns it inline so Claude can inspect the pixels
+- **AND** there is no URL-source mode
+
+#### Scenario: No URL-source image block
+
+- **WHEN** a plugin returns an image in an MCP tool result
+- **THEN** it uses `{ type: "image", data, mimeType }`, the only image shape in the MCP tool-result content union; `source: { type: "url", url }` is the Anthropic Messages-API shape, not an MCP tool-result shape, so plugins cannot return a URL-source image block (see design.md Decision 5)
+
+#### Scenario: imageUrl serves the post-time upload
+
+- **WHEN** `post_questions` later handles the question
+- **THEN** it uses `imageUrl` to re-fetch and upload to Slack with a neutral filename — the plugin downloaded the bytes for Claude's inspection; `post_questions` re-fetches them for the upload
+
+#### Scenario: format is a forward-compat discriminator
+
+- **WHEN** a plugin fills the metadata `format` field
+- **THEN** the value is always `"data"`; the field is retained as a forward-compat discriminator in case a future transport adds a URL-source variant
+
+### Requirement: Source-namespaced subjectId
+
+Each image-search plugin SHALL prefix its `subjectId` with a stable identifier for the source. Cross-namespace matching SHALL NOT be performed: `tmdb:m-550` and `wikidata:Q172241` are distinct keys even if they refer to the same subject, and trivia's `find_previous_subjects` matches exact strings.
+
+#### Scenario: Plugins follow the example prefixes
+
+- **WHEN** a plugin builds a `subjectId`
+- **THEN** it SHOULD follow these examples: `commons:File:Eiffel_Tower.jpg` or `wikidata:Q243`; `tmdb:m-550` (movie), `tmdb:tv-1399` (series), `tmdb:p-287` (person); `inaturalist:46327`; `mbid:550e8400-...` (Cover Art Archive / MusicBrainz UUIDs); `jikan:1`, `jikan:c-1`; `openlibrary:OL27448M`; `nasa:PIA12345`; `met:436532`; `brave:<sha256-of-imageUrl, first 12 chars>` (generic search, URL hash since no native ID)
+
+### Requirement: Image-search tool error contract
+
+On failure, an image-search tool SHALL return a structured error result with `kind` in the discriminated union:
+
+```
+{ kind: "notFound" | "rateLimit" | "network" | "tooLarge" | "unsupportedFormat" | "unknown" | "keyMissing", message: string }
+```
+
+Trivia SHALL treat every error kind identically (re-roll). `keyMissing` SHALL be returned when the plugin's required API key is unset; the trivia prompt treats it as "tool unavailable for this run" and tries the next available image-search tool.
+
+#### Scenario: Oversized image error kind is informational
+
+- **WHEN** an image exceeds the plugin's byte cap
+- **THEN** the plugin MAY report it as either `tooLarge` or `unsupportedFormat` — the shipped Commons and Brave plugins fold the >5 MB case into `unsupportedFormat`
+- **AND** the distinction is informational, since trivia re-rolls on either
+
 ### Requirement: Claude inspects the image before writing the question
 
-The visual research subflow in the question-posting prompt SHALL include an **image inspection gate** that runs after an image-search tool returns and before any statement is written. The gate evaluates the inline image returned by the tool on four checks:
+The visual research subflow in the question-posting prompt SHALL include an **image inspection gate** that runs after an image-search tool returns and before any statement is written, evaluating the tool's inline image on four checks (see scenarios). If check (1), (2), or (3) fails, Claude SHALL re-roll the research subflow; check (4) observations SHALL carry forward into statement writing.
 
-1. **Subject match.** Does the image depict the subject named in the metadata? (Wikipedia main images are occasionally diagrams, coats of arms, maps, or tangentially-related photos rather than canonical subject depictions.)
-2. **Subject clarity.** Is the subject clearly visible without heavy obstruction or competing subjects? Is the angle, scale, and quality sufficient for a player to recognize or evaluate it?
-3. **Answer leakage.** Does the image contain text, captions, watermarks, labels, or any other in-image content that reveals the answer?
-4. **Distinguishing features.** What is visually evident in the image that can inform distractor choice (for choice template) or identity-swap selection (for boolean claim template)?
+#### Scenario: The four inspection checks
 
-If checks (1), (2), or (3) fail, Claude SHALL re-roll the research subflow — either by calling the same image-search tool with a different `query`, by switching to a different available image-search tool, or by moving to a different category from `categories.ideas`. The failure is silent (no tool error) — same pattern as the duplicate-detection step.
+- **WHEN** Claude runs the image inspection gate
+- **THEN** it evaluates (1) **Subject match** — does the image depict the subject named in the metadata? (Wikipedia main images are occasionally diagrams, coats of arms, maps, or tangentially-related photos rather than canonical subject depictions.)
+- **AND** (2) **Subject clarity** — is the subject clearly visible without heavy obstruction or competing subjects? Is the angle, scale, and quality sufficient for a player to recognize or evaluate it?
+- **AND** (3) **Answer leakage** — does the image contain text, captions, watermarks, labels, or any other in-image content that reveals the answer?
+- **AND** (4) **Distinguishing features** — what is visually evident in the image that can inform distractor choice (for choice template) or identity-swap selection (for boolean claim template)?
 
-**Retry budget**: up to 3 candidate re-rolls within the same category, then up to 2 category re-rolls (moving to a different entry in `categories.ideas`). When all attempts are exhausted, the visual path SHALL abort and re-roll the entire `get_ideas` call once. The re-roll MAY yield `suggestedPromptMedium: "text"`, which is the expected graceful-degradation outcome (a text question instead of failing the cron fire entirely).
+#### Scenario: Re-roll options on a failed check
 
-The observations from check (4) SHALL be carried forward into the statement-writing step (the choice path uses them for distractor selection; the boolean claim path uses them for identity-swap selection or image-grounded property selection).
+- **WHEN** check (1), (2), or (3) fails
+- **THEN** Claude re-rolls either by calling the same image-search tool with a different `query`, by switching to a different available image-search tool, or by moving to a different category from `categories.ideas`
+- **AND** the failure is silent (no tool error) — same pattern as the duplicate-detection step
+
+#### Scenario: Distinguishing features inform the statement
+
+- **WHEN** Claude writes the statement after inspection
+- **THEN** the choice path uses the check (4) observations for distractor selection, and the boolean claim path uses them for identity-swap selection or image-grounded property selection
 
 #### Scenario: Subject-mismatch image triggers re-roll
 
@@ -234,11 +319,29 @@ The observations from check (4) SHALL be carried forward into the statement-writ
 - **WHEN** the retry budget is exhausted
 - **THEN** Claude aborts the visual path and re-rolls `get_ideas` once, allowing the next roll to produce a text-medium question if the visual roll fails again
 
+### Requirement: Visual research retry budget
+
+The visual research subflow SHALL allow up to 3 candidate re-rolls within the same category, then up to 2 category re-rolls (moving to a different entry in `categories.ideas`). When all attempts are exhausted, the visual path SHALL abort and re-roll the entire `get_ideas` call once.
+
+#### Scenario: Exhausted budget degrades gracefully to text
+
+- **WHEN** the budget is exhausted and `get_ideas` is re-rolled
+- **THEN** the re-roll MAY yield `suggestedPromptMedium: "text"`, which is the expected graceful-degradation outcome (a text question instead of failing the cron fire entirely)
+
 ### Requirement: find_previous_subjects MCP tool for subject-level dedup
 
-The system SHALL expose a `find_previous_subjects({ game, subjectId, season? })` MCP tool that returns saved questions whose `media.subjectId` matches the argument. Statement-text dedup via `find_previous_questions` is insufficient for visual questions (their statements are templated: "Who is this?", "What animal?"); subject-level dedup is the correct key. The `season` argument SHALL accept `"all"` (default), `"current"`, or an explicit slug, with the same semantics as `find_previous_questions`.
+The system SHALL expose a `find_previous_subjects({ game, subjectId, season? })` MCP tool that returns saved questions whose `media.subjectId` matches the argument. The `season` argument SHALL accept `"all"` (default), `"current"`, or an explicit slug, with the same semantics as `find_previous_questions`. The response SHALL NOT include the answer key (`correctIndex`) for matching questions — same convention as `find_previous_questions`.
 
-The response SHALL be `{ matches: Array<{ id, statement, createdAt, postedAt?, processedAt?, media: { title, subjectId } }>, count }`. The response SHALL NOT include the answer key (`correctIndex`) for matching questions — same convention as `find_previous_questions`.
+#### Scenario: Visual questions dedup by subject
+
+- **GIVEN** visual questions whose statements are templated ("Who is this?", "What animal?")
+- **WHEN** Claude checks for duplicates
+- **THEN** it dedups by subject, since statement-text dedup via `find_previous_questions` is insufficient for visual questions; subject-level dedup is the correct key
+
+#### Scenario: Response shape
+
+- **WHEN** `find_previous_subjects` returns
+- **THEN** the response is `{ matches: Array<{ id, statement, createdAt, postedAt?, processedAt?, media: { title, subjectId } }>, count }`
 
 #### Scenario: Subject hit returns the prior question
 
@@ -259,13 +362,13 @@ The response SHALL be `{ matches: Array<{ id, statement, createdAt, postedAt?, p
 
 ### Requirement: reveal flow surfaces image attribution
 
-When `process_reveal_answers` returns a reveal entry whose question has `media`, the payload SHALL include `media: { title, attribution?, license? }` on that entry (excluding `url` and `subjectId` — not needed for rendering and unnecessary leak surface). When rendering the reveal, the prompt SHALL include exactly one additional `context` block above the closer with the text:
+When `process_reveal_answers` returns a reveal entry whose question has `media`, the payload SHALL include `media: { title, attribution?, license? }` on that entry. When rendering the reveal, the prompt SHALL add exactly one attribution `context` block above the closer unless both attribution and license are absent. The question card SHALL NOT include attribution at posting time (avoids leaking subject hints via the attribution string).
 
-- `"📷 Image: <attribution> · <license>"` when both attribution and license are present, OR
-- `"📷 Image: <attribution>"` when license is absent, OR
-- omit the block entirely when both are absent.
+#### Scenario: Attribution context block text
 
-The question card itself SHALL NOT include attribution at posting time (avoids leaking subject hints via the attribution string).
+- **WHEN** the prompt renders the reveal of an image-medium question
+- **THEN** the `context` block text is `"📷 Image: <attribution> · <license>"` when both attribution and license are present, OR `"📷 Image: <attribution>"` when license is absent
+- **AND** the block is omitted entirely when both are absent
 
 #### Scenario: Reveal payload includes media metadata
 
@@ -276,4 +379,4 @@ The question card itself SHALL NOT include attribution at posting time (avoids l
 #### Scenario: Reveal payload excludes raw URL and subjectId
 
 - **WHEN** `process_reveal_answers` returns a reveal entry for an image-medium question
-- **THEN** the payload's `reveals[i].media` does NOT include `url` or `subjectId`
+- **THEN** the payload's `reveals[i].media` does NOT include `url` or `subjectId` (not needed for rendering and unnecessary leak surface)

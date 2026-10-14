@@ -8,12 +8,18 @@ Isolate and protect credential files outside the data directory with restrictive
 
 ### Requirement: Configurable credentials directory outside data
 
-The system SHALL resolve a credentials directory from `CLACK_SECURE_DIR` (default `<cwd>/secure`), create it when missing, and use its canonical (`realpath`) absolute path for every comparison. It SHALL refuse to boot when the credentials directory equals, lies inside, or contains the data directory. It SHALL contain `auth/` (Slack, GitHub App, env and service-account credentials) and `secrets/` (encrypted stores). Every component that reads or writes credentials SHALL resolve paths through this directory. No credential file SHALL be read from or written to the data directory.
+The system SHALL resolve a credentials directory from `CLACK_SECURE_DIR` (default `<cwd>/secure`) and use its canonical (`realpath`) absolute path for every comparison. It SHALL refuse to boot when the credentials directory equals, lies inside, or contains the data directory. Every component that reads or writes credentials SHALL resolve paths through this directory. No credential file SHALL be read from or written to the data directory.
 
 #### Scenario: Default location
 
 - **WHEN** `CLACK_SECURE_DIR` is unset
 - **THEN** credentials are read from `<cwd>/secure/auth`
+
+#### Scenario: Directory created with its layout
+
+- **WHEN** the resolved credentials directory is missing at boot
+- **THEN** it is created
+- **AND** it holds `auth/` (Slack, GitHub App, env and service-account credentials) and `secrets/` (encrypted stores)
 
 #### Scenario: Misconfigured equal to data
 
@@ -46,15 +52,12 @@ The credentials directory and its subdirectories SHALL be created with mode `070
 
 ### Requirement: Migration from data/auth
 
-At startup, before any credential is read (environment file, Slack or GitHub credentials), the system SHALL move credentials from `data/auth` into `<secure>/auth` file by file, walking subfolders and recreating them with mode `0700` under `<secure>/auth`. A symlink SHALL be left in place with a warning naming it, and no credential SHALL be loaded through it from `data/auth`. `MOVED.txt`, `.gitkeep` and `*.example*` files SHALL never be moved. Each other regular file is handled as follows:
+At startup, before any credential is read (environment file, Slack or GitHub credentials), the system SHALL move credentials from `data/auth` into `<secure>/auth` file by file, walking subfolders and recreating them with mode `0700` under `<secure>/auth`. Symlinks, `MOVED.txt`, `.gitkeep` and `*.example*` files SHALL never be moved. When `data/auth` does not exist, it SHALL do nothing.
 
-- a file only in `data/auth` is written to the target with mode `0600`, verified, and then removed from the source;
-- a file only in the target is treated as already moved;
-- a file in both with identical content has its source removed;
-- a file in both with different content is a conflict, which stops boot naming that file and overwrites nothing;
-- a written copy that fails verification is removed from the target and handled as a conflict, keeping the source.
+#### Scenario: Pointer left after the move
 
-It SHALL rewrite every `.env` value and the `github.json` `privateKeyPath` that reference the old location, in relative or absolute form, to the new path. When `data/auth` does not exist, it SHALL do nothing. When `data/auth` holds no credential file afterwards, it SHALL leave a pointer file there.
+- **WHEN** `data/auth` holds no credential file after the migration
+- **THEN** the migration leaves a pointer file there
 
 #### Scenario: First boot after upgrade
 
@@ -96,18 +99,43 @@ It SHALL rewrite every `.env` value and the `github.json` `privateKeyPath` that 
 - **WHEN** `data/auth` holds `MOVED.txt`, `.gitkeep` or a `*.example*` file
 - **THEN** those files stay in `data/auth` and are not copied to `<secure>/auth`
 
+### Requirement: Per-file migration outcomes
+
+The migration SHALL handle each regular file it moves by state:
+
+- only in `data/auth`: written to the target with mode `0600`, verified, then removed from the source;
+- only in the target: treated as already moved;
+- in both, identical content: source removed;
+- in both, different content: a conflict, which stops boot naming that file and overwrites nothing;
+- copy fails verification: removed from the target, handled as a conflict, source kept.
+
+#### Scenario: Source-only file is moved
+
+- **WHEN** a credential file exists only in `data/auth`
+- **THEN** it is written to `<secure>/auth` with mode `0600`, verified, and then removed from `data/auth`
+
+#### Scenario: Identical copies
+
+- **WHEN** a credential file exists in both locations with identical content
+- **THEN** the `data/auth` copy is removed and the target is kept
+
+### Requirement: Migration rewrites credential path references
+
+The migration SHALL rewrite every `.env` value and the `github.json` `privateKeyPath` that reference the old location, in relative or absolute form, to the new path.
+
+#### Scenario: Relative and absolute references rewritten
+
+- **WHEN** `.env` holds one value referencing `data/auth` by a relative path and another by an absolute path, and `github.json` sets `privateKeyPath` under `data/auth`
+- **THEN** all three are rewritten to the corresponding path under `<secure>/auth`
+
 ### Requirement: MCP servers cannot target the credentials directory
 
-When the MCP registry loads, at boot and on every hot reload of `mcp.json`, each stdio server's command, args and env values SHALL be canonicalized (home and variable expansion, relative paths resolved, symlinks followed). The server SHALL be left out of the registry, logged as an error, and reported to the owner, who is DMed once Slack is connected, when:
+When the MCP registry loads, at boot and on every hot reload of `mcp.json`, each stdio server's command, args and env values SHALL be canonicalized. The server SHALL be left out of the registry, logged as an error, and reported to the owner when its command or an arg names a path that equals, contains, or lies inside a protected root, or an env value resolves to a directory that does.
 
-- its command or an arg names a path that equals, contains, or lies inside a protected root; or
-- an env value resolves to a directory that does.
+#### Scenario: Paths canonicalized before comparison
 
-The protected roots SHALL be the credentials directory, the Claude config directory (which holds the CLI credential), and the repositories directory (whose `.git/config` files hold the GitHub token).
-
-An env value that resolves to a regular file inside the credentials directory SHALL be allowed. A refused server SHALL be unavailable to both always-on loading and on-demand attach.
-
-Refusals found before Slack connects SHALL be queued in memory and sent once Slack is connected, batched into one DM per notice kind; a later refusal of the same server SHALL replace the queued one, and a notice whose send fails SHALL stay queued for the next send.
+- **WHEN** a stdio server's command, an arg, or an env value uses `~`, a variable, a relative path, or a symlink
+- **THEN** it is canonicalized (home and variable expansion, relative paths resolved, symlinks followed) before being compared with the protected roots
 
 #### Scenario: Refusal at boot before Slack connects
 
@@ -144,9 +172,37 @@ Refusals found before Slack connects SHALL be queued in memory and sent once Sla
 - **WHEN** a server declares `GOOGLE_APPLICATION_CREDENTIALS` pointing to a file in `<secure>/auth`
 - **THEN** the server loads normally
 
+### Requirement: Protected roots for MCP servers
+
+The protected roots SHALL be the credentials directory, the Claude config directory (which holds the CLI credential), and the repositories directory (whose `.git/config` files hold the GitHub token). An env value that resolves to a regular file inside the credentials directory SHALL be allowed. A refused server SHALL be unavailable to both always-on loading and on-demand attach.
+
+#### Scenario: Server rooted at the repositories directory
+
+- **WHEN** `mcp.json` declares a stdio server whose arg names the repositories directory
+- **THEN** the server is refused and is not available to always-on loading or on-demand attach
+
+#### Scenario: Server rooted inside the Claude config directory
+
+- **WHEN** a server's command or arg names a path inside the Claude config directory
+- **THEN** the server is refused
+
+### Requirement: MCP refusal notices are queued until Slack connects
+
+The owner SHALL be DMed about refused MCP servers once Slack is connected. Refusals found before Slack connects SHALL be queued in memory and sent once Slack is connected, batched into one DM per notice kind; a later refusal of the same server SHALL replace the queued one, and a notice whose send fails SHALL stay queued for the next send.
+
+#### Scenario: Same server refused twice before the send
+
+- **WHEN** the same server is refused twice before Slack connects
+- **THEN** the later refusal replaces the queued one and the owner receives a single entry for that server
+
+#### Scenario: Notice send fails
+
+- **WHEN** sending a queued refusal notice fails
+- **THEN** the notice stays queued and is sent on the next send
+
 ### Requirement: Deployment mounts the credentials directory only into the app container
 
-Container and VM deployment SHALL mount the credentials directory into the main app container only, at the path given by configuration and separate from the data directory. They SHALL create it with mode `0700` owned by the container user, and load the container env file from `<secure>/auth/.env`. The VM deploy SHALL take the host and container paths from `GCE_SECURE_HOST_DIR` and `GCE_SECURE_CONTAINER_DIR`, and SHALL move credentials from `data/auth` on the host with the migration's per-file rules while the old container is still running, immediately before stopping it, so a failed move aborts the deploy with the old container still up. The Playwright sidecar, the docker proxy and tester service containers SHALL NOT receive the credentials directory or any ancestor of it. A deploy whose configuration lacks the credentials paths SHALL fail before creating or starting any container. Committed scripts SHALL take every host and container path from configuration.
+Container and VM deployment SHALL mount the credentials directory into the main app container only, at the path given by configuration and separate from the data directory. They SHALL create it with mode `0700` owned by the container user, and load the container env file from `<secure>/auth/.env`. The Playwright sidecar, the docker proxy and tester service containers SHALL NOT receive the credentials directory or any ancestor of it.
 
 #### Scenario: VM deploy
 
@@ -167,3 +223,21 @@ Container and VM deployment SHALL mount the credentials directory into the main 
 
 - **WHEN** the tester's Playwright sidecar is created
 - **THEN** it has no mount of the credentials directory or any ancestor of it
+
+### Requirement: Deploy paths for the credentials directory come from configuration
+
+Committed scripts SHALL take every host and container path from configuration; the VM deploy SHALL take the credentials host and container paths from `GCE_SECURE_HOST_DIR` and `GCE_SECURE_CONTAINER_DIR`. A deploy whose configuration lacks the credentials paths SHALL fail before creating or starting any container.
+
+#### Scenario: VM deploy reads the credentials paths
+
+- **WHEN** a VM deploy runs with `GCE_SECURE_HOST_DIR` and `GCE_SECURE_CONTAINER_DIR` set
+- **THEN** it mounts the host path at the container path, with no host or container path hardcoded in committed scripts
+
+### Requirement: VM deploy moves host credentials before stopping the old container
+
+The VM deploy SHALL move credentials from `data/auth` on the host with the migration's per-file rules while the old container is still running, immediately before stopping it, so a failed move aborts the deploy with the old container still up.
+
+#### Scenario: Host move succeeds
+
+- **WHEN** a VM deploy finds credentials in `data/auth` on the host and every file moves cleanly
+- **THEN** the files are moved into the credentials directory while the old container runs, and only then is the old container stopped

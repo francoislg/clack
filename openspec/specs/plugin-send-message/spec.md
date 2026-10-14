@@ -8,7 +8,7 @@ A narrow plugin-SDK helper for posting a single Slack message — top-level in a
 
 ### Requirement: SDK can post a message to a channel or thread
 
-The plugin SDK SHALL expose a method, `sendMessage`, that posts a single Slack message and supports exactly two delivery shapes: a top-level channel message (when no thread anchor is given) and a threaded follow-up (when a `threadTs` is given). It SHALL accept `{ channel, text?, blocks?, threadTs?, suppressUnfurls? }`, require at least one of `text`/`blocks`, route through the live Slack client obtained from `getSlackClient()`, and return a `Result`-shaped value (`{ ok: true; ts; channel }` on success, `{ ok: false; error }` otherwise) — mirroring `dmOwner`. It SHALL NOT throw on a disconnected client or a Slack API error; both surface as `{ ok: false }`.
+The plugin SDK SHALL expose a method, `sendMessage`, that posts a single Slack message in exactly two delivery shapes: a top-level channel message (no thread anchor) or a threaded follow-up (`threadTs` given). It SHALL accept `{ channel, text?, blocks?, threadTs?, suppressUnfurls? }`, require at least one of `text`/`blocks`, route through the live Slack client from `getSlackClient()`, and return a `Result`-shaped value mirroring `dmOwner`.
 
 #### Scenario: Top-level channel message
 
@@ -41,10 +41,16 @@ The plugin SDK SHALL expose a method, `sendMessage`, that posts a single Slack m
 
 - **WHEN** the underlying `chat.postMessage` throws or returns a non-ok response
 - **THEN** the call returns `{ ok: false, error }` and logs a warning
+- **AND** the call does not throw
 
 ### Requirement: SDK can DM an arbitrary user
 
-The plugin SDK SHALL expose a method, `dmUser`, that sends a single direct message to an arbitrary Slack user identified by user ID. It SHALL open (or reuse) the user's DM channel via `conversations.open` and post via `chat.postMessage`, following the core cron-scheduler DM pattern. It SHALL accept `(userId, text, options?)` where `options` may carry `suppressUnfurls`, route through the live Slack client obtained from `getSlackClient()`, and return a `Result`-shaped value (`{ ok: true }` on success, `{ ok: false; error }` otherwise) — mirroring `dmOwner`. It SHALL NOT throw on a disconnected client, a failure to open the DM channel, or a Slack API error; all surface as `{ ok: false }`. This is plugin-trusted plumbing and is independent of the query-tool guard that blocks user-directed third-party DMs.
+The plugin SDK SHALL expose a method, `dmUser`, that sends one direct message to an arbitrary Slack user by user ID, opening (or reusing) the user's DM channel via `conversations.open` and posting via `chat.postMessage`, per the core cron-scheduler DM pattern. It SHALL accept `(userId, text, options?)` (`options` may carry `suppressUnfurls`), use the live client from `getSlackClient()`, and return a `Result`-shaped value mirroring `dmOwner`.
+
+#### Scenario: Plugin DMs bypass the query-tool third-party DM guard
+
+- **WHEN** a plugin calls `dmUser` for any user
+- **THEN** the query-tool guard that blocks user-directed third-party DMs does not apply, because `dmUser` is plugin-trusted plumbing independent of it
 
 #### Scenario: DM delivered to a user
 
@@ -71,3 +77,4 @@ The plugin SDK SHALL expose a method, `dmUser`, that sends a single direct messa
 
 - **WHEN** the underlying `chat.postMessage` throws or returns a non-ok response
 - **THEN** the call returns `{ ok: false, error }` and logs a warning
+- **AND** the call does not throw

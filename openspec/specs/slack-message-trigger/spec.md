@@ -1,7 +1,7 @@
 # slack-message-trigger Specification
 
 ## Purpose
-TBD - created by archiving change add-message-mode. Update Purpose after archive.
+How Slack messages trigger Clack: the message-mode switch, direct-message and @mention handling with streaming responses, image-only messages, inline stop-emoji detection, and routing of followed-thread events to split investigations.
 ## Requirements
 ### Requirement: Message Mode Configuration
 The system SHALL support enabling/disabling message mode via configuration.
@@ -18,12 +18,7 @@ The system SHALL support enabling/disabling message mode via configuration.
 
 ### Requirement: Direct Message Handling
 
-The system SHALL handle direct messages and process user messages through the standard query flow with streaming delivery. The handler implementation depends on `directMessages.dmType`:
-
-- When `dmType` is `"assistant"` (or absent), DM handling is performed by the Bolt Assistant API via the `userMessage` handler — see the `slack-assistant` capability for the full registration, status, and title behavior.
-- When `dmType` is `"classic"`, DM handling is performed by a low-level `app.event("message")` listener — see the `slack-classic-dm` capability for the listener filtering, routing, and stop-emoji parity rules.
-
-In both modes, the routed call MUST use `triggerType: "directMessages"` and MUST produce a streaming chat response with plan blocks for tool progress and a final response on completion.
+The system SHALL handle direct messages and process user messages through the standard query flow with streaming delivery. The handler implementation depends on `directMessages.dmType`. In both modes, the routed call MUST use `triggerType: "directMessages"` and MUST produce a streaming chat response with plan blocks for tool progress and a final response on completion.
 
 #### Scenario: User sends message in assistant thread (assistant mode)
 - **GIVEN** `directMessages.dmType` is `"assistant"` or absent
@@ -33,6 +28,7 @@ In both modes, the routed call MUST use `triggerType: "directMessages"` and MUST
 - **AND** routes to `processMessage` with `triggerType: "directMessages"`
 - **AND** starts a chat stream with plan blocks showing tool progress
 - **AND** stops the stream with the final response blocks on completion
+- **AND** DM handling is performed by the Bolt Assistant API — see the `slack-assistant` capability for the full registration, status, and title behavior
 
 #### Scenario: User sends message with images in assistant thread (assistant mode)
 
@@ -55,6 +51,7 @@ In both modes, the routed call MUST use `triggerType: "directMessages"` and MUST
 - **AND** routes to `processMessage` with `triggerType: "directMessages"` and `threadTs: undefined`
 - **AND** does NOT call `setStatus`, `setTitle`, or `setSuggestedPrompts`
 - **AND** starts a chat stream with plan blocks showing tool progress
+- **AND** the classic listener is a low-level `app.event("message")` listener — see the `slack-classic-dm` capability for the listener filtering, routing, and stop-emoji parity rules
 
 #### Scenario: Follow-up DM in classic mode
 - **GIVEN** `directMessages.dmType` is `"classic"`
@@ -160,7 +157,7 @@ The system SHALL detect the configured stop emoji (`config.reactions.stop`) appe
 - **AND** dispatches to the same thread-scoped cancel + disengage pipeline used by the stop reaction (abort in-flight query/worker work for the thread, set `attentionLevel = "off"` to disengage)
 - **AND** does NOT post a reply
 
-#### Scenario: Inline stop emoji in a long message is ignored
+#### Scenario: Inline stop emoji in a long message
 
 - **WHEN** a message contains the configured stop emoji
 - **AND** the trimmed message text is longer than 60 characters
@@ -215,7 +212,12 @@ The system SHALL detect the configured stop emoji (`config.reactions.stop`) appe
 
 ### Requirement: Followed-thread event routing
 
-When `config.investigations.enabled` is true, the message-event pipeline SHALL match each incoming channel message against the open-investigations index by `(channel, thread_ts)` and tee matches to the investigation follow pipeline. The tee SHALL be non-destructive: every existing consumer of the event (auto-respond resolution, mention handling, stop detection) SHALL observe the event unchanged and in the same order as without the feature. When the feature is disabled the routing step SHALL be absent entirely.
+When `config.investigations.enabled` is true, the message-event pipeline SHALL match each incoming channel message against the open-investigations index by `(channel, thread_ts)` and tee matches to the investigation follow pipeline. The tee SHALL be non-destructive: every existing consumer of the event (auto-respond resolution, mention handling, stop detection) SHALL observe the event unchanged and in the same order as without the feature.
+
+#### Scenario: Disabled feature has no routing step
+
+- **WHEN** `config.investigations.enabled` is false
+- **THEN** the routing step SHALL be absent from the message-event pipeline entirely
 
 #### Scenario: Non-matching events pay only an index lookup
 

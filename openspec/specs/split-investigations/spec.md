@@ -8,7 +8,12 @@ Enable autonomous investigation sessions that follow multiple threads and compos
 
 ### Requirement: Feature gating and configuration
 
-The system SHALL gate the entire split-investigations feature behind a top-level `config.investigations` block (`{ enabled: boolean, emoji?: string }`, fail-fast zod, `emoji` defaulting to `"mag"`). When the block is absent or `enabled` is `false`, the feature SHALL be fully inert: no reaction handler registered, no investigation tools in any tool schema, no followed-thread event routing, and no manifest scope additions. The investigate emoji SHALL be read from `config.investigations.emoji`, not from `config.reactions`.
+The system SHALL gate the entire split-investigations feature behind a top-level `config.investigations` block (`{ enabled: boolean, emoji?: string }`, fail-fast zod, `emoji` defaulting to `"mag"`). When the block is absent or `enabled` is `false`, the feature SHALL be fully inert: no reaction handler registered, no investigation tools in any tool schema, no followed-thread event routing, and no manifest scope additions.
+
+#### Scenario: Emoji comes from the investigations block
+
+- **WHEN** the investigate emoji is resolved
+- **THEN** it is read from `config.investigations.emoji`, not from `config.reactions`
 
 #### Scenario: Disabled feature is observably absent
 
@@ -39,7 +44,13 @@ The system SHALL persist the investigations channel and the open-investigations 
 
 ### Requirement: Investigate reaction entry point
 
-When the feature is enabled, the system SHALL register a `reaction_added` handler filtering on the configured investigate emoji. Reacting on a message SHALL resolve the message's thread and invoke the shared bootstrap with the investigations-channel surface. When the reacted thread is already followed by an open investigation, the system SHALL NOT create a second investigation and SHALL send the reactor an ephemeral link to the existing one. On a **successful** start, the system SHALL NOT post any ephemeral confirmation to the reactor; ephemerals SHALL be reserved for the duplicate, unconfigured, cycle, not-in-channel, and resolve-failure cases.
+When the feature is enabled, the system SHALL register a `reaction_added` handler filtering on the configured investigate emoji. Reacting on a message SHALL resolve the message's thread and invoke the shared bootstrap with the investigations-channel surface. When the reacted thread is already followed by an open investigation, the system SHALL NOT create a second investigation and SHALL send the reactor an ephemeral link to the existing one.
+
+#### Scenario: Ephemerals are reserved for refusal cases
+
+- **WHEN** the reaction entry point sends the reactor an ephemeral
+- **THEN** it is for the duplicate, unconfigured, cycle, not-in-channel, or resolve-failure case
+- **AND** a **successful** start posts no ephemeral confirmation to the reactor
 
 #### Scenario: Reaction starts an investigation
 
@@ -59,7 +70,28 @@ When the feature is enabled, the system SHALL register a `reaction_added` handle
 
 ### Requirement: Conversational entry points
 
-The system SHALL expose a `start_investigation` tool (all roles, query mode, enabled-gated) accepting a surface (`"channel" | "dm"`), an optional thread reference (defaulting to the current thread), and an optional subject. Claude SHALL use it when a user asks to investigate on the side or to continue the conversation in the investigations channel or in DM. The tool SHALL return promptly after the bootstrap's fast stage — it SHALL NOT block on the first investigation round — and SHALL return the main-thread permalink so Claude can answer with a link. The requester passed to the bootstrap SHALL be the current turn's speaker (per the requester-identity capability), not the session creator. After a successful relocation the origin thread SHALL always receive a visible acknowledgment: Claude's response in the origin thread naming the investigation surface with its permalink. Relocation to DM SHALL follow the origin thread in `follow` mode by default.
+The system SHALL expose a `start_investigation` tool (all roles, query mode, enabled-gated) accepting a surface (`"channel" | "dm"`), an optional thread reference (defaulting to the current thread), and an optional subject. Claude SHALL use it when a user asks to investigate on the side or to continue the conversation in the investigations channel or in DM.
+
+#### Scenario: Fast return with the main-thread permalink
+
+- **WHEN** `start_investigation` runs
+- **THEN** it returns promptly after the bootstrap's fast stage and does not block on the first investigation round
+- **AND** it returns the main-thread permalink so Claude can answer with a link
+
+#### Scenario: Requester is the current turn's speaker
+
+- **WHEN** `start_investigation` passes a requester to the bootstrap
+- **THEN** the requester is the current turn's speaker (per the requester-identity capability), not the session creator
+
+#### Scenario: Origin thread always gets a visible acknowledgment
+
+- **WHEN** a relocation succeeds
+- **THEN** the origin thread receives Claude's response naming the investigation surface with its permalink
+
+#### Scenario: DM relocation follows the origin in follow mode by default
+
+- **WHEN** a relocation to DM names no follow mode
+- **THEN** the origin thread is followed in `follow` mode
 
 #### Scenario: Investigate on the side
 
@@ -92,9 +124,24 @@ The system SHALL expose a `start_investigation` tool (all roles, query mode, ena
 
 ### Requirement: Surface-agnostic bootstrap
 
-All entry points SHALL funnel into one bootstrap that: (1) resolves the main surface — the configured investigations channel or a DM with the requester; (2) posts the main-surface parent message (rendered via `t()`, attributing the requester per the "Requester attribution on the main-surface parent" requirement) and creates a persisted session whose `followedThreads` contains the origin thread; (3) launches a first investigation round over the full origin-thread history **detached** — the bootstrap SHALL return once stages (1)–(2) and the breadcrumb decision complete, without awaiting the round, so callers (tool handlers, reaction handlers) are never blocked on a nested Claude query; a detached-round failure SHALL be logged and SHALL NOT affect the bootstrap result; (4) posts a single breadcrumb reply in the origin thread linking the main surface, rendered via `t()`, ONLY when the requester's breadcrumb-visibility preference is "explicit" (see the user-preferences capability); when the preference is "silent" (the default) no breadcrumb is posted. Whether or not a breadcrumb is posted, the system SHALL NOT post any further messages to followed threads.
+All entry points SHALL funnel into one bootstrap that: (1) resolves the main surface — the configured investigations channel or a DM with the requester; (2) posts the main-surface parent message and creates a persisted session whose `followedThreads` contains the origin thread; (3) launches a first investigation round over the full origin-thread history **detached**; (4) decides on a breadcrumb. Beyond any breadcrumb, the system SHALL NOT post to followed threads.
 
-The system SHALL NEVER join a channel on its own: no code path SHALL call `conversations.join`. Before stage (2), whichever main surface was requested (`channel` or `dm`), the bootstrap SHALL confirm via `conversations.info` that the bot is a member of the origin conversation (`is_member`), or that the origin is a DM/MPIM (`is_im`/`is_mpim`). When the bot is not a member, or membership cannot be confirmed (the lookup throws, fails, or returns an unexpected shape), the bootstrap SHALL return a `not_in_channel` status without posting the parent message, creating a session, indexing the investigation, or posting a breadcrumb. Each entry point SHALL tell the requester that the bot cannot proceed because it is not in that channel and must be invited first: the reaction entry point via an ephemeral message rendered with `t()`, the `start_investigation` tool via an English error result.
+#### Scenario: Parent message rendering
+
+- **WHEN** the bootstrap posts the main-surface parent message
+- **THEN** it is rendered via `t()`, attributing the requester per the "Requester attribution on the main-surface parent" requirement
+
+#### Scenario: Callers are never blocked on the first round
+
+- **WHEN** a caller (tool handler or reaction handler) invokes the bootstrap
+- **THEN** the bootstrap returns once stages (1)–(2) and the breadcrumb decision complete, without awaiting the round, so the caller is never blocked on a nested Claude query
+- **AND** a detached-round failure is logged and does not affect the bootstrap result
+
+#### Scenario: Breadcrumb shape and preference
+
+- **WHEN** the bootstrap posts a breadcrumb
+- **THEN** it is a single reply in the origin thread linking the main surface, rendered via `t()`
+- **AND** it is posted ONLY when the requester's breadcrumb-visibility preference (see the user-preferences capability) is "explicit"; when it is "silent" (the default) no breadcrumb is posted
 
 #### Scenario: Immediate first round
 
@@ -126,6 +173,16 @@ The system SHALL NEVER join a channel on its own: no code path SHALL call `conve
 - **WHEN** the bootstrap completes and the requester's breadcrumb-visibility preference is "silent" (the default)
 - **THEN** no breadcrumb reply is posted in the origin thread
 - **AND** no subsequent investigation activity posts to the origin thread
+
+### Requirement: Bootstrap requires origin membership and never joins
+
+The system SHALL NEVER join a channel on its own: no code path SHALL call `conversations.join`. Before bootstrap stage (2), whichever main surface was requested (`channel` or `dm`), the bootstrap SHALL confirm via `conversations.info` that the bot is a member of the origin conversation (`is_member`), or that the origin is a DM/MPIM (`is_im`/`is_mpim`).
+
+#### Scenario: Refusal creates nothing
+
+- **WHEN** the bot is not a member, or membership cannot be confirmed (the lookup throws, fails, or returns an unexpected shape)
+- **THEN** the bootstrap returns a `not_in_channel` status without posting the parent message, creating a session, indexing the investigation, or posting a breadcrumb
+- **AND** each entry point tells the requester that the bot cannot proceed because it is not in that channel and must be invited first
 
 #### Scenario: Origin channel the bot is already in
 
@@ -171,7 +228,13 @@ The system SHALL NEVER join a channel on its own: no code path SHALL call `conve
 
 ### Requirement: Requester attribution on the main-surface parent
 
-The main-surface parent message SHALL name the investigation's requester in the form `🔎 {requester} requested an investigation of: {link}`, for both the channel and DM surfaces. The rendering of `{requester}` SHALL follow the requester's "investigation requester-tag" preference (see the user-preferences capability): when the preference is OFF (the default) the requester SHALL be rendered as a plain-text display name (`@Name`) that does NOT trigger a Slack notification; when ON the requester SHALL be rendered as a real `<@userId>` mention that pings them. Display-name resolution SHALL reuse the existing user-cache helper, which always yields a non-empty string (falling back to username, then the user ID, when no display name is available).
+The main-surface parent message SHALL name the investigation's requester in the form `🔎 {requester} requested an investigation of: {link}`. The rendering of `{requester}` SHALL follow the requester's "investigation requester-tag" preference (see the user-preferences capability): OFF (the default) renders a plain-text display name (`@Name`) that does NOT trigger a Slack notification; ON renders a real `<@userId>` mention that pings them.
+
+#### Scenario: Display-name resolution reuses the user cache
+
+- **WHEN** the requester is rendered as a plain-text display name
+- **THEN** the name comes from the existing user-cache helper, which always yields a non-empty string
+- **AND** it falls back to username, then the user ID, when no display name is available
 
 #### Scenario: Tag preference off renders a non-pinging name
 
@@ -192,7 +255,7 @@ The main-surface parent message SHALL name the investigation's requester in the 
 
 ### Requirement: Owner escalation when unconfigured
 
-When the feature is enabled but no investigations channel is set, an investigate reaction SHALL trigger a DM to the workspace owner stating that investigate mode was used without a configured channel, linking the Home Tab Investigations section; the reactor SHALL receive an ephemeral notice. On the conversational path, `start_investigation` with `surface: "channel"` and no channel configured SHALL NOT bootstrap; it SHALL return a result carrying an explicit `channelNotConfigured` signal so Claude tells the requester directly that the channel is not configured (and DMs the owner as above).
+When the feature is enabled but no investigations channel is set, an investigate reaction SHALL trigger a DM to the workspace owner stating that investigate mode was used without a configured channel, linking the Home Tab Investigations section; the reactor SHALL receive an ephemeral notice. On the conversational path, `start_investigation` with `surface: "channel"` and no channel configured SHALL NOT bootstrap.
 
 #### Scenario: Reaction with no channel configured
 
@@ -204,13 +267,19 @@ When the feature is enabled but no investigations channel is set, an investigate
 #### Scenario: Conversational channel request with no channel configured
 
 - **WHEN** Claude calls `start_investigation` with `surface: "channel"` and `channel` is null in state
-- **THEN** the tool returns a `channelNotConfigured` signal and no investigation is created
-- **AND** Claude tells the requester the channel is not configured
+- **THEN** the tool returns a result carrying an explicit `channelNotConfigured` signal and no investigation is created
+- **AND** Claude tells the requester directly that the channel is not configured
 - **AND** the owner receives the same unconfigured DM
 
 ### Requirement: Followed threads and modes
 
-An open investigation SHALL support following multiple threads, each with mode `follow` or `followAndInteract`, a `lastInjectedTs` cursor, and a `pendingCount`. In `followAndInteract`, each new human side-thread message SHALL run a single-turn pre-analysis classifier keyed to the investigation subject (verdicts `respond | skip`, no cap or debounce): the classifier examines the new message against the investigation subject and returns `respond` when it carries new information worth a round, or `skip` when it is noise/off-topic. A `respond` verdict SHALL drive an investigation round. In `follow`, no classifier and no Claude invocation SHALL occur — the message SHALL only increment `pendingCount`, surfaced the next time the main session runs for any other reason.
+An open investigation SHALL support following multiple threads, each with mode `follow` or `followAndInteract`, a `lastInjectedTs` cursor, and a `pendingCount`. In `followAndInteract`, a `respond` classifier verdict SHALL drive an investigation round. In `follow`, no classifier and no Claude invocation SHALL occur — the message SHALL only increment `pendingCount`, surfaced the next time the main session runs for any other reason.
+
+#### Scenario: followAndInteract runs a subject-keyed classifier
+
+- **WHEN** a new human side-thread message arrives in a `followAndInteract` thread
+- **THEN** a single-turn pre-analysis classifier keyed to the investigation subject runs (verdicts `respond | skip`, no cap or debounce)
+- **AND** it examines the new message against the investigation subject and returns `respond` when it carries new information worth a round, or `skip` when it is noise/off-topic
 
 #### Scenario: followAndInteract fires a round
 
@@ -232,7 +301,12 @@ An open investigation SHALL support following multiple threads, each with mode `
 
 ### Requirement: Event routing and coexistence
 
-When the feature is enabled, the message-event pipeline SHALL match incoming messages against the open-investigations index by `(channel, threadTs)` in O(1) and tee matching events to the follow pipeline. This routing SHALL NOT suppress, reorder, or replace existing handling — auto-respond, mentions, and every other consumer of the event SHALL behave exactly as without the feature. Bot messages (identified by a present `bot_id` or `subtype: "bot_message"`, including Clack's own breadcrumb) SHALL never count as deltas.
+When the feature is enabled, the message-event pipeline SHALL match incoming messages against the open-investigations index by `(channel, threadTs)` in O(1) and tee matching events to the follow pipeline. This routing SHALL NOT suppress, reorder, or replace existing handling — auto-respond, mentions, and every other consumer of the event SHALL behave exactly as without the feature. Bot messages SHALL never count as deltas.
+
+#### Scenario: Bot message identification
+
+- **WHEN** a followed-thread event has a present `bot_id` or `subtype: "bot_message"` (including Clack's own breadcrumb)
+- **THEN** it is a bot message and never counts as a delta
 
 #### Scenario: Followed thread that is also auto-respond engaged
 
@@ -247,7 +321,13 @@ When the feature is enabled, the message-event pipeline SHALL match incoming mes
 
 ### Requirement: Lossless cursors — drain on round
 
-Every investigation round, regardless of trigger, SHALL first drain each followed thread's messages newer than its `lastInjectedTs` via `conversations.replies`, inject them (attributed and timestamped) into the round's context, and advance the cursors only for content actually injected. Events are triggers only; content acquisition is always the drain. On boot, a delayed reconciliation pass — fired after `cron.catchUp.delayMinutes` (matching the cron catch-up delay) — SHALL sweep open investigations once and run the classifier for any `followAndInteract` thread with undrained messages, isolating failures per investigation.
+Every investigation round, regardless of trigger, SHALL first drain each followed thread's messages newer than its `lastInjectedTs` via `conversations.replies`, inject them (attributed and timestamped) into the round's context, and advance the cursors only for content actually injected. Events are triggers only; content acquisition is always the drain.
+
+#### Scenario: Boot reconciliation pass
+
+- **WHEN** the process boots
+- **THEN** a delayed reconciliation pass, fired after `cron.catchUp.delayMinutes` (matching the cron catch-up delay), sweeps open investigations once and runs the classifier for any `followAndInteract` thread with undrained messages
+- **AND** failures are isolated per investigation
 
 #### Scenario: Messages during downtime are not lost
 
@@ -263,7 +343,7 @@ Every investigation round, regardless of trigger, SHALL first drain each followe
 
 ### Requirement: Lifecycle tools
 
-The system SHALL expose `follow_thread` (add a thread to the current investigation with a mode), `unfollow_thread`, `list_followed_threads`, and `close_investigation` on investigation-session tool schemas (all roles, enabled-gated). `follow_thread` SHALL reject threads located in the investigations channel (cycle guard), threads already followed by this investigation, and threads in a channel the bot is not a member of (or whose membership cannot be confirmed via `conversations.info`; DMs and MPIMs count as joined) — the latter with an English error result saying the bot is not in that channel and must be invited first, and without calling `conversations.join`. `close_investigation` SHALL remove the investigation from the open index, immediately stopping event routing; the session and its history remain on disk.
+The system SHALL expose `follow_thread` (add a thread to the current investigation with a mode), `unfollow_thread`, `list_followed_threads`, and `close_investigation` on investigation-session tool schemas (all roles, enabled-gated). `close_investigation` SHALL remove the investigation from the open index, immediately stopping event routing; the session and its history remain on disk.
 
 #### Scenario: Following an additional thread
 
@@ -285,12 +365,12 @@ The system SHALL expose `follow_thread` (add a thread to the current investigati
 #### Scenario: Following a thread in a DM or MPIM
 
 - **WHEN** `follow_thread` targets a thread where `conversations.info` reports `is_im` or `is_mpim`
-- **THEN** the thread is added without a membership refusal
+- **THEN** the thread is added without a membership refusal, since DMs and MPIMs count as joined
 
 #### Scenario: Thread in a channel the bot is not in
 
-- **WHEN** `follow_thread` targets a thread in a channel where `conversations.info` reports `is_member: false`, or the lookup fails
-- **THEN** the tool returns an error saying the bot is not in that channel and must be invited first
+- **WHEN** `follow_thread` targets a thread in a channel where `conversations.info` reports `is_member: false`, or the lookup fails so membership cannot be confirmed
+- **THEN** the tool returns an English error result saying the bot is not in that channel and must be invited first
 - **AND** no follow is added and `conversations.join` is not called
 
 #### Scenario: Closing an investigation
@@ -301,7 +381,17 @@ The system SHALL expose `follow_thread` (add a thread to the current investigati
 
 ### Requirement: Origin disengagement on current-thread relocation
 
-When `start_investigation` relocates the CURRENT thread — no thread reference given, or the reference equals the calling session's channel and thread — and the bootstrap succeeds, the system SHALL set the calling session's attention level to `off` so Clack stops auto-responding in the origin thread. The origin thread SHALL remain a followed read-only source for the investigation regardless of the origin session's attention level. Relocating a DIFFERENT thread SHALL NOT change the calling session's attention level. Re-engagement follows the existing attention-level rules (e.g. an @mention re-engages).
+When `start_investigation` relocates the CURRENT thread — no thread reference given, or the reference equals the calling session's channel and thread — and the bootstrap succeeds, the system SHALL set the calling session's attention level to `off` so Clack stops auto-responding in the origin thread. Relocating a DIFFERENT thread SHALL NOT change the calling session's attention level.
+
+#### Scenario: Origin stays a followed read-only source
+
+- **WHEN** the origin session's attention level changes, to any level
+- **THEN** the origin thread remains a followed read-only source for the investigation
+
+#### Scenario: Re-engagement follows the attention-level rules
+
+- **WHEN** a disengaged origin thread is re-engaged
+- **THEN** the existing attention-level rules apply (e.g. an @mention re-engages)
 
 #### Scenario: Relocating the current thread disengages it
 
@@ -326,7 +416,23 @@ When `start_investigation` relocates the CURRENT thread — no thread reference 
 
 ### Requirement: Followed-thread write guard
 
-The system SHALL enforce the followed-threads-are-inputs rule structurally, not only by prompt. `submit_response` validation SHALL reject any `post_to` action — automatic (`auto: true`) or staged as a button — whose target `(channel, thread_ts)` matches a followed thread of the current session, with an error naming followed threads as read-only sources. The ONLY exception SHALL be a `user_requested: true` field on the `post_to` action, documented as settable exclusively when the requester explicitly asked, in the investigation thread, to post back to the source thread. A `post_to` targeting the origin channel WITHOUT a `thread_ts` (or a different thread in it) SHALL NOT be blocked. The blocked-thread set SHALL be read from the live session's `followedThreads` so threads followed mid-session are covered. The investigation delivery context SHALL NOT carry guidance that invites posting back to source threads; its read-only directive SHALL state the explicit-request exception so prompt and validation agree.
+The system SHALL enforce the followed-threads-are-inputs rule structurally, not only by prompt. `submit_response` validation SHALL reject any `post_to` action — automatic (`auto: true`) or staged as a button — whose target `(channel, thread_ts)` matches a followed thread of the current session, with an error naming followed threads as read-only sources. The ONLY exception SHALL be a `user_requested: true` field on the `post_to` action.
+
+#### Scenario: user_requested is documented as explicit-request only
+
+- **WHEN** the `user_requested` field is documented to Claude
+- **THEN** it is settable exclusively when the requester explicitly asked, in the investigation thread, to post back to the source thread
+
+#### Scenario: Blocked set comes from the live session
+
+- **WHEN** the guard evaluates a `post_to` target
+- **THEN** it reads the blocked-thread set from the live session's `followedThreads`, so threads followed mid-session are covered
+
+#### Scenario: Delivery context agrees with validation
+
+- **WHEN** the investigation delivery context is built
+- **THEN** it carries no guidance that invites posting back to source threads
+- **AND** its read-only directive states the explicit-request exception so prompt and validation agree
 
 #### Scenario: Auto post to a followed thread is rejected
 

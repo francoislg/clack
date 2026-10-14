@@ -244,13 +244,13 @@ When `recentBatchFromNow <= 0` or is not a positive integer, the tool SHALL retu
 
 ### Requirement: find_previous_questions supports filtering by posted state
 
-The `find_previous_questions` MCP tool SHALL accept an optional `posted?: boolean` argument. When supplied, the value SHALL participate in the existing `match: "all" | "any"` top-level combinator as an additional criterion, governed by the same semantics as the other criteria.
+The `find_previous_questions` MCP tool SHALL accept an optional `posted?: boolean` argument that, when supplied, participates in the `match: "all" | "any"` top-level combinator as an additional criterion with the same semantics as the other criteria; when omitted it SHALL NOT participate. The tool's description SHALL document this third use case (staged-pool query) alongside the duplicate-detection and recent-batch-lookup use cases.
 
-- `posted: true` — a row matches this criterion iff `q.postedAt !== undefined`.
-- `posted: false` — a row matches this criterion iff `q.postedAt === undefined` (the "staged" state).
-- `posted` omitted — the criterion is not supplied and SHALL NOT participate in the combinator.
+#### Scenario: posted criterion semantics
 
-The tool's description SHALL document this third use case (staged-pool query) alongside the existing duplicate-detection and recent-batch-lookup use cases.
+- **WHEN** `posted` is supplied
+- **THEN** with `posted: true` a row matches this criterion iff `q.postedAt !== undefined`
+- **AND** with `posted: false` a row matches this criterion iff `q.postedAt === undefined` (the "staged" state)
 
 #### Scenario: posted: true returns only posted questions
 
@@ -297,21 +297,40 @@ The combination of `posted: true` (or omitted) with `recentBatchFromNow` SHALL r
 
 ### Requirement: save_question validates promptMedium and media
 
-The `save_question` tool SHALL accept two new optional input fields:
+The `save_question` tool SHALL accept optional `promptMedium: "text" | "image"` and `media: { kind: "image", url, altText, subjectId, title, license?, attribution? }` input fields (`media` required when `promptMedium === "image"`, forbidden when `"text"` or absent), enforce their constraints at the boundary, and SHALL NOT impose any cross-axis constraint between `promptMedium` and `answersFormat`.
 
-- `promptMedium: "text" | "image"` — when absent, the stored record is stamped with `"text"` (the new default).
-- `media: { kind: "image", url, altText, subjectId, title, license?, attribution? }` — required when `promptMedium === "image"`, forbidden when `promptMedium === "text"`.
+#### Scenario: Stored record carries promptMedium and media
 
-The tool SHALL enforce these constraints at the boundary:
+- **WHEN** validation passes
+- **THEN** the stored record carries `promptMedium` (always, including when `"text"` for new writes) and `media` (when `promptMedium === "image"`)
+- **AND** when `promptMedium` is absent from the call, the stored record is stamped with `"text"` (the default)
 
-1. **Media required-when-image**: when `promptMedium === "image"`, `media` MUST be present and MUST contain non-empty `url`, `altText`, `subjectId`, and `title` strings, with `kind === "image"`. The tool SHALL reject calls missing or partial.
-2. **Media forbidden-when-text**: when `promptMedium === "text"` (or absent), `media` MUST NOT be set. The tool SHALL reject calls that pass `media` without `promptMedium: "image"`.
-3. **URL hygiene**: `media.url` MUST be an HTTPS URL. The tool SHALL reject http:// and non-URL strings.
-4. **altText content**: `media.altText` MUST be a non-empty string ≤ 2000 characters at storage time. The tool SHALL reject calls with `altText` exceeding 2000 characters (this matches Slack Block Kit's `alt_text` limit; rejecting at save time means `post_questions` can pass the value through without re-truncation). It MUST NOT contain Block Kit markup (`*bold*`, `<@USERID>` mentions, channel pings) — text only, newlines permitted. The tool SHALL strip any Block Kit markup it finds before storing (defense-in-depth; the prompt should not be producing such content for altText).
+#### Scenario: Partial media is rejected
 
-The tool SHALL NOT impose any cross-axis constraint between `promptMedium` and `answersFormat`. All six combinations (`{text, image} × {boolean, choice, freeform}`) are valid and SHALL save successfully when the per-axis field validation passes. The freeform `expectedAnswer` field SHALL be permitted alongside `media` when `answersFormat: "freeform"` and `promptMedium: "image"` are both set.
+- **WHEN** `save_question` is called with `promptMedium: "image"` and a `media` lacking a non-empty `url`, `altText`, `subjectId`, or `title` string, or with `kind` other than `"image"`
+- **THEN** the tool rejects the call
 
-When validation passes, the stored record SHALL carry `promptMedium` (always, including when `"text"` for new writes) and `media` (when `promptMedium === "image"`).
+#### Scenario: Non-URL media url is rejected
+
+- **WHEN** `save_question` is called with a `media.url` that is not a URL string
+- **THEN** the tool rejects the call (`media.url` MUST be an HTTPS URL)
+
+#### Scenario: altText length limit
+
+- **WHEN** `save_question` is called with `media.altText` longer than 2000 characters
+- **THEN** the tool rejects the call (`media.altText` MUST be a non-empty string ≤ 2000 characters at storage time)
+- **AND** this matches Slack Block Kit's `alt_text` limit; rejecting at save time means `post_questions` can pass the value through without re-truncation
+
+#### Scenario: altText markup is stripped
+
+- **WHEN** `media.altText` contains Block Kit markup (`*bold*`, `<@USERID>` mentions, channel pings)
+- **THEN** the tool strips the markup before storing (defense-in-depth; the prompt should not be producing such content for altText), since altText MUST be text only, newlines permitted
+
+#### Scenario: All six medium × format combinations save
+
+- **WHEN** `save_question` is called with any of the six combinations (`{text, image} × {boolean, choice, freeform}`) and the per-axis field validation passes
+- **THEN** the question saves successfully
+- **AND** the freeform `expectedAnswer` field is permitted alongside `media` when `answersFormat: "freeform"` and `promptMedium: "image"` are both set
 
 #### Scenario: Image + choice + media saves successfully
 
@@ -345,17 +364,27 @@ When validation passes, the stored record SHALL carry `promptMedium` (always, in
 
 ### Requirement: find_previous_subjects exact-match dedup tool
 
-The system SHALL expose a `find_previous_subjects({ game, subjectId, season? })` MCP tool that returns saved questions whose `media.subjectId` equals the argument. The `game` (required, non-empty string) scopes the search to that game's question history. The `subjectId` (required, non-empty string) is the exact source-namespaced ID to match. The tool SHALL accept `season: "all" | "current" | "<slug>"` with the same semantics as `find_previous_questions` (`"all"` is the default).
-
-The response shape SHALL be:
+The system SHALL expose a `find_previous_subjects({ game, subjectId, season? })` MCP tool, available to the same role tier as `find_previous_questions`, that returns saved questions whose `media.subjectId` equals the argument. Subject-ID matching SHALL be exact-string, with no normalization across formats. The response shape SHALL be:
 
 ```
 { matches: Array<{ id, statement, createdAt, postedAt?, processedAt?, media: { title, subjectId } }>, count }
 ```
 
-The response SHALL NOT include any answer-key fields (`correctIndex`, `isTrue`). The response SHALL NOT include `media.url`. The tool SHALL be available to the same role tier as `find_previous_questions`.
+The response SHALL NOT include any answer-key fields (`correctIndex`, `isTrue`) or `media.url`.
 
-**Subject-ID matching is exact-string, with no normalization across formats.** The two `subjectId` schemes (`wikidata:Q<n>` preferred, `wikipedia:<slug>` fallback) are treated as distinct keys: a record stored with `wikidata:Q243` does NOT match a query for `wikipedia:Eiffel_Tower` even when they refer to the same real-world subject. Cross-format unification is intentionally NOT performed — Wikipedia page renames make slug-to-QID mapping non-stable over time, and an attempted normalization layer would silently drop dedup signal when the mapping drifts. Callers SHOULD pass the QID form whenever the source data has it; the `wikipedia:` fallback exists only for pages without a QID.
+#### Scenario: Arguments
+
+- **WHEN** `find_previous_subjects` is called
+- **THEN** `game` (required, non-empty string) scopes the search to that game's question history and `subjectId` (required, non-empty string) is the exact source-namespaced ID to match
+- **AND** `season: "all" | "current" | "<slug>"` is accepted with the same semantics as `find_previous_questions` (`"all"` is the default)
+
+#### Scenario: Cross-format unification is not performed
+
+- **GIVEN** the two `subjectId` schemes (`wikidata:Q<n>` preferred, `wikipedia:<slug>` fallback)
+- **WHEN** records and queries use different schemes for the same real-world subject
+- **THEN** a record stored with `wikidata:Q243` does NOT match a query for `wikipedia:Eiffel_Tower` even when they refer to the same real-world subject
+- **AND** they are treated as distinct keys — cross-format unification is intentionally NOT performed, because Wikipedia page renames make slug-to-QID mapping non-stable over time, and an attempted normalization layer would silently drop dedup signal when the mapping drifts
+- **AND** callers SHOULD pass the QID form whenever the source data has it; the `wikipedia:` fallback exists only for pages without a QID
 
 #### Scenario: Exact subjectId hit
 
@@ -394,40 +423,55 @@ The response SHALL NOT include any answer-key fields (`correctIndex`, `isTrue`).
 
 ### Requirement: save_question replaces generate_question
 
-The system SHALL provide a `save_question` MCP tool (member role) that saves a new trivia question to a specified game.
+The system SHALL provide a `save_question` MCP tool (member role) that saves a new trivia question to a specified game. The new question SHALL be appended to `data/plugins/trivia/games/<name>/questions.json` — never to a flat-file `questions.json` at the trivia root, and never to another game's file. On validation failure, the tool SHALL return a structured error indicating which constraint failed.
 
-The tool SHALL accept a required `game: string` argument. The name SHALL be validated against `config.trivia.games[]` per the `trivia-games` capability:
-- Unknown name → structured "unknown game" error.
-- `enabled: false` entry → structured "game is disabled" error (write tool).
+#### Scenario: save_question game argument
 
-The new question SHALL be appended to `data/plugins/trivia/games/<name>/questions.json` — never to a flat-file `questions.json` at the trivia root, and never to another game's file.
+- **WHEN** `save_question` is called
+- **THEN** it SHALL accept a required `game: string` argument, validated against `config.trivia.games[]` per the `trivia-games` capability
+- **AND** an unknown name returns a structured "unknown game" error
+- **AND** an `enabled: false` entry returns a structured "game is disabled" error (write tool)
 
-The tool SHALL accept the following discriminated argument shapes determined by the `answersFormat` field:
+#### Scenario: Boolean argument shape
 
-**Boolean shape** (`answersFormat: "boolean"`): `category`, `statement`, `isTrue`, `emojis`, and (per `trivia-topical-questions`) a required `questionType: "fact" | "topical"`. The stored record carries `answersFormat: "boolean"`, `questionType`, and `isTrue`, and does NOT carry `choices` or `correctIndex`.
+- **WHEN** `save_question` is called with `answersFormat: "boolean"`
+- **THEN** it accepts `category`, `statement`, `isTrue`, `emojis`, and (per `trivia-topical-questions`) a required `questionType: "fact" | "topical"`
+- **AND** the stored record carries `answersFormat: "boolean"`, `questionType`, and `isTrue`, and does NOT carry `choices` or `correctIndex`
 
-**Choice shape** (`answersFormat: "choice"`): `category`, `statement`, `emojis`, `choices: string[]` (length within active `[min, max]` bounds from `trivia.choices`, default `[2, 4]`), `correctIndex: number` (integer in `[0, choices.length)`), and `questionType: "fact" | "topical"`. The stored record carries `answersFormat: "choice"`, `questionType`, `choices`, and `correctIndex`, and does NOT carry `isTrue`.
+#### Scenario: Choice argument shape
 
-In both shapes, the tool SHALL additionally accept (per `trivia-topical-questions` and `trivia-question-contexts`):
+- **WHEN** `save_question` is called with `answersFormat: "choice"`
+- **THEN** it accepts `category`, `statement`, `emojis`, `choices: string[]` (length within active `[min, max]` bounds from `trivia.choices`, default `[2, 4]`), `correctIndex: number` (integer in `[0, choices.length)`), and `questionType: "fact" | "topical"`
+- **AND** the stored record carries `answersFormat: "choice"`, `questionType`, `choices`, and `correctIndex`, and does NOT carry `isTrue`
 
-- `sourceUrl?: string` — required when `questionType: "topical"`, forbidden when `questionType: "fact"`. Must be `https://`-prefixed.
-- `eventDate?: string` — optional ISO 8601 calendar date (`YYYY-MM-DD`); permitted only when `questionType: "topical"`.
-- `context?: string` — optional lens name. When non-empty, must appear in the active `contexts` resolved for this question's slot/season/config; when empty or absent, the persisted record omits the `context` field. When `contexts` is not configured at any cascade tier, a non-empty `context` argument is rejected.
+#### Scenario: Cross-format optional fields
 
-The tool SHALL validate (in addition to the existing statement-length checks):
+- **WHEN** `save_question` is called with either shape
+- **THEN** the tool SHALL additionally accept (per `trivia-topical-questions` and `trivia-question-contexts`) `sourceUrl?: string` — required when `questionType: "topical"`, forbidden when `questionType: "fact"`; must be `https://`-prefixed
+- **AND** `eventDate?: string` — optional ISO 8601 calendar date (`YYYY-MM-DD`); permitted only when `questionType: "topical"`
+- **AND** `context?: string` — optional lens name; when non-empty, must appear in the active `contexts` resolved for this question's slot/season/config; when empty or absent, the persisted record omits the `context` field; when `contexts` is not configured at any cascade tier, a non-empty `context` argument is rejected
 
-- `answersFormat` MUST be `"boolean"` or `"choice"` (required field).
-- `questionType` MUST be `"fact"` or `"topical"` (required field).
-- For the choice shape: `choices.length` is within the active `[min, max]` bounds, `correctIndex` is an integer in `[0, choices.length)`, every choice string is 1–100 characters after trimming, and `new Set(choices.map(c => c.trim().toLowerCase())).size === choices.length` (no duplicate or whitespace/case-equivalent choice strings).
-- For the choice shape: `isTrue` is not provided.
-- For the boolean shape: `choices` and `correctIndex` are not provided.
-- `sourceUrl` / `eventDate` / `context` rules as listed above.
+#### Scenario: save_question validation rules
 
-On validation failure, the tool SHALL return a structured error indicating which constraint failed.
+- **WHEN** `save_question` validates a call (in addition to the existing statement-length checks)
+- **THEN** `answersFormat` MUST be `"boolean"` or `"choice"` (required field) and `questionType` MUST be `"fact"` or `"topical"` (required field)
+- **AND** for the choice shape: `choices.length` is within the active `[min, max]` bounds, `correctIndex` is an integer in `[0, choices.length)`, every choice string is 1–100 characters after trimming, and `new Set(choices.map(c => c.trim().toLowerCase())).size === choices.length` (no duplicate or whitespace/case-equivalent choice strings)
+- **AND** for the choice shape: `isTrue` is not provided
+- **AND** for the boolean shape: `choices` and `correctIndex` are not provided
+- **AND** the `sourceUrl` / `eventDate` / `context` rules apply as listed for the cross-format optional fields
 
-When `trivia.seasons.enabled` is `true` AND `findCurrentSeason(games/<name>/seasons.json, now)` returns a season, each new entry written to the game's `questions.json` SHALL include a `season: string` field equal to that season's slug. When seasons are disabled OR `findCurrentSeason` returns `null` (gap) for the game's timeline, no `season` field is written.
+#### Scenario: New question carries no season tag during a season gap
 
-Category validation reads from the game's currently-active season's `categories` when seasons are enabled with a current season; otherwise from the global `categories.json` at the trivia root.
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** `findCurrentSeason(games/<name>/seasons.json, now)` returns `null` (gap) for the game's timeline
+- **THEN** no `season` field is written on the new entry
+- **AND** when it returns a season, each new entry written to the game's `questions.json` SHALL include a `season: string` field equal to that season's slug
+
+#### Scenario: Category validation source
+
+- **WHEN** `save_question` validates the category
+- **THEN** it reads from the game's currently-active season's `categories` when seasons are enabled with a current season
+- **AND** otherwise from the global `categories.json` at the trivia root
 
 #### Scenario: Save a valid fact boolean question
 
@@ -518,14 +562,19 @@ Category validation reads from the game's currently-active season's `categories`
 
 ### Requirement: find_previous_questions surfaces promptMedium and media
 
-`find_previous_questions` SHALL include `promptMedium` and `media` on each returned row whenever the underlying record carries them, so that a posting run reading the staged pool (`posted: false`) has everything it needs to rebuild an image-medium question's `image` block. Specifically:
+`find_previous_questions` SHALL include `promptMedium` and `media` on each returned row whenever the underlying record carries them, so that a posting run reading the staged pool (`posted: false`) has everything it needs to rebuild an image-medium question's `image` block. `get_question_history` SHALL likewise include `promptMedium` and `media` (same shape, same presence rules) for consistency when inspecting a single question.
 
-- `promptMedium?: "text" | "image"` — present iff the record has a `promptMedium`. Absent on legacy and text-medium rows.
-- `media?: { kind: "image"; url: string; altText: string; subjectId: string; title: string; license?: string; attribution?: string }` — present iff the record has `media` (i.e. image-medium questions). Optional `license`/`attribution` are included only when set.
+#### Scenario: Row field shapes and presence
 
-Without these fields, a prep→post split could not render staged image questions: the post run would not see that a staged question is image-medium, nor have the `media.url` to build the block.
+- **WHEN** a row is returned
+- **THEN** `promptMedium?: "text" | "image"` is present iff the record has a `promptMedium` (absent on legacy and text-medium rows)
+- **AND** `media?: { kind: "image"; url: string; altText: string; subjectId: string; title: string; license?: string; attribution?: string }` is present iff the record has `media` (i.e. image-medium questions), with optional `license`/`attribution` included only when set
 
-`get_question_history` SHALL likewise include `promptMedium` and `media` (same shape, same presence rules) for consistency when inspecting a single question.
+#### Scenario: Post run rebuilds a staged image question
+
+- **GIVEN** a prep→post split
+- **WHEN** the post run reads a staged image question
+- **THEN** these fields let it see that the question is image-medium and give it the `media.url` to build the block; without them it could not render staged image questions
 
 #### Scenario: Image-medium staged question exposes promptMedium and media
 
@@ -540,9 +589,20 @@ Without these fields, a prep→post split could not render staged image question
 
 ### Requirement: Find previous questions response excludes the answer key
 
-The `find_previous_questions` MCP tool SHALL NOT include the question's answer-key fields (`isTrue` for boolean questions, `correctIndex` for choice questions, `expectedAnswer` / `acceptableAnswers` / `gradingNotes` for freeform questions) in any element of its returned `questions` array, regardless of caller role. The tool SHALL return only search-safe metadata: `id`, `game`, `answersFormat`, `questionType`, `category`, `statement`, `emojis`, `createdAt`, and (when present on the stored record) `postedAt`, `messageLink`, `context`, `sourceUrl`, `eventDate`, `season`, and (when `keywords` was supplied) `matchedKeywords`. For choice questions, the tool SHALL include the `choices` array (the choice strings themselves are not the answer key — the answer key is the `correctIndex`).
+The `find_previous_questions` MCP tool SHALL NOT include the question's answer-key fields (`isTrue` for boolean questions, `correctIndex` for choice questions, `expectedAnswer` / `acceptableAnswers` / `gradingNotes` for freeform questions) in any element of its returned `questions` array, regardless of caller role.
 
-This requirement closes a pre-existing exposure where any session at the `member` tier could prompt Clack into surfacing the canonical answer key for past questions through the search tool. The tool's gating remains `member`; the response shape is what changes. This requirement is unaffected by which games are in scope — the answer-key exclusion applies to every row, in every game.
+#### Scenario: Response carries only search-safe metadata
+
+- **WHEN** `find_previous_questions` returns rows
+- **THEN** the tool SHALL return only search-safe metadata: `id`, `game`, `answersFormat`, `questionType`, `category`, `statement`, `emojis`, `createdAt`, and (when present on the stored record) `postedAt`, `messageLink`, `context`, `sourceUrl`, `eventDate`, `season`, and (when `keywords` was supplied) `matchedKeywords`
+- **AND** for choice questions, the tool SHALL include the `choices` array (the choice strings themselves are not the answer key — the answer key is the `correctIndex`)
+
+#### Scenario: Member-tier sessions cannot surface the answer key through search
+
+- **GIVEN** the tool's gating is `member`
+- **WHEN** any session at the `member` tier prompts Clack to surface the canonical answer key for past questions through the search tool
+- **THEN** the response shape carries no answer key
+- **AND** the exclusion is unaffected by which games are in scope — it applies to every row, in every game
 
 #### Scenario: Boolean response payload omits isTrue
 
@@ -571,31 +631,58 @@ This requirement closes a pre-existing exposure where any session at the `member
 
 ### Requirement: Get question history tool
 
-The Trivia plugin SHALL expose a `get_question_history` MCP tool that returns the answer key, the list of users caught cheating on the question, and the list of submitted answers, for a single question identified by `questionId` within a specified game.
+The Trivia plugin SHALL expose a `get_question_history` MCP tool that returns the answer key, the list of users caught cheating on the question, and the list of submitted answers, for a single question identified by `questionId` within a specified game. The tool SHALL be gated to the `admin` role.
 
-The tool SHALL be gated to the `admin` role. The tool SHALL accept the following arguments:
+#### Scenario: get_question_history arguments
 
-- `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability. Read tool — succeeds against `enabled: false` games.
-- `questionId` (string, required) — the ID of the trivia question to look up within the named game.
+- **WHEN** `get_question_history` is called
+- **THEN** it SHALL accept `game` (string, required) — the game slug; validated against `config.trivia.games[]` per the `trivia-games` capability; read tool — succeeds against `enabled: false` games
+- **AND** `questionId` (string, required) — the ID of the trivia question to look up within the named game
 
-The tool SHALL look up the question only in `data/plugins/trivia/games/<game>/questions.json`, the cheat list only in `data/plugins/trivia/games/<game>/cheats.json`, and the answers only in `data/plugins/trivia/games/<game>/answers.json`. The `displayName` SHALL be looked up from the global `data/plugins/trivia/users.json`.
+#### Scenario: Lookups are scoped to the named game
 
-The tool SHALL return the question's answer key in an `answersFormat`-discriminated shape, dispatching through the per-format `AnswerTypeHandler` registry so each format owns its own response projection:
+- **WHEN** `get_question_history` resolves a question
+- **THEN** the tool SHALL look up the question only in `data/plugins/trivia/games/<game>/questions.json`, the cheat list only in `data/plugins/trivia/games/<game>/cheats.json`, and the answers only in `data/plugins/trivia/games/<game>/answers.json`
+- **AND** the `displayName` SHALL be looked up from the global `data/plugins/trivia/users.json`
 
-- **Boolean questions** (`answersFormat: "boolean"`): `{ answersFormat: "boolean", isTrue: boolean, responses: Array<{ userId, displayName, answer: boolean, correct?: boolean }> }`. Each response entry's `answer` field reflects the stored `SubmittedAnswer.answer` boolean.
-- **Choice questions** (`answersFormat: "choice"`): `{ answersFormat: "choice", choices: string[], correctIndex: number, responses: Array<{ userId, displayName, answerIndex: number, correct?: boolean }> }`. Each response entry's `answerIndex` reflects the stored `SubmittedAnswer.answerIndex`.
-- **Freeform questions** (`answersFormat: "freeform"`): `{ answersFormat: "freeform", expectedAnswer: string, acceptableAnswers?: string[], gradingNotes?: string, responses: Array<{ userId, displayName, answerText: string, correct?: boolean, judgeReason?: string, judgeExplanation?: string }> }`. Each response entry's `answerText` reflects the stored `SubmittedAnswer.answerText`. When the reveal-time judge has stamped a verdict on the row, `correct` is the boolean verdict, `judgeReason` (when present) is the short label the judge emitted (e.g. `"multiple-guess"`, `"too-broad"`, `"typo-too-far"`, `"out-of-tolerance"`, `"judge-error"`), and `judgeExplanation` (when present) is the judge's one-sentence explanation of the verdict. Rows still pending judging carry `correct: undefined` and SHALL be returned with `correct` absent from the response entry rather than present-with-undefined.
+#### Scenario: Answer key is projected per answersFormat
 
-The tool SHALL ALSO return, regardless of format:
+- **WHEN** `get_question_history` returns a question's answer key
+- **THEN** it is returned in an `answersFormat`-discriminated shape, dispatching through the per-format `AnswerTypeHandler` registry so each format owns its own response projection
 
-- `questionType: "fact" | "topical"` — projected from the stored `TriviaQuestion.questionType` (defaults to `"fact"` for legacy rows).
-- `cheaterUserIds` (string array) — the deduplicated list of `cheaterUserId` values from every entry in the named game's `cheats.json` whose `questionId` matches the requested question.
+#### Scenario: Boolean response shape
 
-When the question was posed under `answeringType: "byTeam"`, each `teamAnswers` entry SHALL carry the slot's `judgeReason` and `judgeExplanation` when present, the same way individual freeform rows do.
+- **WHEN** the question has `answersFormat: "boolean"`
+- **THEN** the shape is `{ answersFormat: "boolean", isTrue: boolean, responses: Array<{ userId, displayName, answer: boolean, correct?: boolean }> }`
+- **AND** each response entry's `answer` field reflects the stored `SubmittedAnswer.answer` boolean
 
-When the resolved question record carries `context`, `sourceUrl`, or `eventDate`, the tool SHALL include those fields in the response payload (cross-format extras).
+#### Scenario: Choice response shape
 
-The tool's description SHALL instruct Claude that cheater identities are internal — Claude MUST NOT name caught cheaters in any user-facing output unless an admin explicitly asks for the list. The description SHALL also document all three format response shapes, including `judgeExplanation`, so Claude knows which fields to expect for each.
+- **WHEN** the question has `answersFormat: "choice"`
+- **THEN** the shape is `{ answersFormat: "choice", choices: string[], correctIndex: number, responses: Array<{ userId, displayName, answerIndex: number, correct?: boolean }> }`
+- **AND** each response entry's `answerIndex` reflects the stored `SubmittedAnswer.answerIndex`
+
+#### Scenario: Freeform response shape
+
+- **WHEN** the question has `answersFormat: "freeform"`
+- **THEN** the shape is `{ answersFormat: "freeform", expectedAnswer: string, acceptableAnswers?: string[], gradingNotes?: string, responses: Array<{ userId, displayName, answerText: string, correct?: boolean, judgeReason?: string, judgeExplanation?: string }> }`
+- **AND** each response entry's `answerText` reflects the stored `SubmittedAnswer.answerText`
+- **AND** when the reveal-time judge has stamped a verdict on the row, `correct` is the boolean verdict, `judgeReason` (when present) is the short label the judge emitted (e.g. `"multiple-guess"`, `"too-broad"`, `"typo-too-far"`, `"out-of-tolerance"`, `"judge-error"`), and `judgeExplanation` (when present) is the judge's one-sentence explanation of the verdict
+- **AND** rows still pending judging carry `correct: undefined` and SHALL be returned with `correct` absent from the response entry rather than present-with-undefined
+
+#### Scenario: Format-independent fields
+
+- **WHEN** `get_question_history` returns a question of any format
+- **THEN** it SHALL ALSO return `questionType: "fact" | "topical"` — projected from the stored `TriviaQuestion.questionType` (defaults to `"fact"` for legacy rows)
+- **AND** `cheaterUserIds` (string array) — the deduplicated list of `cheaterUserId` values from every entry in the named game's `cheats.json` whose `questionId` matches the requested question
+- **AND** when the question was posed under `answeringType: "byTeam"`, each `teamAnswers` entry SHALL carry the slot's `judgeReason` and `judgeExplanation` when present, the same way individual freeform rows do
+- **AND** when the resolved question record carries `context`, `sourceUrl`, or `eventDate`, the tool SHALL include those fields in the response payload (cross-format extras)
+
+#### Scenario: Tool description keeps cheater identities internal
+
+- **WHEN** the `get_question_history` tool description is read
+- **THEN** it SHALL instruct Claude that cheater identities are internal — Claude MUST NOT name caught cheaters in any user-facing output unless an admin explicitly asks for the list
+- **AND** it SHALL also document all three format response shapes, including `judgeExplanation`, so Claude knows which fields to expect for each
 
 #### Scenario: Returns boolean answer key, cheaters, and responses scoped to the game
 
@@ -656,12 +743,13 @@ The tool's description SHALL instruct Claude that cheater identities are interna
 
 ### Requirement: save_question Accepts Freeform Fields
 
-`save_question` SHALL accept `expectedAnswer: string` (required when `answersFormat: "freeform"`, forbidden otherwise), `acceptableAnswers?: string[]` (optional, freeform-only), and `gradingNotes?: string` (optional, freeform-only). The discriminator validation SHALL enforce that:
+`save_question` SHALL accept `expectedAnswer: string` (required when `answersFormat: "freeform"`, forbidden otherwise), `acceptableAnswers?: string[]` (optional, freeform-only), and `gradingNotes?: string` (optional, freeform-only), with discriminator validation per `answersFormat`. The cross-format error messages SHALL identify the offending field and the active `answersFormat` so Claude can correct the call.
 
-- `answersFormat: "freeform"` requires `expectedAnswer` and forbids `isTrue`, `choices`, `correctIndex`.
-- `answersFormat: "boolean"` and `answersFormat: "choice"` forbid `expectedAnswer`, `acceptableAnswers`, `gradingNotes`.
+#### Scenario: Discriminator field rules
 
-The cross-format error messages SHALL identify the offending field and the active `answersFormat` so Claude can correct the call.
+- **WHEN** `save_question` validates the answer-key fields
+- **THEN** `answersFormat: "freeform"` requires `expectedAnswer` and forbids `isTrue`, `choices`, `correctIndex`
+- **AND** `answersFormat: "boolean"` and `answersFormat: "choice"` forbid `expectedAnswer`, `acceptableAnswers`, `gradingNotes`
 
 #### Scenario: Freeform save with required field
 
@@ -694,12 +782,23 @@ The cross-format error messages SHALL identify the offending field and the activ
 
 ### Requirement: find_previous_questions exposes derived batch facts, never the batchId
 
-For each **posted** row it returns (a row with a `postedAt` and a `batchId`), `find_previous_questions` SHALL include two derived boolean fields computed within that row's own game:
+For each **posted** row it returns (a row with a `postedAt` and a `batchId`), `find_previous_questions` SHALL include two derived boolean fields, `batchPending` and `batchIsLatest`, computed within that row's own game. The tool SHALL NOT include the raw `batchId` in any returned row. Rows that are unposted or carry no `batchId` (legacy/staged) SHALL omit both fields.
 
-- `batchPending` — `true` when no question sharing the row's `batchId` carries a `processedAt` timestamp (the batch is unrevealed: still live, votes open); `false` once any sibling has a `processedAt` timestamp.
-- `batchIsLatest` — `true` when the row's `batchId` is the game's most-recently-posted batch (the batch whose maximum `postedAt` is greatest among that game's batched rows). In the rare case two batches share the same greatest maximum `postedAt`, every row of each tied batch is marked `batchIsLatest: true`.
+#### Scenario: batchPending definition
 
-These facts let an admin reason about replay eligibility, top-up, and "fix the last batch" without handling the opaque grouping key. The tool SHALL NOT include the raw `batchId` in any returned row. Rows that are unposted or carry no `batchId` (legacy/staged) SHALL omit both fields.
+- **WHEN** `batchPending` is computed for a row
+- **THEN** it is `true` when no question sharing the row's `batchId` carries a `processedAt` timestamp (the batch is unrevealed: still live, votes open), and `false` once any sibling has a `processedAt` timestamp
+
+#### Scenario: batchIsLatest definition
+
+- **WHEN** `batchIsLatest` is computed for a row
+- **THEN** it is `true` when the row's `batchId` is the game's most-recently-posted batch (the batch whose maximum `postedAt` is greatest among that game's batched rows)
+- **AND** in the rare case two batches share the same greatest maximum `postedAt`, every row of each tied batch is marked `batchIsLatest: true`
+
+#### Scenario: Admin reasons about batches without the grouping key
+
+- **WHEN** an admin reasons about replay eligibility, top-up, or "fix the last batch"
+- **THEN** these facts let them do so without handling the opaque grouping key
 
 #### Scenario: A live latest batch reports pending and latest
 
@@ -729,9 +828,13 @@ These facts let an admin reason about replay eligibility, top-up, and "fix the l
 
 ### Requirement: `find_previous_questions` exposes `revealBlocks` only on opt-in targeted lookups
 
-`find_previous_questions` SHALL expose a question's stored `revealBlocks` ONLY when the caller opts in — either by requesting specific question ids OR by passing an `includeRevealBlocks: true` flag — and SHALL NOT include `revealBlocks` in its default/broad list response. Because `revealBlocks` narrative reveals the answer, the field SHALL be returned only for questions that have already been revealed (`processedAt` set); for not-yet-revealed questions the field SHALL be omitted even when opted in, preserving the existing "response excludes the answer key" guarantee for live questions.
+`find_previous_questions` SHALL expose a question's stored `revealBlocks` ONLY when the caller opts in — either by requesting specific question ids OR by passing an `includeRevealBlocks: true` flag — and SHALL NOT include `revealBlocks` in its default/broad list response. Even when opted in, the field SHALL be returned only for questions that have already been revealed (`processedAt` set).
 
-This serves the re-emit/repair path: when a revealed card was deleted, Claude can fetch the already-authored `revealBlocks` and re-emit them via `submit_response` without regenerating the narrative. It is distinct from `refresh_question_cards`, which re-projects to the original message.
+#### Scenario: Re-emit a deleted revealed card
+
+- **WHEN** a revealed card was deleted
+- **THEN** Claude can fetch the already-authored `revealBlocks` and re-emit them via `submit_response` without regenerating the narrative (the re-emit/repair path)
+- **AND** this is distinct from `refresh_question_cards`, which re-projects to the original message
 
 #### Scenario: Default list omits revealBlocks
 
@@ -749,6 +852,7 @@ This serves the re-emit/repair path: when a revealed card was deleted, Claude ca
 - **GIVEN** a posted-but-not-revealed question `Q2` (`processedAt` absent)
 - **WHEN** `find_previous_questions` targets `Q2` with `includeRevealBlocks: true`
 - **THEN** the `Q2` entry has no `revealBlocks` field
+- **AND** because `revealBlocks` narrative reveals the answer, this preserves the "response excludes the answer key" guarantee for live questions
 
 ### Requirement: find_previous_questions surfaces the phase stamp
 

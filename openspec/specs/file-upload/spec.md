@@ -8,7 +8,13 @@ MCP query tool that uploads Claude-generated text content to Slack as a file att
 
 ### Requirement: Upload Content to Slack
 
-The system SHALL provide an `upload_file` MCP tool that uploads a file to Slack via `files.uploadV2`, from exactly one of two sources: inline `content` (string) or `file_path` (a file in the calling session's downloads folder). Calling with both or neither SHALL return an error result. With `content`, `filename` is required; with `file_path`, `filename` defaults to the file's basename. The tool description SHALL state that an export's result already carries its row count and a preview, so an export does not need to be read before uploading it, and that a file that must be inspected is read in slices (`offset`/`limit`), never re-typed as `content`.
+The system SHALL provide an `upload_file` MCP tool that uploads a file to Slack via `files.uploadV2`, from exactly one of two sources: inline `content` (string) or `file_path` (a file in the calling session's downloads folder). Calling with both or neither SHALL return an error result. With `content`, `filename` is required; with `file_path`, `filename` defaults to the file's basename.
+
+#### Scenario: Tool description steers away from re-reading exports
+
+- **WHEN** Claude reads the `upload_file` tool description
+- **THEN** it states that an export's result already carries its row count and a preview, so an export does not need to be read before uploading it
+- **AND** that a file that must be inspected is read in slices (`offset`/`limit`), never re-typed as `content`
 
 #### Scenario: Upload to current thread (default)
 

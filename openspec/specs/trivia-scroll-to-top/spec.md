@@ -1,7 +1,7 @@
 # trivia-scroll-to-top Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-scroll-to-top. Update Purpose after archive.
+Defines the optional trivia `scrollToTop` knob: when enabled, a multi-question `post_questions` batch ends with one trailing channel message linking back to the batch's earliest question. It covers the knob's game-over-workspace resolution, the link target, the mechanical non-persisted posting, and the admin surfaces that set it.
 ## Requirements
 ### Requirement: Scroll-to-top knob cascades game over workspace
 
@@ -24,7 +24,12 @@ The system SHALL provide an optional boolean `scrollToTop` knob settable at the 
 
 ### Requirement: Trailing scroll-to-top message on multi-question batches
 
-When `scrollToTop` resolves to `true` and a `post_questions` fire posts 2 or more question messages in the batch, the system SHALL post exactly one additional top-level channel message after the questions, in the game's channel, containing a single mrkdwn link labelled with a scroll glyph and a localized "scroll to the first question" label pointing at the batch's first question message. The trailing message SHALL be posted with link and media unfurls suppressed. The system SHALL NOT post the trailing message when fewer than 2 question messages exist in the batch, nor when `scrollToTop` resolves to `false`.
+When `scrollToTop` resolves to `true` and a `post_questions` fire posts 2 or more question messages in the batch, the system SHALL post exactly one additional top-level channel message after the questions, in the game's channel, linking to the batch's first question message, with link and media unfurls suppressed. It SHALL NOT be posted for fewer than 2 question messages or when `scrollToTop` resolves to `false`.
+
+#### Scenario: Trailing message content
+
+- **WHEN** the trailing message is posted
+- **THEN** it contains a single mrkdwn link labelled with a scroll glyph and a localized "scroll to the first question" label, pointing at the batch's first question message
 
 #### Scenario: Posts trailing link for a multi-question batch
 

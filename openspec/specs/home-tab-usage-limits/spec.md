@@ -1,7 +1,7 @@
 # home-tab-usage-limits Specification
 
 ## Purpose
-TBD - created by archiving change add-home-tab-usage-limits. Update Purpose after archive.
+Covers capturing the Agent SDK's rate-limit snapshots from Claude runs, persisting the latest snapshot per window, and showing admins a localized Home Tab panel with each window's percent used, reset time, and empty or stale states.
 ## Requirements
 ### Requirement: Capture rate-limit snapshots from Claude runs
 

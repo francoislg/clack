@@ -1,11 +1,23 @@
 # user-update-tool Specification
 
 ## Purpose
-TBD - created by archiving change add-pr-reviewer-mapping. Update Purpose after archive.
+Covers the `update_user` MCP tool, which edits a user's registry record (display name, GitHub username, alternate names) through a typed schema, and the per-field permission rules that decide who may change each field.
 ## Requirements
 ### Requirement: update_user MCP Tool
 
-The system SHALL provide an `update_user` MCP tool that mutates fields on a user's registry record using an explicit, typed argument schema. The tool SHALL NOT accept a free-form data bag; its writable surface is fixed by a zod schema that is the single source of truth. The tool SHALL target a user by `user_id` and SHALL be able to: set or clear `display_name` (root identity) with omit-to-keep / explicit-null-to-clear semantics; set or clear `github.username` with the same semantics; and add and/or remove entries in `other_names` via `add_other_names` / `remove_other_names` string arrays. On success the tool SHALL return the updated record's resolved identity (including the resulting `other_names`); on a rejected write it SHALL return an error result naming the offending field and apply no changes.
+The system SHALL provide an `update_user` MCP tool that mutates fields on a user's registry record, targeted by `user_id`, using an explicit, typed argument schema. The tool SHALL NOT accept a free-form data bag; its writable surface is fixed by a zod schema that is the single source of truth. A rejected write SHALL apply no changes.
+
+#### Scenario: Success and rejection results
+
+- **WHEN** an `update_user` call succeeds
+- **THEN** the tool returns the updated record's resolved identity (including the resulting `other_names`)
+- **AND** when a write is rejected, the tool returns an error result naming the offending field
+
+#### Scenario: Writable fields
+
+- **WHEN** Claude calls `update_user`
+- **THEN** it can set or clear `display_name` (root identity) with omit-to-keep / explicit-null-to-clear semantics, and set or clear `github.username` with the same semantics
+- **AND** it can add and/or remove entries in `other_names` via `add_other_names` / `remove_other_names` string arrays
 
 #### Scenario: Omitted field is kept
 
@@ -52,7 +64,12 @@ The system SHALL provide an `update_user` MCP tool that mutates fields on a user
 
 ### Requirement: update_user Field-Level Permission Gating
 
-The system SHALL enforce per-field write permissions on `update_user`, resolved from the calling Slack user's identity and role. The `display_name` field SHALL be writable only by the user themselves or by an admin-or-higher caller. The `github.username` field AND the `other_names` operations (`add_other_names` / `remove_other_names`) SHALL be writable by ANY user (any role, including editing another user's record), so a wrong attribution or a helpful alias can be added or corrected by whoever notices. Plugin namespace data SHALL NOT be writable through this tool by anyone. When a single call carries any unauthorized field, the WHOLE call SHALL be rejected and NO field applied.
+The system SHALL enforce per-field write permissions on `update_user`, resolved from the calling Slack user's identity and role: `display_name` SHALL be writable only by the user themselves or an admin-or-higher caller; `github.username` and the `other_names` operations SHALL be writable by ANY user; plugin namespace data SHALL NOT be writable by anyone. A call carrying any unauthorized field SHALL be rejected whole, applying NO field.
+
+#### Scenario: Open fields can be corrected by whoever notices
+
+- **WHEN** any user, of any role, edits `github.username` or uses the `other_names` operations (`add_other_names` / `remove_other_names`) on another user's record
+- **THEN** the edit is allowed, so a wrong attribution or a helpful alias can be added or corrected by whoever notices
 
 #### Scenario: User updates their own display name
 

@@ -1,7 +1,7 @@
 # slack-scope-drift-check Specification
 
 ## Purpose
-TBD - created by archiving change slack-requester-access. Update Purpose after archive.
+At boot and on every soft restart, compare the bot scopes the live config requires with the scopes the installed Slack bot token carries, and tell the owner about any missing ones without ever blocking boot.
 ## Requirements
 ### Requirement: Required scopes compared against the installed token
 

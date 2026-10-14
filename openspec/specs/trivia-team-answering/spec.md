@@ -1,21 +1,23 @@
 # trivia-team-answering Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-team-answering. Update Purpose after archive.
+Shared-buzzer team answering for trivia: on a question stamped `answeringType: "byTeam"`, each team owns one last-click-wins answer slot while free agents answer individually, with the roster stamped at post time, the team rendered and scored as one entity, and audit tools that understand team slots.
 ## Requirements
 ### Requirement: Team answer slots live in a separate store with last-click-wins override
 
-For a question stamped `answeringType: "byTeam"`, a team member's answer SHALL be persisted as a single slot keyed `(teamName, questionId)` in `data/plugins/trivia/games/<game>/team-answers.json` — carrying the per-format payload, `correct` verdict, `lastAnsweredBy`, `timestamp`, and `season`. A subsequent click by ANY member of the same team SHALL overwrite the slot in place (payload, verdict, `lastAnsweredBy`, timestamp). Team writes SHALL NOT create, modify, or delete rows in `answers.json`, and SHALL NOT trigger `recordJoin`/`refreshIdentities`. The store SHALL use a graceful zod reader (absent file → empty).
+For a question stamped `answeringType: "byTeam"`, a team member's answer SHALL be persisted as a single slot keyed `(teamName, questionId)` in `data/plugins/trivia/games/<game>/team-answers.json` — carrying the per-format payload, `correct` verdict, `lastAnsweredBy`, `timestamp`, and `season`. A subsequent click by ANY member of the same team SHALL overwrite the slot in place (payload, verdict, `lastAnsweredBy`, timestamp).
 
 #### Scenario: Teammate overrides a previous member's answer
 
 - **WHEN** member A of Team Red answers "True" and member B of Team Red then answers "False" on the same byTeam question
 - **THEN** the single Team Red slot holds "False" with `lastAnsweredBy: B`, A's click leaves no surviving record in any store, and `answers.json` is untouched
+- **AND** team writes SHALL NOT create, modify, or delete rows in `answers.json`, and SHALL NOT trigger `recordJoin`/`refreshIdentities`
 
 #### Scenario: Absent store reads as no team answers
 
 - **WHEN** `team-answers.json` does not exist for a game
 - **THEN** the reader returns an empty list and no error surfaces
+- **AND** the store SHALL use a graceful zod reader
 
 ### Requirement: Free agents fall through to individual semantics
 
@@ -28,12 +30,13 @@ A clicker absent from the question's stamped roster SHALL be handled with `Indiv
 
 ### Requirement: answeringType knob cascades and inert-falls-back
 
-The config SHALL support an OPTIONAL `answeringType: "individual" | "byTeam"` field on `SeasonEntry`, `TriviaGame`, and `TriviaConfig`, resolving independently first-wins `season → game → workspace → "individual"` inside the teams resolver family (structural-special — NOT a `CascadeAxes` member). A resolved `"byTeam"` SHALL be effective only when the effective teams config is enabled with a non-empty roster; otherwise it SHALL resolve to `"individual"` and surface an inert warning through `list_games`.
+The config SHALL support an OPTIONAL `answeringType: "individual" | "byTeam"` field on `SeasonEntry`, `TriviaGame`, and `TriviaConfig`, resolving independently first-wins `season → game → workspace → "individual"` inside the teams resolver family (structural-special — NOT a `CascadeAxes` member). A resolved `"byTeam"` SHALL be effective only when the effective teams config is enabled with a non-empty roster.
 
 #### Scenario: byTeam without an enabled teams config is inert
 
 - **WHEN** a game sets `answeringType: "byTeam"` but no tier sets `teamsEnabled: true`
 - **THEN** questions post as individual-answering and `list_games` warns that `answeringType` is inert
+- **AND** in general an ineffective `"byTeam"` SHALL resolve to `"individual"` and surface an inert warning through `list_games`
 
 #### Scenario: First-wins precedence across tiers
 
@@ -47,7 +50,17 @@ The config SHALL support an OPTIONAL `answeringType: "individual" | "byTeam"` fi
 
 ### Requirement: answeringType and roster are stamped at post time
 
-`post_questions` SHALL resolve the effective `answeringType` and, when `"byTeam"`, the effective roster, and stamp both on the question record (`answeringType`, and `teamsStamp` — an object `{ teams: TeamDef[] }` where each `TeamDef` is `{ name, userIds }`; distinct from the shipped `SeasonEntry.teamsStamp` which also carries `teamsScoring`). All slot ownership, membership lookups, and rendering for that question SHALL read the stamp, never live config. Absent stamps (legacy rows) SHALL read as individual.
+`post_questions` SHALL resolve the effective `answeringType` and, when `"byTeam"`, the effective roster, and stamp both on the question record (`answeringType`, and `teamsStamp` — an object `{ teams: TeamDef[] }` where each `TeamDef` is `{ name, userIds }`). All slot ownership, membership lookups, and rendering for that question SHALL read the stamp, never live config.
+
+#### Scenario: Question stamp is distinct from the season stamp
+
+- **WHEN** a question's `teamsStamp` is written
+- **THEN** it is distinct from the shipped `SeasonEntry.teamsStamp`, which also carries `teamsScoring`
+
+#### Scenario: Legacy rows without stamps read as individual
+
+- **WHEN** a question record carries no stamps (legacy rows)
+- **THEN** it SHALL read as individual
 
 #### Scenario: Mid-round roster edit does not reshuffle a live question
 
@@ -61,7 +74,13 @@ The config SHALL support an OPTIONAL `answeringType: "individual" | "byTeam"` fi
 
 ### Requirement: Live roster and reveal surfaces show the team as one entity
 
-On a byTeam question, once any member answers, the live roster SHALL display the TEAM (bold plain-text name — never a Slack mention, independent of `tagPlayers`) in the appropriate answered group instead of any member's name, counting as ONE answered entity. The overriding member's identity (`lastAnsweredBy`) SHALL NOT be rendered on the card. Reveal voter buckets SHALL place the team by its slot's verdict, with free agents bucketed individually; the aggregate `groupVotersByTeam` path SHALL NOT run for byTeam questions.
+On a byTeam question, once any member answers, the live roster SHALL display the TEAM (bold plain-text name — never a Slack mention, independent of `tagPlayers`) in the appropriate answered group instead of any member's name, counting as ONE answered entity. The overriding member's identity (`lastAnsweredBy`) SHALL NOT be rendered on the card.
+
+#### Scenario: Reveal buckets the team by its slot's verdict
+
+- **WHEN** a byTeam question is revealed
+- **THEN** reveal voter buckets SHALL place the team by its slot's verdict, with free agents bucketed individually
+- **AND** the aggregate `groupVotersByTeam` path SHALL NOT run for byTeam questions
 
 #### Scenario: Team appears in the roster after a member answers
 
@@ -89,7 +108,12 @@ A byTeam question's team standings SHALL be paid directly from slot correctness 
 
 ### Requirement: Audit-family semantics for team slots
 
-A cheat flag on a member SHALL keep dropping only that member's future clicks; when the flagged member is the slot's `lastAnsweredBy`, the slot SHALL be removed at flag time so a clean teammate can re-answer, and otherwise the slot survives. `override_answer` SHALL accept a `team:<name>` owner key to patch a slot's verdict (capturing the prior verdict per the `originalVerdict` pattern). The "See your answer" modal SHALL show a stamped-roster member their team's current answer labeled as the team's, with attribution suppressed. `get_question_history` SHALL include team-slot rows with `lastAnsweredBy`.
+A cheat flag on a member SHALL keep dropping only that member's future clicks; when the flagged member is the slot's `lastAnsweredBy`, the slot SHALL be removed at flag time so a clean teammate can re-answer, and otherwise the slot survives. `override_answer` SHALL accept a `team:<name>` owner key to patch a slot's verdict (capturing the prior verdict per the `originalVerdict` pattern).
+
+#### Scenario: Question history includes team slots
+
+- **WHEN** `get_question_history` runs for a byTeam question
+- **THEN** it SHALL include team-slot rows with `lastAnsweredBy`
 
 #### Scenario: Cheat flag on the slot holder frees the slot
 
@@ -99,7 +123,7 @@ A cheat flag on a member SHALL keep dropping only that member's future clicks; w
 #### Scenario: Member views the team's answer
 
 - **WHEN** a stamped Team Red member clicks "See your answer" on a byTeam question Team Red has answered
-- **THEN** the modal shows the team's current answer identified as Team Red's, without naming who submitted it
+- **THEN** the modal shows the team's current answer identified as Team Red's, without naming who submitted it (attribution suppressed)
 
 #### Scenario: override_answer rejects an unknown team key
 

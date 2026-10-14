@@ -101,7 +101,7 @@ The system SHALL gate all admin config tools to users with the admin or owner ro
 
 ### Requirement: config.json validation is schema-driven
 
-`validateConfig` SHALL validate `config.json` against zod schemas (one per config section) that encode shape, semantics, AND defaults in a single definition, replacing the hand-rolled extractor helpers, `parse*` sub-functions, and scattered `?? DEFAULTS`. It SHALL retain fail-fast boot behavior: a malformed config aborts startup by throwing, and a valid config returns the fully-defaulted `Config`. The admin `validateContent` path (config.json) SHALL reuse the same schema rather than re-implementing checks. A characterization gate SHALL capture today's accept/reject behavior and thrown-error text across every rejection mode (invalid types, out-of-range values, enum violations, partial-but-valid configs) before migration; the schema-driven path SHALL reproduce them.
+`validateConfig` SHALL validate `config.json` against zod schemas (one per config section) that encode shape, semantics, AND defaults in a single definition, with no hand-rolled extractor helpers, `parse*` sub-functions, or scattered `?? DEFAULTS`. It SHALL fail fast: a malformed config aborts startup by throwing, and a valid config returns the fully-defaulted `Config`. The admin `validateContent` path (config.json) SHALL reuse the same schema.
 
 #### Scenario: Malformed config still aborts startup
 
@@ -117,4 +117,10 @@ The system SHALL gate all admin config tools to users with the admin or owner ro
 
 - **WHEN** an admin edits `config.json` via the config tools and the content is validated
 - **THEN** acceptance/rejection matches `validateConfig` exactly (one schema, no second validator), and the `ValidationResult { valid; error? }` envelope is preserved
+
+#### Scenario: Characterization gate covers every rejection mode
+
+- **GIVEN** a characterization gate captured the accept/reject behavior and thrown-error text of the pre-migration validator across every rejection mode (invalid types, out-of-range values, enum violations, partial-but-valid configs)
+- **WHEN** the schema-driven path validates the same inputs
+- **THEN** it reproduces the captured accept/reject behavior and thrown-error text
 

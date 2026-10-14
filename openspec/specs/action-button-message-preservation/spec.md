@@ -10,7 +10,10 @@ Ensure that when users interact with action buttons in Slack messages, the host 
 
 When a user clicks an action button, the handler SHALL preserve the host message and SHALL NOT delete it. No action-button handler SHALL reply with `delete_original: true`. The reply SHALL use `replace_original: true`, carrying the original message's surviving blocks and its `text` fallback unchanged.
 
-This applies to every handler that previously deleted its message on click: the config-update confirm button, the skill action buttons (create / update / disable / restore), the Accept change-proposal button, the change follow-up buttons (Review / Merge / Update / Close), and the recovery buttons (Continue / Start over / Discard).
+#### Scenario: Covered handlers
+
+- **WHEN** a user clicks the config-update confirm button, a skill action button (create / update / disable / restore), the Accept change-proposal button, a change follow-up button (Review / Merge / Update / Close), or a recovery button (Continue / Start over / Discard)
+- **THEN** the handler preserves the host message and replies with `replace_original: true`, never `delete_original: true`
 
 #### Scenario: Single-button proposal message survives the click
 

@@ -1,13 +1,11 @@
 # trivia-flexible-format Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-flexible-format. Update Purpose after archive.
+Covers the optional trivia `flexible` flag on a `SeasonFormat`: a flexible format posts a variable prefix of its slots on each question-cron fire (possibly zero, skipping the day), `get_ideas` surfaces the flag, and the flag resolves together with its format through the whole-format cascade.
 ## Requirements
 ### Requirement: SeasonFormat accepts an optional `flexible` flag
 
-The Trivia plugin SHALL accept an optional `flexible: boolean` field on the `SeasonFormat` object (the `format` carried by a season entry or a game entry), alongside the existing `questions` array. When absent, `flexible` SHALL read as `false`, and the format SHALL behave exactly as a fixed format does today (byte-for-byte unchanged). The field SHALL be validated as a boolean and rejected otherwise.
-
-`flexible` is a property of the `SeasonFormat` object, NOT a `CascadeAxes` member; it is resolved together with the format it belongs to (see "Flexible rides the format cascade").
+The Trivia plugin SHALL accept an optional `flexible: boolean` field on the `SeasonFormat` object (the `format` carried by a season or game entry), alongside the `questions` array, rejecting non-boolean values. When absent, `flexible` SHALL read as `false` and the format SHALL behave exactly as a fixed format (byte-for-byte unchanged). `flexible` SHALL NOT be a `CascadeAxes` member (see "Flexible rides the format cascade").
 
 #### Scenario: Absent flexible defaults to fixed
 
@@ -26,9 +24,14 @@ The Trivia plugin SHALL accept an optional `flexible: boolean` field on the `Sea
 
 ### Requirement: Flexible format posts a variable prefix of its slots
 
-When the format resolved for a question-cron fire has `flexible: true`, the fire SHALL post a **prefix** of the defined slots — between `0` and `questions.length` questions inclusive, filled in array order — rather than always posting `questions.length`. The count for a given fire SHALL be chosen during generation based on whether each next slot yields a usable question; the slot definitions (per-index shapes/axes) are unchanged. When the resolved format is NOT flexible, the fire SHALL continue to post exactly `questions.length` questions.
+When the format resolved for a question-cron fire has `flexible: true`, the fire SHALL post a **prefix** of the defined slots — between `0` and `questions.length` questions inclusive, filled in array order — with the count chosen during generation by whether each next slot yields a usable question. When the resolved format is NOT flexible, the fire SHALL post exactly `questions.length` questions.
 
-Slot identity is preserved: a posted question for slot index `i` carries the same `slot.index` binding it would under a fixed format, so `save_question` index validation (`[0, questions.length)`) and the staged-pool slot-match are unchanged.
+#### Scenario: Slot identity is preserved
+
+- **GIVEN** a flexible format
+- **WHEN** a fire posts a question for slot index `i`
+- **THEN** it carries the same `slot.index` binding it would under a fixed format, and the slot definitions (per-index shapes/axes) are unchanged
+- **AND** `save_question` index validation (`[0, questions.length)`) and the staged-pool slot-match are unchanged
 
 #### Scenario: Flexible fire posts fewer than all slots
 
@@ -74,13 +77,14 @@ When a flexible fire finds no usable material for slot 0, it SHALL post **zero**
 
 ### Requirement: `get_ideas` surfaces the resolved `flexible` flag
 
-When the format resolved for a `get_ideas` call is flexible, the tool's response SHALL include `flexible: true` alongside the existing `{ slotCount, slots: [...] }` format payload, so the generation prompt can decide to stop early and may post zero. The `slotCount` and per-slot `slots` data SHALL be unchanged by flexibility (`slotCount` remains the ceiling / roster length). When the resolved format is not flexible, the response SHALL omit `flexible` or report it as `false`, preserving today's payload.
+When the format resolved for a `get_ideas` call is flexible, the tool's response SHALL include `flexible: true` alongside the `{ slotCount, slots: [...] }` format payload, so the generation prompt can decide to stop early and may post zero. When the resolved format is not flexible, the response SHALL omit `flexible` or report it as `false`.
 
 #### Scenario: get_ideas reports flexible for a flexible format
 
 - **GIVEN** a game with `format: { questions: [{}, {}], flexible: true }` and no active season
 - **WHEN** `get_ideas({ game })` is called
 - **THEN** the response includes `flexible: true` and `slotCount: 2`
+- **AND** the `slotCount` and per-slot `slots` data are unchanged by flexibility (`slotCount` remains the ceiling / roster length)
 
 #### Scenario: get_ideas omits flexible for a fixed format
 
@@ -90,7 +94,7 @@ When the format resolved for a `get_ideas` call is flexible, the tool's response
 
 ### Requirement: Flexible rides the format cascade (whole-format replace)
 
-`flexible` SHALL be resolved as part of the `format` cascade (`season.format → game.format → none`), which replaces the whole format object per tier — it SHALL NOT resolve independently of the format it belongs to. Consequently, when an active season supplies its own `format`, that season format (and its own `flexible` value, present or absent) wins entirely; a game's `flexible` is masked along with the rest of the game's format. `resolveEffectiveFormat` SHALL require no change to carry `flexible` — it already returns the winning format whole.
+`flexible` SHALL be resolved as part of the `format` cascade (`season.format → game.format → none`), which replaces the whole format object per tier — it SHALL NOT resolve independently of the format it belongs to. `resolveEffectiveFormat` SHALL require no change to carry `flexible` — it already returns the winning format whole.
 
 #### Scenario: Season format masks a game's flexible flag
 
@@ -98,6 +102,7 @@ When the format resolved for a `get_ideas` call is flexible, the tool's response
 - **AND** the active season has `format: { questions: [{}, {}] }` (no `flexible`)
 - **WHEN** the question cron fires for game `main`
 - **THEN** the season's fixed 2-slot format applies and exactly two questions are posted (the game's `flexible: true` is masked)
+- **AND** whenever an active season supplies its own `format`, that format and its own `flexible` value (present or absent) win entirely, masking the game's `flexible` along with the rest of the game's format
 
 #### Scenario: Game flexible applies when the season has no format
 

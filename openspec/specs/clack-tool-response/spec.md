@@ -233,7 +233,13 @@ The system SHALL support follow-up actions in change thread contexts.
 
 ### Requirement: Image Block Source — Public URL or Slack File Reference
 
-A curated `image` block SHALL carry a non-empty `alt_text` and **exactly one** image source: either `image_url` (a publicly fetchable URL that Slack's image proxy retrieves) or `slack_file` (a reference to a Slack-owned file, rendered without a public URL). `slack_file` SHALL carry **exactly one** of `id` (the Slack file id) or `url` (the file's `url_private` or `permalink`). Supplying both `image_url` and `slack_file`, or both `id` and `url` inside `slack_file`, SHALL be rejected at the tool boundary with an actionable error; supplying neither source SHALL also be rejected. The `slack_file` source lets Claude render a private/unshared Slack file — for example the handle returned by `generate_image` — inline in `submit_response`, `post_to`, and `deliver_to` messages.
+A curated `image` block SHALL carry a non-empty `alt_text` and **exactly one** image source: either `image_url` (a publicly fetchable URL that Slack's image proxy retrieves) or `slack_file` (a reference to a Slack-owned file, rendered without a public URL). `slack_file` SHALL carry **exactly one** of `id` (the Slack file id) or `url` (the file's `url_private` or `permalink`).
+
+#### Scenario: slack_file renders a private Slack file inline
+
+- **GIVEN** a private/unshared Slack file, for example the handle returned by `generate_image`
+- **WHEN** Claude references it through an `image` block's `slack_file` source
+- **THEN** the file renders inline in `submit_response`, `post_to`, and `deliver_to` messages
 
 #### Scenario: image block with a public image_url accepted
 
@@ -272,7 +278,13 @@ A curated `image` block SHALL carry a non-empty `alt_text` and **exactly one** i
 
 ### Requirement: Claude-Authored Block Kit Responses
 
-The `submit_response` tool SHALL accept a `blocks: Block[]` field where `Block` is a curated subset of Slack Block Kit types. Claude authors the response structure directly by selecting block types appropriate to the content. The curated subset is: `divider`, `header`, `section` (with optional `fields`), `context`, `image`, `markdown`, `card`, `carousel`. Blocks outside this subset are rejected at the tool boundary. `actions` blocks SHALL NOT appear in the `blocks` array — action buttons are driven by the structured `actions: Action[]` field on `submit_response` and rendered by Clack into Slack `actions` blocks at delivery time. Tabular content SHALL NOT appear inside `blocks`; tables are authored via the top-level `table` parameter (see _Top-Level Table Parameter_). A `card` block SHALL NOT carry an inline `actions` field in v1 — card-level interactive buttons are deferred; the top-level `actions: Action[]` field is the only path to interactive buttons.
+The `submit_response` tool SHALL accept a `blocks: Block[]` field where `Block` is a curated subset of Slack Block Kit types. Claude authors the response structure directly by selecting block types appropriate to the content. The curated subset is: `divider`, `header`, `section` (with optional `fields`), `context`, `image`, `markdown`, `card`, `carousel`. Blocks outside this subset SHALL be rejected at the tool boundary.
+
+#### Scenario: structured actions render as actions blocks at delivery
+
+- **WHEN** Claude calls `submit_response` with the structured `actions: Action[]` field
+- **THEN** Clack renders the action buttons into Slack `actions` blocks at delivery time
+- **AND** `actions` blocks SHALL NOT appear in the `blocks` array
 
 #### Scenario: submit_response accepts a valid blocks array
 
@@ -292,6 +304,7 @@ The `submit_response` tool SHALL accept a `blocks: Block[]` field where `Block` 
 - **THEN** the schema parse rejects the block as a disallowed type
 - **AND** the error message identifies the offending block index and the disallowed type
 - **AND** the deliver callback is not called
+- **AND** tabular content SHALL NOT appear inside `blocks`; tables are authored via the top-level `table` parameter (see _Top-Level Table Parameter_)
 
 #### Scenario: submit_response rejects an `actions` block in the blocks array
 
@@ -329,6 +342,7 @@ The `submit_response` tool SHALL accept a `blocks: Block[]` field where `Block` 
 - **THEN** the tool returns a validation error explaining that card-level actions are not supported in v1
 - **AND** the error points Claude at the top-level `actions: Action[]` field on `submit_response` as the correct path
 - **AND** the deliver callback is not called
+- **AND** card-level interactive buttons are deferred; the top-level `actions: Action[]` field is the only path to interactive buttons
 
 ### Requirement: Centralized Block Validation With Friendly Errors
 
@@ -488,7 +502,13 @@ The `reactions` field on `submit_response` SHALL continue to apply to the posted
 
 ### Requirement: Optional Slack Block Kit Fields Are Preserved
 
-The block validator SHALL preserve optional Slack Block Kit fields on allowed block types (e.g., `block_id` for uniqueness/targeting, `confirm` dialogs on buttons, `accessibility_label` on elements) rather than stripping or rejecting them. The curated-type allowlist constrains which _block types_ are accepted; it does not constrain which _fields_ a block carries within an allowed type. This keeps the system aligned with Decision 2 (authentic Slack Block Kit) so Claude can use Block Kit features without Clack becoming a gatekeeper on every field Slack ships.
+The block validator SHALL preserve optional Slack Block Kit fields on allowed block types (e.g., `block_id` for uniqueness/targeting, `confirm` dialogs on buttons, `accessibility_label` on elements) rather than stripping or rejecting them. The curated-type allowlist constrains which _block types_ are accepted; it does not constrain which _fields_ a block carries within an allowed type.
+
+#### Scenario: Block Kit fields Slack ships are not gatekept
+
+- **WHEN** Claude uses an optional Block Kit field that Slack ships on an allowed block type
+- **THEN** Clack passes the field through instead of becoming a gatekeeper on every field Slack ships
+- **AND** this keeps the system aligned with Decision 2 (authentic Slack Block Kit)
 
 #### Scenario: section block with block_id is preserved
 
@@ -520,13 +540,14 @@ The block validator SHALL preserve optional Slack Block Kit fields on allowed bl
 
 ### Requirement: post_to Actions Carry Blocks
 
-The `post_to` action SHALL carry a `blocks: Block[]` payload representing the shareable response content. The legacy `content: string` field is removed. The action MAY additionally carry optional `actions` (rendered as buttons on the cross-posted message), `reactions` (applied to the cross-posted message after delivery), and `suppress_unfurls: boolean` (disables link/media unfurling on the cross-posted message), with semantics defined in the _post_to Carries Optional Actions_, _post_to Carries Optional Reactions_, and `link-unfurl-control` requirements. When the user clicks the `post_to` button, the stored blocks (and any persisted `actions`, `reactions`, and `suppressUnfurls` value) are prepared and posted via `chat.postMessage` with the blocks attached, reactions applied after, and unfurling disabled when the persisted flag is `true`.
+The `post_to` action SHALL carry a `blocks: Block[]` payload representing the shareable response content; it has no `content: string` field. The action MAY additionally carry optional `actions` (rendered as buttons on the cross-posted message), `reactions` (applied to the cross-posted message after delivery), and `suppress_unfurls: boolean` (disables link/media unfurling on the cross-posted message).
 
 #### Scenario: post_to action with blocks is accepted
 
 - **WHEN** Claude includes a `post_to` action with a valid `blocks` array
 - **THEN** the tool validates the blocks using the same rules as the response body
 - **AND** persists the blocks (along with any `actions`/`reactions`/`suppress_unfurls` present) to the snapshot store under the action's snapshot ID
+- **AND** the semantics of `actions`, `reactions`, and `suppress_unfurls` are defined in the _post_to Carries Optional Actions_, _post_to Carries Optional Reactions_, and `link-unfurl-control` requirements
 
 #### Scenario: post_to action with invalid blocks is rejected
 
@@ -615,7 +636,13 @@ The `post_to` action SHALL accept an optional `reactions: string[]` field. When 
 
 ### Requirement: post_to Carries Optional Actions
 
-The `post_to` action SHALL accept an optional `actions: Action[]` field. When present, the actions SHALL be rendered as Slack action buttons on the cross-posted message via `getResponseActionBlocks`, using the **original session's ID** so click handlers route back to the original session's `intentStore` and snapshot store. The same action variants accepted at the top level (`followup`, `choice`, `change`, `config_update`, `update`) SHALL be accepted inside `post_to.actions`, with one exception: nested `post_to` SHALL be rejected.
+The `post_to` action SHALL accept an optional `actions: Action[]` field. When present, the actions SHALL be rendered as Slack action buttons on the cross-posted message via `getResponseActionBlocks`, using the **original session's ID** so click handlers route back to the original session's `intentStore` and snapshot store.
+
+#### Scenario: top-level action variants are accepted inside post_to.actions
+
+- **WHEN** Claude submits `post_to.actions` carrying any of the action variants accepted at the top level (`followup`, `choice`, `change`, `config_update`, `update`)
+- **THEN** the actions SHALL be accepted
+- **AND** the one exception is nested `post_to`, which SHALL be rejected
 
 #### Scenario: post_to with followup action renders a button on the cross-posted message
 
@@ -654,9 +681,17 @@ The `post_to` action SHALL accept an optional `actions: Action[]` field. When pr
 
 ### Requirement: Action Button Label Maximum Length
 
-The `submit_response` tool SHALL cap every action-button `label` field at 40 characters. The cap SHALL be enforced at schema parse time so Claude receives a structured error immediately and can retry within the same tool-call loop. The cap SHALL also be enforced at render time as a defense-in-depth check covering any code path that bypasses the Zod schema (including hardcoded defaults supplied by `defaultActionLabel`). The Zod `describe()` text for each `label` field SHALL state the 40-character maximum so Claude has the constraint up front. The 40-character threshold is named `SLACK_BUTTON_LABEL_MAX` and is shared by the schema helper and the runtime validator.
+The `submit_response` tool SHALL cap every action-button `label` field at 40 characters (`SLACK_BUTTON_LABEL_MAX`, shared by the schema helper and the runtime validator), enforced at schema parse time and at render time. The cap applies uniformly to every action type with a `label` field: `followup`, `choice`, `post_to`, `change`, `config_update`, `update`, `skill_create`, `skill_update`, `skill_disable`, `skill_restore`.
 
-The cap applies uniformly to every action type with a `label` field: `followup`, `choice`, `post_to`, `change`, `config_update`, `update`, `skill_create`, `skill_update`, `skill_disable`, `skill_restore`.
+#### Scenario: label descriptions state the cap up front
+
+- **WHEN** Claude reads the tool schema
+- **THEN** the Zod `describe()` text for each `label` field SHALL state the 40-character maximum so Claude has the constraint up front
+
+#### Scenario: render-time check is defense in depth
+
+- **WHEN** a code path bypasses the Zod schema (including hardcoded defaults supplied by `defaultActionLabel`)
+- **THEN** the render-time check still enforces the 40-character cap
 
 #### Scenario: required label exceeds 40 chars
 
@@ -849,7 +884,12 @@ The `submit_response` tool SHALL reject a response that sets `post_top_level: tr
 
 ### Requirement: DeliverFn Supports postTopLevel Routing
 
-The `DeliverFn` type SHALL accept an optional `postTopLevel` boolean and an optional `suppressUnfurls` boolean. When `postTopLevel` is `true`, the implementation SHALL delete the streamer's in-thread message (if any) and post via `chat.postMessage` without a `thread_ts`. When `suppressUnfurls` is `true`, the implementation SHALL include `unfurl_links: false` and `unfurl_media: false` in the `chat.postMessage` call. When either flag is `false` or absent, the corresponding behavior matches the prior thread-reply / default-unfurl delivery.
+The `DeliverFn` type SHALL accept an optional `postTopLevel` boolean and an optional `suppressUnfurls` boolean. When `postTopLevel` is `true`, the implementation SHALL delete the streamer's in-thread message (if any) and post via `chat.postMessage` without a `thread_ts`. When `suppressUnfurls` is `true`, the implementation SHALL include `unfurl_links: false` and `unfurl_media: false` in the `chat.postMessage` call.
+
+#### Scenario: deliver without postTopLevel replies in thread
+
+- **WHEN** the deliver callback is invoked without `postTopLevel` (or with `false`)
+- **THEN** delivery is the thread-reply delivery
 
 #### Scenario: postTopLevel routes via chat.postMessage without thread_ts
 
@@ -876,7 +916,7 @@ The `DeliverFn` type SHALL accept an optional `postTopLevel` boolean and an opti
 
 ### Requirement: Markdown Block Support
 
-The `submit_response` tool SHALL accept blocks of `type: "markdown"` with a required `text` field containing GitHub-flavored markdown. The preparer SHALL pass `markdown` blocks through untouched — no `convertMarkdownToSlack` and no client-side splitting. The validator SHALL enforce a cumulative cap of 12,000 characters across the `text` of all `markdown` blocks in a single delivered payload, mirroring Slack's documented limit. Slack itself handles oversize markdown blocks by splitting them server-side into multiple blocks; Clack does not pre-split.
+The `submit_response` tool SHALL accept blocks of `type: "markdown"` with a required `text` field containing GitHub-flavored markdown. The preparer SHALL pass `markdown` blocks through untouched — no `convertMarkdownToSlack` and no client-side splitting. The validator SHALL enforce a cumulative cap of 12,000 characters across the `text` of all `markdown` blocks in a single delivered payload, mirroring Slack's documented limit.
 
 #### Scenario: markdown block accepted and passed through
 
@@ -885,6 +925,7 @@ The `submit_response` tool SHALL accept blocks of `type: "markdown"` with a requ
 - **AND** `prepareBlocks` returns the block unchanged (no markdown conversion, no splitting)
 - **AND** validation passes
 - **AND** the deliver callback receives the markdown block as authored
+- **AND** Clack does not pre-split; Slack itself handles oversize markdown blocks by splitting them server-side into multiple blocks
 
 #### Scenario: cumulative markdown text exceeds 12,000 chars
 
@@ -907,14 +948,7 @@ The `submit_response` tool SHALL accept blocks of `type: "markdown"` with a requ
 
 ### Requirement: Top-Level Table Parameter
 
-The `submit_response` tool SHALL accept an optional top-level `table` parameter, sibling to `blocks`. When present, `table` is a single authored table with a required `rows` field — an array of row arrays of cells. Each cell SHALL be either (a) a bare string, (b) `{ type: "raw_text", text }`, or (c) `{ type: "rich_text", elements: [...] }`. The table carries an optional `variant: "table" | "data_table"` field (default `"table"`) that selects the block emitted at delivery, and an optional `caption` used only by the `data_table` variant. The schema enforces "at most one table per message" structurally (single optional field). The preparer SHALL normalize bare-string cells into `{ type: "raw_text", text }` and pass the other forms through untouched. The validator SHALL enforce: a row cap of 100 for the default variant and 200 for `data_table`; at most 20 cells per row; at most 20 entries in the optional `column_settings` array; and, for string and `raw_text` cells, at most 2,000 characters of text. The per-cell text cap is NOT enforced for `rich_text` cells because computing rendered text length would require encoding Slack's rich_text element schema.
-
-At the Slack send boundary the prepared table is rendered and appended to the `blocks` array passed to `chat.postMessage`:
-
-- **Default variant** (`variant` absent or `"table"`): the legacy Slack `table` block, with `column_settings` alignment/wrap preserved — byte-for-byte as before this change.
-- **`variant: "data_table"`**: a Slack `data_table` block (interactive pagination and sortable columns). String/`raw_text` cells map 1:1, `rich_text` cells pass through, a default `page_size` constant is applied, and the `caption` (authored, or a default label) is set. Slack's `data_table` has no per-column alignment, so any authored `column_settings` is dropped under this variant. When the estimated serialized size of the converted `data_table` exceeds Slack's 20,000-character aggregate cap, delivery SHALL fall back to the legacy `table` block for that message (with a log line) instead of failing.
-
-The same rendering applies to `post_to` sibling tables. Claude selects the variant per use case; it never selects the raw Slack block type directly.
+The `submit_response` tool SHALL accept an optional top-level `table` parameter, sibling to `blocks`. When present, `table` is a single authored table with a required `rows` field — an array of row arrays of cells. Each cell SHALL be either (a) a bare string, (b) `{ type: "raw_text", text }`, or (c) `{ type: "rich_text", elements: [...] }`. The schema enforces "at most one table per message" structurally (single optional field).
 
 #### Scenario: top-level table accepted with bare-string cells
 
@@ -1007,9 +1041,51 @@ The same rendering applies to `post_to` sibling tables. Claude selects the varia
 - **THEN** the cross-posted message receives the `blocks` argument unchanged (no table appended)
 - **AND** the snapshot stores no `table` field
 
+### Requirement: Table Preparation and Validation Caps
+
+The preparer SHALL normalize bare-string table cells into `{ type: "raw_text", text }` and pass the other cell forms through untouched. The validator SHALL enforce: a row cap of 100 for the default variant and 200 for `data_table`; at most 20 cells per row; at most 20 entries in the optional `column_settings` array; and, for string and `raw_text` cells, at most 2,000 characters of text.
+
+#### Scenario: raw_text cell passed through
+
+- **WHEN** a `table` cell is authored as `{ type: "raw_text", text }`
+- **THEN** the preparer passes it through untouched
+
+#### Scenario: rich_text cells are exempt from the text cap
+
+- **WHEN** a `table` cell is a `rich_text` cell
+- **THEN** the per-cell text cap is NOT enforced, because computing rendered text length would require encoding Slack's rich_text element schema
+
+### Requirement: Table Variant Rendering
+
+The `table` parameter SHALL carry an optional `variant: "table" | "data_table"` field (default `"table"`) that selects the block emitted at delivery, and an optional `caption` used only by the `data_table` variant. At the Slack send boundary the prepared table SHALL be rendered and appended to the `blocks` array passed to `chat.postMessage`; the same rendering applies to `post_to` sibling tables.
+
+#### Scenario: default variant keeps legacy table rendering
+
+- **WHEN** a table with `variant` absent or `"table"` is rendered
+- **THEN** it renders as the legacy Slack `table` block, with `column_settings` alignment/wrap preserved byte-for-byte
+
+#### Scenario: data_table variant rendering details
+
+- **WHEN** a table with `variant: "data_table"` is rendered
+- **THEN** it renders as a Slack `data_table` block (interactive pagination and sortable columns)
+- **AND** the `caption` is set from the authored value, or a default label when none is authored
+- **AND** any authored `column_settings` is dropped because Slack's `data_table` has no per-column alignment
+- **AND** when the estimated serialized size of the converted `data_table` exceeds Slack's 20,000-character aggregate cap, delivery SHALL fall back to the legacy `table` block for that message (with a log line) instead of failing
+
+#### Scenario: Claude selects the variant, not the block type
+
+- **WHEN** Claude authors a table
+- **THEN** Claude selects the variant per use case
+- **AND** it never selects the raw Slack block type directly
+
 ### Requirement: Top-Level Chart Parameter
 
-The `submit_response` tool and every `post_to` action SHALL accept an optional top-level `chart` parameter, sibling to `blocks` and `table`. The parameter is a curated payload: `{ chart_type: "pie" | "bar" | "area" | "line", title?, segments?, series?, axis_config? }`. A `validateChart` function (not zod refinements, to preserve JSON-Schema serializability) SHALL enforce: `pie` requires `segments` (1–12 entries) and forbids `series`; `bar`/`area`/`line` require `series` (1–12, each with 1–20 data points) and forbid `segments`; labels at most 20 characters; `title` at most 50 characters; series names unique; and, when explicit `axis_config.categories` are supplied, every series data-point label must appear among them. At delivery, the chart renders as a Slack `data_visualization` block appended after the prepared content blocks and before the table block when both are present. The single optional field structurally enforces at most one chart per message.
+The `submit_response` tool and every `post_to` action SHALL accept an optional top-level `chart` parameter, sibling to `blocks` and `table`. The parameter is a curated payload: `{ chart_type: "pie" | "bar" | "area" | "line", title?, segments?, series?, axis_config? }`. At delivery, the chart renders as a Slack `data_visualization` block appended after the prepared content blocks and before the table block when both are present.
+
+#### Scenario: at most one chart per message
+
+- **WHEN** Claude authors a chart
+- **THEN** the single optional `chart` field structurally enforces at most one chart per message
 
 #### Scenario: valid pie chart accepted and rendered
 
@@ -1051,9 +1127,25 @@ The `submit_response` tool and every `post_to` action SHALL accept an optional t
 - **AND** the per-button snapshot persists the chart alongside `blocks` and `table`
 - **AND** at delivery the `data_visualization` block is appended to the cross-posted message
 
+### Requirement: Chart Validation Rules
+
+A `validateChart` function (not zod refinements, to preserve JSON-Schema serializability) SHALL enforce: `pie` requires `segments` (1–12 entries) and forbids `series`; `bar`/`area`/`line` require `series` (1–12, each with 1–20 data points) and forbid `segments`; labels at most 20 characters; `title` at most 50 characters; and, when explicit `axis_config.categories` are supplied, every series data-point label must appear among them.
+
+#### Scenario: duplicate series names rejected
+
+- **WHEN** a `bar`, `area`, or `line` chart carries two series with the same name
+- **THEN** `validateChart` rejects the chart, because series names SHALL be unique
+
 ### Requirement: Multi-Message Top-Level Fields Gated To Scheduled Trigger
 
-The `submit_response` tool SHALL expose two optional fields, `additional_messages` and `thread_replies`, on the top-level schema ONLY when `SubmitResponseDeps.allowMultiMessage === true`. The scheduled (cron) trigger handler SHALL set this flag; every other trigger handler (DM, @mention, reaction, auto-respond, thread-reply, Changes Workflow worker mode) SHALL leave it unset, hiding the fields from Claude entirely. The rationale: in non-scheduled contexts the trigger channel is the user's conversation space, and `additional_messages` posts top-level to that channel — almost never what the user wants (they'd ask via a `post_to` action with an explicit `channel` instead). The `post_to.additional_messages` / `post_to.thread_replies` fields stay available everywhere (see _Multi-Message Inside post_to_).
+The `submit_response` tool SHALL expose two optional fields, `additional_messages` and `thread_replies`, on the top-level schema ONLY when `SubmitResponseDeps.allowMultiMessage === true`. The scheduled (cron) trigger handler SHALL set this flag; every other trigger handler (DM, @mention, reaction, auto-respond, thread-reply, Changes Workflow worker mode) SHALL leave it unset, hiding the fields from Claude entirely.
+
+#### Scenario: Non-scheduled trigger channel is the user's conversation space
+
+- **GIVEN** a non-scheduled context, where the trigger channel is the user's conversation space
+- **WHEN** a top-level `additional_messages` would post top-level to that channel
+- **THEN** that is almost never what the user wants (they'd ask via a `post_to` action with an explicit `channel` instead), which is why the fields are hidden there
+- **AND** the `post_to.additional_messages` / `post_to.thread_replies` fields stay available everywhere (see _Multi-Message Inside post_to_)
 
 #### Scenario: Scheduled trigger exposes both fields
 
@@ -1076,7 +1168,7 @@ The `submit_response` tool SHALL expose two optional fields, `additional_message
 
 ### Requirement: Multi-Message Inside post_to
 
-The `post_to` action SHALL accept the same `additional_messages` and `thread_replies` optional fields as the top-level surface, with the same shape and caps. These fields SHALL behave identically to the top-level fields: `additional_messages` are each delivered as a separate top-level channel message to the post_to's target channel; `thread_replies` are each delivered as a thread reply under the post_to's cross-posted message ts. The fields are available on every `post_to` action regardless of trigger context.
+The `post_to` action SHALL accept the same `additional_messages` and `thread_replies` optional fields as the top-level surface, with the same shape and caps. These fields SHALL behave identically to the top-level fields: `additional_messages` are each delivered as a separate top-level channel message to the post_to's target channel; `thread_replies` are each delivered as a thread reply under the post_to's cross-posted message ts.
 
 #### Scenario: post_to in any trigger context can carry followers
 
@@ -1159,7 +1251,13 @@ The number of entries in any `thread_replies` array — at the top level (when a
 
 ### Requirement: Per-Message Payload Shape
 
-Each entry in `additional_messages`, `thread_replies`, `post_to.additional_messages`, and `post_to.thread_replies` SHALL be a `MessagePayload` object with the following shape: `blocks: Block[]` (required, at least one), `table?: TableBlock`, `actions?: Action[]`, `reactions?: string[]`. The fields `message`, `post_top_level`, `attention_level`, `skip_response`, and `suppress_unfurls` SHALL NOT be present on `MessagePayload` — they are session-level signals carried only on the primary `submit_response` payload. `MessagePayload` is defined as a strict (`.strict()`) zod object so unknown keys produce an "unrecognized key" error at the schema boundary.
+Each entry in `additional_messages`, `thread_replies`, `post_to.additional_messages`, and `post_to.thread_replies` SHALL be a `MessagePayload` object with the following shape: `blocks: Block[]` (required, at least one), `table?: TableBlock`, `actions?: Action[]`, `reactions?: string[]`. The fields `message`, `post_top_level`, `attention_level`, `skip_response`, and `suppress_unfurls` SHALL NOT be present on `MessagePayload`.
+
+#### Scenario: MessagePayload is a strict schema
+
+- **GIVEN** `MessagePayload` is defined as a strict (`.strict()`) zod object
+- **WHEN** an entry carries an unknown key
+- **THEN** the key produces an "unrecognized key" error at the schema boundary
 
 #### Scenario: MessagePayload accepts blocks plus optional fields
 
@@ -1171,6 +1269,7 @@ Each entry in `additional_messages`, `thread_replies`, `post_to.additional_messa
 
 - **WHEN** an `additional_messages[i]` entry includes `message`, `post_top_level`, `attention_level`, or `skip_response`
 - **THEN** zod rejects with an "unrecognized key" error naming the offending field and the entry index
+- **AND** those fields (and `suppress_unfurls`) are session-level signals carried only on the primary `submit_response` payload
 
 #### Scenario: MessagePayload requires non-empty blocks
 
@@ -1179,7 +1278,13 @@ Each entry in `additional_messages`, `thread_replies`, `post_to.additional_messa
 
 ### Requirement: Atomic Batch Validation With Aggregated Errors
 
-The `submit_response` tool SHALL validate every gate across the whole batch — primary, every `additional_messages` entry, every `thread_replies` entry, every `post_to` and its own `additional_messages` / `thread_replies` entries — collecting ALL errors before deciding to deliver. If any error exists, the entire batch SHALL be refused. For a single error, the tool SHALL return `{ error: "<the error message>" }` (backward-compatible with existing per-error tags). For multiple errors, the tool SHALL return `{ error: "invalid_batch", details: string[] }` where each entry in `details` carries a path identifying the offending location (e.g., `additional_messages[1].blocks[0].text`). No partial delivery SHALL occur.
+The `submit_response` tool SHALL validate every gate across the whole batch — primary, every `additional_messages` entry, every `thread_replies` entry, every `post_to` and its own `additional_messages` / `thread_replies` entries — collecting ALL errors before deciding to deliver. If any error exists, the entire batch SHALL be refused. No partial delivery SHALL occur.
+
+#### Scenario: Error result shapes
+
+- **WHEN** validation collects a single error
+- **THEN** the tool SHALL return `{ error: "<the error message>" }` (compatible with the existing per-error tags)
+- **AND** for multiple errors the tool SHALL return `{ error: "invalid_batch", details: string[] }` where each entry in `details` carries a path identifying the offending location (e.g., `additional_messages[1].blocks[0].text`)
 
 #### Scenario: All-valid batch passes validation
 
@@ -1228,12 +1333,13 @@ The `submit_response` tool SHALL validate every gate across the whole batch — 
 
 ### Requirement: Sequential Batch Delivery
 
-After all validation passes, the tool SHALL deliver messages sequentially in the order: primary first, then each `additional_messages[i]` in order, then each `thread_replies[i]` in order. The streamer (thinking indicator) SHALL be consumed exactly once, by the primary delivery. Each follower message SHALL be delivered via the same `DeliverFn`:
+After all validation passes, the tool SHALL deliver messages sequentially in the order: primary first, then each `additional_messages[i]` in order, then each `thread_replies[i]` in order. The streamer (thinking indicator) SHALL be consumed exactly once, by the primary delivery. Each follower message SHALL be delivered via the same `DeliverFn`.
 
-- `additional_messages[i]` SHALL be delivered as a **separate top-level channel message** (no `thread_ts`), via `deliver({ ..., postTopLevel: true })`. The follower-delivery path inside `DeliverFn` bypasses the `alreadyDelivered` guard so multiple top-level posts in one batch are allowed.
-- `thread_replies[i]` SHALL be delivered as a **threaded reply** via `deliver({ ..., threadTs })`. The thread context is the primary's returned `ts` when the primary was posted top-level, otherwise the session's existing thread `ts` (with fallback to the primary's `ts` if the session thread ts isn't wired).
+#### Scenario: thread_replies fall back to the primary's ts
 
-If a mid-batch Slack delivery fails, the tool SHALL return `{ error: "delivery_failed", details: "<path>: <reason>", messagesDelivered: <count> }` to Claude and stop the batch — already-posted messages remain (no rollback).
+- **GIVEN** the primary is not posted top-level and the session thread ts isn't wired
+- **WHEN** the tool delivers `thread_replies[i]` as **threaded replies** via `deliver({ ..., threadTs })`
+- **THEN** the thread context falls back to the primary's returned `ts`
 
 #### Scenario: Primary consumes the streamer; followers post via chat.postMessage
 
@@ -1249,6 +1355,7 @@ If a mid-batch Slack delivery fails, the tool SHALL return `{ error: "delivery_f
 - **WHEN** the tool delivers the batch
 - **THEN** the primary is delivered through the existing path for its trigger context
 - **AND** `m1` and `m2` are each delivered with `postTopLevel: true` (no `thread_ts`) so each lands as a separate top-level channel message in the session's target channel
+- **AND** the follower-delivery path inside `DeliverFn` bypasses the `alreadyDelivered` guard so multiple top-level posts in one batch are allowed
 
 #### Scenario: thread_replies use primary's ts as thread_ts when posted top-level
 
@@ -1269,7 +1376,8 @@ If a mid-batch Slack delivery fails, the tool SHALL return `{ error: "delivery_f
 - **WHEN** the primary delivers successfully but the second `additional_messages` call returns `{ ok: false, error: "channel_archived" }`
 - **THEN** the tool returns `{ error: "delivery_failed", details: "additional_messages[1]: channel_archived", messagesDelivered: 2 }`
 - **AND** does NOT attempt to deliver later messages in the batch
-- **AND** does NOT attempt to delete the already-posted primary or `additional_messages[0]`
+- **AND** does NOT attempt to delete the already-posted primary or `additional_messages[0]` (already-posted messages remain, no rollback)
+- **AND** in general a mid-batch failure returns `{ error: "delivery_failed", details: "<path>: <reason>", messagesDelivered: <count> }` to Claude
 
 #### Scenario: Success result reports delivered counts
 
@@ -1279,12 +1387,7 @@ If a mid-batch Slack delivery fails, the tool SHALL return `{ error: "delivery_f
 
 ### Requirement: DeliverFn Follower Path
 
-The `DeliverFn` type SHALL accept an optional `threadTs?: string` parameter. The implementation SHALL handle a **follower-delivery path**: when `alreadyDelivered === true` AND either `threadTs` OR `postTopLevel` is set, the implementation SHALL bypass the `alreadyDelivered` guard and post via `chat.postMessage`:
-
-- `threadTs` set → post with that `thread_ts` (threaded reply)
-- `postTopLevel: true` set (without `threadTs`) → post to channel without `thread_ts` (top-level message)
-
-Neither follower path SHALL touch the streamer (the streamer was consumed by the primary). When neither follower flag is set and `alreadyDelivered` is true, the implementation SHALL return `{ ok: false, error: "Response already delivered" }` (existing duplicate-primary guard). When `alreadyDelivered` is false, the existing primary-delivery branches apply unchanged.
+The `DeliverFn` type SHALL accept an optional `threadTs?: string` parameter. On the **follower-delivery path** — `alreadyDelivered === true` AND either `threadTs` OR `postTopLevel` is set — the implementation SHALL bypass the `alreadyDelivered` guard and post via `chat.postMessage`: with that `thread_ts` when `threadTs` is set, else to the channel without `thread_ts`. Neither follower path SHALL touch the streamer (the primary consumed it).
 
 #### Scenario: threadTs after primary routes to chat.postMessage with thread_ts
 
@@ -1304,27 +1407,24 @@ Neither follower path SHALL touch the streamer (the streamer was consumed by the
 
 - **GIVEN** `alreadyDelivered === true`
 - **WHEN** `deliver({ blocks })` is called without `threadTs` or `postTopLevel`
-- **THEN** the implementation returns `{ ok: false, error: "Response already delivered" }`
+- **THEN** the implementation returns `{ ok: false, error: "Response already delivered" }` (the duplicate-primary guard)
 
 #### Scenario: Existing single-message callers unaffected
 
 - **WHEN** a caller invokes `deliver({ blocks, reactions })` once (no follower flags) and `alreadyDelivered` was false
 - **THEN** the existing behavior (post via streamer or fallback to thread reply) applies unchanged
+- **AND** whenever `alreadyDelivered` is false, the primary-delivery branches apply
 
 ### Requirement: Snapshot Persistence Per post_to Captures Followers
 
-When a `post_to` action carries `additional_messages` or `thread_replies`, the snapshot record persisted at submit time SHALL include those followers alongside the existing `text`/`blocks`/`table`/`actions`/`reactions` fields. The button-click delivery path AND the auto-execute delivery path SHALL replay the primary then the followers in sequence using the same semantics as the top-level batch:
-
-- `snapshot.additional_messages[i]` are posted as separate **top-level channel messages** to the post_to's target channel (no `thread_ts`), regardless of the post_to's own `thread_ts`.
-- `snapshot.thread_replies[i]` are posted as **threaded replies** with `thread_ts` equal to the primary cross-post's returned `ts`.
-
-One `post_to` action SHALL correspond to ONE snapshot ID — followers do not get their own snapshot IDs.
+When a `post_to` action carries `additional_messages` or `thread_replies`, the snapshot record persisted at submit time SHALL include those followers alongside the existing `text`/`blocks`/`table`/`actions`/`reactions` fields. The button-click and auto-execute delivery paths SHALL replay the primary then the followers in sequence using the same semantics as the top-level batch.
 
 #### Scenario: Snapshot stores followers when present
 
 - **WHEN** a `post_to` action with `additional_messages: [...]` is processed by `submit_response`
 - **THEN** the persisted snapshot record contains the followers under the same shape (`additional_messages` field on the snapshot)
 - **AND** one snapshot ID is generated for the action and stored on `action._snapshotId`
+- **AND** one `post_to` action SHALL correspond to ONE snapshot ID — followers do not get their own snapshot IDs
 
 #### Scenario: Snapshot omits followers when absent
 
@@ -1336,7 +1436,7 @@ One `post_to` action SHALL correspond to ONE snapshot ID — followers do not ge
 - **GIVEN** a `post_to` snapshot persisted with `{ blocks, additional_messages: [m1, m2] }`
 - **WHEN** the user clicks the post_to button
 - **THEN** the handler posts the primary cross-post to the target channel
-- **AND** posts `m1` and `m2` to the same channel as separate top-level messages (no `thread_ts`)
+- **AND** posts `m1` and `m2` to the same channel as separate top-level messages (no `thread_ts`), regardless of the post_to's own `thread_ts`
 
 #### Scenario: Button-click replays thread_replies threaded under the primary
 
@@ -1369,7 +1469,19 @@ The schema descriptions for `additional_messages` and `thread_replies` (both top
 
 ### Requirement: Channel-Following Seed Field on Top-Level Destinations
 
-`post_to` actions and `deliver_to` entries SHALL accept an optional `channel_attention_level` field (`"high" | "medium" | "low"`) that seeds an ephemeral channel-conversation rule when the destination is a top-level channel post. The schema SHALL NOT accept `"always"`. The field SHALL sit alongside the existing per-destination thread-engagement fields (`attention_level`, `creation_context`, `default_delivery_mode`), and its description SHALL contrast the two dials (destination thread vs channel window). The destination's `creation_context` (required on every `post_to` action and `deliver_to` entry per those specs) SHALL also be stored on the ephemeral rule as its `creationContext` (surfaced to both the responding turn and the pre-analysis judge).
+`post_to` actions and `deliver_to` entries SHALL accept an optional `channel_attention_level` field (`"high" | "medium" | "low"`) that seeds an ephemeral channel-conversation rule when the destination is a top-level channel post. The schema SHALL NOT accept `"always"`. The destination's `creation_context` SHALL also be stored on the ephemeral rule as its `creationContext`.
+
+#### Scenario: Field sits beside the thread-engagement fields
+
+- **WHEN** the `post_to` / `deliver_to` schema is built
+- **THEN** `channel_attention_level` sits alongside the per-destination thread-engagement fields (`attention_level`, `creation_context`, `default_delivery_mode`)
+- **AND** its description SHALL contrast the two dials (destination thread vs channel window)
+
+#### Scenario: Stored creationContext reaches the turn and the judge
+
+- **GIVEN** `creation_context` is required on every `post_to` action and `deliver_to` entry per those specs
+- **WHEN** an ephemeral rule is seeded from a destination
+- **THEN** its `creationContext` is surfaced to both the responding turn and the pre-analysis judge
 
 #### Scenario: Seed on top-level post_to
 
@@ -1404,7 +1516,7 @@ The schema descriptions for `additional_messages` and `thread_replies` (both top
 
 ### Requirement: Formatting-Error Attach Hint
 
-When `submit_response` validation fails with at least one formatting-class error (per-message blocks, table, or length-budget errors from the single-message validator) AND the `response-rendering` topic is not attached to the session (neither pre-attached nor attached mid-session), the error result SHALL append a single hint line directing Claude to call `attach_integration("response-rendering")` to load the formatting rules before retrying. The hint SHALL NOT be appended when only action-class errors (unresolved intent refs, channel/routing errors) are present, nor when the topic is already attached. A topic counts as attached mid-session once `attach_integration` succeeded for it, whether or not an MCP server backs it.
+When `submit_response` validation fails with at least one formatting-class error (per-message blocks, table, or length-budget errors from the single-message validator) AND the `response-rendering` topic is not attached to the session (neither pre-attached nor attached mid-session), the error result SHALL append a single hint line directing Claude to call `attach_integration("response-rendering")` to load the formatting rules before retrying.
 
 #### Scenario: Formatting failure without topic hints
 
@@ -1423,6 +1535,7 @@ When `submit_response` validation fails with at least one formatting-class error
 - **GIVEN** a session without `response-rendering` attached
 - **WHEN** `submit_response` fails validation with only an unresolved action intent ref
 - **THEN** the error result contains no attach hint
+- **AND** the same holds for any failure whose errors are all action-class (unresolved intent refs, channel/routing errors)
 
 #### Scenario: Attached session gets no hint
 
@@ -1436,20 +1549,19 @@ When `submit_response` validation fails with at least one formatting-class error
 - **AND** Claude called `attach_integration({ name: "response-rendering" })` successfully earlier in the session (an instructions-only topic, no MCP server)
 - **WHEN** `submit_response` fails validation with a table error
 - **THEN** the error result contains the validation errors without the attach hint
+- **AND** a topic counts as attached mid-session once `attach_integration` succeeded for it, whether or not an MCP server backs it
 
 ### Requirement: One-Shot Warning on Every submit_response Error
 
 Every error result returned by `submit_response` SHALL carry a fixed reminder stating that the tool is one-shot — that the next call which validates is what the user sees — and that probe, test, or placeholder payloads must never be sent.
 
-The reminder SHALL be carried as its own field on the error object, leaving the existing `error` string and the `details` array (when present) unchanged, so error-shape assertions and single-error string matching continue to hold.
-
-The reminder SHALL be appended uniformly on every error path, including the pending-input gate, the required-tools gate, validation failures, and delivery failures. It SHALL NOT appear on success or skip results.
+The reminder SHALL be carried as its own field on the error object, leaving the existing `error` string and the `details` array (when present) unchanged, and SHALL be appended uniformly on every error path.
 
 #### Scenario: Validation failure carries the reminder
 
 - **WHEN** `submit_response` returns a validation error
 - **THEN** the error result includes the one-shot reminder field
-- **AND** the `error` string itself is unchanged
+- **AND** the `error` string itself is unchanged, so error-shape assertions and single-error string matching continue to hold
 
 #### Scenario: Aggregated batch failure carries the reminder
 

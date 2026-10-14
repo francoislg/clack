@@ -7,13 +7,11 @@ System-wide control over Slack link and media unfurling on outgoing Clack messag
 
 ### Requirement: Shared Suppress-Unfurls Option Across All Outgoing Slack Messages
 
-The system SHALL accept an opt-in `suppressUnfurls: boolean` parameter on every Clack code path that sends a Slack message via `chat.postMessage`. When the option is `true`, the system SHALL set both `unfurl_links: false` and `unfurl_media: false` on the underlying Slack API call. When the option is `false`, absent, or `undefined`, the system SHALL NOT include `unfurl_links` or `unfurl_media` in the API call, preserving Slack's default unfurling behavior.
-
-The system SHALL provide a single shared helper that converts the boolean into the correct Slack parameter pair, so the translation lives in exactly one place. Every Clack send path SHALL use this helper rather than spreading the two parameters inline.
+The system SHALL accept an opt-in `suppressUnfurls: boolean` parameter on every Clack code path that sends a Slack message via `chat.postMessage`, and SHALL provide a single shared helper that converts the boolean into the correct Slack parameter pair, so the translation lives in exactly one place. Every Clack send path SHALL use this helper rather than spreading the two parameters inline.
 
 #### Scenario: Suppress flag absent preserves Slack default
 
-- **WHEN** a Clack send path is invoked without `suppressUnfurls`, or with `suppressUnfurls: false`
+- **WHEN** a Clack send path is invoked without `suppressUnfurls` (absent or `undefined`), or with `suppressUnfurls: false`
 - **THEN** the resulting `chat.postMessage` argument object SHALL NOT contain an `unfurl_links` key
 - **AND** SHALL NOT contain an `unfurl_media` key
 - **AND** Slack applies its default unfurling rules unchanged

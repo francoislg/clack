@@ -1,7 +1,7 @@
 # graceful-shutdown Specification
 
 ## Purpose
-TBD - created by archiving change graceful-shutdown-drain. Update Purpose after archive.
+Graceful process shutdown: on SIGTERM or SIGINT the process stops accepting new Claude runs at its run-creation choke points, drains in-flight runs within a bounded grace budget, and then tears down and exits, with a second signal forcing an immediate exit.
 ## Requirements
 ### Requirement: Signal-Driven Quiesce and Drain
 

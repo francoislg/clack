@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change slack-requester-access. Update Purpose after archive.
+Gates every Slack read Clack makes on someone's behalf on whether that requester can see the target: the conversation and file access rules, guest classification, the in-memory verdict cache, session and schedule grants, the tools that enforce the check, and the `slackAccessMode` switch that turns requester evaluation off.
 
 ## Requirements
 
@@ -37,13 +37,22 @@ The access check SHALL treat the query context's `userId` as the requester. When
 
 ### Requirement: Conversation access rule
 
-The system SHALL allow access to a Slack conversation only as follows, and SHALL deny in every other case, including when the conversation's kind or the requester's membership cannot be determined:
+The system SHALL allow access to a Slack conversation only under the allowances below, and SHALL deny in every other case, including when the conversation's kind or the requester's membership cannot be determined. A public channel SHALL be allowed for a full-member requester and for a run with no requester. A private channel or group DM SHALL be allowed only when the requester is a member of it.
 
-- A public channel is allowed for a full-member requester and for a run with no requester.
-- A public channel is allowed for a guest or external requester only when they are a member of it.
-- A private channel or group DM is allowed only when the requester is a member of it.
-- For a run with no requester, a private channel or group DM is allowed only when the bot itself is a member of it.
-- A DM is allowed only when the requester is the DM's user, and never for a run with no requester.
+#### Scenario: Guest or external requester in a public channel
+
+- **WHEN** a guest or external requester asks for a public channel
+- **THEN** the check allows access only when they are a member of it
+
+#### Scenario: No requester needs the bot's membership
+
+- **WHEN** a run with no requester asks for a private channel or group DM
+- **THEN** the check allows access only when the bot itself is a member of it
+
+#### Scenario: Own DM
+
+- **WHEN** a requester asks for a DM whose user is the requester
+- **THEN** the check allows access, a DM being allowed only when the requester is the DM's user and never for a run with no requester
 
 #### Scenario: Full member reads a public channel
 
@@ -126,7 +135,17 @@ The system SHALL classify a requester as guest or external when Slack reports th
 
 ### Requirement: File access rule
 
-The system SHALL allow access to a Slack file (including canvases and lists) only when at least one of the following holds: the requester created the file; the file's per-user access list names the requester; the requester passes the conversation access rule for a conversation the file is shared to. The system SHALL deny in every other case, including when the file's info cannot be fetched. The check SHALL fetch the file's info itself from the file's id. The file's editor list, its workspace-wide access level and its private-channel count SHALL NOT grant access. An allowed verdict SHALL carry the bot's own access level on the file, and the file's facts read from the same fetch. A denied verdict SHALL carry no facts.
+The system SHALL allow access to a Slack file (including canvases and lists) only when at least one of the following holds: the requester created the file; the file's per-user access list names the requester; the requester passes the conversation access rule for a conversation the file is shared to. The system SHALL deny in every other case, including when the file's info cannot be fetched.
+
+#### Scenario: Check fetches the file info itself
+
+- **WHEN** the file check runs
+- **THEN** it fetches the file's info itself from the file's id
+
+#### Scenario: Workspace-wide access level and private-channel count grant nothing
+
+- **WHEN** the requester's only connection to the file is its workspace-wide access level or its private-channel count
+- **THEN** the check denies access, neither of these (nor the editor list) granting access
 
 #### Scenario: Creator
 
@@ -177,12 +196,13 @@ The system SHALL allow access to a Slack file (including canvases and lists) onl
 
 - **WHEN** the check allows access to a file
 - **THEN** the verdict carries the file's `filetype`, `pretty_type`, `name`, `title`, `mimetype`, `size` and `url_private`, each when present
+- **AND** these facts are read from the same fetch as the access decision, and the verdict also carries the bot's own access level on the file
 - **AND** a malformed field is reported as absent rather than failing the check
 
 #### Scenario: No facts on a denial
 
 - **WHEN** the check denies access to a file
-- **THEN** the verdict carries only the reason
+- **THEN** the verdict carries only the reason, and no facts
 
 #### Scenario: No requester
 
@@ -276,7 +296,12 @@ The system SHALL record on the session every conversation and file the access ch
 
 ### Requirement: Schedule grants
 
-When a user creates a scheduled message, or changes its target channel, the system SHALL run the conversation access check for that user on the target channel and SHALL refuse the creation or change when access is denied. When allowed, the system SHALL record the channel as a grant on the schedule, replacing any earlier grant. Every fire of the schedule SHALL start its session with the schedule's grants, so the granted channel is allowed without evaluating the creator again. A channel set without a check SHALL carry no grant.
+When a user creates a scheduled message, or changes its target channel, the system SHALL run the conversation access check for that user on the target channel and SHALL refuse the creation or change when access is denied. When allowed, the system SHALL record the channel as a grant on the schedule. Every fire of the schedule SHALL start its session with the schedule's grants, so the granted channel is allowed without evaluating the creator again.
+
+#### Scenario: Unchecked channel carries no grant
+
+- **WHEN** a schedule's channel is set without the access check
+- **THEN** that channel carries no grant
 
 #### Scenario: Creator cannot see the channel
 
@@ -301,7 +326,7 @@ When a user creates a scheduled message, or changes its target channel, the syst
 #### Scenario: Channel change replaces the grant
 
 - **WHEN** a user changes a schedule's channel to one they can see
-- **THEN** the schedule's grant is the new channel only
+- **THEN** the schedule's grant is the new channel only, replacing any earlier grant
 
 #### Scenario: Other edits keep the grant
 
@@ -310,7 +335,7 @@ When a user creates a scheduled message, or changes its target channel, the syst
 
 ### Requirement: Message-reading tools enforce the check
 
-`fetch_slack_message` and `fetch_channel_messages` SHALL run the conversation access check before reading from Slack and SHALL return a tool error without calling a Slack read method when access is denied. The error SHALL NOT include the conversation's name or content. `search_messages` SHALL omit results from conversations the requester is denied. `follow_thread` and `start_investigation`, which make Clack read a thread into an investigation, SHALL run the same check on the thread's conversation before following it.
+`fetch_slack_message` and `fetch_channel_messages` SHALL run the conversation access check before reading from Slack and SHALL return a tool error without calling a Slack read method when access is denied. `search_messages` SHALL omit results from conversations the requester is denied. `follow_thread` and `start_investigation` SHALL run the same check on the thread's conversation before following it.
 
 #### Scenario: fetch_channel_messages denied
 
@@ -328,6 +353,7 @@ When a user creates a scheduled message, or changes its target channel, the syst
 
 - **WHEN** a message-reading tool denies access
 - **THEN** the error text contains neither the channel name nor its purpose
+- **AND** it includes none of the conversation's content
 
 #### Scenario: Allowed read is unchanged
 
@@ -339,6 +365,7 @@ When a user creates a scheduled message, or changes its target channel, the syst
 - **WHEN** a requester calls `follow_thread` or `start_investigation` for a thread in a private channel they are not a member of
 - **THEN** the tool returns an error
 - **AND** the thread is not followed and no investigation is started
+- **AND** the check applies to these tools because they make Clack read a thread into an investigation
 
 #### Scenario: Guest search results filtered
 

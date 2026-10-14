@@ -1,7 +1,7 @@
 # pr-reviewer-assignment Specification
 
 ## Purpose
-TBD - created by archiving change add-pr-reviewer-mapping. Update Purpose after archive.
+Requesting reviewers on PRs opened in worker mode when `requirePRReviewers` is enabled: resolving Slack users to GitHub logins from repository collaborators by exact email match, and never letting a reviewer failure fail PR creation.
 ## Requirements
 ### Requirement: requirePRReviewers Config Flag
 
@@ -20,13 +20,19 @@ The system SHALL provide a `requirePRReviewers` boolean configuration flag in `c
 
 ### Requirement: GitHub-to-Slack Reviewer Resolution
 
-When reviewers are required and a candidate reviewer lacks a stored `github.username`, the system SHALL resolve the mapping from the target repository's collaborators — everyone with access to that repo (org members with repo access AND outside collaborators), NOT the whole organization roster — preferring an email-based join where available, and SHALL persist only high-confidence matches via `update_user`. A **high-confidence match** is a case-insensitive exact equality between the Slack user's profile email and a collaborator's email; anything weaker (name-only, partial, or domain-only) is **low-confidence**. Low-confidence matches SHALL be ignored entirely — never written via `update_user` and never requested as a reviewer; the user simply stays unmapped (a later run, or a human calling `update_user`, fills it in). The candidate pool SHALL be restricted to repository collaborators so that a requested reviewer is always eligible.
+When reviewers are required and a candidate reviewer lacks a stored `github.username`, the system SHALL resolve the mapping from the target repository's collaborators, NOT the whole organization roster, preferring an email-based join where available, and SHALL persist only high-confidence matches via `update_user`. Low-confidence matches SHALL be ignored entirely — never written via `update_user` and never requested as a reviewer.
 
 #### Scenario: Candidate pool is repository collaborators
 
 - **WHEN** the system needs to find a GitHub login to request as reviewer
-- **THEN** it draws candidates from the repository's collaborator list
-- **AND** does not request a user who is not a collaborator on the repository
+- **THEN** it draws candidates from the repository's collaborator list — everyone with access to that repo (org members with repo access AND outside collaborators)
+- **AND** does not request a user who is not a collaborator on the repository, so a requested reviewer is always eligible
+
+#### Scenario: Match confidence classification
+
+- **WHEN** the system compares a Slack user with a repository collaborator
+- **THEN** a case-insensitive exact equality between the Slack user's profile email and the collaborator's email is a **high-confidence match**
+- **AND** anything weaker (name-only, partial, or domain-only) is **low-confidence**
 
 #### Scenario: Empty collaborator pool yields no reviewers
 
@@ -46,7 +52,7 @@ When reviewers are required and a candidate reviewer lacks a stored `github.user
 - **WHEN** only a name-based (non-email) match is available
 - **THEN** the system does NOT write a `github.username` for that user
 - **AND** does NOT request that user as a reviewer
-- **AND** the user remains unmapped
+- **AND** the user remains unmapped (a later run, or a human calling `update_user`, fills it in)
 
 #### Scenario: Missing email on either side cannot produce a high-confidence match
 

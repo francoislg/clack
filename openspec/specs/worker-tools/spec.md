@@ -56,7 +56,23 @@ The system SHALL provide a `git_push` MCP tool that pushes the current branch to
 
 ### Requirement: ensure_pr Tool
 
-The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or returns an existing one (idempotent). The tool SHALL accept an OPTIONAL `reviewers` argument (a list of GitHub logins chosen by Claude's judgement). When reviewers are provided, the tool SHALL, after creating or locating the PR, issue a reviewer request via Octokit (`pulls.requestReviewers`) with the PR author excluded. The author's GitHub login is read from the tool's worker context (the plumbed-in requesting-user login), and author exclusion SHALL be case-insensitive (matching GitHub username semantics). The reviewer request SHALL be non-fatal: any failure (GitHub 422, non-collaborator, missing scope, or other error) SHALL be caught, logged, and surfaced as a warning in the result WITHOUT throwing or rolling back the created PR. When no `reviewers` argument is provided (or `requirePRReviewers` is disabled), the tool SHALL behave exactly as before — no reviewer request is made and no warning is emitted.
+The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or returns an existing one (idempotent). The tool SHALL accept an OPTIONAL `reviewers` argument (a list of GitHub logins chosen by Claude's judgement); when reviewers are provided, the tool SHALL, after creating or locating the PR, issue a reviewer request via Octokit (`pulls.requestReviewers`) with the PR author excluded. The reviewer request SHALL be non-fatal.
+
+#### Scenario: Author login source and matching
+
+- **WHEN** the tool excludes the PR author from the reviewers
+- **THEN** the author's GitHub login is read from the tool's worker context (the plumbed-in requesting-user login)
+- **AND** author exclusion is case-insensitive (matching GitHub username semantics)
+
+#### Scenario: Every reviewer-request failure is caught
+
+- **WHEN** the reviewer request fails for any reason (GitHub 422, non-collaborator, missing scope, or other error)
+- **THEN** the failure is caught, logged, and surfaced as a warning in the result WITHOUT throwing or rolling back the created PR
+
+#### Scenario: No reviewers means the plain PR path
+
+- **WHEN** no `reviewers` argument is provided (or `requirePRReviewers` is disabled)
+- **THEN** the tool behaves exactly as before — no reviewer request is made and no warning is emitted
 
 #### Scenario: Create new PR
 

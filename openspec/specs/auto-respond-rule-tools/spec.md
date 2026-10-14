@@ -44,7 +44,17 @@ The `list_auto_respond_rules` tool SHALL return all auto-respond rules currently
 
 ### Requirement: Add Auto-Respond Rule Tool
 
-The `add_auto_respond_rule` tool SHALL create a new rule with `enabled: true` and return the created rule's ID. It SHALL require a `channels` argument (non-empty) and accept optional `userFilters`, `keywords`, `extraContext`, `preAnalysisContext`, and `attentionLevel`. The `attentionLevel` value SHALL be one of `always | high | medium | low` (the rule MUST NOT seed `"off"`); when omitted, sessions created from the rule default to `"medium"`. Channel entries SHALL be accepted as channel names (with or without `#`), channel IDs, or DM IDs, and resolved to channel IDs via `resolveChannelId` before persisting.
+The `add_auto_respond_rule` tool SHALL create a new rule with `enabled: true` and return the created rule's ID. It SHALL require a `channels` argument (non-empty) and accept optional `userFilters`, `keywords`, `extraContext`, `preAnalysisContext`, and `attentionLevel`. The `attentionLevel` value SHALL be one of `always | high | medium | low` (the rule MUST NOT seed `"off"`).
+
+#### Scenario: Omitted attention level defaults to medium
+
+- **WHEN** a rule is created without `attentionLevel`
+- **THEN** sessions created from the rule default to `"medium"`
+
+#### Scenario: Accepted channel entry forms
+
+- **WHEN** `channels` entries are channel names (with or without `#`), channel IDs, or DM IDs
+- **THEN** each entry is accepted and resolved to a channel ID via `resolveChannelId` before persisting
 
 #### Scenario: Create rule with channel name
 
@@ -88,7 +98,7 @@ The `add_auto_respond_rule` tool SHALL create a new rule with `enabled: true` an
 
 ### Requirement: Update Auto-Respond Rule Tool
 
-The `update_auto_respond_rule` tool SHALL apply a partial patch to an existing rule identified by `id`. Fields not present in the tool arguments SHALL be preserved. Fields present with an empty string or empty array SHALL explicitly clear the corresponding optional field. The `attentionLevel` field MAY be set to one of `always | high | medium | low`; an empty string SHALL clear it (reverting the rule to the `"medium"` default). The tool SHALL require only the `id` argument; all other fields are optional.
+The `update_auto_respond_rule` tool SHALL apply a partial patch to an existing rule identified by `id`, requiring only the `id` argument; all other fields are optional. Fields not present in the tool arguments SHALL be preserved; fields present with an empty string or empty array SHALL explicitly clear the corresponding optional field. The `attentionLevel` field MAY be set to one of `always | high | medium | low`.
 
 #### Scenario: Partial update preserves omitted fields
 
@@ -190,11 +200,12 @@ The five auto-respond rule tools SHALL apply changes directly to the store witho
 
 ### Requirement: Ephemeral Rules in Rule Tools
 
-The rule tools SHALL surface ephemeral rules read-only: `list_auto_respond_rules` includes them with their ephemeral metadata (channel, current attention level, expiry/dormant state, linked-session count, anchor text excerpt) so Claude can see which conversations it is following; `update_auto_respond_rule` and toggle SHALL reject ephemeral rules with an error pointing at `channel_attention_level` as the mutation path; `delete_auto_respond_rule` SHALL work on ephemeral rules (admin kill switch). `add_auto_respond_rule` SHALL never create ephemeral rules.
+The rule tools SHALL surface ephemeral rules read-only: `list_auto_respond_rules` includes them with their ephemeral metadata; `update_auto_respond_rule` and toggle SHALL reject ephemeral rules with an error pointing at `channel_attention_level` as the mutation path; `delete_auto_respond_rule` SHALL work on ephemeral rules (admin kill switch). `add_auto_respond_rule` SHALL never create ephemeral rules.
 
 #### Scenario: List surfaces followed conversations
 - **WHEN** Claude calls `list_auto_respond_rules` while an ephemeral rule exists
 - **THEN** the result includes the ephemeral rule marked as such, with its attention level, expiry or dormant state, and linked-session count
+- **AND** its ephemeral metadata also carries the channel and an anchor text excerpt, so Claude can see which conversations it is following
 
 #### Scenario: Update rejects ephemeral rule
 - **WHEN** `update_auto_respond_rule` targets an ephemeral rule's ID

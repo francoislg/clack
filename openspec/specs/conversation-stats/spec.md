@@ -1,7 +1,7 @@
 # conversation-stats Specification
 
 ## Purpose
-TBD - created by archiving change add-conversation-stats. Update Purpose after archive.
+Defines the read-only `get_conversation_stats` query tool, which aggregates Clack's persisted session history into a bundle of high-level statistics over an optional time window. It covers the stat families reported, the guarantee that no conversation content leaks into the output, the bounded-memory scan, and display labels.
 ## Requirements
 ### Requirement: Conversation-stats query tool
 
@@ -86,16 +86,7 @@ The bundle SHALL include core stats: top channels by activity, top askers, top D
 
 ### Requirement: Temporal, engagement, personality, content-lite, tool, and emoji statistics
 
-The bundle SHALL include the stat families below, each metric defined concretely:
-
-- **Temporal:** busiest hour-of-day and busiest day-of-week (histograms over session `createdAt`); first-session date and active-day age (days between the earliest session and now); busiest single calendar day (date with the most sessions); after-midnight count (sessions whose `createdAt` local hour is in `[0,5)`).
-- **Engagement:** follow-up rate (fraction of sessions with more than one user turn); marathoner (the user with the most multi-turn sessions); distinct-user and distinct-channel reach (counts of unique ids seen); times Clack stayed quiet (total assistant turns flagged `skipped`).
-- **Personality** (human-trigger sessions only — see asker-exclusion rule): most inquisitive (user with the highest total count of `?` across their messages); most excitable (highest total count of `!`); politest (highest total count of politeness markers — `please`, `stp`, `svp`, `s'il vous plaît`, case-insensitive); most verbose (highest average words per message).
-- **Content-lite:** links shared (total count of `http(s)://` occurrences in user-authored text); longest single question (the maximum word count of any single user-authored message, reported as a number only).
-- **Tools:** favourite tool (the most frequently named tool across all assistant `toolCalls`); hardest-working session (the highest tool-call count in any single session).
-- **Emoji:** team's top emoji (from user-authored text) and Clack's signature emoji (from assistant-authored text). Emoji extraction SHALL ignore numeric-only `:shortcodes:` (e.g. `:22:`) and non-emoji symbols (e.g. arrows), while still extracting valid emoji that co-occur with them.
-
-Word-count and verbosity metrics SHALL exclude the large `scheduled`-trigger prompt text so cron prompts do not inflate them.
+The bundle SHALL include the temporal, engagement, personality, content-lite, tools, and emoji stat families, each metric defined concretely by the requirements that follow. Word-count and verbosity metrics SHALL exclude the large `scheduled`-trigger prompt text so cron prompts do not inflate them.
 
 #### Scenario: Emoji split by author
 
@@ -111,6 +102,60 @@ Word-count and verbosity metrics SHALL exclude the large `scheduled`-trigger pro
 
 - **WHEN** the tool computes word-count and verbosity stats
 - **THEN** large `scheduled` trigger prompts do not inflate the figures
+
+### Requirement: Temporal statistics
+
+The temporal family SHALL include: busiest hour-of-day and busiest day-of-week (histograms over session `createdAt`); first-session date and active-day age (days between the earliest session and now); busiest single calendar day (date with the most sessions); after-midnight count (sessions whose `createdAt` local hour is in `[0,5)`).
+
+#### Scenario: After-midnight sessions are counted
+
+- **WHEN** a session's `createdAt` local hour is in `[0,5)`
+- **THEN** it counts toward the after-midnight count
+
+### Requirement: Engagement statistics
+
+The engagement family SHALL include: follow-up rate (fraction of sessions with more than one user turn); marathoner (the user with the most multi-turn sessions); distinct-user and distinct-channel reach (counts of unique ids seen); times Clack stayed quiet (total assistant turns flagged `skipped`).
+
+#### Scenario: Quiet turns are counted
+
+- **WHEN** assistant turns are flagged `skipped`
+- **THEN** their total is reported as the times Clack stayed quiet
+
+### Requirement: Personality statistics
+
+The personality family SHALL be computed over human-trigger sessions only (see the asker-exclusion rule) and SHALL include: most inquisitive (user with the highest total count of `?` across their messages); most excitable (highest total count of `!`); politest (highest total count of politeness markers — `please`, `stp`, `svp`, `s'il vous plaît`, case-insensitive); most verbose (highest average words per message).
+
+#### Scenario: Politeness markers match case-insensitively
+
+- **WHEN** a user's messages contain `Please`, `STP`, `svp`, or `s'il vous plaît` in any case
+- **THEN** each occurrence counts toward that user's politeness total
+
+### Requirement: Content-lite statistics
+
+The content-lite family SHALL include: links shared (total count of `http(s)://` occurrences in user-authored text); longest single question (the maximum word count of any single user-authored message, reported as a number only).
+
+#### Scenario: Links are counted from user text
+
+- **WHEN** user-authored text contains `http://` or `https://` occurrences
+- **THEN** each occurrence counts toward links shared
+
+### Requirement: Tool statistics
+
+The tools family SHALL include: favourite tool (the most frequently named tool across all assistant `toolCalls`); hardest-working session (the highest tool-call count in any single session).
+
+#### Scenario: Favourite tool and hardest-working session
+
+- **WHEN** the tool aggregates assistant `toolCalls`
+- **THEN** it reports the most frequently named tool and the highest tool-call count in any single session
+
+### Requirement: Emoji statistics
+
+The emoji family SHALL include the team's top emoji (from user-authored text) and Clack's signature emoji (from assistant-authored text). Emoji extraction SHALL ignore numeric-only `:shortcodes:` (e.g. `:22:`) and non-emoji symbols (e.g. arrows), while still extracting valid emoji that co-occur with them.
+
+#### Scenario: Valid emoji next to filtered tokens are kept
+
+- **WHEN** message text contains a valid emoji alongside a numeric-only shortcode or an arrow
+- **THEN** the valid emoji is still extracted while the other tokens are ignored
 
 ### Requirement: Bounded-memory streaming scan
 

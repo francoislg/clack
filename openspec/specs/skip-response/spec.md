@@ -6,9 +6,7 @@ Allow Claude to gracefully decline responding in auto-respond and thread-reply c
 ## Requirements
 ### Requirement: Skip Response Safeguard Validation
 
-For interactive triggers (`autoRespond`, `threadReply`, and any other non-scheduled trigger), the `submit_response` tool SHALL validate a skip request by requiring an exact acknowledgment message, rejecting with an instructive error if the message doesn't match — a speed bump before silently ignoring a user. A `scheduled` run's skip is an outcome the job declares (`skipConditions` or `submitResponseMode`), so the tool SHALL accept it without an acknowledgment. When `attention_level: "off"` is also set, the tool SHALL additionally signal the session to disengage from auto-respond.
-
-The `skip_response` flag SHALL accept the strings `"true"` and `"false"` as their boolean values, while the served JSON Schema advertises a boolean. Any other string SHALL be rejected.
+For interactive triggers (`autoRespond`, `threadReply`, and any other non-scheduled trigger), the `submit_response` tool SHALL validate a skip request by requiring an exact acknowledgment message, rejecting with an instructive error if the message doesn't match. A `scheduled` run's skip is an outcome the job declares (`skipConditions` or `submitResponseMode`), so the tool SHALL accept it without an acknowledgment.
 
 #### Scenario: Skip with correct acknowledgment
 
@@ -24,7 +22,7 @@ The `skip_response` flag SHALL accept the strings `"true"` and `"false"` as thei
 - **WHEN** Claude calls `submit_response` with `skip_response: true`, `attention_level: "off"`, and the correct acknowledgment message
 - **THEN** the tool accepts the skip
 - **AND** sets the skipped flag on ResponseCapture
-- **AND** sets the disengaged flag on ResponseCapture
+- **AND** sets the disengaged flag on ResponseCapture, signalling the session to disengage from auto-respond
 - **AND** returns `{ success: true, skipped: true, disengaged: true }` to Claude
 
 #### Scenario: attention_level parameter validation
@@ -37,7 +35,7 @@ The `skip_response` flag SHALL accept the strings `"true"` and `"false"` as thei
 - **WHEN** Claude calls `submit_response` with `skip_response: true` and `message` that does not exactly match the required string (or is omitted)
 - **AND** the session's trigger type is not `"scheduled"`
 - **THEN** the tool rejects with an error containing the required exact message string
-- **AND** Claude can retry with the correct message
+- **AND** Claude can retry with the correct message (the acknowledgment is a speed bump before silently ignoring a user)
 
 #### Scenario: Scheduled skip needs no acknowledgment
 
@@ -52,6 +50,7 @@ The `skip_response` flag SHALL accept the strings `"true"` and `"false"` as thei
 - **THEN** the flag is treated as `true`
 - **AND** `skip_response: "false"` is treated as `false`
 - **AND** any other string is rejected with a schema validation error
+- **AND** the served JSON Schema advertises `skip_response` as a boolean
 
 #### Scenario: Skip flag ignored when false or absent
 
@@ -134,15 +133,13 @@ The system SHALL record skipped turns as `AssistantMessage` entries in the unifi
 
 ### Requirement: Skip Response Trigger Gating
 
-The `skip_response` and `attention_level` parameters SHALL only be available in the `submit_response` schema when the session's trigger type allows skipping. The `scheduled` trigger SHALL additionally allow `skip_response` when the underlying cron job defines a non-empty `skipConditions` field.
+The `skip_response` and `attention_level` parameters SHALL only be available in the `submit_response` schema when the session's trigger type allows skipping. The `scheduled` trigger SHALL additionally allow `skip_response` when the underlying cron job defines a non-empty `skipConditions` field. These auto-derivation rules SHALL apply only when the cron job's `submitResponseMode` is unset; a set `submitResponseMode` takes precedence.
 
-These auto-derivation rules SHALL apply only when the underlying cron job's `submitResponseMode` field is unset. When `submitResponseMode` is set, it takes precedence:
+#### Scenario: attention_level has its own gating
 
-- `submitResponseMode === "always"` → `skip_response` SHALL NOT be in the schema, regardless of trigger type or `skipConditions`.
-- `submitResponseMode === "optional"` → `skip_response` SHALL be in the schema as an optional boolean, regardless of trigger type or `skipConditions`.
-- `submitResponseMode === "skipped"` → the entire `submit_response` schema is replaced by the skipped-only variant (see the `submit-response-mode` capability). The `attention_level` parameter is NOT in the skipped-only schema.
-
-The `attention_level` parameter follows its own trigger-gating rules (`shouldAllowAttentionLevel`) and SHALL NOT appear in the skipped-only schema regardless of trigger type. It is an enum accepting `"always" | "high" | "medium" | "low" | "off"`, where `"off"` disengages the session from auto-respond tracking.
+- **WHEN** the `submit_response` schema is built
+- **THEN** `attention_level` follows its own trigger-gating rules (`shouldAllowAttentionLevel`) and never appears in the skipped-only schema, regardless of trigger type
+- **AND** it is an enum accepting `"always" | "high" | "medium" | "low" | "off"`, where `"off"` disengages the session from auto-respond tracking
 
 #### Scenario: skip_response and attention_level available for autoRespond
 
@@ -193,14 +190,14 @@ The `attention_level` parameter follows its own trigger-gating rules (`shouldAll
 - **GIVEN** a scheduled cron job with `submitResponseMode: "always"` AND a non-empty `skipConditions`
 - **WHEN** the run fires and the schema is built
 - **THEN** the schema does NOT include `skip_response`
-- **AND** the mode overrides the `skipConditions`-derived rule
+- **AND** the mode overrides the `skipConditions`-derived rule, regardless of trigger type
 
 #### Scenario: submitResponseMode "optional" exposes skip_response without skipConditions
 
 - **GIVEN** a scheduled cron job with `submitResponseMode: "optional"` AND no `skipConditions`
 - **WHEN** the run fires and the schema is built
 - **THEN** the schema includes `skip_response` as an optional boolean
-- **AND** the mode overrides the absence of `skipConditions`
+- **AND** the mode overrides the absence of `skipConditions`, regardless of trigger type
 
 #### Scenario: submitResponseMode "skipped" replaces the schema entirely
 
@@ -212,11 +209,18 @@ The `attention_level` parameter follows its own trigger-gating rules (`shouldAll
 
 ### Requirement: Skip Response Prompt Guidance
 
-The system SHALL include prompt guidance telling Claude when it can skip a response. For auto-respond and thread-reply triggers the guidance applies whenever the conversation does not warrant a reply. For scheduled triggers the guidance is rendered based on the active mode:
+The system SHALL include prompt guidance telling Claude when it can skip a response. For auto-respond and thread-reply triggers the guidance SHALL apply whenever the conversation does not warrant a reply. For scheduled triggers the guidance SHALL be rendered based on the active `submitResponseMode` and `skipConditions`.
 
-- `submitResponseMode === "skipped"` → a `"skipped"`-mode hint is rendered, telling Claude the run's deliverable comes from another required tool and the only valid `submit_response` call is `{ skip_response: true }`.
-- `submitResponseMode === "optional"` OR (unset AND `skipConditions` is set) → today's `skipConditions` pre-check guidance is rendered (when `skipConditions` is set) or a generic optional-skip hint is rendered (when `submitResponseMode === "optional"` but no `skipConditions`).
-- `submitResponseMode === "always"` OR (unset AND no `skipConditions`) → no skip-related guidance is rendered.
+#### Scenario: Optional mode renders pre-check or generic hint
+
+- **WHEN** the delivery context prompt is built for a `"scheduled"` session whose cron job has `submitResponseMode: "optional"`
+- **THEN** the `skipConditions` pre-check guidance is rendered when `skipConditions` is set
+- **AND** a generic optional-skip hint is rendered when no `skipConditions` is set
+
+#### Scenario: Always mode renders no skip guidance
+
+- **WHEN** the delivery context prompt is built for a `"scheduled"` session whose cron job has `submitResponseMode: "always"`
+- **THEN** no skip-related guidance is rendered
 
 #### Scenario: Auto-respond prompt includes skip guidance
 
@@ -251,9 +255,7 @@ The system SHALL include prompt guidance telling Claude when it can skip a respo
 
 ### Requirement: Skipped Or Cancelled Runs Retract The Queued Follow-Up Acks
 
-The queued follow-up acknowledgement reaction (`reactions.queuedFollowup`, default `eyes`) is added when a message is pushed into an in-flight run, before the run's outcome is known. When that run ends without delivering a response — an accepted skip (`response.skipped`) or a cancellation (`response.cancelled`) that arrives before anything was delivered — the system SHALL remove every queued-follow-up reaction added for messages queued onto that run, so no artifact outlives a run that produced no response. A run that delivered a response (including one cancelled only after delivering) or that ended in an error (which posts an error message in reply) SHALL keep its acks.
-
-The reaction SHALL still be added immediately when the follow-up is queued — its purpose is to tell the sender their message landed while the run is live. Each added ack SHALL be recorded against the run that received the message, in memory, keyed by that run's handle; the record SHALL be reachable from the delivery orchestrator that owns the run, since the queuing call and the owning run are separate invocations. A retraction SHALL wait for the corresponding add to settle before removing, so a fast skip never races an in-flight add and leaves the reaction behind. Removal is best-effort: a failure SHALL be logged and SHALL NOT affect the skip or cancellation.
+When a run ends without delivering a response — an accepted skip (`response.skipped`) or a cancellation (`response.cancelled`) that arrives before anything was delivered — the system SHALL remove every queued-follow-up reaction (`reactions.queuedFollowup`, default `eyes`) added for messages queued onto that run, so no artifact outlives a run that produced no response. A run that delivered a response or that ended in an error SHALL keep its acks.
 
 #### Scenario: Ack retracted when the run skips
 
@@ -285,7 +287,7 @@ The reaction SHALL still be added immediately when the follow-up is queued — i
 - **GIVEN** a queued-follow-up reaction whose add call has not yet completed
 - **WHEN** the run ends in a skip
 - **THEN** the retraction awaits the add's completion before calling `reactions.remove`
-- **AND** the reaction is not left on the message after the add lands
+- **AND** the reaction is not left on the message after the add lands, so a fast skip never races an in-flight add
 
 #### Scenario: Ack retained when the run delivers
 
@@ -302,7 +304,7 @@ The reaction SHALL still be added immediately when the follow-up is queued — i
 #### Scenario: Retraction failure is non-fatal
 
 - **WHEN** `reactions.remove` fails (e.g., reaction already removed, permission error), or the add it awaited failed
-- **THEN** the system logs the error and continues
+- **THEN** the system logs the error and continues (removal is best-effort)
 - **AND** the skip or cancellation is still considered successful
 
 #### Scenario: Nothing to retract when the ack is disabled
@@ -310,4 +312,20 @@ The reaction SHALL still be added immediately when the follow-up is queued — i
 - **GIVEN** `reactions.queuedFollowup` is configured as `null` or an empty string
 - **WHEN** a run that received a queued follow-up ends in a skip or cancellation
 - **THEN** no `reactions.remove` call is made
+
+### Requirement: Queued Follow-Up Acks Are Recorded Per Run
+
+The queued follow-up acknowledgement reaction SHALL be added immediately when a message is pushed into an in-flight run, before the run's outcome is known, to tell the sender their message landed while the run is live. Each added ack SHALL be recorded in memory against the run that received the message, keyed by that run's handle, and the record SHALL be reachable from the delivery orchestrator that owns the run.
+
+#### Scenario: Ack added at queue time
+
+- **GIVEN** a run is in flight
+- **WHEN** a follow-up message is queued onto it
+- **THEN** the queued-follow-up reaction is added to that message immediately, before the run's outcome is known
+
+#### Scenario: Owning orchestrator finds the run's acks
+
+- **GIVEN** a follow-up was queued onto a run by a separate invocation from the one that owns the run
+- **WHEN** the delivery orchestrator that owns the run ends it
+- **THEN** it reaches the acks recorded in memory under that run's handle
 

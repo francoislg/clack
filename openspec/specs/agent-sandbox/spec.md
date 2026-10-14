@@ -8,13 +8,18 @@ Provide file-system and process sandboxing for Agent SDK runs to prevent uninten
 
 ### Requirement: Agent file tools cannot reach credentials
 
-The single wrapper through which every Agent SDK run starts SHALL install, for every run, an in-process `PreToolUse` hook covering the built-in file tools `Read`, `Glob`, `Grep`, `Write`, `Edit`, `NotebookEdit` and `NotebookRead`. The hook SHALL resolve the path argument against the run's cwd, follow symlinks (judging a not-yet-existing path by its nearest existing ancestor), and deny the call when the path:
+The single wrapper through which every Agent SDK run starts SHALL install, for every run, an in-process `PreToolUse` hook covering the built-in file tools `Read`, `Glob`, `Grep`, `Write`, `Edit`, `NotebookEdit` and `NotebookRead`. The hook SHALL deny the call when the path lies inside the credentials directory or the Claude config directory, lies under `/proc` or `/dev/fd`, or is a `.git/config` file.
 
-- lies inside the credentials directory or the Claude config directory;
-- lies under `/proc` or `/dev/fd`; or
-- is a `.git/config` file.
+#### Scenario: Path resolution
 
-`Glob` and `Grep` SHALL also be denied when their search root contains one of those directories, or when their path, glob or pattern argument targets a `.git` directory. The one exception is the run's own spilled tool results: `Read`, `Glob`, `Grep` and `NotebookRead` SHALL be allowed when the symlink-resolved path or search root lies inside `<transcript folder>/<sdkSessionId>/tool-results`, where the transcript folder and session id come from the hook input and the transcript file is named `<sdkSessionId>.jsonl`. Another session's tool results, the transcript itself and every write stay denied. `WebFetch` SHALL be denied outright for any `file:` URL, whatever path it names. Containment SHALL be path-segment aware. Every built-in tool enabled at any run site SHALL be either covered by this hook or known not to access files.
+- **WHEN** the hook judges a path argument
+- **THEN** it resolves the path against the run's cwd and follows symlinks, judging a not-yet-existing path by its nearest existing ancestor
+- **AND** containment is path-segment aware
+
+#### Scenario: Every enabled built-in is accounted for
+
+- **WHEN** any run site enables a built-in tool
+- **THEN** that tool is either covered by this hook or known not to access files
 
 #### Scenario: Query run reads a repository file
 
@@ -87,6 +92,43 @@ The single wrapper through which every Agent SDK run starts SHALL install, for e
 - **WHEN** a run calls `WebFetch` with a `file:` URL naming any path, inside the credentials directory or not
 - **THEN** the call is denied
 
+### Requirement: Glob and Grep search roots are checked
+
+`Glob` and `Grep` SHALL also be denied when their search root contains one of the directories the file-tool hook denies, or when their path, glob or pattern argument targets a `.git` directory.
+
+#### Scenario: Glob pattern targets a git directory
+
+- **WHEN** a run calls `Glob` with a pattern that targets a `.git` directory inside a repository
+- **THEN** the call is denied
+
+#### Scenario: Search root contains the credentials directory
+
+- **WHEN** a run calls `Grep` with a search root that contains the credentials directory
+- **THEN** the call is denied
+
+### Requirement: A run may read its own spilled tool results
+
+As the one exception to the file-tool hook, `Read`, `Glob`, `Grep` and `NotebookRead` SHALL be allowed when the symlink-resolved path or search root lies inside `<transcript folder>/<sdkSessionId>/tool-results`, where the transcript folder and session id come from the hook input and the transcript file is named `<sdkSessionId>.jsonl`. Another session's tool results, the transcript itself and every write SHALL stay denied.
+
+#### Scenario: Transcript stays denied
+
+- **WHEN** a run reads its own `<sdkSessionId>.jsonl` transcript in the Claude config directory
+- **THEN** the call is denied
+
+#### Scenario: Write to own tool results stays denied
+
+- **WHEN** a run calls `Write` on a path inside its own `tool-results` folder
+- **THEN** the call is denied
+
+### Requirement: Local file URLs are denied
+
+`WebFetch` SHALL be denied outright for any `file:` URL, whatever path it names.
+
+#### Scenario: File URL to a repository file
+
+- **WHEN** a run calls `WebFetch` with a `file:` URL naming a file inside a repository
+- **THEN** the call is denied
+
 ### Requirement: Explicit built-in tool list
 
 Every Agent SDK run SHALL pass an explicit list of built-in tools. Before the run starts, the wrapper SHALL reject the run when the list names a built-in tool that the credential hook neither inspects nor lists as known not to access files, or when it enables `Bash` without the worker bash guard among the run's `PreToolUse` hooks.
@@ -108,13 +150,12 @@ Every Agent SDK run SHALL pass an explicit list of built-in tools. Before the ru
 
 ### Requirement: Worker bash guard denies credential access
 
-The worker bash guard SHALL deny commands that reference:
+The worker bash guard SHALL deny commands that reference the credentials directory or the Claude config directory; `/proc/(self|thread-self|<pid>)/(environ|cmdline|root|cwd|fd)` or `/dev/fd`; or `.git/config`. It SHALL also deny commands whose head is an environment dump (`env`, `printenv`, `set`, `declare -p`, `export -p`, including absolute paths), alongside its existing rules.
 
-- the credentials directory or the Claude config directory;
-- `/proc/(self|thread-self|<pid>)/(environ|cmdline|root|cwd|fd)` or `/dev/fd`;
-- `.git/config`.
+#### Scenario: Guard documented as defense in depth
 
-It SHALL also deny commands whose head is an environment dump (`env`, `printenv`, `set`, `declare -p`, `export -p`, including absolute paths), alongside its existing rules. The guard SHALL be documented as defense in depth that does not withstand deliberate obfuscation, hardlinks, or `/proc/<pid>/root` paths it does not recognize.
+- **WHEN** the worker bash guard is documented
+- **THEN** it is described as defense in depth that does not withstand deliberate obfuscation, hardlinks, or `/proc/<pid>/root` paths it does not recognize
 
 #### Scenario: Worker prints the environment
 
@@ -138,7 +179,12 @@ It SHALL also deny commands whose head is an environment dump (`env`, `printenv`
 
 ### Requirement: Constructed agent environment
 
-Every Agent SDK run (set by the same wrapper, whatever the caller passes) SHALL receive an environment built from an explicit allowlist: `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `NODE_OPTIONS`, `CLAUDE_CONFIG_DIR`, the Claude CLI credential variable, `ENABLE_TOOL_SEARCH` and `CLAUDE_CODE_MCP_ALLOWLIST_ENV=1`, plus mode-specific non-credential additions. Every MCP server the system spawns directly (for diagnosis, or to list its tools at boot) SHALL receive the same allowlist without the Claude CLI credential, plus its declared `env`. No other process environment value SHALL be passed. External MCP servers SHALL receive credentials only through their declared `env` or `headers`.
+Every Agent SDK run (set by the same wrapper, whatever the caller passes) SHALL receive an environment built from an explicit allowlist, plus mode-specific non-credential additions. Every MCP server the system spawns directly (for diagnosis, or to list its tools at boot) SHALL receive the same allowlist without the Claude CLI credential, plus its declared `env`. No other process environment value SHALL be passed.
+
+#### Scenario: Allowlist contents
+
+- **WHEN** an agent run's environment is built
+- **THEN** the allowlist is `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `NODE_OPTIONS`, `CLAUDE_CONFIG_DIR`, the Claude CLI credential variable, `ENABLE_TOOL_SEARCH` and `CLAUDE_CODE_MCP_ALLOWLIST_ENV=1`
 
 #### Scenario: MCP token absent from the agent environment
 
@@ -150,6 +196,7 @@ Every Agent SDK run (set by the same wrapper, whatever the caller passes) SHALL 
 
 - **WHEN** a remote MCP server declares an `Authorization` header from the credentials `.env`
 - **THEN** the server receives the header and the CLI environment holds no other credential
+- **AND** external MCP servers receive credentials only through their declared `env` or `headers`
 
 #### Scenario: Diagnosing a failing server
 

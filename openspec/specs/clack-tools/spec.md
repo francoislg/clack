@@ -518,17 +518,14 @@ The system SHALL provide a `create_scheduled_message` tool for creating cron job
 
 ### Requirement: list_scheduled_messages Tool
 
-The system SHALL provide a `list_scheduled_messages` tool for listing cron jobs.
+The system SHALL provide a `list_scheduled_messages` tool for listing cron jobs, accepting optional `channel`, `plugin`, and `includeOtherUsers` arguments. Filters (`channel`, `plugin`) SHALL always narrow within the chosen scope and SHALL NOT depend on `includeOtherUsers` to produce non-empty results when matching rows exist in the scope. The tool SHALL NOT accept an `all: true` argument.
 
-The tool SHALL accept the following optional arguments:
+#### Scenario: Argument meanings
 
-- `channel` — filter results to jobs targeting the named channel (string ID or human name).
-- `plugin` — filter results to jobs whose `plugin` field matches AND `pluginManaged === true`.
-- `includeOtherUsers` (boolean, admin/owner only) — when `true`, the result set additionally includes jobs created by users other than the caller. When `false` or omitted (or when the caller is not an admin/owner), the result set is limited to "the caller's own jobs PLUS all plugin-managed jobs (`createdBy === null`)".
-
-Filters (`channel`, `plugin`) SHALL always narrow within the chosen scope. They SHALL NOT depend on `includeOtherUsers` to produce non-empty results when matching rows exist in the scope.
-
-The previously-supported `all: true` argument SHALL be removed. The replacement `includeOtherUsers` argument SHALL have the same admin-only privacy-bypass semantics for cross-user visibility.
+- **WHEN** Claude passes arguments to `list_scheduled_messages`
+- **THEN** `channel` filters results to jobs targeting the named channel (string ID or human name), and `plugin` filters results to jobs whose `plugin` field matches AND `pluginManaged === true`
+- **AND** `includeOtherUsers` (boolean, admin/owner only), when `true`, additionally includes jobs created by users other than the caller; when `false` or omitted (or when the caller is not an admin/owner), the result set is limited to "the caller's own jobs PLUS all plugin-managed jobs (`createdBy === null`)"
+- **AND** `includeOtherUsers` carries the admin-only privacy-bypass semantics for cross-user visibility
 
 #### Scenario: Default scope lists caller's jobs and plugin-managed jobs
 
@@ -732,7 +729,17 @@ The system SHALL provide a `stop_tracking` query tool that deactivates auto-resp
 
 ### Requirement: find_changes Waiting and Freshness Reporting
 
-The `find_changes` tool SHALL report, for each active change, whether the change is currently **waiting for execution capacity** versus actively progressing, plus a freshness signal, so Claude can answer "is my change running or parked?" and "is it making progress?". These fields SHALL be derived from active-change runtime state only and SHALL NOT reference worker-pool implementation details (queue depth, slot ids, quarantine, setup hashes). The fields SHALL be pool-model-agnostic: in a model that never enqueues acquires (disposable pool), the waiting marker is simply never set.
+The `find_changes` tool SHALL report, for each active change, whether the change is currently **waiting for execution capacity** versus actively progressing, plus a freshness signal. These fields SHALL be derived from active-change runtime state only, SHALL NOT reference worker-pool implementation details (queue depth, slot ids, quarantine, setup hashes), and SHALL be pool-model-agnostic.
+
+#### Scenario: Claude answers progress questions
+
+- **WHEN** a user asks "is my change running or parked?" or "is it making progress?"
+- **THEN** Claude can answer from the waiting marker and the freshness signal
+
+#### Scenario: Pool that never enqueues
+
+- **WHEN** the pool model never enqueues acquires (disposable pool)
+- **THEN** the waiting marker is simply never set
 
 #### Scenario: Waiting change is flagged
 

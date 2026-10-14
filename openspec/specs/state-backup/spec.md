@@ -1,7 +1,7 @@
 # state-backup Specification
 
 ## Purpose
-TBD - created by archiving change add-daily-state-backup. Update Purpose after archive.
+Covers the daily backup of configured `data/` folders into dated, atomically finalized snapshots under `data/backups/`: its midnight schedule and boot catch-up, config validation, failure isolation, additive retention, permission safety, and the feature gate.
 ## Requirements
 ### Requirement: Daily state backup
 

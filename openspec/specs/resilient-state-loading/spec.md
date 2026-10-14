@@ -1,7 +1,7 @@
 # resilient-state-loading Specification
 
 ## Purpose
-TBD - created by archiving change harden-persisted-state-loaders. Update Purpose after archive.
+Covers how persisted state files are loaded without losing data: per-entry validation with verbatim quarantine of invalid entries, a persistence freeze instead of an overwrite when a file cannot be parsed at all, owner DMs naming the affected store, and the admin-only Home Tab panel to retry or delete quarantined entries.
 ## Requirements
 ### Requirement: Shared per-element resilient collection loader
 

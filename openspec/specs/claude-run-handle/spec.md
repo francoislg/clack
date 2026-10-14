@@ -8,12 +8,7 @@
 
 ### Requirement: ClaudeRunHandle Shape
 
-The system SHALL define a `ClaudeRunHandle` interface representing one in-progress multi-turn Claude run. Every multi-turn `clackSession` invocation SHALL synchronously return a `ClaudeRunHandle`. The handle SHALL expose:
-
-- `sendUpdate(text: string): Promise<void>` — push a follow-up user message into the live Query.
-- `stop(reason?: string): Promise<void>` — abort the run.
-- `futureResponse: Promise<ClaudeResponse>` — resolves with the run's final response.
-- `status: "running" | "settled" | "stopped"` — readable lifecycle state.
+The system SHALL define a `ClaudeRunHandle` interface representing one in-progress multi-turn Claude run, synchronously returned by every multi-turn `clackSession` invocation. The handle SHALL expose `sendUpdate(text: string): Promise<void>`, `stop(reason?: string): Promise<void>`, `futureResponse: Promise<ClaudeResponse>`, and `status: "running" | "settled" | "stopped"`.
 
 #### Scenario: Synchronous return shape
 
@@ -27,6 +22,12 @@ The system SHALL define a `ClaudeRunHandle` interface representing one in-progre
 - **WHEN** a caller invokes `clackSession({ prompt: "hello", ... })`
 - **THEN** the wrapper internally creates an input stream and pushes a `SDKUserMessage` containing `"hello"` as the first item
 - **AND** the SDK Query is started in streaming-input mode
+
+#### Scenario: Handle members
+
+- **WHEN** a caller holds a `ClaudeRunHandle`
+- **THEN** `sendUpdate(text)` pushes a follow-up user message into the live Query and `stop(reason)` aborts the run
+- **AND** `futureResponse` resolves with the run's final response and `status` is the readable lifecycle state
 
 ### Requirement: First-Result-Wins Lifecycle
 

@@ -8,7 +8,30 @@ Terminal archive store for completed memory entries with lean record shape and r
 
 ### Requirement: Lean archive store and record shape
 
-The system SHALL persist a terminal memory archive at `data/state/memory-archive.json` as a single map keyed by the same stable, namespaced `id` used by the active memory store (e.g. `sentry:1234`, `pr:123`). An archived record SHALL be a LEAN, terminal note — it carries `id`, `summary` (one line: what the entry was about), `outcome` (what happened, e.g. "Fixed in PR #123, merged 2026-06-10" or "Abandoned: dupe of sentry:99"), an optional `link` (a bare URL to the resolving artifact), and `archivedAt` (ISO 8601). An archived record SHALL NOT carry the active store's live-work machinery: no reference `howToRead`/`howToComment` recipes and no `plugins` namespace bag. The archive SHALL be loaded through a permissive zod schema as a graceful reader — on a missing file it returns the empty map, and on a parse or schema failure it logs and returns the empty map rather than throwing or wiping. All mutations SHALL funnel through a serialized write chain and an in-memory cache SHALL back reads, mirroring the active store.
+The system SHALL persist a terminal memory archive at `data/state/memory-archive.json` as a single map keyed by the same stable, namespaced `id` used by the active memory store. An archived record SHALL be a LEAN, terminal note that does NOT carry the active store's live-work machinery. The archive SHALL be loaded through a permissive zod schema as a graceful reader that never throws or wipes.
+
+#### Scenario: Archive keys match the active store
+
+- **WHEN** a record is archived
+- **THEN** its key is the stable, namespaced `id` the active memory store uses (e.g. `sentry:1234`, `pr:123`)
+
+#### Scenario: Graceful reader outcomes
+
+- **WHEN** the archive file is missing
+- **THEN** the loader returns the empty map
+- **AND** on a parse or schema failure it logs and returns the empty map rather than throwing or wiping
+
+#### Scenario: Lean field meanings
+
+- **WHEN** an archived record is written
+- **THEN** `summary` is one line saying what the entry was about, and `outcome` says what happened (e.g. "Fixed in PR #123, merged 2026-06-10" or "Abandoned: dupe of sentry:99")
+- **AND** the optional `link` is a bare URL to the resolving artifact, and `archivedAt` is ISO 8601
+- **AND** the record has no reference `howToRead`/`howToComment` recipes and no `plugins` namespace bag
+
+#### Scenario: Serialized writes and cached reads
+
+- **WHEN** the archive is mutated or read
+- **THEN** all mutations funnel through a serialized write chain and an in-memory cache backs reads, mirroring the active store
 
 #### Scenario: Archived record carries only lean terminal fields
 
@@ -24,7 +47,13 @@ The system SHALL persist a terminal memory archive at `data/state/memory-archive
 
 ### Requirement: Exact-ID-only retrieval
 
-The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`, returning the lean record or null, exposed to sessions as a `get_archived` tool (gated to dev+ with the system cron actor permitted). The archive SHALL NOT be exposed to the keyword `recall` search and SHALL NOT support substring, date-range, or paginated listing for consumers — its sole purpose is a point lookup by a caller that already holds the stable key, so completed items never re-pollute the active recall surface.
+The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`, returning the lean record or null, exposed to sessions as a `get_archived` tool (gated to dev+ with the system cron actor permitted). Its sole purpose is a point lookup by a caller that already holds the stable key, so completed items never re-pollute the active recall surface.
+
+#### Scenario: No search or listing for consumers
+
+- **WHEN** a consumer looks for archived records
+- **THEN** the archive is not exposed to the keyword `recall` search
+- **AND** it supports no substring, date-range, or paginated listing
 
 #### Scenario: Point lookup by stable id returns the lean record
 
@@ -46,7 +75,14 @@ The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`
 
 ### Requirement: Atomic distill-and-remove archive tool
 
-The system SHALL provide an `archive(id, leanNote)` operation, available in normal query sessions gated to dev+ roles with the system cron actor permitted, that atomically writes the lean note to the archive AND removes the entry from the active memory store in one operation, so the entry is never present in both stores or neither. Because removal destroys active state, `archive` SHALL consult the registered pre-expire hooks the same way `forget` does: any hook returning `vetoed: true` (or throwing, treated as a veto) SHALL retain the active entry and SHALL NOT write the archive record — state is never destroyed against a plugin's veto. When no veto applies, the active entry (its core fields and every `plugins` slice) SHALL be removed and the lean record written.
+The system SHALL provide an `archive(id, leanNote)` operation, available in normal query sessions gated to dev+ roles with the system cron actor permitted, that atomically writes the lean note to the archive AND removes the entry from the active memory store in one operation, so the entry is never present in both stores or neither.
+
+#### Scenario: Archive honours pre-expire vetoes
+
+- **WHEN** `archive` runs
+- **THEN** because removal destroys active state, it consults the registered pre-expire hooks the same way `forget` does
+- **AND** any hook returning `vetoed: true` (or throwing, treated as a veto) retains the active entry and no archive record is written — state is never destroyed against a plugin's veto
+- **AND** when no veto applies, the active entry (its core fields and every `plugins` slice) is removed and the lean record written
 
 #### Scenario: Archive writes the lean note and removes the active entry
 

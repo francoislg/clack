@@ -8,14 +8,19 @@ Adds a `questionType: "fact" | "topical"` axis orthogonal to `answersFormat`. To
 
 ### Requirement: questionType axis on question records and configuration
 
-The system SHALL persist `questionType: "fact" | "topical"` on every newly-written `TriviaQuestion` record. When a stored record carries no `questionType` field, the system SHALL read it as `"fact"`. The system SHALL accept a `questionType` weight map of the same shape as `answersFormat` (a map from `"fact"`/`"topical"` to non-negative integer weights) at three cascade tiers: `config.trivia.questionType`, `SeasonEntry.questionType`, and `SeasonFormatSlot.questionType`. Resolution priority on each `get_ideas` call SHALL be:
+The system SHALL persist `questionType: "fact" | "topical"` on every newly-written `TriviaQuestion` record. It SHALL accept a `questionType` weight map shaped like `answersFormat` (`"fact"`/`"topical"` to non-negative integer weights) at `config.trivia.questionType`, `SeasonEntry.questionType`, and `SeasonFormatSlot.questionType`, resolved on each `get_ideas` call as slot → season → config → default `{ fact: 1, topical: 0 }`.
 
-1. Slot's `questionType` (when the active season has a `format` and the resolved slot has the field).
-2. Season's `questionType` (when set on the current `SeasonEntry`).
-3. `config.trivia.questionType`.
-4. Default `{ fact: 1, topical: 0 }` — equivalent to pre-change behavior.
+#### Scenario: Each cascade tier applies only when present
 
-The system SHALL re-read these sources on every `get_ideas` call (no caching). The system SHALL reject configurations whose `questionType` maps have all-zero weights or contain keys other than `"fact"` and `"topical"`.
+- **WHEN** `get_ideas` resolves `questionType`
+- **THEN** the slot's `questionType` applies when the active season has a `format` and the resolved slot has the field
+- **AND** the season's `questionType` applies when set on the current `SeasonEntry`
+- **AND** otherwise `config.trivia.questionType` applies, then the default `{ fact: 1, topical: 0 }`
+
+#### Scenario: Weights are re-read on every call
+
+- **WHEN** a `questionType` weight map is edited between two `get_ideas` calls
+- **THEN** the second call uses the edited weights (the sources are re-read on every call, no caching)
 
 #### Scenario: Legacy record without questionType reads as fact
 
@@ -100,14 +105,7 @@ When a `TriviaQuestion` record has `questionType: "topical"`, the record SHALL c
 
 ### Requirement: save_question validates topical fields
 
-The `save_question` MCP tool SHALL apply the following validation rules for topical questions:
-
-- When `questionType: "topical"`, `sourceUrl` MUST be present and MUST match a basic URL shape (begins with `https://` and contains a host).
-- When `questionType: "fact"` (or absent), `sourceUrl` MUST NOT be present.
-- When `eventDate` is present, it MUST be a valid ISO 8601 calendar date (`YYYY-MM-DD`).
-- When `eventDate` is present, `questionType` MUST be `"topical"`.
-
-On any validation failure, the tool SHALL return a structured error indicating which constraint failed.
+The `save_question` MCP tool SHALL validate topical fields: with `questionType: "topical"`, `sourceUrl` MUST be present and match a basic URL shape (begins with `https://` and contains a host); with `questionType: "fact"` (or absent), `sourceUrl` MUST NOT be present; a present `eventDate` MUST be a valid ISO 8601 calendar date (`YYYY-MM-DD`). Any failure SHALL return a structured error indicating which constraint failed.
 
 #### Scenario: Topical without sourceUrl rejected
 
@@ -141,17 +139,17 @@ On any validation failure, the tool SHALL return a structured error indicating w
 
 ### Requirement: Topical generation path uses WebSearch
 
-The scheduled question-posting prompt SHALL include a topical generation path that activates when `suggestedQuestionType` is `"topical"`. The path SHALL instruct Claude to:
+The scheduled question-posting prompt SHALL include a topical generation path, active when `suggestedQuestionType` is `"topical"`, that instructs Claude to invoke `WebSearch` with a query composed from the chosen category and (if applicable) the current context, write a question (per `suggestedAnswersFormat`) anchored on the chosen event, and pass the source URL to `save_question` as `sourceUrl`.
 
-1. Invoke `WebSearch` with a query composed from the chosen category and (if applicable) the current context.
-2. Identify a newsworthy event that clears a **salience bar**: an event the general audience (the workspace's members) would recognize as genuinely newsworthy and interesting — trending, breaking, or widely-reported — rather than a niche item known only to specialists, so that a knowledgeable player has a reasoning foothold instead of facing an obscure datum. The path SHALL instruct Claude to prefer **salience over recency**: a genuinely significant event from the past week SHALL be chosen over a trivial one from the last day or two.
-3. Write a question (per `suggestedAnswersFormat`) anchored on the chosen event.
-4. When constructing a FALSE boolean topical statement, derive the falsity by swapping exactly ONE element of the event's **substance** — the person, the place, what-happened, or the consequence — and SHALL NOT make the statement false by swapping a date or a raw number. The "Current News" frame already asserts recency and the statement carries no date stamp, so a date/number swap both contradicts the frame and degrades the question into a recall-only test rather than a reasoning one.
-5. Capture the source URL (the most authoritative result that supports the claim) and pass it to `save_question` as `sourceUrl`.
-6. Optionally capture the event date and pass it as `eventDate`.
-7. Apply the same downstream gates as the fact paths (polarity self-check for boolean; distractor plausibility for choice; difficulty self-rating; the shared PUZZLE QUALITY GATE before save).
+#### Scenario: Topical path applies the fact-path gates
 
-When WebSearch returns no usable result for the chosen lens, Claude SHALL descend the context priority list per `trivia-question-contexts`. When no lens yields an event that clears the salience bar, Claude SHALL fall back to the fact path for the same `answersFormat` (preferred, since it keeps the slot productive) or, if that is unsuitable, re-call `get_ideas` to re-roll; forcing an obscure event is prohibited.
+- **WHEN** the topical path drafts a question
+- **THEN** the prompt applies the same downstream gates as the fact paths: polarity self-check for boolean, distractor plausibility for choice, difficulty self-rating, and the shared PUZZLE QUALITY GATE before save
+
+#### Scenario: Topical path cites the most authoritative source
+
+- **WHEN** the prompt instructs capturing the source URL
+- **THEN** it directs Claude to pick the most authoritative result that supports the claim
 
 #### Scenario: Topical path invokes WebSearch
 
@@ -164,6 +162,7 @@ When WebSearch returns no usable result for the chosen lens, Claude SHALL descen
 - **GIVEN** Claude has chosen a newsworthy event from WebSearch results
 - **WHEN** the prompt instructs the `save_question` call
 - **THEN** the prompt requires passing the source URL as `sourceUrl`
+- **AND** it instructs Claude to optionally capture the event date and pass it as `eventDate`
 
 #### Scenario: Topical path prefers salience over recency
 
@@ -183,6 +182,41 @@ When WebSearch returns no usable result for the chosen lens, Claude SHALL descen
 - **GIVEN** no event clears the salience bar across the context priority list
 - **WHEN** Claude has exhausted the lenses
 - **THEN** the prompt instructs Claude to fall back to the fact path for the same `answersFormat` as the preferred option, or re-call `get_ideas` if the fact path is unsuitable
+
+### Requirement: Topical event selection clears a salience bar
+
+The topical path SHALL instruct Claude to identify a newsworthy event that clears a **salience bar**: an event the general audience (the workspace's members) would recognize as genuinely newsworthy and interesting — trending, breaking, or widely-reported — rather than a niche item known only to specialists. The path SHALL instruct Claude to prefer **salience over recency**.
+
+#### Scenario: Salience gives players a reasoning foothold
+
+- **WHEN** Claude selects a topical event
+- **THEN** the salience bar ensures a knowledgeable player has a reasoning foothold instead of facing an obscure datum
+- **AND** a genuinely significant event from the past week is chosen over a trivial one from the last day or two
+
+### Requirement: Topical boolean falsity swaps substance, not date
+
+When constructing a FALSE boolean topical statement, the topical path SHALL instruct Claude to derive the falsity by swapping exactly ONE element of the event's **substance** — the person, the place, what-happened, or the consequence — and SHALL NOT make the statement false by swapping a date or a raw number.
+
+#### Scenario: Date or number swaps break the frame
+
+- **WHEN** a false topical boolean statement is drafted
+- **THEN** a date/number swap is excluded because the "Current News" frame already asserts recency and the statement carries no date stamp
+- **AND** such a swap both contradicts the frame and degrades the question into a recall-only test rather than a reasoning one
+
+### Requirement: Topical path falls back instead of forcing an obscure event
+
+When WebSearch returns no usable result for the chosen lens, Claude SHALL descend the context priority list per `trivia-question-contexts`. When no lens yields an event that clears the salience bar, Claude SHALL fall back to the fact path for the same `answersFormat` or, if that is unsuitable, re-call `get_ideas` to re-roll; forcing an obscure event is prohibited.
+
+#### Scenario: Unusable search result descends the lens list
+
+- **WHEN** WebSearch returns no usable result for the chosen lens
+- **THEN** Claude moves to the next lens in the context priority list per `trivia-question-contexts`
+
+#### Scenario: Fact-path fallback is preferred
+
+- **WHEN** no lens yields a salient event
+- **THEN** the fact path for the same `answersFormat` is the preferred fallback, since it keeps the slot productive
+- **AND** Claude never forces an obscure event
 
 ### Requirement: post_questions and reveal flows are agnostic to questionType
 

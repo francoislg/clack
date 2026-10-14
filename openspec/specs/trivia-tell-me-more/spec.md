@@ -8,9 +8,7 @@ An optional "Tell me more" button on a revealed trivia question's card. When ena
 
 ### Requirement: "Tell me more" button on the revealed card
 
-When a question is edited into its final reveal state, the trivia plugin SHALL append a second localized button, "Tell me more", to the reveal actions block alongside "See your answer", IF AND ONLY IF the resolved `tellMeMore` config is enabled for that question's game. The button's `action_id` SHALL be `tell-me-more:<questionId>` (SDK-scoped to `plugin:trivia:`). When `tellMeMore` resolves to disabled, the button SHALL NOT be rendered and reveal behavior is identical to today.
-
-The enablement SHALL be resolved at reveal time via a cascade of `game → workspace → default(disabled)`, mirroring the `allTimeRow` resolution pattern (no season or slot tier).
+When a question is edited into its final reveal state, the plugin SHALL append a localized "Tell me more" button to the reveal actions block alongside "See your answer", IF AND ONLY IF the resolved `tellMeMore` config is enabled for that question's game. The button's `action_id` SHALL be `tell-me-more:<questionId>` (SDK-scoped to `plugin:trivia:`). Enablement SHALL resolve at reveal time via a `game → workspace → default(disabled)` cascade.
 
 #### Scenario: Button rendered when enabled at game tier
 
@@ -30,6 +28,12 @@ The enablement SHALL be resolved at reveal time via a cascade of `game → works
 - **GIVEN** neither the game nor the workspace sets `tellMeMore` (or it resolves to `{ enabled: false }`)
 - **WHEN** a question is edited at reveal
 - **THEN** only the "See your answer" button is present and no "Tell me more" button is rendered
+- **AND** reveal behavior is otherwise unchanged by the feature
+
+#### Scenario: Cascade has no season or slot tier
+
+- **WHEN** `tellMeMore` is resolved at reveal time
+- **THEN** only the game and workspace tiers are consulted, with no season or slot tier, mirroring the `allTimeRow` resolution pattern
 
 #### Scenario: Game disable overrides workspace enable
 
@@ -44,26 +48,31 @@ The enablement SHALL be resolved at reveal time via a cascade of `game → works
 
 ### Requirement: Clicking "Tell me more" removes the button and kicks off a thread conversation
 
-A single action handler, registered once via a regex matching `tell-me-more:<questionId>` (SDK-scoped), SHALL serve the "Tell me more" button on every question. On click it SHALL acknowledge immediately, then: (1) remove the "Tell me more" button from the shared card via `chat.update` — dropping the dedicated tell-me-more actions block while retaining the reveal footer and the "See your answer" button — so the button is removed globally for all viewers; (2) post a short localized intro reply in the question's thread that tags the clicking user (e.g. *"User &lt;@U123&gt; asked for more information, here we go:"*); and (3) start a Claude Q&A turn in that thread (via the `plugin-thread-conversation` SDK capability) seeded with the question text and correct answer, instructing Claude to surface interesting details about the question and its answer.
+A single action handler SHALL serve the "Tell me more" button on every question. On click it SHALL acknowledge immediately, then, in order: remove the button from the shared card via `chat.update`; post a short localized intro reply tagging the clicker in the question's thread; start a Claude Q&A turn there via the `plugin-thread-conversation` SDK capability. The thread anchor SHALL be the question's own message (its `ts`).
 
-The thread anchor SHALL be the question's own message (its `ts`), so the conversation hangs as a thread under the revealed question.
+#### Scenario: One regex-registered handler serves every question
+
+- **WHEN** the trivia plugin registers the "Tell me more" action handler
+- **THEN** it registers it once, via a regex matching `tell-me-more:<questionId>` (SDK-scoped)
+- **AND** that one handler serves the button on every question
 
 #### Scenario: Button removed globally on first click
 
 - **WHEN** any user clicks "Tell me more"
-- **THEN** the card is updated to remove the "Tell me more" button while retaining the "See your answer" button and the reveal footer
+- **THEN** the card is updated via `chat.update` to remove the "Tell me more" button — dropping the dedicated tell-me-more actions block — while retaining the "See your answer" button and the reveal footer
 - **AND** the removal is visible to all viewers of the message (the card is shared)
 
 #### Scenario: Intro reply tags the clicking user
 
 - **WHEN** user `U123` clicks "Tell me more"
-- **THEN** a reply is posted in the question's thread that mentions `<@U123>` and reads as an intro lead-in (e.g. "asked for more information, here we go:")
+- **THEN** a reply is posted in the question's thread that mentions `<@U123>` and reads as an intro lead-in (e.g. *"User &lt;@U123&gt; asked for more information, here we go:"*)
 
 #### Scenario: Claude follow-up surfaces details in the thread
 
 - **WHEN** the handler kicks off the thread conversation
-- **THEN** a Claude Q&A turn is started in the question's thread, seeded with the question and its correct answer, instructing Claude to find interesting details
+- **THEN** a Claude Q&A turn is started in the question's thread, seeded with the question text and its correct answer, instructing Claude to surface interesting details about the question and its answer
 - **AND** Claude's answer is delivered as a reply in that thread
+- **AND** because the anchor is the question's own message `ts`, the conversation hangs as a thread under the revealed question
 
 #### Scenario: Already-removed button is a no-op
 

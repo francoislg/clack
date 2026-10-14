@@ -63,7 +63,14 @@ Pull and push SHALL print the per-file plan (in sync count, and each file to cre
 
 ### Requirement: Push never replaces a VM file unless named
 
-`gce-push.sh` SHALL create files that are missing on the VM and SHALL skip identical files. It SHALL replace an existing VM file only when the file is named with `--overwrite <path>` (an exact file, or a directory covering the files under it) AND the file is classified as changed only locally. A named file changed on the VM or on both sides SHALL be refused with a pull-first message. An `--overwrite` path matching no file in scope SHALL fail the run before any transfer. Push SHALL NOT delete VM files and SHALL offer no flag that bypasses these rules.
+`gce-push.sh` SHALL create files that are missing on the VM and SHALL skip identical files. It SHALL replace an existing VM file only when the file is named with `--overwrite <path>` AND the file is classified as changed only locally. A named file changed on the VM or on both sides SHALL be refused with a pull-first message. Push SHALL NOT delete VM files and SHALL offer no flag that bypasses these rules.
+
+#### Scenario: Overwrite path names a file or a directory
+
+- **WHEN** `--overwrite <path>` names an exact file
+- **THEN** that file is named for replacement
+- **WHEN** `--overwrite <path>` names a directory
+- **THEN** every file under it is named for replacement
 
 #### Scenario: Plain push only creates
 
@@ -90,7 +97,17 @@ Pull and push SHALL print the per-file plan (in sync count, and each file to cre
 
 ### Requirement: Scope and runtime-owned paths
 
-Push and the default pull SHALL cover the paths listed in `data/.deploy-include`. `gce-pull.sh --all` SHALL cover the whole data tree except `data/repositories`, `data/worktrees`, the caches (`data/cache`, `data/.npm`, `data/.claude`, `data/mcp_packages`, `data/.pnpm-store`), `data/error-reports`, `data/.debug-sessions`, and the sync tool's own `data/.gce-sync-backups` and `data/.gce-sync-baseline.json`. Push SHALL reject, before any network call, a manifest entry at or under a runtime-owned path: `data/state`, `data/sessions`, `data/worktree-sessions`, `data/repositories`, `data/worktrees`, `data/backups`, `data/tester`, `data/downloads`, `data/error-reports`, `data/cache`, `data/.npm`, `data/.claude`, `data/mcp_packages`, `data/.pnpm-store`.
+Push and the default pull SHALL cover the paths listed in `data/.deploy-include`. `gce-pull.sh --all` SHALL cover the whole data tree except a fixed set of excluded paths. Push SHALL reject, before any network call, a manifest entry at or under a runtime-owned path.
+
+#### Scenario: Paths excluded from a full pull
+
+- **WHEN** `gce-pull.sh --all` runs
+- **THEN** it skips `data/repositories`, `data/worktrees`, the caches (`data/cache`, `data/.npm`, `data/.claude`, `data/mcp_packages`, `data/.pnpm-store`), `data/error-reports`, `data/.debug-sessions`, and the sync tool's own `data/.gce-sync-backups` and `data/.gce-sync-baseline.json`
+
+#### Scenario: Runtime-owned paths
+
+- **WHEN** a manifest entry is at or under `data/state`, `data/sessions`, `data/worktree-sessions`, `data/repositories`, `data/worktrees`, `data/backups`, `data/tester`, `data/downloads`, `data/error-reports`, `data/cache`, `data/.npm`, `data/.claude`, `data/mcp_packages`, or `data/.pnpm-store`
+- **THEN** `gce-push.sh` rejects it before any network call
 
 #### Scenario: State is never pushed
 

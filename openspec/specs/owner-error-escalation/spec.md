@@ -25,9 +25,7 @@ The `submit_response` tool schema SHALL expose an optional `escalate_to_owner` s
 
 ### Requirement: Audience Split on Escalation
 
-When `escalate_to_owner` was captured at any point during a run — including on a `submit_response` call that was subsequently rejected — the delivery layer SHALL split the response by audience: the user receives only Claude's acknowledgement `blocks` (or nothing, when the run produced no user-facing message), and the workspace owner receives the diagnostic via direct message. The split SHALL occur in the single delivery path shared by interactive and channelless-cron runs, so escalation works in both without separate wiring.
-
-The captured diagnostic SHALL be carried on every non-hard-failure run outcome, not only the structured-response and skip outcomes: a run that ends with plain assistant text instead of a `submit_response` call, and a run that ends with no response at all, SHALL still propagate the diagnostic to the delivery layer.
+When `escalate_to_owner` was captured at any point during a run — including on a `submit_response` call that was subsequently rejected — the delivery layer SHALL split the response by audience: the user receives only Claude's acknowledgement `blocks` (or nothing, when the run produced no user-facing message), and the workspace owner receives the diagnostic via direct message.
 
 #### Scenario: Diagnostic goes to owner, not user
 
@@ -46,6 +44,7 @@ The captured diagnostic SHALL be carried on every non-hard-failure run outcome, 
 
 - **WHEN** a channelless-cron run sets `escalate_to_owner` and posts no primary user message
 - **THEN** the owner is still DMed the diagnostic
+- **AND** the split SHALL occur in the single delivery path shared by interactive and channelless-cron runs, so escalation works in both without separate wiring
 
 #### Scenario: Escalation survives a run that ends without submit_response
 
@@ -58,6 +57,7 @@ The captured diagnostic SHALL be carried on every non-hard-failure run outcome, 
 - **GIVEN** a rejected `submit_response` call captured a diagnostic
 - **WHEN** the run then ends with no response at all
 - **THEN** the diagnostic is still propagated to the delivery layer and DMed to the owner
+- **AND** the captured diagnostic SHALL be carried on every non-hard-failure run outcome, not only the structured-response and skip outcomes
 
 ### Requirement: Escalation Writes an Error Report
 
@@ -110,8 +110,6 @@ The owner-DM scaffolding emitted by Clack's own code (header and context labels)
 
 The `submit_response` handler SHALL capture `escalate_to_owner` as its first action, ahead of the pending-input gate, the required-tools gate, and all validation — reading it from the raw arguments so a malformed sibling field cannot suppress it. A diagnostic supplied on a call that is subsequently rejected SHALL therefore be retained for the run rather than lost.
 
-Retention SHALL follow last-non-empty-wins semantics: a later call carrying a diagnostic overwrites an earlier one, and a later call omitting it leaves the previously captured diagnostic intact. An escalation is never cleared by a subsequent call.
-
 #### Scenario: Escalation survives a validation rejection
 
 - **WHEN** Claude calls `submit_response` with `escalate_to_owner` set and a payload that fails validation
@@ -136,6 +134,7 @@ Retention SHALL follow last-non-empty-wins semantics: a later call carrying a di
 - **WHEN** Claude retries successfully with a revised `escalate_to_owner`
 - **THEN** the revised diagnostic is the one delivered
 - **AND** exactly one escalation is raised for the run
+- **AND** retention SHALL follow last-non-empty-wins semantics: a later call carrying a diagnostic overwrites an earlier one, a later call omitting it leaves it intact, and an escalation is never cleared by a subsequent call
 
 #### Scenario: No escalation supplied stays inert
 

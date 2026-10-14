@@ -6,9 +6,7 @@ In-memory registry of in-flight `ClaudeRunHandle`s, keyed by `(channelId, thread
 ## Requirements
 ### Requirement: Active-Runs Registry
 
-The system SHALL maintain an in-memory registry of active `ClaudeRunHandle`s. Each handle is registered under one or more lookup keys: a thread key `(channelId, threadTs)` for threaded conversations and, additionally for direct messages, a per-user DM key `(channelId, dmUserId)`. The registry SHALL hold at most one handle per key. The registry replaces the prior `(channelId, messageTs)`-keyed in-flight request registry as the single source of truth for "is a Claude run active for this conversation?"
-
-The DM key exists because each new top-level DM message has its own `messageTs`, so the thread key never matches a previous run in the same DM channel. The DM key gives DMs a stable per-(channel, user) lookup so follow-up messages can find the active run.
+The system SHALL maintain an in-memory registry of active `ClaudeRunHandle`s, holding at most one handle per key, as the single source of truth for "is a Claude run active for this conversation?". Each handle SHALL be registered under a thread key `(channelId, threadTs)` for threaded conversations and, additionally for direct messages, a per-user DM key `(channelId, dmUserId)`.
 
 #### Scenario: At most one handle per registered key
 
@@ -41,6 +39,17 @@ The DM key exists because each new top-level DM message has its own `messageTs`,
 - **THEN** registry operations for that run use `threadTs = messageTs`
 - **AND** lookups by either form return the same handle
 
+#### Scenario: DM follow-up finds the active run through the DM key
+
+- **GIVEN** a run is active for a user in a DM channel
+- **WHEN** the user sends a new top-level DM message, which has its own `messageTs` so the thread key never matches the previous run
+- **THEN** the stable per-(channel, user) DM key lets the follow-up find the active run
+
+#### Scenario: No messageTs-keyed in-flight registry
+
+- **WHEN** the system decides whether a Claude run is active for a conversation
+- **THEN** it consults the active-runs registry, which replaces the prior `(channelId, messageTs)`-keyed in-flight request registry
+
 ### Requirement: Self-Registration and Self-Deregistration
 
 A `ClaudeRunHandle` SHALL register itself in the active-runs registry on construction and deregister itself on settlement (success, error, or stop).
@@ -70,7 +79,7 @@ A `ClaudeRunHandle` SHALL register itself in the active-runs registry on constru
 
 ### Requirement: Atomic Slot Claim
 
-The "consult registry then spawn fresh" decision used by Slack handlers SHALL be atomic enough that two concurrent invocations cannot both spawn a fresh run for the same `(channelId, threadTs)`. Atomicity SHALL NOT depend on construction-time set-if-absent semantics that the handler reaches only after awaited setup work (session lookup, delivery/streamer setup, Claude option building). Because the registry consult and the slot claim are separated by such awaited work, the handler SHALL serialize the entire consult-then-`{sendUpdate | spawn}` decision per `(channelId, threadTs)` (e.g. under a per-thread lock) so that a second invocation for the same key cannot observe an empty slot while the first invocation is still between its consult and its claim. The per-thread serialization SHALL be held at least until the freshly spawned run has registered its handle, and SHALL be released without waiting for the run to complete.
+The "consult registry then spawn fresh" decision used by Slack handlers SHALL be atomic enough that two concurrent invocations cannot both spawn a fresh run for the same `(channelId, threadTs)`. The handler SHALL serialize the entire consult-then-`{sendUpdate | spawn}` decision per `(channelId, threadTs)`, held at least until the freshly spawned run has registered its handle and released without waiting for the run to complete.
 
 #### Scenario: Two concurrent triggers — one spawn, one sendUpdate
 
@@ -85,6 +94,13 @@ The "consult registry then spawn fresh" decision used by Slack handlers SHALL be
 - **THEN** the second invocation does NOT observe an empty slot and spawn a parallel run
 - **AND** it instead waits for the first invocation's decision and routes its text to the resulting run via `sendUpdate` (or falls through to a fresh spawn only after the first run has settled)
 - **AND** at most one "thinking"/streamer surface is created for the thread
+- **AND** atomicity does NOT depend on construction-time set-if-absent semantics, which the handler reaches only after awaited setup work (session lookup, delivery/streamer setup, Claude option building) that separates the registry consult from the slot claim
+
+#### Scenario: Serialization is released once the spawned run registers
+
+- **WHEN** an invocation spawns a fresh run for `(channelId, threadTs)` under the per-thread serialization (e.g. a per-thread lock)
+- **THEN** the serialization is held until the run has registered its handle
+- **AND** it is released without waiting for the run to complete
 
 #### Scenario: SendUpdate races with handle settling
 
@@ -169,7 +185,7 @@ The active-runs registry SHALL be the only place that tracks which Claude runs a
 
 ### Requirement: Registry Entry Start Time and Snapshot
 
-Each active-runs registry entry SHALL record the time at which the run was registered. The registry SHALL expose a `snapshot()` accessor that returns the current set of active runs without mutating state, for consumption by the runtime status endpoint. The snapshot SHALL report, per run, the lookup identity (`channel`, `thread`), the handle's lifecycle `status`, and the elapsed age in milliseconds since registration (`ageMs`). The existing `size()` accessor and all routing behavior SHALL be unchanged. No entry SHALL be evicted on the basis of age — the snapshot only observes; it does not reap.
+Each active-runs registry entry SHALL record the time at which the run was registered. The registry SHALL expose a `snapshot()` accessor that returns the current set of active runs without mutating state, for the runtime status endpoint, reporting per run the lookup identity (`channel`, `thread`), the handle's lifecycle `status`, and the elapsed age in milliseconds since registration (`ageMs`). No entry SHALL be evicted on the basis of age.
 
 #### Scenario: Entry records its start time
 
@@ -194,5 +210,10 @@ Each active-runs registry entry SHALL record the time at which the run was regis
 - **WHEN** a run has been registered for a long duration without settling
 - **AND** `snapshot()` is called
 - **THEN** the run is reported with a large `ageMs`
-- **AND** the entry remains registered (the snapshot does not remove it)
+- **AND** the entry remains registered (the snapshot only observes; it does not reap)
+
+#### Scenario: size() and routing are unaffected
+
+- **WHEN** the registry records start times and serves `snapshot()`
+- **THEN** the existing `size()` accessor and all routing behavior are unchanged
 

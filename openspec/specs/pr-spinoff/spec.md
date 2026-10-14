@@ -6,7 +6,13 @@ Let a worker, mid-run, carve a self-contained slice of its current changes into 
 ## Requirements
 ### Requirement: Worker stages a spinoff intent without acquiring a second worker
 
-The worker mode SHALL expose a `propose_spinoff` tool that lets the worker stage an intent to carve a slice of its current changes into a separate PR. The tool SHALL accept a list of file paths defining the slice, a description, and a proposed branch name conforming to the `clack/{type}/{name}` convention. The tool SHALL be available only in worker mode and only to the dev+ roles that can already drive the Changes Workflow, consistent with the other worker tools. The worker SHALL NOT acquire a pool worker or start a change workflow itself; it only stages the intent, which the orchestrator drains after the worker run completes.
+The worker mode SHALL expose a `propose_spinoff` tool that stages an intent to carve a slice of its current changes into a separate PR, accepting a list of file paths defining the slice, a description, and a proposed branch name conforming to the `clack/{type}/{name}` convention. The worker SHALL NOT acquire a pool worker or start a change workflow itself; it only stages the intent, which the orchestrator drains after the worker run completes.
+
+#### Scenario: Tool availability matches the other worker tools
+
+- **WHEN** the tool set for a session is built
+- **THEN** `propose_spinoff` is available only in worker mode
+- **AND** only to the dev+ roles that can already drive the Changes Workflow, consistent with the other worker tools
 
 #### Scenario: Worker stages a spinoff for a slice of its changes
 
@@ -25,12 +31,13 @@ The worker mode SHALL expose a `propose_spinoff` tool that lets the worker stage
 
 ### Requirement: Spinoff moves the slice's code, not a re-implementation
 
-When `propose_spinoff` is called, the system SHALL capture the actual changes to the named paths — both modifications to tracked files and newly-added (untracked) files — as a patch persisted to a host-shared location, and SHALL revert those paths in the originating worktree so the slice no longer appears in the originating branch's PR. Tracked paths SHALL be reverted and newly-added paths SHALL be removed. The sibling session SHALL apply this captured patch on its fresh branch rather than regenerating the changes.
+When `propose_spinoff` is called, the system SHALL capture the actual changes to the named paths — both modifications to tracked files and newly-added (untracked) files — as a patch persisted to a host-shared location, and SHALL revert those paths in the originating worktree. The sibling session SHALL apply this captured patch on its fresh branch rather than regenerating the changes.
 
 #### Scenario: Slice is removed from the originating worktree
 
 - **WHEN** a spinoff is staged for a set of paths
 - **THEN** those paths are reverted/removed in the originating worktree and the originating branch's subsequent push and PR no longer contain the slice's changes
+- **AND** tracked paths are reverted and newly-added paths are removed
 
 #### Scenario: Sibling applies the captured patch
 
@@ -44,7 +51,7 @@ When `propose_spinoff` is called, the system SHALL capture the actual changes to
 
 ### Requirement: Orchestrator provisions a standalone sibling change session per intent
 
-After a worker run completes, the orchestrator SHALL drain staged spinoff intents and provision one standalone sibling change session per intent. Each sibling SHALL receive a fresh, non-colliding branch, its own acquired pool worker, and its own `ActiveChangeState`. Sibling provisioning SHALL occur only after the originating worker run has fully returned, and siblings SHALL be provisioned sequentially. The 1:1:1 binding of session-to-branch-to-PR SHALL be preserved: no existing session's branch is ever mutated.
+After a worker run completes, the orchestrator SHALL drain staged spinoff intents and provision one standalone sibling change session per intent, each with a fresh, non-colliding branch, its own acquired pool worker, and its own `ActiveChangeState`, sequentially and only after the originating worker run has fully returned. The 1:1:1 session-to-branch-to-PR binding SHALL be preserved: no existing session's branch is ever mutated.
 
 #### Scenario: Sibling provisioned after the parent run returns
 

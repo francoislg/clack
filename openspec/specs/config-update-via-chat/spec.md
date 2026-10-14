@@ -221,7 +221,13 @@ The system SHALL detect config update intent via the `propose_config_update` MCP
 
 ### Requirement: List Config Files Tool
 
-The system SHALL provide a `list_config_files` MCP tool that returns instruction files grouped by role, with topic-scoped files surfaced under each role, and per-repository files grouped per repo. Files are addressed by semantic fields (`role`, `topic`, `file`, or `repo`, `file`) rather than path-prefixed strings. The tool SHALL accept an optional `query` string parameter: when omitted, it returns the full listing without reading file content; when provided, it case-insensitively substring-searches the content of every listed file (across both the default and custom layers) and returns only files that match, annotated with their hits.
+The system SHALL provide a `list_config_files` MCP tool that returns instruction files grouped by role, with topic-scoped files surfaced under each role, and per-repository files grouped per repo. Files are addressed by semantic fields (`role`, `topic`, `file`, or `repo`, `file`) rather than path-prefixed strings. The tool SHALL accept an optional `query` string parameter that filters the listing by file content.
+
+#### Scenario: Query parameter semantics
+
+- **WHEN** `query` is omitted
+- **THEN** the tool returns the full listing without reading file content
+- **AND** when `query` is provided, it case-insensitively substring-searches the content of every listed file (across both the default and custom layers) and returns only files that match, annotated with their hits
 
 #### Scenario: List baseline and topic files grouped by role
 
@@ -321,7 +327,12 @@ The system SHALL provide a `list_config_files` MCP tool that returns instruction
 
 The system SHALL define the set of editable per-repository instruction files in a single centralized constant that every consumer imports. Adding or removing an editable per-repo file SHALL require editing only that one constant.
 
-The set SHALL contain exactly the per-repo **markdown** instruction files: `changes_instructions.md`, `worktree_setup_instructions.md`, `worktree_install_instructions.md`, `test_instructions.md`, and `tester_data_setup_instructions.md`. It SHALL NOT contain `worktree_dirty_ignore.txt` (a non-markdown globs file).
+The set SHALL contain exactly the per-repo **markdown** instruction files. It SHALL NOT contain `worktree_dirty_ignore.txt` (a non-markdown globs file).
+
+#### Scenario: The set's members
+
+- **WHEN** the centralized constant is read
+- **THEN** it contains exactly `changes_instructions.md`, `worktree_setup_instructions.md`, `worktree_install_instructions.md`, `test_instructions.md`, and `tester_data_setup_instructions.md`
 
 #### Scenario: Single source of truth drives the schema enum
 

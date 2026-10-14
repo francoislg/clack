@@ -36,7 +36,13 @@ The system SHALL persist the captured usage onto the Q&A session record (`Sessio
 
 ### Requirement: Fold worker-run usage into the originating session
 
-When an `auto`-triggered change execution (`executeChange`) completes, the system SHALL add that worker run's captured usage to the `usage` record of the `SessionContext` that spawned it, accumulating component-wise (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `costUsd`). Each accumulated component SHALL be computed as `(existing ?? 0) + (worker ?? 0)`, so a missing `usage` record on either side is treated as zero. This makes the originating durable session the single home for a session's TOTAL spend, independent of the worker (resumable) session record, which is deleted when its PR closes.
+When an `auto`-triggered change execution (`executeChange`) completes, the system SHALL add that worker run's captured usage to the `usage` record of the `SessionContext` that spawned it, accumulating component-wise (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `costUsd`). Each accumulated component SHALL be computed as `(existing ?? 0) + (worker ?? 0)`, so a missing `usage` record on either side is treated as zero.
+
+#### Scenario: Originating session holds the total spend
+
+- **WHEN** worker-run usage has been folded in
+- **THEN** the originating durable session is the single home for a session's TOTAL spend
+- **AND** this is independent of the worker (resumable) session record, which is deleted when its PR closes
 
 #### Scenario: Auto-executed worker usage accrues to the originating session
 

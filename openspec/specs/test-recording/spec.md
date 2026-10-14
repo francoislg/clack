@@ -2,13 +2,19 @@
 
 ## Purpose
 
-TBD - created by archiving change add-tester-worker-mode. Update Purpose after archive.
+Covers how a tester run drives a headless browser in an isolated Playwright sidecar, verifies a change before recording a demo take, transcodes the recording to mp4, and delivers it to the originating Slack thread. It also covers sidecar misconfiguration errors and the bounded retention of recordings.
 
 ## Requirements
 
 ### Requirement: Browser driving runs in an isolated sidecar
 
-The tester SHALL drive a headless browser via the official Playwright MCP server running inside a separate, opt-in sidecar container, exposed over HTTP and registered as a remote MCP server for tester runs only. Clack's main image SHALL carry no Playwright footprint (no browser binaries, no Playwright client). The sidecar SHALL be reachable from the main container over a shared network, and the worktree's dev server SHALL listen on an interface reachable from the sidecar (not localhost-only) so the browser can drive it.
+The tester SHALL drive a headless browser via the official Playwright MCP server running inside a separate, opt-in sidecar container, exposed over HTTP and registered as a remote MCP server for tester runs only. Clack's main image SHALL carry no Playwright footprint (no browser binaries, no Playwright client).
+
+#### Scenario: Network reachability
+
+- **WHEN** a tester run drives the browser
+- **THEN** the sidecar is reachable from the main container over a shared network
+- **AND** the worktree's dev server listens on an interface reachable from the sidecar (not localhost-only) so the browser can drive it
 
 #### Scenario: Sidecar deployed and reachable
 
@@ -22,7 +28,19 @@ The tester SHALL drive a headless browser via the official Playwright MCP server
 
 ### Requirement: Delivered recording is a verified demo take
 
-The tester SHALL verify the change in a throwaway browser session BEFORE recording the deliverable: the run first explores and confirms the behavior under test (gathering evidence from page snapshots, console, and network), closes that browser session, then reopens the browser for a deliberate demo walkthrough of exactly what was verified. Because the sidecar records per browser context, the uploaded video SHALL cover only the demo session — not the exploration. When verification shows the feature broken, the demo take SHALL be a clean, minimal reproduction of the failure. Evidence from the verify phase SHALL be narrated via `report_status`; the verify session's recording file is left on the shared volume by the run, and is removed later only by the managed-files retention sweep (the recordings root's never-uploaded window).
+The tester SHALL verify the change in a throwaway browser session BEFORE recording the deliverable: the run first explores and confirms the behavior under test (gathering evidence from page snapshots, console, and network), closes that browser session, then reopens the browser for a deliberate demo walkthrough of exactly what was verified.
+
+#### Scenario: Uploaded video covers only the demo
+
+- **WHEN** the sidecar records the run, per browser context
+- **THEN** the uploaded video covers only the demo session — not the exploration
+- **AND** when verification shows the feature broken, the demo take is a clean, minimal reproduction of the failure
+
+#### Scenario: Verify-phase evidence and leftover take
+
+- **WHEN** the verify phase completes
+- **THEN** its evidence is narrated via `report_status`
+- **AND** the verify session's recording file is left on the shared volume by the run, and is removed later only by the managed-files retention sweep (the recordings root's never-uploaded window)
 
 #### Scenario: Feature verified working
 
@@ -46,7 +64,20 @@ The tester SHALL verify the change in a throwaway browser session BEFORE recordi
 
 ### Requirement: Recording is produced as an mp4
 
-The recording SHALL be captured headlessly (no display server) by the MCP's own browser session and written to a volume shared by the sidecar and main containers — the `recordings` managed root. Playwright's native `webm` output SHALL be transcoded to `mp4` via ffmpeg in the main container (reading from the shared volume) before upload, so the artifact plays inline reliably in Slack; the `mp4` path SHALL be obtained through the managed-files `reservePath` API so the output is tagged at creation, and a successful upload SHALL be recorded in the file ledger. The transcode SHALL condense idle video: near-duplicate frames (frozen stretches between browser actions) are dropped and the remaining frames re-timed, bounded by a pace floor (a maximum consecutive-drop count) so held states remain briefly visible and the playback stays human-followable. The pace floor is a fixed, implementation-tuned constant — not user-configurable. The mp4's duration therefore tracks on-screen activity, not the session's wall-clock time.
+The recording SHALL be captured headlessly (no display server) by the MCP's own browser session and written to a volume shared by the sidecar and main containers — the `recordings` managed root. Playwright's native `webm` output SHALL be transcoded to `mp4` via ffmpeg in the main container (reading from the shared volume) before upload, so the artifact plays inline reliably in Slack.
+
+#### Scenario: mp4 path comes from the managed-files API
+
+- **WHEN** the transcode writes the `mp4`
+- **THEN** its path is obtained through the managed-files `reservePath` API so the output is tagged at creation
+- **AND** a successful upload is recorded in the file ledger
+
+#### Scenario: Transcode condenses idle video
+
+- **WHEN** the transcode runs
+- **THEN** near-duplicate frames (frozen stretches between browser actions) are dropped and the remaining frames re-timed, bounded by a pace floor (a maximum consecutive-drop count) so held states remain briefly visible and the playback stays human-followable
+- **AND** the pace floor is a fixed, implementation-tuned constant — not user-configurable
+- **AND** the mp4's duration therefore tracks on-screen activity, not the session's wall-clock time
 
 #### Scenario: Session recorded and transcoded
 

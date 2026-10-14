@@ -1,15 +1,11 @@
 # trivia-question-override Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-variable-points. Update Purpose after archive.
+Covers the admin-only `override_question` tool, which reclasses a posed trivia question's stamped `points` and `difficulty` under a hard field allowlist, captures each field's original value once, and keeps a posted card's worth-block in sync.
 ## Requirements
 ### Requirement: override_question admin tool with a hard field allowlist
 
-The trivia plugin SHALL register an `override_question` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration, so it appears in an admin session's catalog without `attach_integration`) — matching its sibling correction tool `override_answer`. It SHALL accept `game` (the lookup scope) and `questionId` plus a patch whose schema exposes EXACTLY two optional fields: `points` (integer, `1 <= points <= 10`) and `difficulty` (integer, `1 <= difficulty <= 10`). At least one patch field MUST be supplied. All other question-record fields SHALL be structurally unpatchable (absent from the schema): `statement`, `answersFormat`, answer-key fields (owned by `settle_question`), `suggestedDifficulty` (records what was ROLLED at generation — an audit fact that overwriting would falsify), `season`/`slot` stamps, and internal bookkeeping (`postedBlocks` as a direct target, `batchId`, `processedAt`).
-
-`points` SHALL be validated against the ABSOLUTE `[1, 10]` bound and SHALL NOT be checked against the cascade-resolved `max`. The cascade `max` bounds what Claude may pick at generation time; it is neither a policy ceiling over admins nor a retroactive constraint. A config edit MUST NEVER cap already-posed questions: lowering a game's `max` after questions were posed SHALL leave their stamped values intact and SHALL NOT block an admin from reclassing them.
-
-An override to `points: 1` SHALL be normalized to field removal on the record (absence reads as 1), matching `save_question` stamping semantics.
+The trivia plugin SHALL register an `override_question` MCP tool, gated to the `admin` role and registered always-on, matching its sibling correction tool `override_answer`. It SHALL accept `game` (the lookup scope) and `questionId` plus a patch whose schema exposes EXACTLY two optional fields: `points` (integer, `1 <= points <= 10`) and `difficulty` (integer, `1 <= difficulty <= 10`). At least one patch field MUST be supplied.
 
 #### Scenario: Tool is admin-gated and always-on
 
@@ -35,6 +31,7 @@ An override to `points: 1` SHALL be normalized to field removal on the record (a
 - **GIVEN** a question stamped `points: 2`
 - **WHEN** `override_question` is called with `points: 1`
 - **THEN** the persisted record has NO `points` field
+- **AND** absence reads as 1, matching `save_question` stamping semantics
 
 #### Scenario: Override is not bounded by the live cascade max
 
@@ -58,6 +55,25 @@ An override to `points: 1` SHALL be normalized to field removal on the record (a
 - **WHEN** `override_question` is called with a `questionId` that does not exist for the game
 - **THEN** the tool returns an error and writes nothing
 
+### Requirement: override_question cannot patch any other field
+
+All question-record fields other than `points` and `difficulty` SHALL be structurally unpatchable by `override_question`, absent from its schema: `statement`, `answersFormat`, answer-key fields (owned by `settle_question`), `suggestedDifficulty`, `season`/`slot` stamps, and internal bookkeeping (`postedBlocks` as a direct target, `batchId`, `processedAt`).
+
+#### Scenario: The patch schema lists only the two reclass fields
+
+- **WHEN** the `override_question` patch schema is inspected
+- **THEN** it exposes only `points` and `difficulty`
+- **AND** `suggestedDifficulty` is absent because it records what was ROLLED at generation — an audit fact that overwriting would falsify
+
+### Requirement: Points override uses the absolute bound, not the cascade max
+
+`override_question` SHALL validate `points` against the ABSOLUTE `[1, 10]` bound and SHALL NOT check it against the cascade-resolved `max`. A config edit MUST NEVER cap already-posed questions: lowering a game's `max` after questions were posed SHALL leave their stamped values intact and SHALL NOT block an admin from reclassing them.
+
+#### Scenario: The cascade max governs generation only
+
+- **WHEN** a game's resolved `points.max` is lower than an admin's requested override
+- **THEN** the override is accepted within `[1, 10]`, because the cascade `max` bounds what Claude may pick at generation time and is neither a policy ceiling over admins nor a retroactive constraint
+
 ### Requirement: Per-field originals are captured once for restore
 
 On the FIRST override of a given field, `override_question` SHALL capture that field's pre-override value (including "absent") on the record, following the `override_answer` `originalVerdict` pattern: subsequent overrides of the same field SHALL NOT overwrite the captured original. The captured originals SHALL be surfaced in the tool result and by `find_previous_questions` on any row that carries them, so the generation-time fact is never lost.
@@ -76,7 +92,14 @@ On the FIRST override of a given field, `override_question` SHALL capture that f
 
 ### Requirement: Points override rewrites the worth-block and hints a repaint
 
-When an override changes `points`, the tool SHALL rewrite the "worth N points" context block INSIDE the stored `postedBlocks` of an already-posted question — inserting it (new value > 1 where none existed), replacing its text (value changed), or removing it (new value is 1) — and the tool result SHALL carry a `refreshHint` so Claude repaints the live card. Leaving `postedBlocks` stale is not permitted: live-roster rebuilds compose from `postedBlocks` and would resurrect the old value on the next click. A `difficulty`-only override SHALL NOT touch `postedBlocks` and SHALL NOT return a `refreshHint` (difficulty is never rendered on the card, and hint presence is driven by the stamped `hint` object, not by difficulty).
+When an override changes `points`, the tool SHALL rewrite the "worth N points" context block INSIDE the stored `postedBlocks` of an already-posted question — inserting it (new value > 1 where none existed), replacing its text (value changed), or removing it (new value is 1) — and the result SHALL carry a `refreshHint` so Claude repaints the card. A `difficulty`-only override SHALL NOT touch `postedBlocks` and SHALL NOT return a `refreshHint`.
+
+#### Scenario: Promoting a one-point card inserts the block
+
+- **GIVEN** a posted question worth 1 whose `postedBlocks` hold no worth-block
+- **WHEN** `override_question` sets `points: 2`
+- **THEN** the worth-block is inserted into the stored `postedBlocks` and a `refreshHint` is returned
+- **AND** `postedBlocks` is never left stale, because live-roster rebuilds compose from it and would resurrect the old value on the next click
 
 #### Scenario: Repricing a posted card updates the stored blocks
 
@@ -97,6 +120,7 @@ When an override changes `points`, the tool SHALL rewrite the "worth N points" c
 - **GIVEN** a posted question with a button-mode hint, generated at `difficulty: 4`
 - **WHEN** `override_question` sets `difficulty: 8`
 - **THEN** `postedBlocks` are untouched, no `refreshHint` is returned, and the Get Hint button is unaffected (hint rendering follows the stamped `hint` object, never difficulty)
+- **AND** difficulty is never rendered on the card
 
 #### Scenario: Unposted question needs no block surgery
 

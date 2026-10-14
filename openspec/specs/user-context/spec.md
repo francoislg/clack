@@ -1,7 +1,7 @@
 # user-context Specification
 
 ## Purpose
-TBD - created by archiving change add-user-context. Update Purpose after archive.
+Covers the opt-in `fetchUserNames` setting that resolves Slack user names and timezones through a cached `users.info` lookup, attaches those names to thread-context messages, and formats each speaker in the Claude prompt with a display-name, username, generic, or bot fallback.
 ## Requirements
 ### Requirement: User Name Configuration
 The system SHALL provide a configuration option to enable or disable username fetching.

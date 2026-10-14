@@ -98,19 +98,9 @@ The system SHALL ship default instruction files in role directories under `data/
 - **WHEN** a session with `response-rendering` attached assembles its prompt
 - **THEN** the cascade resolver loads the operator's version in preference to the shipped file at `data/default_configuration/user/topics/response-rendering/block-kit-formatting.md`
 
-## ADDED Requirements
-
 ### Requirement: Language Directive Injection in User-Facing Prompt Composition
 
-When the configured language is not `"en"`, the user-facing system prompt composition pipeline (`buildSystemPrompt`) SHALL inject the language directive defined by the `localization` capability into the assembled prompt.
-
-The directive SHALL be:
-- Injected on every user-facing prompt path: Q&A queries (reactions, DMs, mentions, assistant), change-workflow runs (worker mode), scheduled-cron runs, plugin-triggered runs, follow-up runs, and PR-comment review runs.
-- Omitted from the pre-analysis prompt path (which produces internal triage reasoning, never shown to users).
-- Placed at the top of the assembled prompt, before any role-cascaded behavioral instructions, so that it functions as a top-level constraint rather than a tail addendum.
-- Composed by reading the configured language code from `getConfig().language`, looking up the language metadata (EN name, native name) from the localization language registry, and rendering the directive template.
-
-When the configured language is `"en"` (or absent), the prompt composition pipeline SHALL produce a prompt byte-identical to its pre-localization output. The directive renderer SHALL NOT emit blank lines, separators, or anchor comments when the directive is omitted.
+When the configured language is not `"en"`, the user-facing prompt pipeline (`buildSystemPrompt`) SHALL inject the `localization` capability's language directive at the top of the assembled prompt, before any role-cascaded behavioral instructions, on every user-facing prompt path, and omit it from the pre-analysis path. When the language is `"en"` (or absent), the pipeline SHALL produce a prompt byte-identical to its pre-localization output.
 
 #### Scenario: Directive injected on Q&A path when language is "fr"
 
@@ -118,6 +108,19 @@ When the configured language is `"en"` (or absent), the prompt composition pipel
 - **WHEN** `buildSystemPrompt` is called for a DM, mention, reaction, or assistant Q&A run
 - **THEN** the resulting prompt contains the rendered language directive
 - **AND** the directive is positioned at the top of the assembled prompt, before any role-cascaded instructions
+- **AND** it therefore functions as a top-level constraint rather than a tail addendum
+
+#### Scenario: Directive injected on follow-up and PR-comment review runs
+
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** a follow-up run or a PR-comment review run assembles its prompt
+- **THEN** the assembled prompt contains the rendered language directive
+
+#### Scenario: Directive composed from the configured language code
+
+- **GIVEN** the configured language is `"fr"`
+- **WHEN** the directive is composed
+- **THEN** the language code is read from `getConfig().language`, the language metadata (EN name, native name) is looked up in the localization language registry, and the directive template is rendered
 
 #### Scenario: Directive injected on change-workflow path when language is "fr"
 

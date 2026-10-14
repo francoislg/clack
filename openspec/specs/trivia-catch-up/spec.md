@@ -42,12 +42,13 @@ For each game, when `sdk.missedRuns` reports at least one missed occurrence for 
 
 ### Requirement: Missed Question Fires Only Inside The Recovery Window
 
-For each game with at least one missed `:question` occurrence, the handler SHALL fire the question via `sdk.runCronJobNow` ONLY IF both guards pass, computed with `cron-parser` in the game's timezone against the game's *deadline cron* (`lockCron` when the game has one, otherwise `revealCron`):
+For each game with at least one missed `:question` occurrence, the handler SHALL fire the question via `sdk.runCronJobNow` ONLY IF both recovery-window guards pass, computed with `cron-parser` in the game's timezone against the game's *deadline cron* (`lockCron` when the game has one, otherwise `revealCron`). At most ONE catch-up question fire SHALL happen per game per boot, regardless of how many occurrences were missed.
 
-- **(a)** the next regular `questionCron` occurrence is AFTER the next deadline occurrence (no natural fire will cover the current round), and
-- **(b)** `now + 2 hours` is at or before the next deadline occurrence (players still have time to answer).
+#### Scenario: The two recovery-window guards
 
-At most ONE catch-up question fire SHALL happen per game per boot, regardless of how many occurrences were missed.
+- **WHEN** the handler evaluates a missed `:question` occurrence
+- **THEN** guard **(a)** requires the next regular `questionCron` occurrence to be AFTER the next deadline occurrence (no natural fire will cover the current round)
+- **AND** guard **(b)** requires `now + 2 hours` to be at or before the next deadline occurrence (players still have time to answer)
 
 #### Scenario: Short outage recovers the day
 

@@ -58,7 +58,17 @@ In `read` mode the tool server SHALL register `read_list` and `get_list_item` fo
 
 ### Requirement: List reference parsing
 
-Every List tool acting on an existing List SHALL accept a List file id or a Slack List URL and SHALL resolve it to the List file id. A URL carrying a `record_id` SHALL also yield that item id. A Slack reference of another kind (a canvas, an image, another file, or a message permalink) SHALL return an error naming its kind and its reader tool, e.g. "is a Slack canvas: use read_canvas"; a file id SHALL learn its kind through a lookup that runs the requester access check. A value that is no Slack reference SHALL be refused without a Slack call.
+Every List tool acting on an existing List SHALL accept a List file id or a Slack List URL and SHALL resolve it to the List file id; a URL carrying a `record_id` SHALL also yield that item id. A Slack reference of another kind SHALL return an error naming its kind and its reader tool. A value that is no Slack reference SHALL be refused without a Slack call.
+
+#### Scenario: Other reference kinds
+
+- **WHEN** the list argument is a canvas, an image, another file, or a message permalink
+- **THEN** the tool returns an error naming its kind and its reader tool, e.g. "is a Slack canvas: use read_canvas"
+
+#### Scenario: File id kind lookup
+
+- **WHEN** the list argument is a file id
+- **THEN** the tool learns its kind through a lookup that runs the requester access check
 
 #### Scenario: List URL
 
@@ -111,13 +121,19 @@ Every List tool acting on an existing List SHALL run the requester file-access c
 
 ### Requirement: Reading a List
 
-`read_list` SHALL return the List's title, its columns (name, type, and option labels for select columns) and one page of items, each with its id and its cells keyed by column name. Select cells SHALL be rendered as option labels. A cell of a type the translation does not model SHALL be rendered from Slack's plain-text value. The page size SHALL default to 50 and be capped at 100, and the result SHALL carry the next cursor when more items exist. The page SHALL hold the List's active items, or its archived items when the caller asks for them. A result longer than 100,000 characters SHALL be cut at an item boundary with a note saying so. `get_list_item` SHALL return one item in the same rendering, taking the item id from its argument or from the URL's `record_id`; with neither it SHALL return an error without a Slack call.
+`read_list` SHALL return the List's title, its columns (name, type, and option labels for select columns) and one page of items, each with its id and its cells keyed by column name, select cells rendered as option labels. `get_list_item` SHALL return one item in the same rendering, taking the item id from its argument or from the URL's `record_id`; with neither it SHALL return an error without a Slack call.
 
 #### Scenario: Read
 
 - **WHEN** the requester may see a List with a `Status` select column and an `Owner` user column
 - **THEN** `read_list` returns both columns with the `Status` option labels
 - **AND** each item shows `Status` as a label and `Owner` as user ids
+
+#### Scenario: Page size and contents
+
+- **WHEN** `read_list` returns a page
+- **THEN** the page size defaults to 50 and is capped at 100
+- **AND** the page holds the List's active items, or its archived items when the caller asks for them
 
 #### Scenario: More items
 
@@ -137,7 +153,7 @@ Every List tool acting on an existing List SHALL run the requester file-access c
 #### Scenario: Oversized result
 
 - **WHEN** a page of items serializes to more than 100,000 characters
-- **THEN** the result is cut at an item boundary with a note telling Claude to page with a smaller limit
+- **THEN** the result is cut at an item boundary with a note saying so, telling Claude to page with a smaller limit
 
 #### Scenario: Get one item
 
@@ -151,7 +167,12 @@ Every List tool acting on an existing List SHALL run the requester file-access c
 
 ### Requirement: Cell translation
 
-Write tools SHALL take cells as `{ column, value }` pairs and SHALL resolve each against the List's schema. A column SHALL be matched by name, case-insensitively, then by key. The value SHALL be coerced to the column's cell type: plain text for text columns, option label or value for select columns, `YYYY-MM-DD` for date columns, user ids or user mentions for user columns, channel ids or channel mentions for channel columns, numbers, booleans, ratings within the column's maximum, emails, phone numbers and link URLs. An unknown column, an ambiguous column, an unknown select option, a value that cannot be coerced, or a column type that cannot be written SHALL be a problem. When any problem exists the tool SHALL write nothing and SHALL return every problem.
+Write tools SHALL take cells as `{ column, value }` pairs and SHALL resolve each against the List's schema, matching a column by name, case-insensitively, then by key, and coercing the value to the column's cell type. An unknown column, an ambiguous column, an unknown select option, a value that cannot be coerced, or a column type that cannot be written SHALL be a problem; with any problem the tool SHALL write nothing and return every problem.
+
+#### Scenario: Coercion by cell type
+
+- **WHEN** a value is coerced to its column's cell type
+- **THEN** it accepts plain text for text columns, option label or value for select columns, `YYYY-MM-DD` for date columns, user ids or user mentions for user columns, channel ids or channel mentions for channel columns, numbers, booleans, ratings within the column's maximum, emails, phone numbers and link URLs
 
 #### Scenario: Select by label
 
@@ -226,7 +247,12 @@ Write tools SHALL take cells as `{ column, value }` pairs and SHALL resolve each
 
 ### Requirement: Deleting items with confirmation
 
-`delete_list_items` SHALL NOT delete anything itself. After the requester file-access check and the bot-access check, it SHALL stage a deletion of up to 50 items of one List, shown to the user as a confirm button, and SHALL return each item's title so the response names what will be deleted. An item id that is not in the List SHALL be refused without staging. A call naming more than 50 items SHALL be refused without staging. The deletion SHALL run only when a user clicks the button, SHALL never be auto-executed, and SHALL run only when the clicking user meets `lists.writeRole` and passes the requester file-access check.
+`delete_list_items` SHALL NOT delete anything itself. After the requester file-access check and the bot-access check, it SHALL stage a deletion of up to 50 items of one List, shown to the user as a confirm button, and SHALL return each item's title so the response names what will be deleted. The deletion SHALL run only when a user clicks the button and SHALL never be auto-executed.
+
+#### Scenario: Click gate
+
+- **WHEN** a user clicks the confirm button
+- **THEN** the deletion runs only when the clicking user meets `lists.writeRole` and passes the requester file-access check
 
 #### Scenario: Staged
 
@@ -238,7 +264,7 @@ Write tools SHALL take cells as `{ column, value }` pairs and SHALL resolve each
 
 - **WHEN** one of the item ids is not in the List
 - **THEN** the tool returns an error naming that id
-- **AND** nothing is staged
+- **AND** nothing is staged (an item id not in the List is refused without staging)
 
 #### Scenario: Marked for automatic execution
 
@@ -273,7 +299,13 @@ Write tools SHALL take cells as `{ column, value }` pairs and SHALL resolve each
 
 ### Requirement: Creating a List
 
-`create_list` SHALL create a List from a name, an optional description, column definitions and an optional todo mode. The first column SHALL be a text column and SHALL be the primary column. Column types SHALL be limited to the writable types, and column names SHALL be unique, case-insensitively. When the session channel is not a DM or group DM, the tool SHALL share the List with that channel at write access. It SHALL record a session access grant for the new List, and SHALL return the List id and permalink. A failed share SHALL NOT fail the tool; the result SHALL carry a warning instead. The tool SHALL NOT transfer ownership or grant access to individual users.
+`create_list` SHALL create a List from a name, an optional description, column definitions and an optional todo mode; the first column SHALL be a text column and the primary column, column types SHALL be limited to the writable types, and column names SHALL be unique, case-insensitively. It SHALL record a session access grant for the List and return its id and permalink. It SHALL NOT transfer ownership or grant access to individual users.
+
+#### Scenario: Shared with the session channel
+
+- **WHEN** the session channel is not a DM or group DM
+- **THEN** the tool shares the List with that channel at write access
+- **AND** a failed share does not fail the tool; the result carries a warning instead
 
 #### Scenario: Created in a channel thread
 

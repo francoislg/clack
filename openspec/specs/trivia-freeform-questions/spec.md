@@ -6,13 +6,13 @@ Support for free-form trivia questions where users submit text answers that are 
 ## Requirements
 ### Requirement: Freeform Answer Format
 
-The trivia plugin SHALL support `"freeform"` as a third value of `TriviaQuestion.answersFormat`, alongside `"boolean"` and `"choice"`. A freeform question carries `expectedAnswer: string` (required, the canonical answer authored at generation time), and MAY carry `acceptableAnswers?: string[]` (variants pre-enumerated by the question author) and `gradingNotes?: string` (a hint to the reveal-time judge about acceptable forms or edge cases). A freeform question SHALL NOT carry `isTrue`, `choices`, or `correctIndex`.
+The trivia plugin SHALL support `"freeform"` as a third value of `TriviaQuestion.answersFormat`, alongside `"boolean"` and `"choice"`. A freeform question SHALL carry `expectedAnswer: string` (required, the canonical answer authored at generation time) and SHALL NOT carry `isTrue`, `choices`, or `correctIndex`.
 
 #### Scenario: Freeform record shape
 
 - **WHEN** a `TriviaQuestion` is written with `answersFormat: "freeform"`
 - **THEN** the record carries `expectedAnswer: string`
-- **AND** MAY carry `acceptableAnswers?: string[]` and `gradingNotes?: string`
+- **AND** MAY carry `acceptableAnswers?: string[]` (variants pre-enumerated by the question author) and `gradingNotes?: string` (a hint to the reveal-time judge about acceptable forms or edge cases)
 - **AND** does NOT carry `isTrue`, `choices`, or `correctIndex`
 
 #### Scenario: Cross-format field rejection
@@ -27,14 +27,13 @@ The trivia plugin SHALL support `"freeform"` as a third value of `TriviaQuestion
 
 ### Requirement: Freeform Answer Submission via Slack Modal
 
-When a question with `answersFormat: "freeform"` is posted, the question card SHALL include a Slack button labelled `Answer` whose `action_id` is `plugin:trivia:freeform-answer:<questionId>`. Clicking the button SHALL open a Slack modal owned by the trivia plugin (`callback_id` = `plugin:trivia:freeform-modal:<questionId>`) containing:
+When a question with `answersFormat: "freeform"` is posted, the question card SHALL include a Slack button labelled `Answer` whose `action_id` is `plugin:trivia:freeform-answer:<questionId>`. Clicking the button SHALL open a Slack modal owned by the trivia plugin (`callback_id` = `plugin:trivia:freeform-modal:<questionId>`) showing the question's `statement` read-only and a single-line text input for the user's answer.
 
-- The question's `statement` rendered read-only.
-- A single-line text input for the user's answer.
-- If the user already has a pending answer (a `SubmittedAnswer` row with `correct === undefined`), the text input SHALL be pre-filled with that prior answer.
-- If the question has been processed (its `processedAt` is set), the modal SHALL render in a locked read-only mode showing the user's prior submission and the judged verdict (when the user submitted) or a "no answer submitted" message (when they did not), and SHALL NOT accept a new submission.
+#### Scenario: Submission writes a private pending row
 
-Submitting the modal SHALL write or update a `SubmittedAnswer` row with `answerText: <input>`, `correct: undefined`, `userId`, `questionId`, and `timestamp`. The trivia plugin SHALL NOT post any public message or reaction reflecting the submission.
+- **WHEN** a user submits the freeform answer modal
+- **THEN** a `SubmittedAnswer` row is written or updated with `answerText: <input>`, `correct: undefined`, `userId`, `questionId`, and `timestamp`
+- **AND** the trivia plugin posts no public message or reaction reflecting the submission
 
 #### Scenario: First-time answer
 
@@ -58,11 +57,13 @@ Submitting the modal SHALL write or update a `SubmittedAnswer` row with `answerT
 
 ### Requirement: Pending Free-Form Answer Storage Semantics
 
-The `SubmittedAnswer` interface SHALL allow `correct?: boolean` to be undefined. `correct === undefined` denotes a pending freeform submission awaiting reveal-time validation. All readers of `SubmittedAnswer.correct` SHALL treat undefined as "exclude from results":
+The `SubmittedAnswer` interface SHALL allow `correct?: boolean` to be undefined, denoting a pending freeform submission awaiting reveal-time validation. All readers of `SubmittedAnswer.correct` SHALL treat undefined as "exclude from results". Boolean and choice answers SHALL write `correct` synchronously at submission time; only freeform submissions ever have `correct === undefined`.
 
-- `computeLeaderboard` aggregation SHALL skip rows with `correct === undefined` entirely — they do NOT increment `totalAnswered` and do NOT increment `totalCorrect`.
-- Answer-history payloads (`getQuestionHistory`, `findPreviousQuestions` if the answer is included) SHALL emit `correct` as an optional boolean and document that absence means "not yet scored."
-- Boolean and choice answers SHALL continue to write `correct` synchronously at submission time as before — only freeform submissions ever have `correct === undefined`.
+#### Scenario: Answer history marks unscored rows
+
+- **WHEN** an answer-history payload (`getQuestionHistory`, `findPreviousQuestions` if the answer is included) includes a pending freeform row
+- **THEN** it emits `correct` as an optional boolean
+- **AND** documents that absence means "not yet scored."
 
 #### Scenario: Pending row excluded from leaderboard
 
@@ -98,14 +99,25 @@ Note: `SubmittedAnswer` rows do not currently carry an explicit `id` field — i
 
 ### Requirement: User-Facing TS-Rendered Strings Are Localized
 
-Every user-facing English literal rendered directly by the trivia plugin's TypeScript code SHALL be replaced with a `sdk.t(key, vars?)` call against a registered plugin dictionary. The plugin SHALL register both `en` and `fr` tables covering at minimum:
+Every user-facing English literal rendered directly by the trivia plugin's TypeScript code SHALL be a `sdk.t(key, vars?)` call against a registered plugin dictionary with both `en` and `fr` tables. When `config.json` `language` is `"fr"`, each surface SHALL render the FR translation; when `"en"` or unset, the EN source. User-authored content (question text, choice labels, user mentions, numeric counts) SHALL remain untranslated.
 
-- **Live roster footer** — `roster.answered_label` (today `📝 *Answered:*`), `roster.no_answers_yet` (today `(no answers yet)`). All four call sites in `buildRosterBlock` / `renderHidden` SHALL emit text composed from `t(...)`.
-- **Boolean question buttons** — `button.true` (today `👍 TRUE`), `button.false` (today `👎 FALSE`).
-- **Freeform question `Answer` button** — `button.answer` (today `Answer`).
-- **Freeform answer modal** — `modal.title_active` (today `Trivia — your answer`), `modal.title_locked` (today `Trivia — answered`), `modal.submit` (today `Submit answer`), `modal.cancel` (today `Cancel`), `modal.close` (today `Close`), `modal.input_label` (today `Your answer`), `modal.input_placeholder` (today `Type your answer`), `modal.input_hint` (today `You can re-open this modal and edit your answer until the reveal.`), `modal.question_header` (today `Question ({category})`), and four verdict lines (`modal.verdict_no_submission`, `modal.verdict_awaiting`, `modal.verdict_correct`, `modal.verdict_incorrect`).
+#### Scenario: Dictionary covers the live roster footer
 
-When `config.json` `language` is `"fr"`, each of these surfaces SHALL render the corresponding FR translation. When `"en"` or unset, each SHALL render the EN source. User-authored content (question text, choice labels, user mentions, numeric counts) SHALL remain untranslated.
+- **WHEN** the trivia plugin registers its `en` and `fr` dictionary tables
+- **THEN** they cover at minimum `roster.answered_label` (EN source `📝 *Answered:*`) and `roster.no_answers_yet` (EN source `(no answers yet)`)
+- **AND** all four call sites in `buildRosterBlock` / `renderHidden` emit text composed from `t(...)`
+
+#### Scenario: Dictionary covers the question buttons
+
+- **WHEN** the trivia plugin registers its `en` and `fr` dictionary tables
+- **THEN** they cover at minimum the boolean question buttons `button.true` (EN source `👍 TRUE`) and `button.false` (EN source `👎 FALSE`)
+- **AND** the freeform question `Answer` button `button.answer` (EN source `Answer`)
+
+#### Scenario: Dictionary covers the freeform answer modal
+
+- **WHEN** the trivia plugin registers its `en` and `fr` dictionary tables
+- **THEN** they cover at minimum `modal.title_active` (EN source `Trivia — your answer`), `modal.title_locked` (EN source `Trivia — answered`), `modal.submit` (EN source `Submit answer`), `modal.cancel` (EN source `Cancel`), `modal.close` (EN source `Close`), `modal.input_label` (EN source `Your answer`), `modal.input_placeholder` (EN source `Type your answer`), `modal.input_hint` (EN source `You can re-open this modal and edit your answer until the reveal.`), and `modal.question_header` (EN source `Question ({category})`)
+- **AND** the four verdict lines `modal.verdict_no_submission`, `modal.verdict_awaiting`, `modal.verdict_correct`, `modal.verdict_incorrect`
 
 #### Scenario: French workspace renders FR roster footer
 
@@ -175,7 +187,7 @@ The reveal payload produced by `process_reveal_answers` for a freeform question 
 
 ### Requirement: Freeform Generation Flow in Scheduled Prompts
 
-The scheduled question-posting prompt SHALL dispatch on `suggestedAnswersFormat × suggestedQuestionType` as a 3×2 matrix: `{boolean, choice, freeform} × {fact, topical}`. The two new freeform flows (`FREEFORM_FACT_FLOW_STEPS`, `FREEFORM_TOPICAL_FLOW_STEPS`) SHALL instruct Claude to write the `statement`, the canonical `expectedAnswer`, and OPTIONALLY enumerate semantic variants in `acceptableAnswers[]` and any tricky-case hints in `gradingNotes`. The topical-freeform path additionally requires the same WebSearch-driven research step and `sourceUrl` capture as other topical flows.
+The scheduled question-posting prompt SHALL dispatch on `suggestedAnswersFormat × suggestedQuestionType` as a 3×2 matrix: `{boolean, choice, freeform} × {fact, topical}`. The freeform flows (`FREEFORM_FACT_FLOW_STEPS`, `FREEFORM_TOPICAL_FLOW_STEPS`) SHALL instruct Claude to write the `statement`, the canonical `expectedAnswer`, and OPTIONALLY semantic variants in `acceptableAnswers[]` and tricky-case hints in `gradingNotes`.
 
 #### Scenario: Fact-freeform generation
 
@@ -188,7 +200,7 @@ The scheduled question-posting prompt SHALL dispatch on `suggestedAnswersFormat 
 
 - **WHEN** `get_ideas` rolls `suggestedAnswersFormat: "freeform"` and `suggestedQuestionType: "topical"`
 - **THEN** the scheduled prompt routes to `FREEFORM_TOPICAL_FLOW_STEPS`
-- **AND** the path runs the WebSearch research step (the same `contextPriority` descent rule as other topical paths)
+- **AND** the path runs the same WebSearch-driven research step as other topical flows (the same `contextPriority` descent rule as other topical paths)
 - **AND** the saved question carries `sourceUrl` (required), `eventDate` (optional), and the freeform fields
 
 ### Requirement: Freeform Question Posting Behavior
@@ -208,19 +220,11 @@ The scheduled question-posting prompt SHALL dispatch on `suggestedAnswersFormat 
 
 ### Requirement: Exact-Match Pre-Check Bypasses the Reveal Judge
 
-Before invoking the per-answer model judge, `judgeAnswer` SHALL run a deterministic exact-match pre-check. The pre-check SHALL normalize the player's `answerText` and compare it for equality against the normalized `expectedAnswer` and the normalized form of every entry in `acceptableAnswers` (when present). On a match, `judgeAnswer` SHALL return `{ correct: true, reason: "exact-match" }` immediately, WITHOUT calling `sdk.askClaude` and WITHOUT entering the retry loop. On no match, the answer SHALL fall through to the existing model judge path unchanged.
-
-Normalization SHALL be maximally conservative to eliminate false-accept risk: it SHALL trim leading/trailing whitespace, lowercase the text, and collapse internal runs of whitespace to a single space. It SHALL NOT remove punctuation and SHALL NOT fold accents or other diacritics. Consequently the pre-check is a strict subset of what the model judge would accept: it can only accept answers the judge would also accept, never reject.
+Before invoking the per-answer model judge, `judgeAnswer` SHALL run a deterministic exact-match pre-check: does the normalized `answerText` equal the normalized `expectedAnswer` or any normalized `acceptableAnswers` entry? On a match it SHALL return `{ correct: true, reason: "exact-match" }` immediately, WITHOUT calling `sdk.askClaude` or entering the retry loop; otherwise the answer SHALL fall through to the model judge unchanged.
 
 #### Scenario: Exact canonical answer skips the model
 
 - **WHEN** a player's `answerText` is `"Paris"` against `expectedAnswer: "Paris"`
-- **THEN** `judgeAnswer` returns `{ correct: true, reason: "exact-match" }`
-- **AND** no `sdk.askClaude` call is made for that answer
-
-#### Scenario: Case- and whitespace-insensitive match skips the model
-
-- **WHEN** a player's `answerText` is `"  the   ROMAN empire "` against `expectedAnswer: "The Roman Empire"`
 - **THEN** `judgeAnswer` returns `{ correct: true, reason: "exact-match" }`
 - **AND** no `sdk.askClaude` call is made for that answer
 
@@ -236,23 +240,36 @@ Normalization SHALL be maximally conservative to eliminate false-accept risk: it
 - **THEN** the exact-match pre-check does not fire
 - **AND** the answer is judged by the existing model path, which returns `correct: true` for the qualifier form as before
 
-#### Scenario: Pre-check never folds materially-different strings together
-
-- **WHEN** a player's `answerText` is `"C"` against `expectedAnswer: "C++"`, or `"5"` against `expectedAnswer: "$5"`, or `"cafe"` against `expectedAnswer: "café"`
-- **THEN** the exact-match pre-check does not fire (punctuation and accents are not stripped)
-- **AND** the answer falls through to the model judge for its decision
-
 #### Scenario: Multi-guess hedge still rejected
 
 - **WHEN** a player's `answerText` is `"Paris or London"` against `expectedAnswer: "Paris"`
 - **THEN** the exact-match pre-check does not fire (the strings are not equal after normalization)
 - **AND** the model judge returns `correct: false` with reason `multiple-guess` as before
 
+### Requirement: Exact-Match Normalization Is Conservative
+
+The exact-match normalization SHALL be maximally conservative to eliminate false-accept risk: it SHALL trim leading/trailing whitespace, lowercase, and collapse internal whitespace runs to a single space. It SHALL NOT remove punctuation or fold accents or other diacritics, so the pre-check is a strict subset of what the model judge would accept: it can only accept answers the judge would also accept, never reject.
+
+#### Scenario: Case- and whitespace-insensitive match skips the model
+
+- **WHEN** a player's `answerText` is `"  the   ROMAN empire "` against `expectedAnswer: "The Roman Empire"`
+- **THEN** `judgeAnswer` returns `{ correct: true, reason: "exact-match" }`
+- **AND** no `sdk.askClaude` call is made for that answer
+
+#### Scenario: Pre-check never folds materially-different strings together
+
+- **WHEN** a player's `answerText` is `"C"` against `expectedAnswer: "C++"`, or `"5"` against `expectedAnswer: "$5"`, or `"cafe"` against `expectedAnswer: "café"`
+- **THEN** the exact-match pre-check does not fire (punctuation and accents are not stripped)
+- **AND** the answer falls through to the model judge for its decision
+
 ### Requirement: Per-Answer Reveal-Time Judging via Small Model
 
-`process_reveal_answers` SHALL detect freeform questions within the batch it is about to process. For every freeform question, it SHALL collect all pending `SubmittedAnswer` rows (those with `correct === undefined`), group them by normalized answer text (the normalization the exact-match pre-check uses), and judge EACH DISTINCT answer with its OWN `sdk.askClaude` call — there is NO batched prompt and NO echoed per-row key. The verdict for a distinct answer SHALL be applied to every submission in its group via `updateAnswer`. When the judge yields no verdict for a group after its retries, every submission in the group SHALL stay pending. The model SHALL be a small/fast Claude model (Haiku-class), except for a question stamped `judgeLeniency: "evaluate"`, which SHALL be judged by a Sonnet-tier model (per `trivia-judge-leniency`). The per-answer prompt SHALL include the question's `statement`, `expectedAnswer`, `acceptableAnswers[]` (if any), `gradingNotes` (if any), the resolved `judgeInstructions` (if any, per `trivia-judge-instructions`), and the single `answerText` under judgment. The model SHALL return a single verdict `{ correct: boolean, reason?: string, explanation: string }`, where `explanation` is one sentence (at most 200 characters) naming the clue, rule, or key match that decided the verdict, for accepted and rejected answers alike; it is stored as `judgeExplanation` per `trivia-reveal-processor`. Per-answer calls MAY run with bounded concurrency.
+For every freeform question in its batch, `process_reveal_answers` SHALL collect all pending `SubmittedAnswer` rows (`correct === undefined`), group them by normalized answer text (the exact-match pre-check's normalization), and judge EACH DISTINCT answer with its OWN `sdk.askClaude` call — NO batched prompt and NO echoed per-row key. The verdict SHALL be applied to every submission in its group via `updateAnswer`.
 
-The judge SHALL accept correct answers regardless of the natural language in which the user types them. When `answerText` is an unambiguous translation of `expectedAnswer` or any entry in `acceptableAnswers[]` — including translations of named entities (cities, countries, people, works), common nouns, and direct translations of free-form descriptions — the judge SHALL return `correct: true`. This cross-language acceptance SHALL NOT override any other rule: multi-guess hedges, too-broad answers, out-of-tolerance values, and ambiguous translations all continue to be rejected with their existing reasons.
+#### Scenario: Per-answer calls run with bounded concurrency
+
+- **WHEN** a freeform question has several distinct pending answers
+- **THEN** the per-answer judge calls MAY run with bounded concurrency
 
 #### Scenario: One judge call per distinct answer
 
@@ -267,11 +284,6 @@ The judge SHALL accept correct answers regardless of the natural language in whi
 - **THEN** exactly one judge call is made for the pair
 - **AND** both rows receive the same verdict, reason, and explanation
 
-#### Scenario: Judge prompt asks for an explanation
-
-- **WHEN** a judge prompt is built for any `judgeLeniency` preset
-- **THEN** its output rules require an `explanation` of one sentence, at most 200 characters
-
 #### Scenario: Group with no verdict stays pending
 
 - **WHEN** the judge exhausts its retries for a group of three identical answers
@@ -281,8 +293,8 @@ The judge SHALL accept correct answers regardless of the natural language in whi
 #### Scenario: Evaluate question uses the stronger model
 
 - **WHEN** an answer to a question stamped `judgeLeniency: "evaluate"` reaches the model judge
-- **THEN** the call uses the Sonnet-tier judge model
-- **AND** an answer to a `strict`, `strict-with-typos`, or `lenient` question uses the Haiku-class judge model
+- **THEN** the call uses the Sonnet-tier judge model (per `trivia-judge-leniency`)
+- **AND** an answer to a `strict`, `strict-with-typos`, or `lenient` question uses the small/fast Haiku-class judge model
 
 #### Scenario: No freeform questions in batch
 
@@ -319,6 +331,31 @@ The judge SHALL accept correct answers regardless of the natural language in whi
 - **THEN** the judge returns `correct: true` because `1995` is inside the inclusive window
 - **AND** the resulting `SubmittedAnswer` is updated with `correct: true`
 
+### Requirement: Per-Answer Judge Prompt and Verdict
+
+Each per-answer judge prompt SHALL include the question's `statement`, `expectedAnswer`, `acceptableAnswers[]` (if any), `gradingNotes` (if any), the resolved `judgeInstructions` (if any, per `trivia-judge-instructions`), and the single `answerText` under judgment. The model SHALL return a single verdict `{ correct: boolean, reason?: string, explanation: string }`.
+
+#### Scenario: Prompt carries the question context and one answer
+
+- **WHEN** a judge prompt is built for a freeform answer
+- **THEN** it contains the question's `statement`, `expectedAnswer`, any `acceptableAnswers[]`, any `gradingNotes`, any resolved `judgeInstructions`, and that single `answerText`
+
+#### Scenario: Judge prompt asks for an explanation
+
+- **WHEN** a judge prompt is built for any `judgeLeniency` preset
+- **THEN** its output rules require an `explanation` of one sentence, at most 200 characters
+- **AND** the `explanation` names the clue, rule, or key match that decided the verdict, for accepted and rejected answers alike
+- **AND** it is stored as `judgeExplanation` per `trivia-reveal-processor`
+
+### Requirement: Cross-Language Answer Acceptance
+
+The judge SHALL accept correct answers regardless of the natural language in which the user types them, returning `correct: true` when `answerText` is an unambiguous translation of `expectedAnswer` or any `acceptableAnswers[]` entry. This SHALL NOT override any other rule: multi-guess hedges, too-broad answers, out-of-tolerance values, and ambiguous translations SHALL still be rejected with their existing reasons.
+
+#### Scenario: Translation kinds covered
+
+- **WHEN** `answerText` is an unambiguous translation of a named entity (city, country, person, work), a common noun, or a direct translation of a free-form description
+- **THEN** the judge returns `correct: true`
+
 #### Scenario: Cross-language named entity accepted
 
 - **WHEN** the judge sees an `answerText` of `"Empire romain"` against `expectedAnswer: "Roman Empire"` (with no `acceptableAnswers` entries)
@@ -338,9 +375,7 @@ The judge SHALL accept correct answers regardless of the natural language in whi
 
 ### Requirement: Resilient Verdict Resolution — Re-Ask and Never Score a Dropped Verdict Wrong
 
-The judge SHALL parse each response strictly to `{ correct: boolean, reason?: string }`, and SHALL additionally keep `explanation` when it is a non-empty string (trimmed, cut to 200 characters). A missing, empty, or non-string `explanation` SHALL be treated as absent and SHALL NOT make the response unparseable or trigger a re-ask. When a response is not parseable into that shape (malformed JSON, missing or non-boolean `correct`), or the call itself errors, the judge SHALL re-ask the model up to a bounded retry budget before giving up on that submission. A dropped or malformed verdict SHALL NEVER be committed as `correct: false`.
-
-When the retry budget is exhausted for a submission, the reveal SHALL leave that row pending (`correct` remains undefined), SHALL NOT stamp the question's `processedAt`, and SHALL surface an error for the question. Because reveal selection re-picks rows with `correct === undefined`, a subsequent reveal run SHALL re-judge only the still-pending submissions. One unresolved submission SHALL NOT block judging of the other submissions, and the reveal flow SHALL continue processing the rest of the batch.
+The judge SHALL parse each response strictly to `{ correct: boolean, reason?: string }`, also keeping `explanation` when it is a non-empty string (trimmed, cut to 200 characters). On an unparseable response (malformed JSON, missing or non-boolean `correct`) or a call error, the judge SHALL re-ask up to a bounded retry budget before giving up on that submission. A dropped or malformed verdict SHALL NEVER be committed as `correct: false`.
 
 #### Scenario: Re-ask on a malformed verdict, then succeed
 
@@ -353,6 +388,17 @@ When the retry budget is exhausted for a submission, the reveal SHALL leave that
 
 - **WHEN** the judge's first response is `{ "correct": true }` with no `explanation`
 - **THEN** the verdict is applied after that single call, with no re-ask
+- **AND** an empty or non-string `explanation` is likewise treated as absent and does not make the response unparseable or trigger a re-ask
+
+### Requirement: Exhausted Judge Retries Leave Rows Pending
+
+When the retry budget is exhausted for a submission, the reveal SHALL leave that row pending (`correct` remains undefined), SHALL NOT stamp the question's `processedAt`, and SHALL surface an error for the question. One unresolved submission SHALL NOT block judging of the other submissions, and the reveal flow SHALL continue processing the rest of the batch.
+
+#### Scenario: Next reveal re-judges only pending rows
+
+- **GIVEN** a reveal run left some submissions pending after exhausting their retries
+- **WHEN** a subsequent reveal run selects rows (reveal selection re-picks rows with `correct === undefined`)
+- **THEN** only the still-pending submissions are re-judged
 
 #### Scenario: Exhausted retries leave the row pending, not wrong
 
@@ -364,11 +410,7 @@ When the retry budget is exhausted for a submission, the reveal SHALL leave that
 
 ### Requirement: Shape-Specific Judge Prompts
 
-The per-answer judge's system prompt SHALL be composed of a shared core (commit-to-a-single-answer rule, the universal integrity guards — reject multi-guess, reject too-broad, reject materially-different, treat acceptable variants as additional correct, honor grading Notes — and the strict-JSON output contract), PLUS a matching-forgiveness block selected by the question's resolved `judgeLeniency` preset (see the `trivia-judge-leniency` capability), PLUS one shape rule block selected by the question's `freeformAnswerShape`. The leniency preset and the shape block are orthogonal: the preset governs how forgiving string matching is; the shape block governs value semantics for that shape.
-
-The `date` block SHALL state that a stated tolerance window is inclusive of both endpoints and that the answer's format (bare year, decade form, explicit range) does not matter as long as the value falls in the window. The `name` / `place` / `title` block SHALL state unambiguous cross-language acceptance and its shape-specific guards (accept synonyms and reasonable variants; reject too-broad answers). Typo tolerance SHALL NOT be hardcoded in the shape block: it is contributed by the `strict-with-typos` preset (the default) and is absent under the `strict` preset. Each block SHALL omit rules irrelevant to its shape.
-
-The resolved preset SHALL be read from the question record's `judgeLeniency` stamp, defaulting to `strict-with-typos` when the stamp is absent.
+The judge's system prompt SHALL be a shared core (commit-to-a-single-answer rule, the universal integrity guards — reject multi-guess, too-broad, materially-different; treat acceptable variants as additional correct; honor grading Notes — and the strict-JSON output contract), PLUS a matching-forgiveness block selected by the resolved `judgeLeniency` preset (see `trivia-judge-leniency`), PLUS one shape rule block selected by `freeformAnswerShape`.
 
 #### Scenario: Date question uses the inclusive-tolerance block
 
@@ -379,7 +421,7 @@ The resolved preset SHALL be read from the question record's `judgeLeniency` sta
 #### Scenario: Name/place/title question uses the named-entity block
 
 - **WHEN** the judge prompt is built for a question with `freeformAnswerShape` of `name`, `place`, or `title`
-- **THEN** the system prompt states unambiguous cross-language acceptance and the named-entity guards (synonyms accepted, too-broad rejected)
+- **THEN** the system prompt states unambiguous cross-language acceptance and the named-entity guards (synonyms and reasonable variants accepted, too-broad rejected)
 
 #### Scenario: Default preset preserves typo tolerance
 
@@ -393,9 +435,29 @@ The resolved preset SHALL be read from the question record's `judgeLeniency` sta
 - **THEN** the matching-forgiveness block omits the typo tolerance
 - **AND** still forgives case, numeral↔word substitution, decade form, and singular/plural variants
 
+### Requirement: Leniency Preset and Shape Block Are Orthogonal
+
+The judge's leniency preset and shape block SHALL be orthogonal: the preset governs how forgiving string matching is; the shape block governs value semantics for that shape. Typo tolerance SHALL NOT be hardcoded in a shape block, and each shape block SHALL omit rules irrelevant to its shape. The resolved preset SHALL be read from the question record's `judgeLeniency` stamp, defaulting to `strict-with-typos` when the stamp is absent.
+
+#### Scenario: Shape block carries no typo tolerance
+
+- **WHEN** the judge prompt is built for a question of any `freeformAnswerShape`
+- **THEN** the shape block contains no typo-tolerance rule and no rule irrelevant to its shape
+- **AND** typo tolerance is contributed by the `strict-with-typos` preset (the default) and is absent under the `strict` preset
+
+#### Scenario: Unstamped question uses the default preset
+
+- **WHEN** the judge prompt is built for a question record with no `judgeLeniency` stamp
+- **THEN** the matching-forgiveness block is the `strict-with-typos` block
+
 ### Requirement: Freeform Re-Judging in Reprocess Mode
 
-When `compute_answers` runs in reprocess mode (per `trivia-reveal-processor`) for a freeform question, the per-answer reveal judge SHALL be re-run against EVERY one of the question's RETAINED `answerText` rows using the question's re-stamped `judgeLeniency`, overwriting each row's derived verdict (`correct`, `judgeReason`) in place. No separate reset pass is performed — selecting all rows for judging and writing the new verdict supersedes the prior one; a row whose new verdict carries no reason has its `judgeReason` cleared. The stored `answerText` SHALL NOT be modified or deleted. The exact-match pre-check SHALL still short-circuit deterministically before the model judge. This whole-set re-judging SHALL occur ONLY in reprocess mode; default reveal SHALL continue to judge only never-judged (`correct === undefined`) rows and SHALL NOT touch already-judged verdicts.
+When `compute_answers` runs in reprocess mode (per `trivia-reveal-processor`) for a freeform question, the per-answer reveal judge SHALL re-run against EVERY RETAINED `answerText` row using the re-stamped `judgeLeniency`, overwriting each row's derived verdict (`correct`, `judgeReason`) in place, with no separate reset pass. The stored `answerText` SHALL NOT be modified or deleted. This whole-set re-judging SHALL occur ONLY in reprocess mode.
+
+#### Scenario: Exact-match pre-check still short-circuits on reprocess
+
+- **WHEN** a retained row is re-judged in reprocess mode
+- **THEN** the exact-match pre-check still short-circuits deterministically before the model judge
 
 #### Scenario: Reprocess re-judges a previously-judged freeform answer in place
 

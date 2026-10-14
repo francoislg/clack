@@ -1,15 +1,11 @@
 # trivia-perfect-rounds-award Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-perfect-rounds-award. Update Purpose after archive.
+An optional trivia season-finale bonus medal for the player(s) with the most perfect rounds (clean sweeps of fires of at least 3 questions) across the season, configured by a `perfectRoundsAward` knob that cascades season → game → workspace.
 ## Requirements
 ### Requirement: Perfect-rounds award cascading knob
 
 The Trivia plugin SHALL expose an optional `perfectRoundsAward` knob of shape `{ enabled: boolean }` on three configuration tiers — workspace (`TriviaConfig`), game (`TriviaGame`), and season (`SeasonEntry`). The knob SHALL resolve through a dedicated resolver (`resolvePerfectRoundsAward`) with whole-value replace per tier in the cascade order `season → game → workspace → built-in default`. The built-in default SHALL be `{ enabled: false }`.
-
-The knob SHALL NOT be a `CascadeAxes` member: it has no slot tier, and it is never rolled by `get_ideas` nor stamped by `save_question`. Each tier's value SHALL be validated by a zod validator; a graceful reader SHALL treat an absent or malformed value as unset at that tier.
-
-When the resolved value is `{ enabled: false }` at every tier (i.e. the default), season-finale behavior SHALL be byte-identical to trivia without this feature.
 
 #### Scenario: Season overrides game overrides workspace
 
@@ -20,19 +16,42 @@ When the resolved value is `{ enabled: false }` at every tier (i.e. the default)
 
 - **WHEN** no tier sets `perfectRoundsAward`
 - **THEN** the resolver returns `{ enabled: false }` and the season finale renders no bonus medal
+- **AND** when the resolved value is `{ enabled: false }` at every tier, season-finale behavior is byte-identical to trivia without this feature
 
 #### Scenario: Malformed persisted value is ignored gracefully
 
 - **WHEN** a tier's persisted `perfectRoundsAward` fails validation
 - **THEN** that tier is treated as unset (the reader does not throw and does not wipe other state)
 
+### Requirement: Perfect-rounds award is a structural knob
+
+The `perfectRoundsAward` knob SHALL NOT be a `CascadeAxes` member: it has no slot tier, and it is never rolled by `get_ideas` nor stamped by `save_question`. Each tier's value SHALL be validated by a zod validator; a graceful reader SHALL treat an absent or malformed value as unset at that tier.
+
+#### Scenario: Not rolled or stamped at generation
+
+- **WHEN** `get_ideas` rolls a question's axes and `save_question` stores it
+- **THEN** no `perfectRoundsAward` value is rolled or stamped on the question record
+- **AND** no slot tier is consulted when resolving `perfectRoundsAward`
+
+#### Scenario: Absent value is unset at that tier
+
+- **WHEN** a tier has no `perfectRoundsAward` value
+- **THEN** the graceful reader treats that tier as unset and resolution falls through to the next tier
+
 ### Requirement: Season-wide perfect-round aggregation
 
-At the season finale (`process_reveal_answers` when `seasonStatus.isLastFireOfSeason` is true) AND only when the resolved `perfectRoundsAward.enabled` is true, the reveal processor SHALL tally each player's perfect rounds across the current season.
+At the season finale (`process_reveal_answers` when `seasonStatus.isLastFireOfSeason` is true) AND only when the resolved `perfectRoundsAward.enabled` is true, the reveal processor SHALL tally each player's perfect rounds across the current season. The champion SHALL be the player(s) with the maximum perfect-round count; ties SHALL all be returned.
 
-A "fire" SHALL be the set of revealed questions (`processedAt` set) belonging to the current season (`season === seasonStatus.currentSlug`) that share a `batchId`. A question with an undefined `batchId` SHALL form its own singleton fire. A player SHALL earn one perfect round for a fire IFF the fire contains at least `PERFECT_ROUND_MIN_QUESTIONS` (3) questions AND the player answered every question in that fire correctly. The same dedupe and exclusion rules as the per-fire round summary SHALL apply: at most one credit per (question, player), and synthetic team owner keys (`team:` prefix) SHALL be excluded so the tally is an individual honor.
+#### Scenario: Tally reuses leaderboard data
 
-The champion SHALL be the player(s) with the maximum perfect-round count. Ties SHALL all be returned. The tally SHALL use data already loaded for the leaderboard (questions and scored answers); it SHALL NOT introduce new persistence.
+- **WHEN** the perfect-round tally runs
+- **THEN** it uses data already loaded for the leaderboard (questions and scored answers)
+- **AND** it introduces no new persistence
+
+#### Scenario: Same dedupe and exclusion rules as the round summary
+
+- **WHEN** a player has more than one credit for the same question
+- **THEN** at most one credit per (question, player) counts, the same dedupe rule as the per-fire round summary
 
 #### Scenario: Tally counts only ≥3-question clean sweeps
 
@@ -47,7 +66,21 @@ The champion SHALL be the player(s) with the maximum perfect-round count. Ties S
 #### Scenario: Team owner keys are excluded
 
 - **WHEN** the season ran in `byTeam` answering mode
-- **THEN** synthetic `team:<name>` rows are excluded from the perfect-round tally (the award reflects individual players only)
+- **THEN** synthetic `team:<name>` rows (`team:` prefix owner keys) are excluded from the perfect-round tally, the same exclusion rule as the per-fire round summary, so the award is an individual honor
+
+### Requirement: Perfect round per fire
+
+A "fire" SHALL be the set of revealed questions (`processedAt` set) belonging to the current season (`season === seasonStatus.currentSlug`) that share a `batchId`; a question with an undefined `batchId` SHALL form its own singleton fire. A player SHALL earn one perfect round for a fire IFF the fire contains at least `PERFECT_ROUND_MIN_QUESTIONS` (3) questions AND the player answered every question in that fire correctly.
+
+#### Scenario: Fires group revealed current-season questions by batchId
+
+- **WHEN** the tally groups questions into fires
+- **THEN** only revealed questions (`processedAt` set) with `season === seasonStatus.currentSlug` are included, grouped by shared `batchId`
+
+#### Scenario: One miss forfeits the fire
+
+- **WHEN** a player answered every question of a 4-question fire but one correctly
+- **THEN** that fire earns the player no perfect round
 
 ### Requirement: Perfect-rounds champion finale payload
 
@@ -80,12 +113,13 @@ When the perfect-rounds aggregation runs and the maximum count is at least 1, `p
 
 ### Requirement: Finale bonus-medal rendering
 
-The season-finale prompt (the SEASON FINALE LAYOUT in the scheduled reveal prompt and the `FINALE_TONE_CONTENT` topic instruction) SHALL direct Claude to render a bonus 🎖️ medal for `seasonStatus.perfectRoundsChampion` when the field is present. The medal SHALL use the 🎖️ glyph (distinct from the podium's 🥇🥈🥉), name the champion(s) per the payload's `tagPlayers` mention policy, and list all tied players together. When `perfectRoundsChampion` is absent, the prompt SHALL render no bonus-medal line. The bonus medal SHALL NOT alter the points podium, the participation tail, the leaderboard table, or any scoring.
+The season-finale prompt (the SEASON FINALE LAYOUT in the scheduled reveal prompt and the `FINALE_TONE_CONTENT` topic instruction) SHALL direct Claude to render a bonus 🎖️ medal for `seasonStatus.perfectRoundsChampion` when the field is present, and no bonus-medal line when it is absent. The bonus medal SHALL NOT alter the points podium, the participation tail, the leaderboard table, or any scoring.
 
 #### Scenario: Prompt renders the bonus medal when the champion is present
 
 - **WHEN** the finale payload includes `perfectRoundsChampion`
 - **THEN** the reveal prompt instructs Claude to award a 🎖️ bonus medal to those player(s), separate from the points podium
+- **AND** the medal uses the 🎖️ glyph (distinct from the podium's 🥇🥈🥉), names the champion(s) per the payload's `tagPlayers` mention policy, and lists all tied players together
 
 #### Scenario: Prompt renders nothing when the champion is absent
 

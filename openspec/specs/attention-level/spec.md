@@ -5,7 +5,7 @@ Per-conversation attention dial that controls Clack's engagement level for auto-
 ## Requirements
 ### Requirement: Attention Level Dial
 
-The system SHALL store a per-conversation **attention level** on each session as the single source of truth for thread engagement, with the value space `"always" | "high" | "medium" | "low" | "off"`. The field `attentionLevel` SHALL be persisted in `context.json`. A session is engaged when its level is not `"off"`; the system SHALL expose this as a derivation `isEngaged(session) := (attentionLevel ?? "medium") !== "off"`. There SHALL be no separate `autoResponseActive` boolean — engagement is `attentionLevel !== "off"`.
+The system SHALL store a per-conversation **attention level** on each session as the single source of truth for thread engagement, with the value space `"always" | "high" | "medium" | "low" | "off"`, persisted as `attentionLevel`. A session is engaged when its level is not `"off"`; the system SHALL expose this as a derivation `isEngaged(session) := (attentionLevel ?? "medium") !== "off"`. There SHALL be no separate `autoResponseActive` boolean.
 
 #### Scenario: Level persisted on the session
 
@@ -129,7 +129,7 @@ When deciding whether a brand-new top-level message that matched an auto-respond
 
 The system SHALL reset a disengaged session's attention level to `"medium"` when it is re-engaged by an @mention or a change-thread action button click.
 
-#### Scenario: Mention re-engages an off thread to medium
+#### Scenario: Mention re-engages an off thread
 
 - **WHEN** a user @mentions Clack in a thread whose session has `attentionLevel === "off"`
 - **THEN** the session's `attentionLevel` is set to `"medium"`
@@ -207,11 +207,26 @@ The system SHALL expose the attention dial for both read and write wherever a tr
 
 ### Requirement: Attention Level Is Described By Its Real Scope
 
-Every surface that describes the attention dial to a human or to Claude SHALL describe it as governing **thread follow-up** — how Clack treats replies in a thread it is engaged with — and SHALL NOT describe it as governing how eagerly Clack responds in general.
+Every surface that describes the attention dial to a human or to Claude SHALL describe it as governing **thread follow-up** — how Clack treats replies in a thread it is engaged with — and SHALL NOT describe it as governing how eagerly Clack responds in general. Where the levels are enumerated for selection, `"always"` SHALL be presented as the **unfiltered** option rather than the most attentive one.
 
-This matches the dial's actual effect. A matched auto-respond rule without `preAnalysisContext` fires on its triggering message unconditionally; the rule's `attentionLevel` is not consulted there. A rule with `preAnalysisContext` screens its triggering message with the pre-analysis classifier, and the level only tunes that classifier's lean, with `"always"` capped to `"high"` (see "Channel-Engagement Gate Caps Always to High") — so `"always"` never lets the triggering message bypass the screen. Beyond that, the level is read when seeding the session, after which it governs thread replies. Describing `"always"` as the eager or most reliable rung is therefore misleading: it does not make Clack answer the trigger any more reliably than `"high"`, it removes the filter on subsequent thread chatter.
+#### Scenario: Trigger without pre-analysis ignores the level
 
-Where the levels are enumerated for selection, `"always"` SHALL be presented as the **unfiltered** option rather than the most attentive one.
+- **GIVEN** a matched auto-respond rule without `preAnalysisContext`
+- **WHEN** its triggering message arrives
+- **THEN** the rule fires on it unconditionally and the rule's `attentionLevel` is not consulted there
+
+#### Scenario: Trigger with pre-analysis is always screened
+
+- **GIVEN** a matched auto-respond rule with `preAnalysisContext`
+- **WHEN** its triggering message arrives
+- **THEN** the pre-analysis classifier screens it and the level only tunes that classifier's lean, with `"always"` capped to `"high"` (see "Channel-Engagement Gate Caps Always to High")
+- **AND** `"always"` never lets the triggering message bypass the screen
+
+#### Scenario: Level governs thread replies after seeding
+
+- **WHEN** a rule seeds a session
+- **THEN** the level is read when seeding the session, after which it governs thread replies
+- **AND** `"always"` does not make Clack answer the trigger any more reliably than `"high"`; it removes the filter on subsequent thread chatter, so describing it as the eager or most reliable rung is misleading
 
 #### Scenario: Home Tab option text describes follow-up behaviour
 

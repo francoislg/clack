@@ -6,12 +6,13 @@ Built-in, overridable, lazily-loaded procedure skills for the Changes Workflow w
 ## Requirements
 ### Requirement: Worker-Skill Storage and Two-Tier Resolution
 
-The system SHALL recognize **worker skills** as `SKILL.md` files resolved through the existing two-tier instruction chain, where `configuration/<path>` overrides `default_configuration/<path>`. A worker skill SHALL be addressable in two scopes:
+The system SHALL recognize **worker skills** as `SKILL.md` files resolved through the existing two-tier instruction chain, where `configuration/<path>` overrides `default_configuration/<path>`. A worker skill SHALL be addressable in two scopes: **Global** (`skills/<slug>/SKILL.md`) and **Per-repo** (`{repo}/skills/<slug>/SKILL.md`). When the same `<slug>` resolves in both scopes for a given run, the **per-repo** skill SHALL win.
 
-- **Global**: `skills/<slug>/SKILL.md`
-- **Per-repo**: `{repo}/skills/<slug>/SKILL.md`, where `{repo}` is the run's repository name.
+#### Scenario: Per-repo paths live in the config tree
 
-When the same `<slug>` resolves in both scopes for a given run, the **per-repo** skill SHALL win. Within a single scope, a file under `configuration/` SHALL mask the same-path file under `default_configuration/`. Resolution SHALL use the same path semantics as `{repo}/changes_instructions.md` (config tree, not the repository checkout).
+- **WHEN** a per-repo worker skill is resolved
+- **THEN** `{repo}` is the run's repository name
+- **AND** resolution uses the same path semantics as `{repo}/changes_instructions.md` (config tree, not the repository checkout)
 
 #### Scenario: Built-in global skill resolves from default_configuration
 
@@ -23,7 +24,7 @@ When the same `<slug>` resolves in both scopes for a given run, the **per-repo**
 
 - **GIVEN** both `default_configuration/skills/rebase/SKILL.md` and `configuration/skills/rebase/SKILL.md` exist
 - **WHEN** the `rebase` skill is resolved
-- **THEN** the body comes from `configuration/skills/rebase/SKILL.md`
+- **THEN** the body comes from `configuration/skills/rebase/SKILL.md` (within a single scope, a file under `configuration/` masks the same-path file under `default_configuration/`)
 
 #### Scenario: Per-repo skill masks the global skill of the same slug
 
@@ -33,7 +34,12 @@ When the same `<slug>` resolves in both scopes for a given run, the **per-repo**
 
 ### Requirement: Worker-Skill Discovery
 
-The system SHALL discover worker skills for a run by enumerating both the global and per-repo scopes, deriving each skill's `<slug>` from its directory name, and parsing the leading frontmatter for a `description`. Discovery SHALL reuse the shared `parseFrontmatter` / `extractBody` / `validateSlug` helpers. A directory SHALL be skipped (with a debug log, never throwing) when its slug is invalid, its `SKILL.md` is missing or unreadable, or its frontmatter `description` is absent or empty after trimming. Frontmatter keys other than `description` SHALL be ignored.
+The system SHALL discover worker skills for a run by enumerating both the global and per-repo scopes, deriving each skill's `<slug>` from its directory name, and parsing the leading frontmatter for a `description`. A directory SHALL be skipped (with a debug log, never throwing) when its slug is invalid, its `SKILL.md` is missing or unreadable, or its frontmatter `description` is absent or empty after trimming.
+
+#### Scenario: Discovery reuses the shared helpers
+
+- **WHEN** discovery parses a skill directory
+- **THEN** it uses the shared `parseFrontmatter` / `extractBody` / `validateSlug` helpers
 
 #### Scenario: Valid skill discovered with trigger and body
 
@@ -58,7 +64,7 @@ The system SHALL discover worker skills for a run by enumerating both the global
 
 - **GIVEN** a skill's frontmatter contains `description`, `argument-hint`, and `allowed-tools`
 - **WHEN** discovery runs
-- **THEN** only `description` is read and the skill is included normally
+- **THEN** only `description` is read and the skill is included normally (frontmatter keys other than `description` are ignored)
 
 #### Scenario: No skills present yields an empty result
 
@@ -91,21 +97,26 @@ When at least one worker skill resolves for a change's repository, the worker ex
 
 ### Requirement: load_skill Tool in Worker Mode
 
-The worker tool set SHALL include a `load_skill({ skill })` tool that returns the resolved worker skill's body as the tool's text result, prefixed with a short preamble identifying the skill (the form `Loaded skill '<slug>'.`, mirroring the query-mode tool). The tool SHALL resolve the skill using the per-repo-masks-global and `configuration`-masks-`default_configuration` precedence for the run's repository, reading bodies through a process-level mtime-keyed cache so on-disk edits propagate within the same run without a restart. An unknown skill name SHALL return a clear error that names the skill and points Claude back to the `WORKER SKILLS` catalog. The query-mode `pack`-based `load_skill` semantics SHALL NOT apply here; this tool takes no `pack` argument.
+The worker tool set SHALL include a `load_skill({ skill })` tool that returns the resolved worker skill's body as the tool's text result, prefixed with a short preamble identifying the skill. The tool SHALL resolve the skill using the per-repo-masks-global and `configuration`-masks-`default_configuration` precedence for the run's repository, reading bodies through a process-level mtime-keyed cache. The tool SHALL take no `pack` argument.
 
 #### Scenario: Loads the resolved skill body
 
 - **GIVEN** the `rebase` skill resolves for the run's repository
 - **WHEN** Claude calls `load_skill({ skill: "rebase" })`
-- **THEN** the tool returns text beginning with `Loaded skill 'rebase'.`
+- **THEN** the tool returns text beginning with `Loaded skill 'rebase'.` (the preamble form `Loaded skill '<slug>'.` mirrors the query-mode tool)
 - **AND** the text contains the skill's body
+
+#### Scenario: Query-mode pack semantics do not apply
+
+- **WHEN** the worker-mode `load_skill` is called
+- **THEN** the query-mode `pack`-based `load_skill` semantics do not apply
 
 #### Scenario: Edited body hot-reloads within the run
 
 - **GIVEN** `load_skill({ skill: "rebase" })` was called and cached at mtime `T1`
 - **AND** the resolved `SKILL.md` is rewritten to mtime `T2`
 - **WHEN** `load_skill({ skill: "rebase" })` is called again
-- **THEN** the body is re-read and the new content is returned
+- **THEN** the body is re-read and the new content is returned (on-disk edits propagate within the same run without a restart)
 
 #### Scenario: Per-repo body wins at load time
 
@@ -123,7 +134,7 @@ The worker tool set SHALL include a `load_skill({ skill })` tool that returns th
 #### Scenario: Unknown skill rejected
 
 - **WHEN** Claude calls `load_skill({ skill: "does-not-exist" })`
-- **THEN** the tool returns an error naming the skill and directing Claude to the `WORKER SKILLS` catalog
+- **THEN** the tool returns a clear error naming the skill and directing Claude back to the `WORKER SKILLS` catalog
 
 ### Requirement: Built-in Rebase Skill
 

@@ -67,23 +67,28 @@ The system SHALL attach at the start of a new SDK session only the `alwaysLoad: 
 
 ### Requirement: `attach_integration` Tool
 
-The system SHALL expose an internal tool `attach_integration(name: string)` to Claude that dynamically attaches an MCP server and returns its topic instructions. The tool SHALL be available in query-mode sessions (reactions, DMs, mentions, autoRespond, threadReply, scheduled) and hidden in worker-mode. The tool SHALL resolve the requested name through a single unified resolver: first via `loadMcpServer(name)` (external `data/mcp.json` entries), then via the per-session plugin-registered server registry on `McpServerManager` (servers declared by plugins via `sdk.registerMcpServer`).
+The system SHALL expose an internal tool `attach_integration(name: string)` to Claude that dynamically attaches an MCP server and returns its topic instructions, available in query-mode sessions and hidden in worker-mode. The tool SHALL resolve the name through a single unified resolver: first via `loadMcpServer(name)` (external `data/mcp.json` entries), then via the per-session plugin-registered server registry on `McpServerManager`.
 
-The tool SHALL report a server as attached, registered, or loaded only when the SDK's `Query.mcpServerStatus()` reports it `connected` after the attach. Registration alone SHALL NOT count: a server registered with the SDK (session-start baseline, a previous attach, or a resumed attachment) that is not `connected` SHALL NOT be reported as attached or loaded.
+#### Scenario: Query-mode session kinds
 
-The tool SHALL be idempotent against both the dynamically-attached set AND the session-start baseline, judged by live status: when the requested server is registered and the SDK reports it `connected`, the tool SHALL make no `setMcpServers` or reconnect call and return a short success message (the always-loaded message for a baseline server, the already-attached message for a dynamic one). When a registered server is not `connected`, the tool SHALL attempt recovery according to its status:
+- **WHEN** a query-mode session runs (reactions, DMs, mentions, autoRespond, threadReply, scheduled)
+- **THEN** `attach_integration` is available to Claude
 
-- `failed` — the tool SHALL call the SDK's `reconnectMcpServer(name)`. Re-sending an unchanged config through `setMcpServers` SHALL NOT be used as the retry.
-- `pending` — the tool SHALL re-read the status at a fixed interval for a bounded time (about 5 seconds) and treat a server still `pending` afterwards as a retryable failure; a server that settles into another status SHALL be handled as that status (a server that settles `failed` is reconnected).
-- `needs-auth` or `disabled` — the tool SHALL fail without a retry and mark the failure not retryable.
+#### Scenario: Plugin-registered servers in the resolver
 
-A server absent from the SDK's status list SHALL be attached through `setMcpServers(baseline ∪ attached ∪ {name})`. After any `setMcpServers` or reconnect call, the tool SHALL read the status again (settling `pending` as above): `connected` succeeds; any other status fails, and the server SHALL NOT be recorded as attached in the manager or in `session.attachedIntegrations`.
+- **WHEN** the resolver falls through to the per-session plugin-registered server registry on `McpServerManager`
+- **THEN** that registry holds the servers declared by plugins via `sdk.registerMcpServer`
 
-A failure result SHALL name the server's status and the SDK's error text, and SHALL state whether calling `attach_integration` again may help (retryable: `failed` including connect timeouts, still `pending`, a `setMcpServers` error for the name, a thrown reconnect) or will not help (`needs-auth`, `disabled`), in which case Claude is told to stop using the integration and tell the user it is unavailable.
+#### Scenario: Attached tools are usable in the same turn
 
-When `mcpServerStatus()` throws or is not bound, the status is unknown and the tool SHALL fall back to the result of the SDK call it makes. When the status read before acting is unknown, a registered server SHALL succeed without a call, and an unregistered server SHALL be attached through `setMcpServers` and succeed when it reports no error for the name. When the read before acting worked but the read after acting is unknown, `setMcpServers` with no error for the name SHALL succeed and a `reconnectMcpServer` that resolved SHALL succeed. Each fallback SHALL log a warning.
+- **WHEN** an attach succeeds with a server config (from either source)
+- **THEN** the server's tools are available within the SAME turn — they land in the searchable tool pool, so Claude surfaces them via `ToolSearch` and calls them without ending its turn
+- **AND** the tool result text instructs Claude to continue in-turn rather than waiting for a "next turn"
 
-When an attach succeeds with a server config (from either source), the server's tools are available within the SAME turn — they land in the searchable tool pool, so Claude surfaces them via `ToolSearch` and calls them without ending its turn. The tool result text SHALL instruct Claude to continue in-turn rather than waiting for a "next turn". When the resolver returns nothing AND the registry entry exists (genuine instructions-only entry — e.g., a `data/config.json` entry without an `mcp.json` server AND without a plugin-registered server), the tool SHALL skip `setMcpServers` and return only the topic instructions.
+#### Scenario: Genuine instructions-only entry skips setMcpServers
+
+- **WHEN** the resolver returns nothing AND the registry entry exists (genuine instructions-only entry — e.g., a `data/config.json` entry without an `mcp.json` server AND without a plugin-registered server)
+- **THEN** the tool skips `setMcpServers` and returns only the topic instructions
 
 #### Scenario: Successful attach brings tools and instructions (external MCP-backed)
 
@@ -240,6 +245,78 @@ When an attach succeeds with a server config (from either source), the server's 
 - **AND** `metabase` is not recorded as attached in the manager or in `session.attachedIntegrations`
 - **AND** a later `attach_integration({ name: "metabase" })` calls `reconnectMcpServer("metabase")` because the SDK lists the server
 
+### Requirement: attach_integration Reports Liveness From SDK Status
+
+The `attach_integration` tool SHALL report a server as attached, registered, or loaded only when the SDK's `Query.mcpServerStatus()` reports it `connected` after the attach. Registration alone SHALL NOT count: a server registered with the SDK (session-start baseline, a previous attach, or a resumed attachment) that is not `connected` SHALL NOT be reported as attached or loaded.
+
+#### Scenario: Registered but not connected is not reported loaded
+
+- **GIVEN** a server registered with the SDK at session start
+- **AND** the SDK reports it as not `connected`
+- **WHEN** Claude calls `attach_integration` for it and the server never reaches `connected`
+- **THEN** the tool does not report it as attached or loaded
+
+### Requirement: attach_integration Idempotence and Status-Based Recovery
+
+The `attach_integration` tool SHALL be idempotent against both the dynamically-attached set AND the session-start baseline, judged by live status: when the requested server is registered and the SDK reports it `connected`, the tool SHALL make no `setMcpServers` or reconnect call and return a short success message. When a registered server is not `connected`, the tool SHALL attempt recovery according to its status.
+
+#### Scenario: Connected server success messages
+
+- **WHEN** the requested registered server is `connected`
+- **THEN** the short success message is the always-loaded message for a baseline server, and the already-attached message for a dynamic one
+
+#### Scenario: failed status is reconnected
+
+- **WHEN** a registered server's status is `failed`
+- **THEN** the tool calls the SDK's `reconnectMcpServer(name)`
+- **AND** re-sending an unchanged config through `setMcpServers` is NOT used as the retry
+
+#### Scenario: pending status is settled
+
+- **WHEN** a registered server's status is `pending`
+- **THEN** the tool re-reads the status at a fixed interval for a bounded time (about 5 seconds) and treats a server still `pending` afterwards as a retryable failure
+- **AND** a server that settles into another status is handled as that status (a server that settles `failed` is reconnected)
+
+#### Scenario: needs-auth or disabled fails without retry
+
+- **WHEN** a registered server's status is `needs-auth` or `disabled`
+- **THEN** the tool fails without a retry and marks the failure not retryable
+
+### Requirement: attach_integration Attaches Absent Servers and Re-Checks Status
+
+A server absent from the SDK's status list SHALL be attached through `setMcpServers(baseline ∪ attached ∪ {name})`. After any `setMcpServers` or reconnect call, the tool SHALL read the status again (settling `pending` as for a registered server): `connected` succeeds; any other status fails, and the server SHALL NOT be recorded as attached in the manager or in `session.attachedIntegrations`.
+
+#### Scenario: Absent server attached and verified
+
+- **GIVEN** the requested server is absent from the SDK's status list
+- **WHEN** Claude calls `attach_integration` for it
+- **THEN** the tool calls `setMcpServers(baseline ∪ attached ∪ {name})` and reads the status again
+- **AND** it succeeds only when that status is `connected`
+
+### Requirement: attach_integration Failure Result
+
+A failure result from `attach_integration` SHALL name the server's status and the SDK's error text, and SHALL state whether calling `attach_integration` again may help (retryable: `failed` including connect timeouts, still `pending`, a `setMcpServers` error for the name, a thrown reconnect) or will not help (`needs-auth`, `disabled`).
+
+#### Scenario: Non-retryable failure tells Claude to stop
+
+- **WHEN** the failure will not help on retry (`needs-auth`, `disabled`)
+- **THEN** Claude is told to stop using the integration and tell the user it is unavailable
+
+### Requirement: attach_integration Status-Read Fallback
+
+When `mcpServerStatus()` throws or is not bound, the status is unknown and the `attach_integration` tool SHALL fall back to the result of the SDK call it makes. Each fallback SHALL log a warning.
+
+#### Scenario: Status unknown before acting
+
+- **WHEN** the status read before acting is unknown
+- **THEN** a registered server succeeds without a call
+- **AND** an unregistered server is attached through `setMcpServers` and succeeds when it reports no error for the name
+
+#### Scenario: Status unknown only after acting
+
+- **WHEN** the read before acting worked but the read after acting is unknown
+- **THEN** `setMcpServers` with no error for the name succeeds, and a `reconnectMcpServer` that resolved succeeds
+
 ### Requirement: Integrations Catalog in System Prompt
 
 The system SHALL inject a compact catalog of available integrations into the system prompt on every query-mode turn. The catalog SHALL include each non-always-on registry entry with its `description`. The internal `clack` server SHALL NOT appear in the catalog.
@@ -279,7 +356,12 @@ The system SHALL persist the set of attached integrations on the Clack session a
 
 ### Requirement: Startup Baseline Token Smoke Test
 
-The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, and log each query's initial `cache_creation_input_tokens`. This provides continuous, in-production visibility into the baseline prompt size — a regression tripwire for changes that silently re-inflate the baseline (e.g., a new always-on MCP, a new eager skill plugin, a large topical file accidentally moved back to the baseline cascade).
+The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, and log each query's initial `cache_creation_input_tokens`.
+
+#### Scenario: Baseline regression tripwire
+
+- **WHEN** a change silently re-inflates the baseline (e.g., a new always-on MCP, a new eager skill plugin, a large topical file accidentally moved back to the baseline cascade)
+- **THEN** the logged token counts show it, giving continuous, in-production visibility into the baseline prompt size
 
 #### Scenario: Startup logs baseline token count per role
 
@@ -331,11 +413,23 @@ The system SHALL update the Slack thinking indicator when `attach_integration` r
 
 ### Requirement: Pre-Attached Topic Servers at Session Start
 
-When a session's pre-attached topics include a name that resolves to an MCP server, the system SHALL include that server in the SDK's `mcpServers` option at session start, so its tools are part of the first turn's tool list and no `setMcpServers` call is made for it. Resolution SHALL cover both server sources: external `data/mcp.json` entries present in the effective registry (via `loadMcpServer`), and plugin-registered on-demand servers (`sdk.registerMcpServer(name, { autoload: false })`, matched by their `<plugin>:<name>` integration name). A pre-attached name with no server behind it SHALL load instructions only. A pre-attached name already carried by the session's resumed attachments, or already among the always-on servers, SHALL NOT be loaded a second time. Identical pre-attached topic lists SHALL yield an identical `mcpServers` order across sessions: external servers are merged in topic-list order after the always-on externals and before the clack and plugin servers; plugin on-demand servers keep their place among the plugin servers.
+When a session's pre-attached topics include a name that resolves to an MCP server, the system SHALL include that server in the SDK's `mcpServers` option at session start, so its tools are part of the first turn's tool list and no `setMcpServers` call is made for it. A pre-attached name with no server behind it SHALL load instructions only. A pre-attached server whose config fails to load SHALL be logged and skipped without failing session start.
 
-A pre-attached server whose config fails to load SHALL be logged and skipped without failing session start.
+#### Scenario: Resolution covers both server sources
 
-`attach_integration` called with a pre-attached name SHALL NOT re-inject the topic's instructions. For a pre-attached name with no server behind it, or whose server the SDK reports `connected`, the tool SHALL make no `setMcpServers` or reconnect call, and its result SHALL state that the instructions are already in the system prompt and any tools the integration provides are already loaded. That statement SHALL NOT be made for a server that is not `connected`. A pre-attached server the session lacks or that is not `connected` SHALL be recovered by the `attach_integration` Tool requirement's liveness rules: a server whose pre-load failed is loaded once and attached through `setMcpServers`; a registered server reported `failed` is reconnected through `reconnectMcpServer`; `pending`, `needs-auth`, `disabled`, and the status-read fallback behave as in that requirement. A recovery that ends `connected` SHALL return the tools-registered note without the topic instructions; any other end SHALL return the failure result with its status and retry guidance. A config load that throws during recovery SHALL be reported as a failed attach, with the statement that retrying may help.
+- **WHEN** the system resolves a pre-attached topic name
+- **THEN** resolution covers external `data/mcp.json` entries present in the effective registry (via `loadMcpServer`), and plugin-registered on-demand servers (`sdk.registerMcpServer(name, { autoload: false })`, matched by their `<plugin>:<name>` integration name)
+
+#### Scenario: Already-loaded names are not loaded a second time
+
+- **WHEN** a pre-attached name is already carried by the session's resumed attachments, or is already among the always-on servers
+- **THEN** it is NOT loaded a second time
+
+#### Scenario: Deterministic mcpServers order
+
+- **WHEN** sessions start with identical pre-attached topic lists
+- **THEN** they yield an identical `mcpServers` order: external servers are merged in topic-list order after the always-on externals and before the clack and plugin servers
+- **AND** plugin on-demand servers keep their place among the plugin servers
 
 #### Scenario: External server named by a pre-attached topic loads with the session
 
@@ -430,3 +524,28 @@ A pre-attached server whose config fails to load SHALL be logged and skipped wit
 - **THEN** every call reconnects through `reconnectMcpServer` and returns a failure naming the `failed` status and the SDK's error, stating that retrying may help
 - **AND** no call returns the tools-registered note or the "already loaded" statement
 - **AND** `gcp-observability` is never recorded as attached
+
+### Requirement: attach_integration on a Pre-Attached Name
+
+`attach_integration` called with a pre-attached name SHALL NOT re-inject the topic's instructions. For a pre-attached name with no server behind it, or whose server the SDK reports `connected`, the tool SHALL make no `setMcpServers` or reconnect call, and its result SHALL state that the instructions are already in the system prompt and any tools it provides are already loaded — a statement it SHALL NOT make for a non-`connected` server.
+
+#### Scenario: Pre-attached connected server short-circuits
+
+- **GIVEN** a session that pre-attached a name whose server the SDK reports `connected`
+- **WHEN** Claude calls `attach_integration` with that name
+- **THEN** no `setMcpServers` or reconnect call is made, and the result states the instructions are already in the system prompt and any tools the integration provides are already loaded, without repeating the topic instructions
+
+### Requirement: Recovery of a Pre-Attached Server
+
+A pre-attached server the session lacks or that is not `connected` SHALL be recovered by the `attach_integration` Tool requirement's liveness rules. A recovery that ends `connected` SHALL return the tools-registered note without the topic instructions; any other end SHALL return the failure result with its status and retry guidance.
+
+#### Scenario: Recovery path by state
+
+- **WHEN** a pre-attached server is recovered through `attach_integration`
+- **THEN** a server whose pre-load failed is loaded once and attached through `setMcpServers`, and a registered server reported `failed` is reconnected through `reconnectMcpServer`
+- **AND** `pending`, `needs-auth`, `disabled`, and the status-read fallback behave as in the `attach_integration` Tool requirement
+
+#### Scenario: Config load that throws during recovery
+
+- **WHEN** a config load throws during recovery
+- **THEN** it is reported as a failed attach, with the statement that retrying may help

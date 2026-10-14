@@ -6,7 +6,13 @@ The trivia plugin registers an `refresh_question_cards` MCP tool that projects f
 ## Requirements
 ### Requirement: Projection is idempotent and reconciling
 
-`refresh_question_cards` SHALL be safe to call repeatedly. Each card SHALL be rebuilt deterministically from the question's stored `postedBlocks` plus the state-appropriate footer derived from current file state (never from the message's current Slack state), so repeated calls converge to the same final card and cannot accumulate stale blocks. Running the tool again after the record or `answers.json` has changed (e.g. a re-score, a disclosure re-stamp, an invalidation, or a reopen) SHALL reconcile the card to the new state. A `chat.update` failure for one card (deleted message, rate limit) SHALL be logged, SHALL NOT abort the rest of the named set, and SHALL leave the run retryable.
+`refresh_question_cards` SHALL be safe to call repeatedly: each card SHALL be rebuilt deterministically from the question's stored `postedBlocks` plus the state-appropriate footer derived from current file state, and a re-run after the record or `answers.json` changed SHALL reconcile the card. A `chat.update` failure for one card SHALL be logged, SHALL NOT abort the rest of the named set, and SHALL leave the run retryable.
+
+#### Scenario: Re-projection after a disclosure re-stamp reconciles the card
+
+- **GIVEN** a card already projected, then the question's disclosure is re-stamped
+- **WHEN** `refresh_question_cards` is called again for the question
+- **THEN** the card is reconciled to the new state, with no stale blocks accumulated
 
 #### Scenario: Repeated projection converges
 
@@ -46,9 +52,24 @@ The trivia plugin registers an `refresh_question_cards` MCP tool that projects f
 
 ### Requirement: Content-mutating tools surface a uniform repaint hint
 
-Every trivia tool that mutates already-posted question or answer state — `settle_question` (invalidate, re-settle, reopen), `override_answer`, `remove_cheat` — SHALL include in its successful result a `refreshHint` **string** naming the exact repaint call to make next, in the literal format `refresh_question_cards(game, questionIds: ["<questionId>"])` for the affected question(s). The hint SHALL reference the question `id`(s) the tool just acted on and SHALL NOT reference a `batchId`. This is the single, uniform repaint path; the mutators never call `chat.update` themselves (no auto-repaint).
+Every trivia tool that mutates already-posted question or answer state — `settle_question` (invalidate, re-settle, reopen), `override_answer`, `remove_cheat` — SHALL include in its successful result a `refreshHint` **string** in the literal format `refresh_question_cards(game, questionIds: ["<questionId>"])` for the affected question(s), referencing the question `id`(s) it just acted on. The mutators SHALL NOT call `chat.update` themselves.
 
-When a mutation needs a re-score before the card is accurate — `override_answer`, and `settle_question` re-settle (a corrected `outcome` on an already-keyed, already-revealed question) — the hint follows the tool's documented `compute_answers` reprocess step. When the affected question is NOT yet revealed (e.g. answering a still-pending prediction), there is no posted card to refresh and the tool MAY omit the hint.
+#### Scenario: The hint is the single uniform repaint path
+
+- **WHEN** a content-mutating tool succeeds on an already-posted question
+- **THEN** its `refreshHint` names the exact repaint call to make next
+- **AND** the hint never references a `batchId`
+- **AND** following that hint is the single, uniform repaint path (no auto-repaint)
+
+#### Scenario: Re-score mutations order the hint after reprocessing
+
+- **WHEN** a mutation needs a re-score before the card is accurate — `override_answer`, or a `settle_question` re-settle (a corrected `outcome` on an already-keyed, already-revealed question)
+- **THEN** the hint follows the tool's documented `compute_answers` reprocess step
+
+#### Scenario: Unrevealed question may omit the hint
+
+- **WHEN** the affected question is NOT yet revealed (e.g. answering a still-pending prediction)
+- **THEN** there is no posted card to refresh and the tool MAY omit the hint
 
 #### Scenario: `settle_question` invalidate returns the repaint hint
 
@@ -78,15 +99,19 @@ When a mutation needs a re-score before the card is accurate — `override_answe
 
 ### Requirement: `refresh_question_cards` MCP tool projects file state onto posted cards
 
-The trivia plugin SHALL register an `admin`-tier MCP tool named `refresh_question_cards` (callable as `mcp__trivia__refresh_question_cards`, replacing the former `update_answers_block`) taking `{ game: string, questionIds: string[] }` where `questionIds` is non-empty. The tool SHALL be the deterministic projector that edits already-posted trivia question cards into the state their record is currently in (see "Projection is state-complete") by reading the current `games/<game>/questions.json` + `games/<game>/answers.json` and calling `chat.update` once per **named** question. It SHALL be the **sole editor of already-posted question cards** in the reveal flow — the only other `chat.update` writers of a question message are the live-interaction editors (roster updates, lock/unlock transitions), which render the same live projection.
+The trivia plugin SHALL register an `admin`-tier MCP tool named `refresh_question_cards` taking `{ game: string, questionIds: string[] }`. The tool SHALL deterministically edit already-posted trivia question cards into their record's current state (see "Projection is state-complete") from the current `games/<game>/questions.json` + `games/<game>/answers.json`, calling `chat.update` once per **named** question.
 
-The tool SHALL NOT score answers, run the freeform judge, mutate season state, or post any new message. Its only effect is to bring each named card's Slack content in line with current file state. The rendering of a revealed card (preserve body, remove answer-actions block, append the static results footer per the question's stamped `revealResponses`, append the "See your answer" button) SHALL follow the rules specified in `trivia-reveal-cards`.
+#### Scenario: Revealed card rendering follows trivia-reveal-cards
 
-Selection SHALL be by question `id`: the tool repaints exactly the rows whose `id` appears in `questionIds`, in `postedAt`-ascending order, and SHALL leave every un-named row untouched. Duplicate ids within `questionIds` SHALL be de-duplicated — each named card is edited at most once. The tool SHALL NOT accept a `batchId`; the internal `batchId` join key is never part of its input.
+- **WHEN** the tool projects a revealed card
+- **THEN** it preserves the body, removes the answer-actions block, appends the static results footer per the question's stamped `revealResponses`, and appends the "See your answer" button, following the rules specified in `trivia-reveal-cards`
+- **AND** its only effect is to bring each named card's Slack content in line with current file state
 
-The tool assumes scoring has already run when a revealed state is projected: it reads the CURRENT `answers.json` and never triggers scoring/judging itself, so callers run `compute_answers` first when verdicts must change.
+#### Scenario: Projection reads current verdicts without scoring
 
-On success the tool SHALL return a result of shape `{ game, edited: string[], notFound?: string[], errors?: Array<{ questionId, error }> }`: `edited` lists the ids whose cards were projected, `notFound` (present only when non-empty) lists requested ids matching no row in the game, and `errors` (present only when non-empty) lists per-card PROJECTION failures (a card whose target state could not be built — e.g. a missing/invalid answer key or an I/O error). A `chat.update` failure is swallowed and logged by the card editor (not surfaced in `errors`) and leaves the run retryable. The tool SHALL return an error result (editing no card) only when NONE of the requested ids match a row, or when `questionIds` is empty.
+- **WHEN** a revealed state is projected
+- **THEN** the tool assumes scoring has already run: it reads the CURRENT `answers.json` and never triggers scoring/judging itself
+- **AND** callers run `compute_answers` first when verdicts must change
 
 #### Scenario: Tool registers at admin tier under the new name
 
@@ -138,18 +163,57 @@ On success the tool SHALL return a result of shape `{ game, edited: string[], no
 - **WHEN** `refresh_question_cards` runs
 - **THEN** no `answers.json` row is added or re-scored, no freeform judge call is made, no season entry is mutated, and no new Slack message is posted
 
+### Requirement: `refresh_question_cards` is the sole editor of posted cards
+
+`refresh_question_cards` SHALL be the **sole editor of already-posted question cards** in the reveal flow. The only other `chat.update` writers of a question message SHALL be the live-interaction editors (roster updates, lock/unlock transitions), which render the same live projection. The tool SHALL NOT score answers, run the freeform judge, mutate season state, or post any new message.
+
+#### Scenario: Reveal-flow card edits go through the tool
+
+- **WHEN** a posted question card changes during the reveal flow
+- **THEN** the edit is made by `refresh_question_cards`
+- **AND** outside it, only roster updates and lock/unlock transitions edit the question message, rendering the same live projection
+
+### Requirement: `refresh_question_cards` selects cards by question id
+
+Selection SHALL be by question `id`: the tool repaints exactly the rows whose `id` appears in `questionIds`, in `postedAt`-ascending order, and SHALL leave every un-named row untouched. Duplicate ids within `questionIds` SHALL be de-duplicated, so each named card is edited at most once. The tool SHALL NOT accept a `batchId`; the internal `batchId` join key is never part of its input.
+
+#### Scenario: batchId is not part of the input
+
+- **WHEN** the tool's input schema is inspected
+- **THEN** it takes `game` and `questionIds` only, and no `batchId`
+
+### Requirement: `refresh_question_cards` result shape
+
+On success the tool SHALL return `{ game, edited: string[], notFound?: string[], errors?: Array<{ questionId, error }> }`: `edited` lists the ids whose cards were projected, `notFound` (present only when non-empty) lists requested ids matching no row in the game, and `errors` (present only when non-empty) lists per-card PROJECTION failures.
+
+#### Scenario: Error result only when nothing can match
+
+- **WHEN** NONE of the requested ids match a row, or `questionIds` is empty
+- **THEN** the tool returns an error result and edits no card
+- **AND** in every other case it returns the success shape
+
+#### Scenario: Projection failures are cards whose target state cannot be built
+
+- **WHEN** a named card's target state could not be built (e.g. a missing/invalid answer key or an I/O error)
+- **THEN** it is listed in `errors`
+
+#### Scenario: chat.update failures stay out of errors
+
+- **WHEN** a `chat.update` call fails for a named card
+- **THEN** the failure is swallowed and logged by the card editor, not surfaced in `errors`
+- **AND** the run remains retryable
+
 ### Requirement: Projection is state-complete
 
-For each named question, `refresh_question_cards` SHALL determine the card's target state from the record alone, using this precedence (first match wins):
+For each named question, `refresh_question_cards` SHALL determine the card's target state from the record alone, first match wins: (1) `invalidated: true` → INVALIDATED; (2) an answer key (per the answer-format handler's `hasAnswerKey`) AND `processedAt` set → REVEALED; (3) `answerLocked: true` → LOCKED; (4) otherwise → LIVE. The results footer SHALL NEVER be painted on a question whose `processedAt` is unset or whose answer key is absent.
 
-1. `invalidated: true` → the INVALIDATED card (answer affordances removed, "invalidated — <reason>" line appended; no results footer, no post-game buttons).
-2. The question has an answer key (per the answer-format handler's `hasAnswerKey`) AND `processedAt` is set → the REVEALED card (results footer per `trivia-reveal-cards`, stored `revealBlocks` narrative when present, post-game buttons).
-3. `answerLocked: true` → the LOCKED card (answer affordances removed, the locked notice shown), rendered identically to the `lock_questions` transition.
-4. Otherwise → the LIVE card: the original answer affordances restored from the stored `postedBlocks` (vote/answer buttons, hint button when present) plus the current live roster footer.
+#### Scenario: Each target state renders its own card
 
-The results footer SHALL NEVER be painted on a question whose `processedAt` is unset or whose answer key is absent — a keyed-but-unprocessed question repaints as live/locked, closing the previous behavior of leaking the answer. A question with no `postedBlocks` or no parseable `messageLink` (staged or legacy row) SHALL be skipped with a logged warning, exactly as today.
-
-The LIVE and LOCKED renderings SHALL be produced by the same single projection path used by the lock/unlock transition and the live roster editor — there SHALL be exactly one implementation of each card state's rendering.
+- **WHEN** a target state is projected
+- **THEN** INVALIDATED removes the answer affordances and appends an "invalidated — <reason>" line, with no results footer and no post-game buttons
+- **AND** REVEALED shows the results footer per `trivia-reveal-cards`, the stored `revealBlocks` narrative when present, and post-game buttons
+- **AND** LOCKED removes the answer affordances and shows the locked notice, rendered identically to the `lock_questions` transition
+- **AND** LIVE restores the original answer affordances from the stored `postedBlocks` (vote/answer buttons, hint button when present) plus the current live roster footer
 
 #### Scenario: Reopened unlocked pending prediction repaints to its live look
 
@@ -191,9 +255,18 @@ The LIVE and LOCKED renderings SHALL be produced by the same single projection p
 - **WHEN** `refresh_question_cards` runs
 - **THEN** the card is skipped with a logged warning and the remaining named cards still project
 
+### Requirement: One rendering implementation per card state
+
+The LIVE and LOCKED renderings SHALL be produced by the same single projection path used by the lock/unlock transition and the live roster editor; there SHALL be exactly one implementation of each card state's rendering.
+
+#### Scenario: Live and locked cards share the transition renderer
+
+- **WHEN** `refresh_question_cards` projects a LIVE or LOCKED card
+- **THEN** it uses the same projection path as the lock/unlock transition and the live roster editor
+
 ### Requirement: `refresh_question_cards` appends stored `revealBlocks` when present
 
-When projecting a question in its REVEALED state whose record carries `revealBlocks`, `refresh_question_cards` SHALL render the deterministic results footer (from `answers.json`, per the question's `revealResponses`) AND append the stored `revealBlocks` directly beneath the footer, before the "See your answer" button. When a question's record has no `revealBlocks`, the projection SHALL be unchanged from its facts-only behavior. The append SHALL be deterministic and idempotent — rebuilt each time from `postedBlocks` + footer + stored `revealBlocks`, never accumulating.
+When projecting a question in its REVEALED state whose record carries `revealBlocks`, `refresh_question_cards` SHALL render the deterministic results footer (from `answers.json`, per the question's `revealResponses`) AND append the stored `revealBlocks` directly beneath the footer, before the "See your answer" button. The append SHALL be deterministic and idempotent.
 
 #### Scenario: Card with stored blocks shows footer then narrative
 
@@ -212,4 +285,5 @@ When projecting a question in its REVEALED state whose record carries `revealBlo
 - **GIVEN** a card already projected with `revealBlocks` v1, then `set_reveal_narrative` overwrites them with v2
 - **WHEN** `refresh_question_cards` is re-run for the question
 - **THEN** the card shows v2 narrative beneath the re-derived footer
+- **AND** the card is rebuilt from `postedBlocks` + footer + stored `revealBlocks`, never accumulating
 

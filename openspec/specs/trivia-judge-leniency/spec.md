@@ -1,16 +1,16 @@
 # trivia-judge-leniency Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-judge-leniency. Update Purpose after archive.
+Covers the trivia `judgeLeniency` axis: its four presets and cascade resolution, how each preset shapes the freeform judge prompt and model, the value stamped on each question, its admin tool surface, and how `evaluate` alternate solves are labeled at reveal.
 ## Requirements
 ### Requirement: Cascading judgeLeniency Axis
 
-The trivia plugin SHALL support a `judgeLeniency` configuration axis whose value is one of exactly four presets: `"strict"`, `"strict-with-typos"`, `"lenient"`, or `"evaluate"`. The axis is a first-wins `CascadeAxes` member and SHALL be settable as an OPTIONAL field on every cascade tier. The effective value SHALL be resolved through `resolveCascade` in precedence order `seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`, with whole-value replace per tier (no merging). The built-in default SHALL be `"strict-with-typos"`.
+The trivia plugin SHALL support a `judgeLeniency` axis whose value is exactly one of the presets `"strict"`, `"strict-with-typos"`, `"lenient"`, or `"evaluate"`. It is a first-wins `CascadeAxes` member, settable as an OPTIONAL field on every cascade tier, and SHALL be resolved through `resolveCascade` in precedence order `seasonSlot → seasonPhase → season → gameSlot → game → workspace → built-in default`, with whole-value replace per tier.
 
 #### Scenario: Default when no tier sets the axis
 
 - **WHEN** no tier specifies `judgeLeniency`
-- **THEN** the resolver returns `"strict-with-typos"`
+- **THEN** the resolver returns `"strict-with-typos"` (the built-in default)
 
 #### Scenario: Game tier overrides workspace tier
 
@@ -40,7 +40,12 @@ The trivia plugin SHALL support a `judgeLeniency` configuration axis whose value
 
 ### Requirement: Leniency Preset Composition in the Judge Prompt
 
-The freeform judge prompt SHALL be assembled from named rule fragments such that the active preset selects both the judging basis and the matching-forgiveness fragments, while structural-integrity rules remain universal across all presets. `strict`, `strict-with-typos`, and `lenient` SHALL use the key-match basis: accept an answer that is the expected answer expressed differently, reject a materially-different one, and treat grading Notes as refinements that never override the expected answer. `strict` SHALL forgive only case, numeral↔word substitution, decade-form for a year value, and singular/plural variants. `strict-with-typos` SHALL include everything `strict` forgives PLUS a 1–2 character typo tolerance and loose-writing tolerance (spacing, punctuation, accents, homophones). `lenient` SHALL judge solely whether the player demonstrably knew the answer, ignoring edit distance, while still requiring that the answer could not plausibly mean a different valid answer. `evaluate` SHALL use the evaluate basis defined in "Evaluate Judging Basis". Under every preset, the universal guards — reject multi-guess hedges, reject too-broad answers, treat acceptable variants as additional correct answers, honor grading Notes — SHALL continue to apply. The prompt assembled for `strict`, `strict-with-typos`, and `lenient` SHALL carry the same rules as before the `evaluate` preset existed.
+The freeform judge prompt SHALL be assembled from named rule fragments such that the active preset selects both the judging basis and the matching-forgiveness fragments, while structural-integrity rules remain universal across all presets. `strict`, `strict-with-typos`, and `lenient` SHALL use the key-match basis; `evaluate` SHALL use the evaluate basis defined in "Evaluate Judging Basis".
+
+#### Scenario: Universal guards apply under every preset
+
+- **WHEN** the prompt is assembled for any of the four presets
+- **THEN** it carries the universal guards: reject multi-guess hedges, reject too-broad answers, treat acceptable variants as additional correct answers, and honor grading Notes
 
 #### Scenario: strict-with-typos preserves current behavior
 
@@ -68,13 +73,28 @@ The freeform judge prompt SHALL be assembled from named rule fragments such that
 
 - **WHEN** the prompt is assembled for `"strict"`, `"strict-with-typos"`, or `"lenient"`
 - **THEN** it instructs the judge to reject an answer materially different from the expected answer
+- **AND** it instructs the judge to accept an answer that is the expected answer expressed differently, and to treat grading Notes as refinements that never override the expected answer
 - **AND** it does not contain the evaluate basis
+- **AND** it carries the same rules whether or not the `evaluate` preset exists in the configuration
+
+### Requirement: Key-match Preset Forgiveness
+
+`strict` SHALL forgive only case, numeral↔word substitution, decade-form for a year value, and singular/plural variants. `strict-with-typos` SHALL forgive everything `strict` does PLUS a 1–2 character typo tolerance and loose-writing tolerance (spacing, punctuation, accents, homophones). `lenient` SHALL judge solely whether the player demonstrably knew the answer, ignoring edit distance.
+
+#### Scenario: strict forgiveness set
+
+- **WHEN** the prompt is assembled for the `"strict"` preset
+- **THEN** it forgives only case, numeral↔word substitution, decade-form for a year value, and singular/plural variants
+
+#### Scenario: lenient keeps the different-answer bar
+
+- **WHEN** the prompt is assembled for the `"lenient"` preset
+- **THEN** it ignores edit distance and asks only whether the player demonstrably knew the answer
+- **AND** it still requires that the answer could not plausibly mean a different valid answer
 
 ### Requirement: judgeLeniency Stamped on the Question Record
 
-`save_question` SHALL resolve the effective `judgeLeniency` from the live cascade at save time and stamp it on the persisted `TriviaQuestion` record. The reveal judge SHALL read the stamped value to select the preset, so a question is judged by the leniency in effect when it was posed, independent of later config changes. A record with no stamp SHALL be judged as `"strict-with-typos"`.
-
-The stamped value SHALL be re-resolved from the live cascade and re-stamped ONLY when the question is explicitly reprocessed via `compute_answers` reprocess mode (per `trivia-reveal-processor`). Reprocess is the deliberate, explicit escape hatch: the "policy in effect when posed" default holds for every reveal EXCEPT an admin-initiated reprocess, which re-stamps the current cascade value and re-judges the retained answers under it.
+`save_question` SHALL resolve the effective `judgeLeniency` from the live cascade at save time and stamp it on the persisted `TriviaQuestion` record, and the reveal judge SHALL select the preset from the stamped value, so a question is judged by the leniency in effect when it was posed, independent of later config changes. Only an explicit `compute_answers` reprocess (per `trivia-reveal-processor`) SHALL re-resolve and re-stamp it.
 
 #### Scenario: Save stamps the resolved preset
 
@@ -96,16 +116,23 @@ The stamped value SHALL be re-resolved from the live cascade and re-stamped ONLY
 - **WHEN** a freeform question stamped `judgeLeniency: "strict"` is reprocessed via `compute_answers` reprocess mode while the live cascade resolves to `"lenient"`
 - **THEN** the record is re-stamped to `judgeLeniency: "lenient"`
 - **AND** the retained answers are re-judged under `"lenient"`
+- **AND** this admin-initiated reprocess is the deliberate, explicit escape hatch: every other reveal keeps the "policy in effect when posed" default
 
 ### Requirement: judgeLeniency MCP Read/Write Surface
 
-The trivia management MCP tools SHALL expose `judgeLeniency`. `upsert_game`, `upsert_season` (including its slot and phase tiers), and `set_workspace_config` SHALL each accept an OPTIONAL `judgeLeniency` argument constrained to the four presets, applying it to their respective tier and clearing it when passed null. `list_games` SHALL surface the per-game `judgeLeniency` override on each game entry and the workspace-tier value under `workspaceDefaults`. `list_seasons` SHALL surface the season-tier and slot-tier `judgeLeniency` when set. The four valid presets SHALL be documented in each tool's argument schema, with `evaluate` described as the only preset that accepts a correct answer outside the answer key.
+The trivia management MCP tools SHALL expose `judgeLeniency`: `upsert_game`, `upsert_season` (including its slot and phase tiers), and `set_workspace_config` SHALL each accept an OPTIONAL `judgeLeniency` argument constrained to the four presets, applying it to their respective tier and clearing it when passed null; `list_games` and `list_seasons` SHALL surface the values that are set.
+
+#### Scenario: Argument schemas document the presets
+
+- **WHEN** an admin or Claude reads the `judgeLeniency` argument schema of any of these tools
+- **THEN** it documents the four valid presets
+- **AND** it describes `evaluate` as the only preset that accepts a correct answer outside the answer key
 
 #### Scenario: Set per-game leniency via upsert_game
 
 - **WHEN** an admin calls `upsert_game` with `judgeLeniency: "lenient"` for a game
 - **THEN** the saved game carries `judgeLeniency: "lenient"`
-- **AND** a subsequent `list_games` surfaces it on that game's entry
+- **AND** a subsequent `list_games` surfaces the per-game override on that game's entry
 
 #### Scenario: Set workspace default via set_workspace_config
 
@@ -127,6 +154,7 @@ The trivia management MCP tools SHALL expose `judgeLeniency`. `upsert_game`, `up
 
 - **WHEN** a season carries `judgeLeniency: "evaluate"` and an admin calls `list_seasons`
 - **THEN** the season's entry includes `judgeLeniency: "evaluate"`
+- **AND** a slot-tier `judgeLeniency`, when set, is surfaced as well
 
 #### Scenario: Clear a tier override
 
@@ -136,12 +164,18 @@ The trivia management MCP tools SHALL expose `judgeLeniency`. `upsert_game`, `up
 
 ### Requirement: Evaluate Judging Basis
 
-Under the `evaluate` preset the judge prompt SHALL present the expected answer as a reference solution and SHALL instruct the judge to accept a single committed answer when EITHER it matches the expected answer or an acceptable variant (under the `lenient` knows-it rule) OR it independently satisfies every clue of the question as stated. The judge SHALL be instructed to reject an answer when any clue fails, when the fit depends on a stretch, or when the answer names a category rather than an answer. The multi-guess rejection SHALL still apply, with near-synonyms naming one idea treated as one answer and two distinct ideas treated as a hedge. The judging basis SHALL NOT contain the key-match instruction to reject materially-different answers. The answer-shape rule block, which every preset carries, SHALL be preceded under `evaluate` by a statement scoping its accept/reject clauses to the key-match test, so that a rejection in that block never overrides an alternate-solve acceptance.
+Under the `evaluate` preset the judge prompt SHALL present the expected answer as a reference solution and SHALL instruct the judge to accept a single committed answer when EITHER it matches the expected answer or an acceptable variant (under the `lenient` knows-it rule) OR it independently satisfies every clue of the question as stated. The judging basis SHALL NOT contain the key-match instruction to reject materially-different answers.
+
+#### Scenario: Evaluate rejection grounds
+
+- **WHEN** the prompt is assembled for an `"evaluate"` question
+- **THEN** it instructs the judge to reject an answer when any clue fails, when the fit depends on a stretch, or when the answer names a category rather than an answer
+- **AND** the multi-guess rejection still applies, with near-synonyms naming one idea treated as one answer and two distinct ideas treated as a hedge
 
 #### Scenario: Shape rules are scoped to the key-match test
 
 - **WHEN** the prompt is assembled for an `"evaluate"` question of any freeform shape
-- **THEN** the scope statement appears before the shape rules
+- **THEN** a statement scoping the answer-shape rule block's accept/reject clauses to the key-match test appears before that block (which every preset carries), so a rejection in that block never overrides an alternate-solve acceptance
 - **AND** the prompt assembled for a key-match preset carries no such statement
 
 #### Scenario: Valid alternate solve is accepted
@@ -181,7 +215,12 @@ A freeform question stamped `judgeLeniency: "evaluate"` SHALL be judged by a Son
 
 ### Requirement: Alternate Solves Are Labeled at Reveal
 
-When the `evaluate` judge accepts an answer that does not match the expected answer or an acceptable variant, the verdict SHALL carry the reason `alternate-solve`, persisted as the row's `judgeReason`. The reveal payload flags such voters (per `trivia-reveal-processor`). The reveal prompt SHALL instruct Claude, for each flagged voter: when the entry carries `answerText`, to name the accepted alternate answer in the reveal post; when the entry carries no `answerText`, to say that an alternate answer was accepted without quoting it. When the payload carries no voter buckets, the reveal post SHALL contain no alternate-solve narration.
+When the `evaluate` judge accepts an answer that does not match the expected answer or an acceptable variant, the verdict SHALL carry the reason `alternate-solve`, persisted as the row's `judgeReason`, and the reveal payload flags such voters (per `trivia-reveal-processor`). The reveal prompt SHALL instruct Claude to report each flagged voter's alternate solve in the reveal post.
+
+#### Scenario: No voter buckets means no alternate-solve narration
+
+- **WHEN** the reveal payload carries no voter buckets
+- **THEN** the reveal post contains no alternate-solve narration
 
 #### Scenario: Accepted alternate carries the reason
 

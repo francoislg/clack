@@ -2,11 +2,11 @@
 
 ## Purpose
 
-TBD - created by archiving change add-trivia-games. Update Purpose after archive.
+How the trivia plugin turns `trivia.games` and `trivia.offDays` config into plugin-managed cron schedules: config parsing, the prep, question, reveal and lock specs `buildGameSpecs` emits, off-day propagation, timing warnings, and each spec's `submitResponseMode` and `requiredTools`.
 ## Requirements
 ### Requirement: Trivia Games Config Schema
 
-The system SHALL accept an optional `trivia.games: TriviaGame[]` array in `data/config.json`. Each entry declares one trivia game with its own channel and up to four schedules (optional prep + question + reveal + optional lock):
+The system SHALL accept an optional `trivia.games: TriviaGame[]` array in `data/config.json`. Each entry declares one trivia game with its own channel and up to four schedules (optional prep + question + reveal + optional lock), with the shape below.
 
 ```ts
 interface TriviaGame {
@@ -20,9 +20,15 @@ interface TriviaGame {
 }
 ```
 
-Validation rules: `name` is a non-empty string and unique within `games[]`; `channel` matches `^[CGD][A-Z0-9]+$`; `questionCron`, `revealCron`, and (when present) `prepCron` / `lockCron` parse successfully via `cron-parser`; `timezone` is a non-empty string.
+A malformed `prepCron` or `lockCron` SHALL NOT reject the entire game entry: the parser SHALL drop only that field with a logged warning naming the game and the offending value.
 
-A malformed `prepCron` SHALL NOT reject the entire game entry. The parser SHALL drop only the `prepCron` field with a logged warning naming the game and the offending value; the game still loads with `questionCron` and `revealCron` validated as today. A malformed `lockCron` SHALL be handled the same way — dropped with a logged warning, the rest of the game loading intact.
+#### Scenario: Game entry validation rules
+
+- **WHEN** a games entry is validated
+- **THEN** `name` must be a non-empty string and unique within `games[]`
+- **AND** `channel` must match `^[CGD][A-Z0-9]+$`
+- **AND** `questionCron`, `revealCron`, and (when present) `prepCron` / `lockCron` must parse successfully via `cron-parser`
+- **AND** `timezone` must be a non-empty string
 
 #### Scenario: Absent games array is valid
 
@@ -58,7 +64,7 @@ A malformed `prepCron` SHALL NOT reject the entire game entry. The parser SHALL 
 - **WHEN** the config is loaded
 - **THEN** the parsed `TriviaGame` has no `prepCron` field
 - **AND** a structured warning is logged naming the game and the offending value
-- **AND** the game still loads with all other fields intact
+- **AND** the game still loads with all other fields intact, `questionCron` and `revealCron` validated as usual
 
 #### Scenario: Game without lockCron parses with no warning
 
@@ -115,18 +121,16 @@ The trivia plugin's init function SHALL read `config.trivia.games[]` on every in
 
 The `buildGameSpecs` function SHALL emit exactly three `CronJobSpec` entries per game when `game.prepCron` is set: `<name>:prep`, `<name>:question`, `<name>:reveal`. When `game.prepCron` is absent, the function SHALL emit only two specs (`<name>:question`, `<name>:reveal`) as in the pre-change behavior.
 
-The prep spec SHALL have:
+#### Scenario: Prep spec fields
 
-- `specKey: \`${game.name}:prep\``
-- `name: \`Trivia: ${game.name} — prep\``
-- `cronExpression: game.prepCron`
-- **No `channel` field** (channelless)
-- `timezone: game.timezone`
-- `prompt: substituteGame(PREP_QUESTIONS_INSTRUCTIONS, game.name)`
-- `requiredTools: PREP_REQUIRED_TOOLS` — the list `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions", "mcp__trivia__save_question"]`. NOTABLY absent: `mcp__trivia__post_questions`.
-- `submitResponseMode: "skipped"`
-- `attachedTopics: ["trivia"]`
-- `skipDates: game.skipDates` (same propagation as question and reveal)
+- **GIVEN** a game with `prepCron` set
+- **WHEN** `buildGameSpecs` builds its prep spec
+- **THEN** the spec has `specKey: \`${game.name}:prep\``, `name: \`Trivia: ${game.name} — prep\``, and `cronExpression: game.prepCron`
+- **AND** it has **no `channel` field** (channelless)
+- **AND** it has `timezone: game.timezone` and `prompt: substituteGame(PREP_QUESTIONS_INSTRUCTIONS, game.name)`
+- **AND** it has `requiredTools: PREP_REQUIRED_TOOLS` — the list `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions", "mcp__trivia__save_question"]`, NOTABLY without `mcp__trivia__post_questions`
+- **AND** it has `submitResponseMode: "skipped"` and `attachedTopics: ["trivia"]`
+- **AND** it has `skipDates: game.skipDates` (same propagation as question and reveal)
 
 #### Scenario: Three specs emitted when prepCron is set
 
@@ -156,18 +160,16 @@ The prep spec SHALL have:
 
 The `buildGameSpecs` function SHALL emit an ADDITIONAL `CronJobSpec` with `specKey: \`${game.name}:lock\`` for a game whose `game.lockCron` is set, in addition to whatever question/reveal (and optional prep) specs it already emits. When `game.lockCron` is absent, NO lock spec SHALL be emitted and the spec set SHALL be identical to the pre-change behavior.
 
-The lock spec SHALL have:
+#### Scenario: Lock spec fields
 
-- `specKey: \`${game.name}:lock\``
-- `name: \`Trivia: ${game.name} — lock\``
-- `cronExpression: game.lockCron`
-- **No `channel` field** (channelless — it edits existing cards via `chat.update` and posts nothing)
-- `timezone: game.timezone`
-- `prompt`: instructions directing Claude to call `lock_questions` for the game
-- `requiredTools: ["mcp__trivia__lock_questions"]` — NOTABLY absent: `mcp__trivia__post_questions`
-- `submitResponseMode: "skipped"`
-- `attachedTopics: ["trivia"]`
-- `skipDates: game.skipDates` (same propagation as the other specs)
+- **GIVEN** a game with `lockCron` set
+- **WHEN** `buildGameSpecs` builds its lock spec
+- **THEN** the spec has `specKey: \`${game.name}:lock\``, `name: \`Trivia: ${game.name} — lock\``, and `cronExpression: game.lockCron`
+- **AND** it has **no `channel` field** (channelless — it edits existing cards via `chat.update` and posts nothing)
+- **AND** it has `timezone: game.timezone` and a `prompt` of instructions directing Claude to call `lock_questions` for the game
+- **AND** it has `requiredTools: ["mcp__trivia__lock_questions"]` — NOTABLY without `mcp__trivia__post_questions`
+- **AND** it has `submitResponseMode: "skipped"` and `attachedTopics: ["trivia"]`
+- **AND** it has `skipDates: game.skipDates` (same propagation as the other specs)
 
 #### Scenario: Lock spec emitted when lockCron is set
 
@@ -204,7 +206,7 @@ When both `prepCron` and `questionCron` are valid, `buildGameSpecs` SHALL comput
 
 ### Requirement: Trivia Off-Days Config
 
-The system SHALL accept an optional `trivia.offDays: OffDay[]` array in `data/config.json`. This is a plugin-level list shared by every entry in `trivia.games[]`; there is no per-game override.
+The system SHALL accept an optional plugin-level `trivia.offDays: OffDay[]` array in `data/config.json`.
 
 ```ts
 interface OffDay {
@@ -215,11 +217,21 @@ interface OffDay {
 }
 ```
 
-Validation rules:
+Each `date` SHALL match either `^\d{4}-\d{2}-\d{2}$` (exact date) or `^\d{2}-\d{2}$` (recurring) and SHALL represent a real calendar date; each `label` SHALL be a non-empty string. Invalid entries SHALL be dropped with a logged warning identifying the array index and the failed rule; loading SHALL NOT throw.
 
-- `date` SHALL match either `^\d{4}-\d{2}-\d{2}$` (exact date) or `^\d{2}-\d{2}$` (recurring), AND SHALL represent a real calendar date (no `02-30`, no `13-01`).
-- `label` SHALL be a non-empty string.
-- Invalid entries SHALL be dropped with a logged warning identifying the array index and the failed rule. Loading SHALL NOT throw — the rest of the config loads normally.
+#### Scenario: One list shared by every game
+
+- **GIVEN** `trivia.offDays` and several entries in `trivia.games[]`
+- **WHEN** the config is loaded
+- **THEN** the list applies to every game
+- **AND** there is no per-game override
+
+#### Scenario: Out-of-range month is not a real date
+
+- **GIVEN** an entry with `date: "13-01"`
+- **WHEN** the config is loaded
+- **THEN** the entry is dropped with a warning as not a real calendar date
+- **AND** the rest of the config loads normally
 
 #### Scenario: Absent offDays is valid
 
@@ -315,9 +327,18 @@ When constructing specs for a game, the trivia plugin SHALL compare the next-fir
 
 For every game emitted by `buildGameSpecs`, the question spec (`<name>:question`) SHALL set `submitResponseMode: "skipped"`. The reveal spec (`<name>:reveal`) SHALL leave `submitResponseMode` unset.
 
-The rationale: the question's actual deliverable is produced by `post_questions` (a plugin-owned MCP tool that posts the Slack message and stamps `postedAt`/`messageLink` on the question record). `submit_response` for this run is purely the run terminator. Declaring `"skipped"` constrains its schema to `{ skip_response: true }` so Claude cannot accidentally deliver a stray confirmation message that would duplicate the real question post.
+#### Scenario: Skipped mode prevents a duplicate question post
 
-The reveal spec renders an actual user-facing message (the answer reveal with leaderboard), so it remains under the default auto-derivation rules — `submitResponseMode` is left unset and `submit_response` accepts a normal delivery.
+- **GIVEN** a question run, whose actual deliverable is produced by `post_questions` (a plugin-owned MCP tool that posts the Slack message and stamps `postedAt`/`messageLink` on the question record)
+- **WHEN** Claude ends the run with `submit_response`, which is purely the run terminator
+- **THEN** the `"skipped"` mode constrains its schema to `{ skip_response: true }`
+- **AND** Claude cannot accidentally deliver a stray confirmation message that would duplicate the real question post
+
+#### Scenario: Reveal run delivers normally
+
+- **GIVEN** a reveal run, which renders an actual user-facing message (the answer reveal with leaderboard)
+- **WHEN** Claude calls `submit_response`
+- **THEN** the run remains under the default auto-derivation rules and `submit_response` accepts a normal delivery
 
 #### Scenario: Question spec has submitResponseMode "skipped"
 
@@ -347,17 +368,32 @@ The reveal spec renders an actual user-facing message (the answer reveal with le
 
 ### Requirement: Required Tools Are Limited To Always-Called Tools
 
-A cron spec's `requiredTools` array SHALL contain ONLY tools that are invoked on 100% of valid runs of that spec. The `submit_response` required-tools gate force-calls every listed tool before accepting termination (its rejection message instructs Claude to call any not-yet-called tool), so listing a *conditional* tool — one the prompt invokes only sometimes (e.g. only for predictions, only on the season's last fire, only for image questions, only when fresh material exists) — causes the gate to force a spurious or state-mutating call on the runs where the tool does not apply. `requiredTools` is the must-call gate only; it does NOT restrict which tools are available to the run.
+A cron spec's `requiredTools` array SHALL contain ONLY tools that are invoked on 100% of valid runs of that spec. `requiredTools` is the must-call gate only; it does NOT restrict which tools are available to the run. Each game's lists SHALL be resolved at spec-build time by `buildGameSpecs` from the static `TriviaGame`, not re-evaluated per fire.
 
-For each game's specs, the lists SHALL be (resolved at spec-build time by `buildGameSpecs` from the static `TriviaGame`, not re-evaluated per fire):
+#### Scenario: A conditional tool would force a spurious call
 
-- **Question spec** `requiredTools`:
-  - When `game.format?.flexible !== true`: `["mcp__trivia__get_ideas", "mcp__trivia__post_questions"]`. `get_ideas` opens every generation flow; `post_questions` is the guaranteed deliverable of a non-flexible fire (at least one question is always posted), so the gate ensures the run cannot terminate without dispatching it.
-  - When `game.format?.flexible === true`: `["mcp__trivia__get_ideas"]`. A flexible fire may legitimately post zero questions, so `post_questions` is not guaranteed and SHALL NOT be required.
-  - `mcp__trivia__find_previous_questions`, `mcp__trivia__find_previous_subjects`, and `mcp__trivia__save_question` SHALL NOT appear in the question list: the duplicate-check gate is skipped by some generation paths (e.g. predictions), `find_previous_subjects` runs only in the image subflow, and `save_question` is skipped when a slot is served from the staged pool.
-- **Reveal spec** `requiredTools`: `["mcp__trivia__compute_answers"]` — a single-tool list. `compute_answers` is the only tool called on every reveal, including an empty batch (where it returns `reveals: []`). `mcp__trivia__settle_question`, `mcp__trivia__refresh_question_cards`, `mcp__trivia__end_season`, and `mcp__trivia__set_reveal_narrative` are each conditional and SHALL NOT appear.
+- **GIVEN** the `submit_response` required-tools gate force-calls every listed tool before accepting termination (its rejection message instructs Claude to call any not-yet-called tool)
+- **WHEN** a *conditional* tool — one the prompt invokes only sometimes (e.g. only for predictions, only on the season's last fire, only for image questions, only when fresh material exists) — is listed
+- **THEN** the gate forces a spurious or state-mutating call on the runs where the tool does not apply
+- **AND** such a tool is therefore not listed
 
-The reveal spec's `requiredTools` SHALL NOT vary with `trivia.seasons.enabled`. Seasons-specific behavior (the `seasonStatus` field, season close via `end_season`) is invoked by the reveal prompt only when applicable, never on every fire, and therefore is not gated.
+### Requirement: Trivia Question Spec Required Tools
+
+The question spec's `requiredTools` SHALL be `["mcp__trivia__get_ideas", "mcp__trivia__post_questions"]` when `game.format?.flexible !== true`, and `["mcp__trivia__get_ideas"]` when `game.format?.flexible === true`. `mcp__trivia__find_previous_questions`, `mcp__trivia__find_previous_subjects`, and `mcp__trivia__save_question` SHALL NOT appear in the question list.
+
+#### Scenario: Why the non-flexible list holds two tools
+
+- **GIVEN** a non-flexible game
+- **WHEN** its question spec is built
+- **THEN** `get_ideas` is listed because it opens every generation flow
+- **AND** `post_questions` is listed because it is the guaranteed deliverable of a non-flexible fire (at least one question is always posted), so the gate ensures the run cannot terminate without dispatching it
+
+#### Scenario: Why generation-helper tools are not listed
+
+- **WHEN** the question list is built
+- **THEN** `find_previous_questions` is absent because the duplicate-check gate is skipped by some generation paths (e.g. predictions)
+- **AND** `find_previous_subjects` is absent because it runs only in the image subflow
+- **AND** `save_question` is absent because it is skipped when a slot is served from the staged pool
 
 #### Scenario: Non-flexible question spec requiredTools
 
@@ -371,7 +407,24 @@ The reveal spec's `requiredTools` SHALL NOT vary with `trivia.seasons.enabled`. 
 - **GIVEN** a game with `format.flexible === true`
 - **WHEN** the resulting `<name>:question` spec is inspected
 - **THEN** `requiredTools` equals `["mcp__trivia__get_ideas"]`
-- **AND** it does NOT include `mcp__trivia__post_questions` (a flexible fire may legitimately post zero questions)
+- **AND** it does NOT include `mcp__trivia__post_questions` (a flexible fire may legitimately post zero questions, so `post_questions` is not guaranteed and SHALL NOT be required)
+
+### Requirement: Trivia Reveal Spec Required Tools
+
+The reveal spec's `requiredTools` SHALL be `["mcp__trivia__compute_answers"]` — a single-tool list — and SHALL NOT vary with `trivia.seasons.enabled`. `mcp__trivia__settle_question`, `mcp__trivia__refresh_question_cards`, `mcp__trivia__end_season`, and `mcp__trivia__set_reveal_narrative` are each conditional and SHALL NOT appear.
+
+#### Scenario: compute_answers runs on every reveal
+
+- **WHEN** a reveal fires, including an empty batch
+- **THEN** `compute_answers` is called (returning `reveals: []` for an empty batch)
+- **AND** it is the only tool called on every reveal
+
+#### Scenario: Seasons behavior is not gated
+
+- **GIVEN** `trivia.seasons.enabled` is `true`
+- **WHEN** a reveal fires
+- **THEN** seasons-specific behavior (the `seasonStatus` field, season close via `end_season`) is invoked by the reveal prompt only when applicable, never on every fire
+- **AND** it is therefore not gated
 
 #### Scenario: Reveal spec requiredTools is the single-tool compute list
 

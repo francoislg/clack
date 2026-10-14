@@ -5,7 +5,15 @@ Enable org members to author reusable skills directly from Slack, persisted on d
 ## Requirements
 ### Requirement: userSkills Config Block
 
-The system SHALL accept an optional `userSkills` block in `data/config.json` with an `enabled: boolean` field and an optional `maxBodyChars` integer field (1,000 to 200,000, default 30,000). When `enabled` is `false` or the block is absent, the feature SHALL be fully inert: none of the new MCP tools are registered, the prompt catalog renders no "USER SKILLS" subsection, the Home Tab Skills section is hidden, and the `data/user-skills/` directory is ignored even if it contains files. The parser SHALL reject non-object `userSkills`, non-boolean `enabled`, a `maxBodyChars` that is not an integer in range, and unknown sibling keys with clear errors.
+The system SHALL accept an optional `userSkills` block in `data/config.json` with an `enabled: boolean` field and an optional `maxBodyChars` integer field (1,000 to 200,000, default 30,000). When `enabled` is `false` or the block is absent, the feature SHALL be fully inert. The parser SHALL reject non-object `userSkills`, non-boolean `enabled`, a `maxBodyChars` that is not an integer in range, and unknown sibling keys with clear errors.
+
+#### Scenario: Disabled feature is fully inert
+- **GIVEN** `userSkills.enabled` is `false` or the block is absent
+- **WHEN** sessions, prompts, and the Home Tab are built
+- **THEN** none of the new MCP tools are registered
+- **AND** the prompt catalog renders no "USER SKILLS" subsection
+- **AND** the Home Tab Skills section is hidden
+- **AND** the `data/user-skills/` directory is ignored even if it contains files
 
 #### Scenario: Default disabled when block absent
 
@@ -49,11 +57,17 @@ The system SHALL accept an optional `userSkills` block in `data/config.json` wit
 
 ### Requirement: User Skill Storage Layout
 
-When `userSkills.enabled === true`, the system SHALL recognize user-authored skills under `data/user-skills/<slug>/` where each `<slug>` directory contains:
-- `SKILL.md` — YAML frontmatter (`name`, `description`) followed by the body
-- `.meta.json` — a JSON sidecar with `{ ownerUserId, createdAt, updatedAt, disabledAt?, editableByAnyone? }`
+When `userSkills.enabled === true`, the system SHALL recognize user-authored skills under `data/user-skills/<slug>/` where each `<slug>` directory contains a `SKILL.md` and a `.meta.json` sidecar. The `name` field in the SKILL.md frontmatter MUST equal the directory slug. Directories missing `SKILL.md` or `.meta.json` SHALL be ignored (logged at debug level). The optional `editableByAnyone` field SHALL default to `false` when absent.
 
-The `name` field in the SKILL.md frontmatter MUST equal the directory slug. Directories missing `SKILL.md` or `.meta.json` SHALL be ignored (logged at debug level). The `data/user-skills/` directory does NOT need to exist for the feature to be enabled; an empty pack is valid. The optional `editableByAnyone` field SHALL default to `false` when absent.
+#### Scenario: Skill directory file formats
+- **WHEN** a `<slug>` directory is read
+- **THEN** `SKILL.md` holds YAML frontmatter (`name`, `description`) followed by the body
+- **AND** `.meta.json` is a JSON sidecar with `{ ownerUserId, createdAt, updatedAt, disabledAt?, editableByAnyone? }`
+
+#### Scenario: Missing or empty skills directory is valid
+- **GIVEN** `userSkills.enabled === true` and `data/user-skills/` does not exist or holds no skills
+- **WHEN** discovery scans
+- **THEN** the feature stays enabled and the result is an empty pack
 
 #### Scenario: Discovery finds well-formed skills
 
@@ -158,7 +172,7 @@ The `propose_skill_create({ name, description, body })` MCP tool SHALL be regist
 
 ### Requirement: propose_skill_update Tool
 
-The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL stage a `skill_update` intent. At least one of `description`, `body`, or `editable_by_anyone` MUST be provided. Editing CONTENT (`description`/`body`) SHALL be allowed only when `canEditUserSkillContent(role, ownerUserId, callerUserId, editableByAnyone)` is true. When `editable_by_anyone` is provided, the tool SHALL additionally require `canManageUserSkill(role, ownerUserId, callerUserId)` and reject otherwise. The tool SHALL reject updates to disabled skills, directing the caller to use `propose_skill_restore` first.
+The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL stage a `skill_update` intent. Editing CONTENT (`description`/`body`) SHALL be allowed only when `canEditUserSkillContent(role, ownerUserId, callerUserId, editableByAnyone)` is true. Setting `editable_by_anyone` SHALL additionally require `canManageUserSkill(role, ownerUserId, callerUserId)`.
 
 #### Scenario: Owner can stage content update
 
@@ -188,7 +202,7 @@ The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` M
 
 - **GIVEN** `copy-improver` is owned by U123 with `editableByAnyone: true` and the caller is member U789
 - **WHEN** Claude calls `propose_skill_update({ name: "copy-improver", editable_by_anyone: false })`
-- **THEN** the tool returns an error identifying that changing the editable-by-everyone setting requires owner or admin
+- **THEN** the tool rejects the call, returning an error identifying that changing the editable-by-everyone setting requires owner or admin
 
 #### Scenario: Owner can set editable_by_anyone
 
@@ -205,20 +219,18 @@ The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` M
 
 - **GIVEN** `copy-improver` has `disabledAt` set in its `.meta.json`
 - **WHEN** Claude calls `propose_skill_update({ name: "copy-improver", body: "..." })`
-- **THEN** the tool returns an error directing the caller to restore the skill first
+- **THEN** the tool returns an error directing the caller to restore the skill first with `propose_skill_restore`
 
 #### Scenario: Missing all fields rejected
 
 - **WHEN** Claude calls `propose_skill_update({ name: "copy-improver" })`
-- **THEN** the tool returns a validation error identifying at least one of `description`, `body`, or `editable_by_anyone` as required
+- **THEN** the tool returns a validation error identifying at least one of `description`, `body`, or `editable_by_anyone` as required (at least one MUST be provided)
 
 ### Requirement: propose_skill_disable Tool
 
 The `propose_skill_disable({ name, delete? })` MCP tool SHALL be registered when `userSkills.enabled === true`.
 
 When `delete` is absent or `false`, the tool SHALL stage a `skill_disable` intent. Permission gate is `canManageUserSkill(role, ownerUserId, callerUserId)` — owner OR admin+ — and SHALL NOT be widened by `editableByAnyone`. Already-disabled skills SHALL be rejected.
-
-When `delete` is `true`, the tool SHALL stage a `skill_delete` intent containing `{ slug }` for permanent, irreversible removal of the skill directory. The permission gate in this mode SHALL be `canDeleteUserSkill(role)` — **admin or owner only** — and SHALL NOT be widened by `editableByAnyone` or by skill ownership (a non-admin owner CANNOT delete). The tool SHALL reject calls for a skill that does not exist, but SHALL NOT reject an already-disabled skill (a disabled skill may be deleted directly). The tool guidance SHALL document the flag and emphasize that `delete: true` is permanent and irreversible whereas the default soft-disable is reversible via `propose_skill_restore`.
 
 #### Scenario: Owner can stage disable
 
@@ -238,6 +250,16 @@ When `delete` is `true`, the tool SHALL stage a `skill_delete` intent containing
 - **WHEN** Claude calls `propose_skill_disable({ name: "copy-improver" })`
 - **THEN** the tool returns an error identifying the caller as lacking permission
 
+### Requirement: propose_skill_disable Delete Mode
+
+When `delete` is `true`, `propose_skill_disable` SHALL stage a `skill_delete` intent containing `{ slug }` for permanent, irreversible removal of the skill directory. The permission gate in this mode SHALL be `canDeleteUserSkill(role)` — **admin or owner only** — and SHALL NOT be widened by `editableByAnyone` or by skill ownership (a non-admin owner CANNOT delete).
+
+#### Scenario: Tool guidance contrasts delete with disable
+
+- **WHEN** Claude reads the `propose_skill_disable` tool guidance
+- **THEN** it documents the `delete` flag
+- **AND** emphasizes that `delete: true` is permanent and irreversible whereas the default soft-disable is reversible via `propose_skill_restore`
+
 #### Scenario: Admin can stage delete via the flag
 
 - **GIVEN** `copy-improver` exists and the caller has role `admin`
@@ -254,7 +276,7 @@ When `delete` is `true`, the tool SHALL stage a `skill_delete` intent containing
 
 - **GIVEN** `copy-improver` has `disabledAt` set and the caller has role `admin`
 - **WHEN** Claude calls `propose_skill_disable({ name: "copy-improver", delete: true })`
-- **THEN** the tool stages a `skill_delete` intent (it does NOT reject as already-disabled)
+- **THEN** the tool stages a `skill_delete` intent (it does NOT reject as already-disabled; a disabled skill may be deleted directly)
 
 #### Scenario: Delete of unknown skill rejected
 
@@ -285,13 +307,20 @@ The `propose_skill_restore({ name })` MCP tool SHALL be registered when `userSki
 
 ### Requirement: editableByAnyone Attribute
 
-A user skill SHALL support an optional `editableByAnyone: boolean` attribute, persisted in its `.meta.json` sidecar alongside `ownerUserId`/`disabledAt`. When absent, it SHALL be treated as `false` (no migration of pre-existing skills required). When `true`, the skill's CONTENT (frontmatter description and body) MAY be edited by any user permitted by `canCreateUserSkill` (member or higher), in addition to the owner and admins+. The attribute SHALL NOT widen who may disable, restore, or change the attribute itself. The attribute SHALL be preserved across content updates, disable, and restore unless explicitly changed by a manager.
+A user skill SHALL support an optional `editableByAnyone: boolean` attribute, persisted in its `.meta.json` sidecar alongside `ownerUserId`/`disabledAt`. When `true`, the skill's CONTENT (frontmatter description and body) MAY be edited by any user permitted by `canCreateUserSkill` (member or higher), in addition to the owner and admins+. The attribute SHALL be preserved unless explicitly changed by a manager.
+
+#### Scenario: Attribute does not widen management rights
+
+- **GIVEN** `copy-improver` has `editableByAnyone: true` and the caller is a non-owner member
+- **WHEN** the caller tries to disable or restore the skill, or change the attribute itself
+- **THEN** the attribute grants no such permission
 
 #### Scenario: Absent attribute reads as false
 
 - **GIVEN** `data/user-skills/copy-improver/.meta.json` exists without an `editableByAnyone` field
 - **WHEN** the skill is read from disk
 - **THEN** its `editableByAnyone` resolves to `false`
+- **AND** no migration of pre-existing skills is required
 
 #### Scenario: Attribute round-trips through meta
 
@@ -328,13 +357,18 @@ Shared status SHALL be conveyed by the Home Tab grouping alone — skill rows ca
 
 ### Requirement: Grouped Home Tab Skills Sections
 
-The Home Tab Skills section SHALL partition skills into up to three viewer-relative subsections rendered in order and omitted when empty: **Shared** (`editableByAnyone` skills, labeled "Shared"), **Yours** (viewer-owned non-shared skills), and other users' non-shared skills (labeled "Non-Accessible" for non-admins, "Other users'" for admins). Rows keep their existing content and permission-gated Edit affordances — non-admins get no Edit button in the third subsection. All headers are `t()`-sourced with en + fr parity.
+The Home Tab Skills section SHALL partition skills into up to three viewer-relative subsections rendered in order and omitted when empty: **Shared** (`editableByAnyone` skills, labeled "Shared"), **Yours** (viewer-owned non-shared skills), and other users' non-shared skills (labeled "Non-Accessible" for non-admins, "Other users'" for admins). Rows SHALL keep their existing content and permission-gated Edit affordances.
+
+#### Scenario: Group headers are localized
+
+- **WHEN** the grouped subsections render
+- **THEN** all headers are `t()`-sourced with en + fr parity
 
 #### Scenario: Non-admin sees three groups
 
 - **WHEN** a non-admin opens the Skills section and there exist a shared skill, one of their own, and another user's non-shared skill
 - **THEN** the section shows "Shared", "Yours", and "Non-Accessible" headers in that order
-- **AND** only the first two groups' rows carry an Edit button for this viewer
+- **AND** only the first two groups' rows carry an Edit button for this viewer (non-admins get no Edit button in the third subsection)
 
 #### Scenario: Empty groups are omitted
 
@@ -348,13 +382,19 @@ The Home Tab Skills section SHALL partition skills into up to three viewer-relat
 
 ### Requirement: Permission-Aware Edit Modal
 
-The Home Tab edit modal SHALL be scoped to the viewer's capability. The modal builder SHALL accept whether the viewer can MANAGE the skill (`canManageUserSkill`). When the viewer can manage, the modal SHALL render the editable-by-everyone checkbox (initial state reflecting the current attribute) and the Disable/Restore lifecycle button. When the viewer can edit content but NOT manage (i.e., a member editing an everyone-editable skill they do not own), the modal SHALL render only the description and body inputs — no checkbox and no lifecycle button. The Home Tab edit button itself SHALL be shown whenever the viewer can edit content (`canEditUserSkillContent`).
+The Home Tab edit modal SHALL be scoped to the viewer's capability; the modal builder SHALL accept whether the viewer can MANAGE the skill (`canManageUserSkill`). When the viewer can manage, the modal SHALL render the editable-by-everyone checkbox and the Disable/Restore lifecycle button. When the viewer can edit content but NOT manage, the modal SHALL render only the description and body inputs — no checkbox and no lifecycle button.
+
+#### Scenario: Edit button follows content permission
+
+- **WHEN** the Home Tab renders a skill row
+- **THEN** the edit button is shown whenever the viewer can edit content (`canEditUserSkillContent`)
 
 #### Scenario: Owner sees full modal
 
 - **GIVEN** `copy-improver` is owned by U123 and U123 opens the edit modal
 - **WHEN** the modal renders
 - **THEN** it includes the description/body inputs, the editable-by-everyone checkbox, and the Disable button
+- **AND** the checkbox's initial state reflects the current attribute
 
 #### Scenario: Non-owner member sees content-only modal on everyone-editable skill
 
@@ -424,7 +464,22 @@ The `list_user_skills({ owner? })` MCP tool SHALL be registered when `userSkills
 
 ### Requirement: Slack Action Handler for Skill Intents
 
-The system SHALL register a Slack action handler matching `^clack_skill_action_\d+$` that decodes the action value to `{ sessionId, ref }`, restores the staged intent, re-checks permissions defense-in-depth, and applies the action atomically (writes `SKILL.md` and `.meta.json` together; updates `.meta.json` only for disable/restore; recursively removes the skill directory for delete). On successful apply, the handler SHALL post a confirmation reply in the originating thread. Defense-in-depth re-checks SHALL use the split predicates: content edits re-check `canEditUserSkillContent` (with the skill's current `editableByAnyone`); a `skill_update` carrying an `editableByAnyone` change additionally re-checks `canManageUserSkill`; disable/restore re-check `canManageUserSkill`; delete re-checks `canDeleteUserSkill` (admin or owner only).
+The system SHALL register a Slack action handler matching `^clack_skill_action_\d+$` that decodes the action value to `{ sessionId, ref }`, restores the staged intent, re-checks permissions defense-in-depth, and applies the action atomically. On successful apply, the handler SHALL post a confirmation reply in the originating thread.
+
+#### Scenario: Atomic apply per intent type
+
+- **WHEN** the handler applies a staged intent
+- **THEN** it writes `SKILL.md` and `.meta.json` together
+- **AND** updates `.meta.json` only for disable/restore
+- **AND** recursively removes the skill directory for delete
+
+#### Scenario: Re-checks use the split predicates
+
+- **WHEN** the handler re-checks permissions defense-in-depth
+- **THEN** content edits re-check `canEditUserSkillContent` (with the skill's current `editableByAnyone`)
+- **AND** a `skill_update` carrying an `editableByAnyone` change additionally re-checks `canManageUserSkill`
+- **AND** disable/restore re-check `canManageUserSkill`
+- **AND** delete re-checks `canDeleteUserSkill` (admin or owner only)
 
 #### Scenario: Create intent applied
 
@@ -501,13 +556,29 @@ The system SHALL register a Slack action handler matching `^clack_skill_action_\
 
 ### Requirement: Permission Predicates
 
-The system SHALL expose the following permission helpers in `src/permissions.ts`:
-- `canCreateUserSkill(role: UserRole): boolean` returns `true` for `member`, `dev`, `admin`, and `owner`.
-- `canEditUserSkillContent(role: UserRole, ownerUserId: string, callerUserId: string, editableByAnyone: boolean): boolean` gates editing a skill's description/body. It returns `true` when `role` is `admin` or `owner`, OR when `ownerUserId === callerUserId`, OR when `editableByAnyone === true` and `canCreateUserSkill(role)` is true (member or higher).
-- `canManageUserSkill(role: UserRole, ownerUserId: string, callerUserId: string): boolean` gates disabling, restoring, and changing the `editableByAnyone` attribute. It returns `true` when `role` is `admin` or `owner`, OR when `ownerUserId === callerUserId`. It is NOT affected by `editableByAnyone`.
-- `canDeleteUserSkill(role: UserRole): boolean` gates permanently deleting a skill. It returns `true` only when `role` is `admin` or `owner`. It is NOT affected by skill ownership or `editableByAnyone` — a non-admin skill owner CANNOT delete.
+The system SHALL expose the permission helpers `canCreateUserSkill`, `canEditUserSkillContent`, `canManageUserSkill`, and `canDeleteUserSkill` in `src/permissions.ts`. All helpers SHALL be pure (no I/O) so they can be used uniformly at the tool gate, handler defense-in-depth, and Home Tab visibility checks.
 
-All helpers SHALL be pure (no I/O) so they can be used uniformly at the tool gate, handler defense-in-depth, and Home Tab visibility checks.
+#### Scenario: canCreateUserSkill contract
+
+- **WHEN** `canCreateUserSkill(role: UserRole): boolean` is called
+- **THEN** it returns `true` for `member`, `dev`, `admin`, and `owner`
+
+#### Scenario: canEditUserSkillContent contract
+
+- **WHEN** `canEditUserSkillContent(role: UserRole, ownerUserId: string, callerUserId: string, editableByAnyone: boolean): boolean` gates editing a skill's description/body
+- **THEN** it returns `true` when `role` is `admin` or `owner`, OR when `ownerUserId === callerUserId`, OR when `editableByAnyone === true` and `canCreateUserSkill(role)` is true (member or higher)
+
+#### Scenario: canManageUserSkill contract
+
+- **WHEN** `canManageUserSkill(role: UserRole, ownerUserId: string, callerUserId: string): boolean` gates disabling, restoring, and changing the `editableByAnyone` attribute
+- **THEN** it returns `true` when `role` is `admin` or `owner`, OR when `ownerUserId === callerUserId`
+- **AND** it is NOT affected by `editableByAnyone`
+
+#### Scenario: canDeleteUserSkill contract
+
+- **WHEN** `canDeleteUserSkill(role: UserRole): boolean` gates permanently deleting a skill
+- **THEN** it returns `true` only when `role` is `admin` or `owner`
+- **AND** it is NOT affected by skill ownership or `editableByAnyone` — a non-admin skill owner CANNOT delete
 
 #### Scenario: Member can create
 
@@ -635,7 +706,7 @@ The four new MCP tool names (`propose_skill_create`, `propose_skill_update`, `pr
 
 ### Requirement: User-skill metadata load is schema-driven
 
-`readMeta` SHALL validate a user skill's `.meta.json` against a `UserSkillMeta` zod schema rather than the hand-rolled `isValidMetaShape` guard, preserving its graceful contract: a missing file, invalid JSON, or shape mismatch SHALL return `null`, never throw. The slug and description write-time rules (`validateSlug`, `validateDescription`) MAY be expressed as reusable `z.string()` constraints shared with the meta schema, keeping their current accept/reject behavior and `ValidationResult` envelope.
+`readMeta` SHALL validate a user skill's `.meta.json` against a `UserSkillMeta` zod schema rather than the hand-rolled `isValidMetaShape` guard, preserving its graceful contract: a missing file, invalid JSON, or shape mismatch SHALL return `null`, never throw. The slug and description write-time rules (`validateSlug`, `validateDescription`) MAY be expressed as reusable `z.string()` constraints shared with the meta schema.
 
 #### Scenario: Corrupt meta degrades to null
 
@@ -649,21 +720,28 @@ The four new MCP tool names (`propose_skill_create`, `propose_skill_update`, `pr
 
 ### Requirement: deleteUserSkill Storage Operation
 
-The system SHALL expose a `deleteUserSkill(slug)` operation in `src/userSkills.ts` that permanently removes the entire `data/user-skills/<slug>/` directory and all of its contents (`SKILL.md`, `.meta.json`, and any leftover `.tmp` files). The operation SHALL validate the slug shape first and throw when the skill does not exist. It SHALL succeed on both enabled and disabled skills (a present `disabledAt` does not block deletion). Removal SHALL use a recursive-remove dependency on `UserSkillsDeps` so it stays injectable/mockable in tests. After deletion the skill SHALL no longer be returned by `discoverUserSkills`, `readUserSkill`, or `userSkillExists`.
+The system SHALL expose a `deleteUserSkill(slug)` operation in `src/userSkills.ts` that permanently removes the entire `data/user-skills/<slug>/` directory and all of its contents. The operation SHALL validate the slug shape first and throw when the skill does not exist. It SHALL succeed on both enabled and disabled skills. Removal SHALL use an injectable recursive-remove dependency on `UserSkillsDeps`.
 
 #### Scenario: Delete removes the directory
 
 - **GIVEN** `data/user-skills/copy-improver/` exists with `SKILL.md` and `.meta.json`
 - **WHEN** `deleteUserSkill("copy-improver")` is called
-- **THEN** the entire `data/user-skills/copy-improver/` directory is removed
+- **THEN** the entire `data/user-skills/copy-improver/` directory is removed, including `SKILL.md`, `.meta.json`, and any leftover `.tmp` files
 - **AND** `userSkillExists("copy-improver")` returns `false`
 - **AND** `discoverUserSkills()` no longer includes `copy-improver`
+- **AND** `readUserSkill("copy-improver")` no longer returns it
+
+#### Scenario: Removal is mockable in tests
+
+- **GIVEN** a test supplies a mocked recursive-remove dependency on `UserSkillsDeps`
+- **WHEN** `deleteUserSkill` runs
+- **THEN** the removal goes through that mock
 
 #### Scenario: Delete works on a disabled skill
 
 - **GIVEN** `copy-improver` has `disabledAt` set in its `.meta.json`
 - **WHEN** `deleteUserSkill("copy-improver")` is called
-- **THEN** the directory is removed without error
+- **THEN** the directory is removed without error (a present `disabledAt` does not block deletion)
 
 #### Scenario: Delete of a non-existent skill throws
 
@@ -677,7 +755,24 @@ The system SHALL expose a `deleteUserSkill(slug)` operation in `src/userSkills.t
 
 ### Requirement: Skill body size cap
 
-Every path that creates a user skill or replaces its body SHALL refuse a body longer than the effective cap (`userSkills.maxBodyChars`, default 30,000 characters, measured on the trimmed body). The refusal SHALL state the body's length and the cap. The paths are `propose_skill_create`, `propose_skill_update` when `body` is given, the Home Tab create and edit modals (shown as an error on the body field), and the storage operations `writeUserSkill` / `updateUserSkill`, which throw. An update that does not replace the body, a disable and a restore SHALL succeed on a skill whose stored body is already over the cap, and such a skill SHALL still load through `load_skill`. At boot and on soft restart, when at least one enabled skill's body is over the cap, the owner SHALL receive one DM naming each such skill with its length and the cap. The Home Tab field errors and the owner DM go straight to Slack and SHALL go through `t()` (EN and FR); the tool errors are returned to Claude and stay English.
+Every path that creates a user skill or replaces its body SHALL refuse a body longer than the effective cap (`userSkills.maxBodyChars`, default 30,000 characters, measured on the trimmed body). The refusal SHALL state the body's length and the cap. An update that does not replace the body, a disable and a restore SHALL succeed on a skill whose stored body is already over the cap, and such a skill SHALL still load through `load_skill`.
+
+#### Scenario: Paths that enforce the cap
+
+- **WHEN** a body over the cap reaches a create or body-replacing path
+- **THEN** it is refused by `propose_skill_create`, by `propose_skill_update` when `body` is given, by the Home Tab create and edit modals (shown as an error on the body field), and by the storage operations `writeUserSkill` / `updateUserSkill`, which throw
+
+#### Scenario: Disable, restore and load on an oversized skill
+
+- **GIVEN** a skill whose stored body is already over the cap
+- **WHEN** it is disabled, restored, or loaded through `load_skill`
+- **THEN** each succeeds
+
+#### Scenario: Refusal language by audience
+
+- **WHEN** a cap refusal is shown
+- **THEN** the Home Tab field errors go straight to Slack and go through `t()` (EN and FR)
+- **AND** the tool errors are returned to Claude and stay English
 
 #### Scenario: Oversized create refused at the tool
 
@@ -726,6 +821,10 @@ Every path that creates a user skill or replaces its body SHALL refuse a body lo
 
 - **WHEN** a user submits the Home Tab edit modal with a body over the cap
 - **THEN** the modal stays open with an error on the body field stating the length and the cap
+
+### Requirement: Oversized skill owner notice
+
+At boot and on soft restart, when at least one enabled skill's body is over the effective cap, the owner SHALL receive one DM naming each such skill with its length and the cap. The DM goes straight to Slack and SHALL go through `t()` (EN and FR).
 
 #### Scenario: Owner told about oversized skills at boot
 

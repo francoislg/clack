@@ -93,16 +93,9 @@ The system SHALL track both the original and current channel for assistant threa
 - **THEN** `assistantCurrentChannelId` is updated to the new `channel_id`
 - **AND** `assistantOriginChannelId` is NOT changed
 
-## ADDED Requirements
-
 ### Requirement: Localized Assistant Suggested Prompts and Bot-Authored Strings
 
-Bot-authored strings emitted by the Slack Assistant integration SHALL be sourced from the localization dictionary via the `t()` helper. This includes:
-
-- The set of suggested prompts shown when a user opens a new assistant thread (`setSuggestedPrompts`).
-- The status text passed to `setStatus` (e.g. "Thinking…").
-- The thread title text passed to `setTitle` when the bot generates a fallback title (Claude-generated titles follow the language directive and require no `t()` call).
-- The "Send to thread" button label (and any other assistant-action button labels owned by Clack rather than Claude).
+Bot-authored strings emitted by the Slack Assistant integration SHALL be sourced from the localization dictionary via the `t()` helper. This includes the suggested prompts shown when a user opens a new assistant thread (`setSuggestedPrompts`), the status text passed to `setStatus` (e.g. "Thinking…"), the title passed to `setTitle` when the bot generates a fallback title, and Clack-owned assistant-action button labels.
 
 #### Scenario: Suggested prompts localized
 
@@ -121,13 +114,14 @@ Bot-authored strings emitted by the Slack Assistant integration SHALL be sourced
 - **GIVEN** the configured language is `"fr"`
 - **WHEN** the assistant renders a message with the "Send to thread" action button
 - **THEN** the button label is in French via `t()`
+- **AND** any other assistant-action button labels owned by Clack rather than Claude are likewise sourced via `t()`
 
 #### Scenario: Claude-authored assistant title follows language directive
 
 - **GIVEN** the configured language is `"fr"`
 - **WHEN** Claude generates a thread-title summary and the handler calls `setTitle`
 - **THEN** the title is in French because Claude produces it under the language directive
-- **AND** no `t()` lookup is required on this path
+- **AND** no `t()` lookup is required on this path (Claude-generated titles follow the language directive and require no `t()` call)
 
 ### Requirement: Assistant Delivery Context Preserves Pre-Localization Output
 

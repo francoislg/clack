@@ -1,7 +1,7 @@
 # plugin-file-watch Specification
 
 ## Purpose
-TBD - created by archiving change plugin-managed-schedules. Update Purpose after archive.
+Covers file watching for plugins and config: the `sdk.watchFile` API scoped to a plugin's data directory, teardown of a plugin's watchers when plugins reload, and the watcher on `data/config.json` that triggers a full reload on change.
 ## Requirements
 ### Requirement: Plugin-Scoped File Watch API
 

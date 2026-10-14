@@ -1,11 +1,11 @@
 # trivia-teams Specification
 
 ## Purpose
-TBD - created by archiving change add-trivia-teams. Update Purpose after archive.
+Trivia teams mode groups players into named rosters configured per season, game, or workspace, and scores those teams alongside free agents. It covers how the teams fields cascade and enable the mode, roster validation, the team scoring strategies, team standings projected from the recorded answers, and all-time team totals matched by name across seasons.
 ## Requirements
 ### Requirement: Four independent teams fields cascade season → game → workspace
 
-The trivia config SHALL support five OPTIONAL structural fields on `SeasonEntry`, `TriviaGame`, and `TriviaConfig`: `teams` (roster), `teamsEnabled` (boolean), `teamsFinaleIndividuals` (boolean), `teamsScoring` (mode string), and `answeringType` (`"individual" | "byTeam"`). Each field SHALL resolve independently first-wins across `season → game → workspace → default`, via a bespoke resolver in `domain/teams/` (NOT via `CascadeAxes` / `AXIS_REGISTRY` — these are structural-special fields with no slot tier).
+The trivia config SHALL support five OPTIONAL structural fields on `SeasonEntry`, `TriviaGame`, and `TriviaConfig`: `teams` (roster), `teamsEnabled` (boolean), `teamsFinaleIndividuals` (boolean), `teamsScoring` (mode string), and `answeringType` (`"individual" | "byTeam"`). Each field SHALL resolve independently first-wins across `season → game → workspace → default`, via a bespoke resolver in `domain/teams/`.
 
 #### Scenario: Season roster overrides game roster wholesale
 
@@ -21,6 +21,11 @@ The trivia config SHALL support five OPTIONAL structural fields on `SeasonEntry`
 
 - **WHEN** no tier sets any teams field
 - **THEN** the resolved config is `teamsEnabled: false`, empty roster, `teamsScoring: "one-right-is-right"`, `teamsFinaleIndividuals: false`, `answeringType: "individual"`, and trivia behaves exactly as before this feature
+
+#### Scenario: Teams fields bypass the cascade-axis registry
+
+- **WHEN** the teams fields are resolved
+- **THEN** resolution does NOT go through `CascadeAxes` / `AXIS_REGISTRY`, since these are structural-special fields with no slot tier
 
 ### Requirement: Roster presence never activates teams mode
 
@@ -57,7 +62,7 @@ A roster SHALL be `Array<{ name: string; userIds: string[] }>` storing Slack use
 
 ### Requirement: Team scoring strategy registry
 
-Team scoring SHALL be implemented as a registry `Record<TeamsScoringMode, TeamScoringStrategy>` where each strategy exposes `scoreQuestion(memberAnswers, questionPoints) → number` (`questionPoints` = the question's stamped worth, 1 unless the points axis raised it — team scoring is points-aware, consistent with points-primary individual scoring). The mapped type SHALL make a mode without a strategy a compile error. `memberAnswers` is the filtered list of SCORED answers to one question from that team's members — pending freeform rows (`correct === undefined`), cheater rows, and the bot are already excluded by the caller; a member who did not answer contributes no element. When no member answered, `memberAnswers` is an empty array (every launch strategy returns 0 for it). Launch modes: `"one-right-is-right"` (per question: ≥1 member correct → the question's points, i.e. 1 on an ordinary question; default) and `"total-points"` (per question: Σ over correct members of the question's points, i.e. the count of correct member answers on ordinary questions). Consumers SHALL NOT branch on the mode value outside the registry.
+Team scoring SHALL be implemented as a registry `Record<TeamsScoringMode, TeamScoringStrategy>` where each strategy exposes `scoreQuestion(memberAnswers, questionPoints) → number`. The mapped type SHALL make a mode without a strategy a compile error, and consumers SHALL NOT branch on the mode value outside the registry. The launch modes SHALL be `"one-right-is-right"` (the default) and `"total-points"`.
 
 #### Scenario: one-right-is-right scores at most one point per question
 
@@ -74,9 +79,28 @@ Team scoring SHALL be implemented as a registry `Record<TeamsScoringMode, TeamSc
 - **WHEN** a new `TeamsScoringMode` value is added without a corresponding registry entry
 - **THEN** compilation fails
 
+### Requirement: Team scoring inputs are scored member answers and the question's points
+
+`memberAnswers` SHALL be the filtered list of SCORED answers to one question from that team's members: pending freeform rows (`correct === undefined`), cheater rows, and the bot are already excluded by the caller, and a member who did not answer contributes no element. `questionPoints` SHALL be the question's stamped worth, 1 unless the points axis raised it, so team scoring is points-aware, consistent with points-primary individual scoring.
+
+#### Scenario: No member answered
+
+- **WHEN** no member of a team answered a question
+- **THEN** `memberAnswers` is an empty array and every launch strategy returns 0 for it
+
+#### Scenario: one-right-is-right pays the question's points
+
+- **WHEN** at least one member answers correctly under `"one-right-is-right"`
+- **THEN** the team earns the question's points for that question (1 on an ordinary question)
+
+#### Scenario: total-points sums the question's points over correct members
+
+- **WHEN** members answer a question correctly under `"total-points"`
+- **THEN** the team earns the sum over correct members of the question's points (the count of correct member answers on an ordinary question)
+
 ### Requirement: Team standings are a pure projection over unchanged answers
 
-For questions answered under INDIVIDUAL answering, `computeTeamStandings(answers, roster, mode, filterSeason)` SHALL compute team scores purely from existing `SubmittedAnswer` records — no fields are added to answer records and no team attribution is persisted onto them. It SHALL apply the same exclusions as `computeLeaderboard`: pending freeform rows (`correct === undefined`), flagged cheaters, and the bot user. For questions stamped `answeringType: "byTeam"`, team scores SHALL come from the team-answer slots instead (see `trivia-team-answering`); a mixed scope SHALL sum both paths per team.
+For INDIVIDUAL-answering questions, `computeTeamStandings(answers, roster, mode, filterSeason)` SHALL compute team scores purely from existing `SubmittedAnswer` records, applying the same exclusions as `computeLeaderboard`: pending freeform rows (`correct === undefined`), flagged cheaters, and the bot user. For questions stamped `answeringType: "byTeam"`, team scores SHALL come from the team-answer slots instead (see `trivia-team-answering`).
 
 #### Scenario: Membership edits recompute retroactively
 
@@ -87,6 +111,12 @@ For questions answered under INDIVIDUAL answering, `computeTeamStandings(answers
 
 - **WHEN** teams mode is enabled and individual-answering questions are answered and revealed
 - **THEN** answer records are written in exactly the same shape as individual mode
+- **AND** no fields are added to answer records and no team attribution is persisted onto them
+
+#### Scenario: Mixed scope sums both paths
+
+- **WHEN** the scope contains both individual-answering questions and questions stamped `answeringType: "byTeam"`
+- **THEN** each team's score sums both paths
 
 ### Requirement: Free agents play individually alongside teams
 
@@ -99,12 +129,17 @@ Players not present in any team of the effective roster SHALL continue to answer
 
 ### Requirement: Team all-time by exact name match over stamped season history
 
-A team's all-time score SHALL be the sum of its per-season scores across ended seasons whose STAMPED roster contains the same team name (case-insensitive match — consistent with the duplicate-name validation rule, so a casing-only re-entry like `"Red"` → `"red"` does NOT sever history), each ended season scored with its stamped roster and stamped scoring mode, plus the live season scored with the live effective roster and mode. A team whose name appears in no prior stamped roster SHALL have no all-time value (its All Time cell renders empty).
+A team's all-time score SHALL be the sum of its per-season scores across ended seasons whose STAMPED roster contains the same team name (case-insensitive match), each ended season scored with its stamped roster and stamped scoring mode, plus the live season scored with the live effective roster and mode. A team whose name appears in no prior stamped roster SHALL have no all-time value (its All Time cell renders empty).
 
 #### Scenario: Returning team accumulates
 
 - **WHEN** "Red" exists in the stamped roster of one ended season (score 17) and in the live season (score 14)
 - **THEN** Red's all-time is 31
+
+#### Scenario: Casing-only re-entry keeps history
+
+- **WHEN** a team stamped as `"Red"` in an ended season re-enters as `"red"`
+- **THEN** its history is NOT severed, consistent with the case-insensitive duplicate-name validation rule
 
 #### Scenario: First-season team has no all-time
 

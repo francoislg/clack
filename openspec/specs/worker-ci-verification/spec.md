@@ -1,7 +1,7 @@
 # worker-ci-verification Specification
 
 ## Purpose
-TBD - created by archiving change harden-worker-push. Update Purpose after archive.
+CI verification for Changes Workflow workers: the `await_ci` worker tool that polls GitHub check-runs for a PR's head SHA and returns a single verdict, and the rule that a worker confirms CI through it before reporting a change as successful.
 ## Requirements
 ### Requirement: await_ci Tool
 
