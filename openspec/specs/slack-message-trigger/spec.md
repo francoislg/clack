@@ -2,7 +2,9 @@
 
 ## Purpose
 How Slack messages trigger Clack: the message-mode switch, direct-message and @mention handling with streaming responses, image-only messages, inline stop-emoji detection, and routing of followed-thread events to split investigations.
+
 ## Requirements
+
 ### Requirement: Message Mode Configuration
 The system SHALL support enabling/disabling message mode via configuration.
 
@@ -149,7 +151,6 @@ The system SHALL detect the configured stop emoji (`config.reactions.stop`) appe
 
 - **WHEN** a non-bot message arrives via DM, @mention, or thread reply
 - **AND** `config.reactions.stop` is set to a non-empty string
-- **AND** the trimmed message text is 60 characters or fewer
 - **AND** the text contains either the Unicode form of `config.reactions.stop` OR the colon shortcode `:<name>:` where `<name>` equals `config.reactions.stop`
 - **THEN** the system does NOT call `processMessage`
 - **AND** does NOT run pre-analysis
@@ -159,27 +160,25 @@ The system SHALL detect the configured stop emoji (`config.reactions.stop`) appe
 
 #### Scenario: Inline stop emoji in a long message
 
-- **WHEN** a message contains the configured stop emoji
-- **AND** the trimmed message text is longer than 60 characters
-- **THEN** the inline detection does NOT fire
-- **AND** the message proceeds through normal pre-analysis and `processMessage` dispatch
+- **WHEN** a message contains the configured stop emoji alongside other content (e.g., `:clack-stop:` followed by a pasted URL and a mention, well over 60 characters)
+- **THEN** the inline detection fires
+- **AND** the thread is stopped exactly as for a bare stop-emoji message
+- **AND** detection fires on ANY message length — there is no length cap; a message contains the stop signal or it does not
 
 #### Scenario: Stop emoji in colon shortcode form matches
 
 - **WHEN** a message contains `:<name>:` where `<name>` equals `config.reactions.stop` (e.g., `:octagonal_sign:`)
-- **AND** the trimmed message text is 60 characters or fewer
 - **THEN** the inline detection fires, regardless of whether the Unicode form is also present
 
 #### Scenario: Stop emoji in Unicode form matches
 
 - **WHEN** a message contains the rendered Unicode codepoint for `config.reactions.stop` (e.g., 🛑 for `octagonal_sign`)
-- **AND** the trimmed message text is 60 characters or fewer
 - **THEN** the inline detection fires, regardless of whether the colon form is also present
 
 #### Scenario: Custom emoji without Unicode form matches via colon only
 
 - **WHEN** `config.reactions.stop` is set to a custom emoji name (e.g., `clack-stop`) that has no standard Unicode codepoint
-- **AND** a message contains `:clack-stop:` and is 60 characters or fewer
+- **AND** a message contains `:clack-stop:`
 - **THEN** the inline detection fires
 
 #### Scenario: Inline detection disabled when config is unset

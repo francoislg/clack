@@ -168,12 +168,12 @@ The system SHALL support disengagement from a thread when a user adds the config
 
 ### Requirement: Disengagement via Inline Stop Emoji
 
-The system SHALL disengage a thread from auto-respond tracking when a message in the thread matches the inline stop-emoji detection rule (defined in `slack-message-trigger`), with the same effect as the stop reaction (sets `attentionLevel = "off"`).
+The system SHALL disengage a thread from auto-respond tracking when a message in the thread matches the inline stop-emoji detection rule (defined in `slack-message-trigger`: the text contains the configured stop emoji in colon or Unicode form, at any message length), with the same effect as the stop reaction (sets `attentionLevel = "off"`).
 
 #### Scenario: Inline stop emoji in thread reply disengages the session
 
 - **WHEN** a non-bot thread reply arrives in a thread with an existing Clack session
-- **AND** the reply matches the inline stop-emoji detection rule (trimmed text ≤60 chars and contains the configured stop emoji)
+- **AND** the reply matches the inline stop-emoji detection rule (contains the configured stop emoji, regardless of message length)
 - **THEN** the system sets `attentionLevel = "off"` on the session
 - **AND** persists the session to disk
 - **AND** does NOT run pre-analysis

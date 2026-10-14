@@ -1,20 +1,76 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+# Project context, injected into every artifact instruction.
+# CLAUDE.md at the repo root is the authoritative deep reference; when they disagree, CLAUDE.md wins.
+context: |
+  Clack (Claude + Slack) is a self-hosted Slack bot that answers codebase questions using Claude Code.
+  Three trigger modes (emoji reactions, DMs, @mentions), a 4-tier role system (owner > admin > dev > member),
+  and an optional Changes Workflow: dev+ users request code changes from Slack, Claude implements them in a
+  git worktree, pushes a branch, opens a PR, and follow-ups (review, update, merge, close) happen in the same
+  thread. A plugin SDK hosts optional features (trivia, idler, casual-talk, …).
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  Tech stack: TypeScript 5.7 strict, ES2022, ESM with `.js` import extensions (NodeNext); Node.js 20+;
+  `@slack/bolt` (Socket Mode); `@anthropic-ai/claude-agent-sdk` (runs the Claude Code CLI); `@octokit/rest` +
+  `@octokit/auth-app`; `simple-git`; `zod`; `tsc` build (no bundler); oxlint + oxfmt (not ESLint/Prettier);
+  vitest.
+
+  Architecture:
+  - Two processing modes: query mode (`processMessage`, Q&A; `submit_response` is the only delivery path) and
+    worker mode (`executeChange`, runs in a git worktree with worker tools).
+  - Internal MCP tools (`src/tools/`): role-gated query tools, intent-staging action tools (become Slack
+    buttons), worker tools.
+  - Each Slack action/event handler has its own file in `src/slack/handlers/`.
+  - Plugins (`src/plugins/<name>/`) go through the `ClackSdk` interface only and never import bot core.
+  - Instructions cascade: `data/default_configuration/` (shipped) overridden by `data/configuration/`
+    (gitignored); baseline vs topic files; per-role cascade.
+  - State: JSON under `data/state/` read through graceful zod readers; sessions under `data/sessions/`.
+
+  Conventions:
+  - Functional style, minimal classes, async/await, explicit types, no `any`.
+  - Anything read from disk/config parses through a zod schema: fail-fast for boot config, permissive for
+    persisted state (a too-strict state loader silently wipes real data).
+  - Strings that reach Slack users directly go through `t()` / `sdk.t()` (EN + FR, parity-tested); strings
+    consumed by Claude (tool results, prompts, tool descriptions) stay English.
+
+  Domain:
+  - Ephemeral messages are visible to one user and cannot be updated or deleted after posting.
+  - Reactions trigger the bot; the response is ephemeral or DM-first, and the user accepts to share it.
+  - Thread messages give conversation context; thread replies continue sessions keyed by thread.
+  - Change sessions survive restarts; worktrees live in `data/worktrees/` (disposable per branch, or a
+    reusable worker pool behind a config flag).
+  - Cron plugins (trivia, idler) fire channelless prompts that deliver via `deliver_to`.
+
+  Constraints:
+  - The Agent SDK needs the Claude Code CLI installed and authenticated.
+  - Slack OAuth scopes depend on the enabled features (the manifest is generated from `src/slack/requiredScopes.ts`).
+  - GitHub App credentials are required for private repos and the Changes Workflow.
+  - Query mode is read-only on repos; worker mode writes only inside its worktree.
+  - The repo is public: no company, customer or person names, regions, IPs, project ids or real hostnames in
+    any artifact (use acme / example values).
+
+# Per-artifact rules (additive to the schema's built-in guidance).
+rules:
+  proposal:
+    - Skip proposals for bug fixes, typos, dependency updates and config changes.
+  specs:
+    - Describe what the system does in present tense; never narrate history ("previously", "used to", "as before").
+    - Keep each requirement body under 500 characters (`openspec validate --strict` fails above it); put examples and edge cases in scenarios, or split into separate requirements.
+    - Every requirement states its rule with SHALL or MUST and has at least one `#### Scenario:` with WHEN/THEN bullets.
+  tasks:
+    - Add tests in the same task as any new file or behavior; never defer them to a later test sweep.
+    - Keep unit tests and integration tests (`*.integration.test.ts`) in separate files.
+    - End with `openspec validate <change> --strict`.
+
+# Advisory guidance per operation.
+operations:
+  apply:
+    guidance:
+      - Unit tests mock outside dependencies; no real timers, subprocesses or git (lint-enforced) — use `vi.useFakeTimers()` and mock boundaries such as `src/repositories.ts`.
+      - A collaborator gets either the canonical fake from the nearest testHelpers module, used as-is, or `vi.mock` at the boundary with interaction assertions; never a hand-rolled stub that re-implements it.
+      - Fix a wrong or incomplete canonical fake at its source and pass overrides for variants; never shadow it locally.
+      - A test file named for module X asserts X's own behavior, not its dependencies'.
+      - The lefthook pre-commit hook runs oxlint, `oxfmt --check` and the full `npm test`; it must pass without lint-disable workarounds.
+      - Commit only when asked; commits land directly on `main`.
+  archive:
+    guidance:
+      - Bundle the archive move and the synced main specs into the same commit as the implementation.

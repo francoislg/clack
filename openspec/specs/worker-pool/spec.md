@@ -3,7 +3,9 @@
 ## Purpose
 
 Long-lived reusable worker pools for the Changes Workflow — an alternative to the disposable-per-branch model. Workers persist across multiple change requests, each starting from a clean origin/<default> state. The pool manages acquisition, branch switching, idle release, dirty quarantine, and visibility.
+
 ## Requirements
+
 ### Requirement: Worker Pool Configuration
 
 The system SHALL support `changesWorkflow.reusableFolders` configuration that selects between the disposable per-branch worktree model (default) and the reusable worker-pool model.
@@ -111,6 +113,13 @@ The system SHALL acquire a worker for a (repo, branch, sessionId) request via a 
 - **GIVEN** a busy worker has `currentBranch === <branch>` and a different sessionId claimed it
 - **WHEN** acquire is called
 - **THEN** the call rejects with an "already in flight" error
+- **AND** the error carries structured readonly fields — `repo`, `branch`, and `claimedBy` (the claiming sessionId) — so callers can classify the claim without parsing the message
+
+#### Scenario: Pool stays claim-liveness-agnostic
+- **GIVEN** a busy worker holds the requested branch under another session's claim
+- **WHEN** acquire is called
+- **THEN** the pool rejects regardless of whether the claiming session is actively running Claude
+- **AND** session adoption, orphan detection, and takeover are the caller's (changes-workflow layer's) responsibility, via the claim-reassignment and `detachIfClean` primitives
 
 #### Scenario: Idle worker available, switch branch
 - **GIVEN** at least one idle worker exists for the repo
@@ -496,3 +505,19 @@ The system SHALL drain the per-repo FIFO queue whenever a worker for that repo b
 - **THEN** only that entry is rejected with the failure
 - **AND** the remaining queued waiters are unaffected and still eligible for the next drain
 
+### Requirement: Claim Reassignment
+
+The reusable pool SHALL support reassigning a busy worker's claim to a different sessionId without releasing the worker — no status transition, branch switch, setup, or install step. Reassignment SHALL apply only to a worker whose status is `busy`; quarantined, initializing, and failed workers are never reassigned. The pool SHALL remain agnostic of what a sessionId means — claim-liveness and permission decisions belong to the caller (the changes-workflow layer).
+
+#### Scenario: Busy worker's claim moves to a new session
+
+- **GIVEN** a busy worker claimed by session `S1`
+- **WHEN** the caller reassigns the claim to session `S2`
+- **THEN** `claimedBy` becomes `S2`, `lastUsedAt` is refreshed, and the pool state is persisted
+- **AND** the worker's status, branch, and worktree are untouched
+
+#### Scenario: Non-busy workers are not reassignable
+
+- **GIVEN** a worker whose status is `quarantined`, `initializing`, `failed`, or `idle`
+- **WHEN** a claim reassignment is attempted
+- **THEN** the reassignment is rejected and the worker's record is unchanged

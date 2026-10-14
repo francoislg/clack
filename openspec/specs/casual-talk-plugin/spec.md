@@ -1,7 +1,9 @@
 ## Purpose
 
 The `casual-talk` plugin provides scheduled autonomous Slack messaging, allowing the bot to post casual conversation snippets to configured channels at configurable cadences without requiring explicit user triggers.
+
 ## Requirements
+
 ### Requirement: Plugin Registration and Capability Gating
 
 The `casual-talk` plugin SHALL be registered alongside existing Clack plugins (`src/plugins/index.ts`) and SHALL refuse to load when the host's cron scheduler is disabled.
@@ -559,23 +561,41 @@ All plugin code SHALL live under `src/plugins/casual-talk/**`. The plugin SHALL 
 - **WHEN** the plugin code is reviewed (or linted, when enforcement lands)
 - **THEN** no `import` statement under `src/plugins/casual-talk/**` resolves to a module outside `src/plugins/casual-talk/**`, `node_modules`, or `../sdk.js`
 
-### Requirement: Casual Posts Engage Their Thread With High Attention
+### Requirement: Casual Posts Engage Their Thread By Origin
 
-The casual-talk chatter prompt SHALL instruct Claude to set `attention_level: "high"` on the `deliver_to` entry whenever it joins or opens a thread, so casual-talk threads engage human replies instead of being fire-and-forget.
-
-When the plugin does not supply an attention level on a delivery, the default `"off"` SHALL apply (no engagement) — attention is plugin-provided per delivery, not a structural config default.
+The casual-talk chatter prompt SHALL instruct Claude to set `attention_level` explicitly on EVERY `deliver_to` entry — never omitted — chosen by a destination decision rule rather than a constant: `attention_level: "high"` when opening a fresh top-level thread (no `thread_ts` on the entry), and `"off"` or `"low"` — never higher — when joining an existing thread (`thread_ts` present).
 
 #### Scenario: Casual opener thread engagement
 
-- **WHEN** the casual-talk run delivers a fresh opener or a thread reply via `deliver_to`
+- **WHEN** the casual-talk run delivers a fresh top-level opener via `deliver_to` (no `thread_ts`)
 - **THEN** the entry carries `attention_level: "high"`
-- **AND** the destination thread is seeded as an engaged session (per `submit-response-deliver-to` + `engaged-thread-registration`)
+- **AND** the destination thread is seeded as an engaged session at `"high"` (per `submit-response-deliver-to` + `engaged-thread-registration`)
+- **AND** the rule holds because replies to the plugin's own post deserve real-time answers, and a fire-and-forget opener is always wrong for casual chatter
+
+#### Scenario: Casual thread join engages at most low
+
+- **WHEN** the casual-talk run delivers a reply into an existing human thread via `deliver_to` (`thread_ts` present)
+- **THEN** the entry carries `attention_level: "off"` or `"low"` per the prompt's decision rule
+- **AND** `"off"` is chosen for a pure parting comment expecting no follow-up, and `"low"` when willing to answer people who address the bot directly
+- **AND** the seeded session (when non-`"off"`) has `attentionLevel: "low"`
+
+#### Scenario: Join instruction explains the server clamp
+
+- **WHEN** the casual-talk chatter prompt states the joined-thread rule
+- **THEN** it states that the server clamps joined-thread seeds to `"low"` regardless, so requesting a higher level is a wasted instruction
+- **AND** it states that `"low"` still answers direct address and clear follow-ups
+
+#### Scenario: Delivery without an attention level
+
+- **WHEN** the plugin does not supply an attention level on a delivery
+- **THEN** the default `"off"` applies (no engagement)
+- **AND** attention is plugin-provided per delivery, not a structural config default
 
 #### Scenario: A human reply to a casual thread is answered
 
-- **GIVEN** a casual-talk post engaged its thread with high attention
+- **GIVEN** a casual-talk post engaged its thread (high on its own opener, low on a join)
 - **WHEN** a human replies in that thread
-- **THEN** the thread auto-respond path resolves the seeded session and Clack may respond (subject to the attention-rung pre-analysis gate)
+- **THEN** the thread auto-respond path resolves the seeded session and Clack may respond (subject to the attention-rung pre-analysis gate — at `"low"`, direct address and clear follow-ups respond; side chatter does not)
 
 ### Requirement: Casual Talk Internal Jitter Constant
 
@@ -606,7 +626,7 @@ The plugin SHALL register an on-demand server named `engagement` (`sdk.registerM
 - **WHEN** the engagement topic content is registered
 - **THEN** it carries the channel triage mechanics (`fetch_channel_messages` overview semantics, freshness-by-last-reply, human-leaf/no-pile-on guard, join signals)
 - **AND** the reacting guidance (reactable bar, `find_emoji`, existing-reaction preference, volume judgment)
-- **AND** the posting and termination mechanics (single `deliver_to` entry, mandatory `attention_level: "high"` and `default_delivery_mode: "invisible"`, destination picking, react-only vs post termination)
+- **AND** the posting and termination mechanics (single `deliver_to` entry, the mandatory-explicit `attention_level` decision rule — opened → `"high"`, joined → `"off"`/`"low"` and never higher — and mandatory `default_delivery_mode: "invisible"`, destination picking, react-only vs post termination)
 
 #### Scenario: Persona constraints stay in the persona topic
 
@@ -647,7 +667,7 @@ The plugin SHALL register an on-demand server named `engagement` (`sdk.registerM
 #### Scenario: Termination contract lives in one place
 
 - **WHEN** the engagement content and the cron prompt are both assembled
-- **THEN** the full termination mechanics (react-only → `skip_response`; post → single `deliver_to`, no `skip_response`; `attention_level`/`default_delivery_mode` mandates) appear ONLY in the engagement topic
+- **THEN** the full termination mechanics (react-only → `skip_response`; post → single `deliver_to`, no `skip_response`; the `attention_level` decision rule and `default_delivery_mode` mandate) appear ONLY in the engagement topic
 - **AND** the cron prompt references the loaded instructions rather than restating them
 
 #### Scenario: Lore index read once per run
@@ -717,4 +737,3 @@ The `casual-talk:engagement` topic SHALL instruct Claude to set `channel_attenti
 - **THEN** there is no `CasualTalkConfig` field for the channel-window level
 - **AND** the `"low"` seed is fixed in the engagement instructions, consistent with the plugin-provided-per-delivery attention model
 - **AND** the `"low"` level means the window answers only replies that address Clack directly or are clear follow-ups about the post
-

@@ -158,6 +158,12 @@ Each `deliver_to` entry SHALL accept an optional `attention_level` (`"off" | "lo
 - **WHEN** an entry with a non-`"off"` `attention_level` is delivered successfully
 - **THEN** the engaged session is keyed to the entry's `thread_ts` when present, otherwise to the posted message's timestamp (the new thread root)
 
+#### Scenario: Origin derives from thread_ts
+
+- **WHEN** the handler registers the engaged session
+- **THEN** it derives the registration's `origin` from the same signal: `thread_ts` present → `"joined"` (the entry posts into a pre-existing thread), absent → `"opened"` (the posted message is the new root)
+- **AND** per `engaged-thread-registration`, a `"joined"` seed clamps any non-`"off"` level to `"low"` — so `"high"`/`"always"` only take effect on threads the delivery itself opened
+
 #### Scenario: Seeding failure does not affect the delivery result
 
 - **WHEN** seeding the engaged session fails after a successful delivery
@@ -170,6 +176,11 @@ Each `deliver_to` entry SHALL accept an optional `attention_level` (`"off" | "lo
 - **THEN** the handler skips seeding and logs it
 - **AND** the delivery is reported as successful
 
+#### Scenario: High attention on a top-level post seeds the posted root
+
+- **WHEN** Claude delivers an entry with `attention_level: "high"`, a `creation_context`, and no `thread_ts`, and the post lands at ts `1700000000.000200`
+- **THEN** an engaged session is seeded for `(C1, "1700000000.000200")` with the supplied `creationContext`
+
 #### Scenario: Default omitted attention_level preserves fire-and-forget
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ channel: "C1", creation_context: "…", response: { blocks: [...] } }] })`
@@ -180,12 +191,12 @@ Each `deliver_to` entry SHALL accept an optional `attention_level` (`"off" | "lo
 
 - **WHEN** Claude calls `submit_response({ deliver_to: [{ channel: "C1", thread_ts: "1700000000.000100", attention_level: "high", creation_context: "…", response: { blocks: [...] } }] })`
 - **THEN** the reply is delivered under `1700000000.000100`
-- **AND** an engaged session is seeded for `(C1, "1700000000.000100")` with `attentionLevel: "high"` and the supplied `creationContext`
+- **AND** an engaged session is seeded for `(C1, "1700000000.000100")` with `origin: "joined"`, therefore `attentionLevel: "low"`, and the supplied `creationContext`
 
-#### Scenario: High attention on a top-level post seeds the posted root
+#### Scenario: High attention on a top-level post seeds the posted root at high
 
 - **WHEN** Claude delivers an entry with `attention_level: "high"`, a `creation_context`, and no `thread_ts`, and the post lands at ts `1700000000.000200`
-- **THEN** an engaged session is seeded for `(C1, "1700000000.000200")` with the supplied `creationContext`
+- **THEN** an engaged session is seeded for `(C1, "1700000000.000200")` with `origin: "opened"`, `attentionLevel: "high"`, and the supplied `creationContext`
 
 #### Scenario: Failed delivery seeds nothing
 

@@ -2,7 +2,7 @@
 
 ### Requirement: Session loading/synthesis is schema-driven
 
-`sessions.ts` SHALL recognize the three on-disk session eras (pre-unified-log, first-wave unified-log, current `trigger + messages`) via a zod input union whose `.transform()` chains perform the legacy→modern synthesis, replacing the imperative `synthesizeMessagesFromLegacy` + second-pass shape check. All three eras SHALL parse to the identical modern `LoadedSession` they produce today (trigger reconstruction, user-message source canonicalization, trigger-type normalization, default-filling), and genuinely corrupt files SHALL be quarantined exactly as today. The loader SHALL NOT throw.
+`sessions.ts` SHALL recognize the three on-disk session eras (pre-unified-log, first-wave unified-log, current `trigger + messages`) via a zod input union whose `.transform()` chains perform the legacy→modern synthesis, replacing the imperative `synthesizeMessagesFromLegacy` + second-pass shape check. All three eras SHALL parse to the identical modern `LoadedSession` they produce today. The loader SHALL NOT throw.
 
 #### Scenario: Each era synthesizes to the identical modern shape
 
@@ -16,6 +16,7 @@
 
 #### Scenario: Corrupt session is quarantined, not thrown
 
+- **GIVEN** a genuinely corrupt session file
 - **WHEN** a session file matches none of the era variants
 - **THEN** it is quarantined and a warning logged, exactly as the pre-migration corrupt-file branch — no exception propagates
 
