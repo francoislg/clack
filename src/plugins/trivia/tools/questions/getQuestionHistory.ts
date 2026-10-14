@@ -8,6 +8,7 @@ import type { JsonValue } from "../../core/configTypes.js";
 import type { TriviaDataLayer } from "../../core/types.js";
 import { mediaToJson } from "../../domain/mediaJson.js";
 import { teamOwnerKey } from "../../answering/teamKey.js";
+import { resolveRevealResponses } from "../../domain/revealResponses.js";
 
 const PER_FORMAT_SHAPES = getAllAnswerTypeHandlers()
   .map((h) => `- ${h.historyResultShapeDescription}`)
@@ -17,6 +18,7 @@ const DESCRIPTION = `Return the answer key, the list of users caught cheating, a
 
 INTERNAL DATA — DO NOT SURFACE:
 - \`cheaterUserIds\` is admin-only context. NEVER name caught cheaters in any user-facing message unless an admin has explicitly asked for the list.
+- Respondent identities are private in user-facing output, in every reveal mode (\`revealResponses\`, returned below): describe other players' answers in counts ("2 people typed X"). Name the players behind an answer only when an admin explicitly asks for the names.
 - Use this tool to silently exclude cheaters from reveal-time voter categorization and scoring; the user-facing reveal must not mention, allude to, or stylistically signal the exclusion.
 - The stored answer-key fields reflect what was written when the question was created; the canonical reveal-time truth is established by independent research (see process_responses_instructions).
 
@@ -91,6 +93,7 @@ export function createGetQuestionHistoryTool(
       const extras: Record<string, JsonValue> = {
         questionType,
         cheaterUserIds: cheaterOrder,
+        revealResponses: resolveRevealResponses(question),
       };
       if (question.promptMedium !== undefined) extras.promptMedium = question.promptMedium;
       if (question.media !== undefined) extras.media = mediaToJson(question.media);

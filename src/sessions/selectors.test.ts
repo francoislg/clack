@@ -6,6 +6,7 @@ import {
   latestAssistantText,
   latestAssistantPayload,
   userContinuations,
+  splitUserMessagesAtLastAssistant,
   conversationLog,
   triggerText,
 } from "./selectors.js";
@@ -190,6 +191,37 @@ describe("sessions/selectors", () => {
 
     it("latestAssistantText returns undefined when only an error was recorded", () => {
       assert.equal(latestAssistantText(s), undefined);
+    });
+  });
+
+  describe("splitUserMessagesAtLastAssistant", () => {
+    it("splits a mixed log at the last assistant turn", () => {
+      const s = makeSession([assistantFirst, userReply, assistantSecond, userChoice]);
+      assert.deepEqual(splitUserMessagesAtLastAssistant(s), {
+        earlier: [userReply],
+        current: [userChoice],
+      });
+    });
+
+    it("returns an empty `current` when the log ends with an assistant turn", () => {
+      const s = makeSession([userReply, assistantFirst, userChoice, assistantSecond]);
+      assert.deepEqual(splitUserMessagesAtLastAssistant(s), {
+        earlier: [userReply, userChoice],
+        current: [],
+      });
+    });
+
+    it("puts every user message in `current` when there is no assistant turn", () => {
+      const s = makeSession([userReply, userChoice]);
+      assert.deepEqual(splitUserMessagesAtLastAssistant(s), {
+        earlier: [],
+        current: [userReply, userChoice],
+      });
+    });
+
+    it("returns both empty for an empty log", () => {
+      const s = makeSession(undefined);
+      assert.deepEqual(splitUserMessagesAtLastAssistant(s), { earlier: [], current: [] });
     });
   });
 });

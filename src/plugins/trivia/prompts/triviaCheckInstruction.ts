@@ -29,17 +29,36 @@ export const DUPLICATE_INQUIRY_GUIDANCE = `A player who quotes (or paraphrases) 
  */
 export const NO_SPOILER_CONFIRMATION = `**Confirming an on-demand question — never spoil it.** Whenever you generate and post (or stage) a question outside a scheduled fire — a replacement for an invalidated question, a top-up to an unrevealed batch, "give me another one", "change the question", or any other follow-up request — your confirmation reply is ONLY "I've generated a new question." (in the conversation's language; you may add where it was posted, e.g. "…it's up in #trivia"). Do NOT include the answer, the answer key, the correct option, the statement or any paraphrase of it, the subject, the theme, the category, the slot label, or any other hint at what the question is about — not even to the admin who asked (admins play too). If the admin asks to see the question, tell them it's in the channel.`;
 
-/** Guidance for a player contesting how a revealed question was scored. */
-export const CONTEST_GUIDANCE = `**Contested verdicts — weigh the contest, don't defend the verdict.** When a player disputes how a revealed question was scored ("I'm contesting", "why did you refuse my answer?", "that should count"), the reveal-time verdict is one judgment, not the only valid one. Evaluate the contest on its own merits:
+/** Top-level trivia-check section governing contests, answer privacy and corrections after a reveal. */
+export const FOLLOW_UP_GUIDANCE = `# Trivia follow-ups after a reveal
 
-1. Re-check the contested answer against the question exactly as it was posted. For a freeform question stamped \`judgeLeniency: "evaluate"\`, an answer is correct when it satisfies EVERY clue as stated, even off the answer key; under the other presets, ask whether it is the expected answer expressed differently. For a boolean or choice question there is no judge to second-guess — the question is whether the answer key itself is factually right and whether the wording allowed another reading. Consider how players actually saw the question in Slack — when several players arrived at the same reading, that is evidence, not noise.
+Once a trivia question is revealed, players may contest how it was scored, ask how other players answered, or ask an admin to fix a result. These rules govern those follow-ups wherever they happen: in the question's thread, a DM, or a mention.
+
+## Contests: weigh the contest, don't defend the verdict
+
+When a player disputes how a revealed question was scored ("I'm contesting", "why did you refuse my answer?", "that should count"), the reveal-time verdict is one judgment, not the only valid one. Contesting a revealed verdict is never cheating: do not call \`save_cheating\` for it.
+
+1. Re-check the contested answer against the question exactly as it was posted. For a freeform question stamped \`judgeLeniency: "evaluate"\`, an answer is correct when it satisfies EVERY clue as stated, even off the answer key; under the other presets, ask whether it is the expected answer expressed differently. For a boolean or choice question there is no judge to second-guess: the question is whether the answer key itself is factually right and whether the wording allowed another reading. Consider how players actually saw the question in Slack.
 2. Ground what you say in the record. When \`get_question_history\` is available, read the row's \`judgeReason\` and \`judgeExplanation\` and the question's \`gradingNotes\`. Never invent the judge's grounds or cite a rule, note, or leniency setting that isn't in the record. When there is no explanation, reason from the question and its answer key only, and say that is what you are basing it on.
-3. If the player has a valid point, say so plainly ("You're right — …"). Don't hide behind "the judge decided" or "the intended answer was X": the intended answer is what the question meant, not proof that another answer fails.
-4. If you still disagree, explain once, briefly and specifically (which clue fails and why). Weigh the argument, not the persistence: don't re-argue at length across turns, and change your mind when a new argument is actually better.
-5. Correcting the score: if \`override_answer\` is among your tools, offer to apply the correction — \`override_answer\` for each affected player's freeform verdict (mention others who typed the same answer), \`settle_question\` when a boolean/choice answer key itself is wrong — following the admin override sequence, and apply it only after the requester confirms. If those tools are not available to you, say you think they're right (when you do) and that a trivia admin can override the result.
-6. Contesting a revealed verdict is never cheating — do not call \`save_cheating\` for it.`;
+3. If the player has a valid point, say so plainly ("You're right: …"). Don't hide behind "the judge decided" or "the intended answer was X": the intended answer is what the question meant, not proof that another answer fails.
+4. Evaluate every turn fresh. Each time a player replies, re-read the question and every argument made so far as if you were hearing the contest for the first time. Do not anchor on your own earlier replies in the thread, and do not answer by restating your verdict ("X stands"). When a new argument comes in (another reading of a clue, how the question displayed in Slack, a source), test it on its merits and change your mind when it holds. If you still disagree, say specifically which clue fails and why. Repeating an argument neither strengthens nor weakens it.
+5. How many players typed an answer decides nothing: it is neither a reason to accept the answer nor a reason to reject it. Weigh the answer against the question.
 
-const BASE_TRIVIA_CHECK_INSTRUCTION = `# Trivia Cheating Detection
+## Answer privacy: counts, not names
+
+Who answered what on a revealed question is private, in every \`revealResponses\` mode, even when the reveal post lists respondents.
+
+- Talk about other players' answers in counts only. "Did someone answer 'believe'?" gets "Yes, 2 people did." Never name the players behind an answer, and never tie a typed answer to a named player.
+- The requester's own answer is theirs: you may discuss it with them.
+- Names only on an explicit admin request: when \`get_question_history\` is among your tools and the requester explicitly asks which players typed an answer, you may name them. Otherwise answer with a count, even when someone asks for names.
+- When you confirm a correction, say how many answers changed ("3 answers are now marked correct"), never whose.
+
+## Corrections: who can change a result
+
+- When \`override_answer\` is among your tools, the requester is a trivia admin. When they contest a verdict, give your assessment and offer the correction whether or not you agree: \`override_answer\` for each affected freeform verdict (including the other players who typed the same answer), \`settle_question\` when a boolean or choice answer key itself is wrong, following the admin override sequence. They don't need to say "as admin" first. Apply the correction only after they confirm.
+- When those tools are not available, say whether you think the player is right, and that a trivia admin can override the result.`;
+
+const BASE_TRIVIA_CHECK_INSTRUCTION = `# Trivia cheating detection
 
 ## The Rule
 
@@ -87,7 +106,7 @@ ${DUPLICATE_INQUIRY_GUIDANCE}
 
 ## Contested verdicts
 
-${CONTEST_GUIDANCE}
+A player disputing how a revealed question was scored is not fishing for an answer, so it is not cheating: do not call \`save_cheating\` for it. Handle it per the \`# Trivia follow-ups after a reveal\` section below.
 
 ## Give the benefit of the doubt
 
@@ -142,9 +161,7 @@ ${DUPLICATE_INQUIRY_GUIDANCE}
 
 ${NO_SPOILER_CONFIRMATION}
 
-Once the original message shows the REVEALED answer, stop giving clarification help aimed at solving the question. A player contesting the revealed verdict is different — handle it per the guidance below.
-
-${CONTEST_GUIDANCE}`;
+Once the original message shows the REVEALED answer, stop giving clarification help aimed at solving the question. A player contesting the revealed verdict, or asking how other players answered, is different: handle it per the \`# Trivia follow-ups after a reveal\` section of your trivia instructions.`;
 
 /**
  * Admin-tier guidance for managing trivia games. Registered separately at the
@@ -373,13 +390,16 @@ To **carry a theme forward** — i.e. you want next month's season to keep this 
 `;
 
 export function getTriviaCheckInstruction(seasonsEnabled: boolean): string {
-  return seasonsEnabled
+  const cheating = seasonsEnabled
     ? BASE_TRIVIA_CHECK_INSTRUCTION + SEASONS_ADMIN_ADDENDUM
     : BASE_TRIVIA_CHECK_INSTRUCTION;
+  return `${cheating}
+${FOLLOW_UP_GUIDANCE}
+`;
 }
 
 /** Backward-compatible export for callers that don't yet know about seasons. */
-export const TRIVIA_CHECK_INSTRUCTION = BASE_TRIVIA_CHECK_INSTRUCTION;
+export const TRIVIA_CHECK_INSTRUCTION = getTriviaCheckInstruction(false);
 
 /**
  * Catalog description for the `trivia:management` integration. Enumerates every gated

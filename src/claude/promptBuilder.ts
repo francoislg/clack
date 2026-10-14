@@ -5,8 +5,12 @@ import { loadInstructions } from "../instructions.js";
 import type { UserRole } from "../roles.js";
 import { isChannellessChannelId } from "../channelless.js";
 import type { TriggerType } from "../changes/types.js";
-import type { SessionContext } from "../sessions.js";
-import { triggerText, userContinuations } from "../sessions/selectors.js";
+import type { SessionContext, SessionUserMessage } from "../sessions.js";
+import {
+  splitUserMessagesAtLastAssistant,
+  triggerText,
+  userContinuations,
+} from "../sessions/selectors.js";
 import { formatFileSize, type SlackFileBase } from "../slack/slackFileBase.js";
 import { classifyFile, type ReaderGates, type SlackRef } from "../slack/slackRefs.js";
 import { DISMISSAL_PHRASES_INLINE } from "./dismissalPhrases.js";
@@ -235,6 +239,24 @@ function formatRequester(requester: RequesterIdentity): string {
 
 function formatSpeaker(msg: { userId: string; username?: string; displayName?: string }): string {
   return `[${slackIdentityInner(msg.userId, msg.username, msg.displayName)}]`;
+}
+
+/** The `QUESTION` attribution for the trigger's author: `" [from …]"`, or `""` for a
+ *  scheduled trigger or one without an author. */
+function formatTriggerAuthor(session: SessionContext): string {
+  const trigger = session.trigger;
+  if (trigger.type === "scheduled" || !trigger.userId) return "";
+  return ` [from ${slackIdentityInner(trigger.userId, session.username, session.displayName)}]`;
+}
+
+/** One user message as a prompt line: the speaker's bracketed identity (when recorded), then
+ *  the text — a choice reads `The user chose: <text>`. A message from `requester` uses the
+ *  requester's identity, which carries the GitHub mapping. */
+function formatUserMessageLine(m: SessionUserMessage, requester?: RequesterIdentity): string {
+  const body = m.source === "choice" ? `The user chose: ${m.text}` : m.text;
+  if (requester && m.userId === requester.userId) return `[${formatRequester(requester)}] ${body}`;
+  if (!m.userId) return body;
+  return `${formatSpeaker({ userId: m.userId, username: m.username, displayName: m.displayName })} ${body}`;
 }
 
 /** One entry of a `[referenced: …]` tag. A message ref carries no name. */
@@ -726,20 +748,26 @@ Use this context to understand the conversation flow and provide relevant answer
     if (catalog.length > 0) parts.push(catalog);
   }
 
-  const requesterAttribution =
-    options?.requester && session.triggerType !== "scheduled"
+  // The QUESTION line is the trigger. On a first turn it is attributed to the requester; on a
+  // reused session to the trigger's author. User messages sent before Claude's latest reply
+  // render under EARLIER FOLLOW-UPS, those after it under CURRENT MESSAGE, each prefixed with
+  // its speaker; a current message from the requester carries the requester's GitHub mapping.
+  const { earlier, current } = splitUserMessagesAtLastAssistant(session);
+  const reused = earlier.length + current.length > 0;
+  const questionAttribution = reused
+    ? formatTriggerAuthor(session)
+    : options?.requester && session.triggerType !== "scheduled"
       ? ` [from ${formatRequester(options.requester)}]`
       : "";
-  parts.push(`QUESTION${requesterAttribution}: ${triggerText(session)}`);
+  parts.push(`QUESTION${questionAttribution}: ${triggerText(session)}`);
 
-  // Continuations (refinements / choices / followups). `source: "choice"` messages
-  // render as "The user chose: ${text}" — preserved from the pre-unified-log format.
-  const continuations = userContinuations(session);
-  if (continuations.length > 0) {
-    const rendered = continuations.map((m) =>
-      m.source === "choice" ? `The user chose: ${m.text}` : m.text,
-    );
-    parts.push(`\nADDITIONAL INSTRUCTIONS FROM USER:\n${rendered.join("\n")}`);
+  if (earlier.length > 0) {
+    const lines = earlier.map((m) => formatUserMessageLine(m));
+    parts.push(`\nEARLIER FOLLOW-UPS:\n${lines.join("\n")}`);
+  }
+  if (current.length > 0) {
+    const lines = current.map((m) => formatUserMessageLine(m, options?.requester));
+    parts.push(`\nCURRENT MESSAGE:\n${lines.join("\n")}`);
   }
 
   return parts.join("\n");

@@ -245,6 +245,41 @@ describe("get_question_history", () => {
     assert.equal(parsed.responses[0].displayName, "U999");
   });
 
+  it("returns the question's stamped revealResponses", async () => {
+    await data.forGame(FIXTURE_GAME_NAME).saveQuestion({
+      id: "q-hidden",
+      category: "Science",
+      statement: "Water boils at 100°C at sea level",
+      isTrue: true,
+      emojis: ["💧"],
+      createdAt: 300,
+      revealResponses: "no",
+    });
+
+    const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
+    const parsed = parseToolResult(
+      await tool.handler({ game: FIXTURE_GAME_NAME, questionId: "q-hidden" }, SESSION),
+    );
+
+    assert.equal(parsed.revealResponses, "no");
+  });
+
+  it("defaults revealResponses to 'yes' when the question carries no stamp", async () => {
+    const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
+    const parsed = parseToolResult(
+      await tool.handler({ game: FIXTURE_GAME_NAME, questionId: "q42" }, SESSION),
+    );
+
+    assert.equal(parsed.revealResponses, "yes");
+  });
+
+  it("tells Claude respondent identities stay private unless an admin asks", () => {
+    const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
+
+    assert.match(tool.description, /Respondent identities are private/);
+    assert.match(tool.description, /only when an admin explicitly asks for the names/);
+  });
+
   it("returns an error when questionId is unknown", async () => {
     const tool = createGetQuestionHistoryTool(data, fixtureGetGames);
     const result = await tool.handler(

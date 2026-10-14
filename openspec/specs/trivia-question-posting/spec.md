@@ -3,7 +3,9 @@
 ## Purpose
 
 The trivia plugin provides an MCP tool to post curated questions to Slack channels, stamp metadata (timestamp, permalink) back to the question record, and attach vote reactions. This capability is invoked by the scheduled question-posting run as the final step after Claude validates and formats a new question.
+
 ## Requirements
+
 ### Requirement: Question-cron prompt routing splits on prepCron
 
 The question-cron spec emitted by `buildGameSpecs` SHALL derive its `prompt` from `POST_QUESTIONS_INSTRUCTIONS` (the prompt with the staged-pool check + inline-gen fallback + posting) when `game.prepCron` is SET, and from `SEND_QUESTIONS_INSTRUCTIONS` (the legacy gen-and-post prompt) when `game.prepCron` is ABSENT.
@@ -978,16 +980,17 @@ When `post_questions` posts a question message, it SHALL engage that message's t
 
 - **GIVEN** the original question message now shows the revealed answer
 - **WHEN** a player replies contesting the verdict on their answer
-- **THEN** Clack evaluates the contest on its merits per the contest guidance instead of declining to discuss it
+- **THEN** Clack evaluates the contest on its merits per the follow-ups section of `trivia-check` instead of declining to discuss it
 
 #### Scenario: Thread context embeds the shared contest guidance
 
 - **WHEN** `post_questions` builds the `creationContext`
-- **THEN** it contains the contest-guidance text exactly as it appears in the `trivia-check` instruction
+- **THEN** it refers to the follow-ups section of the `trivia-check` instruction for contests and questions about other players' answers
+- **AND** it does not embed that section's text
 
 ### Requirement: Question-thread creationContext guides replies by question state
 
-The question thread's `creationContext` SHALL instruct Clack, on each human reply in the thread, to re-read the ORIGINAL question message before responding and to answer according to whether that message still shows the question as pending or shows the revealed answer. It SHALL include verbatim the contest-guidance text defined by `trivia-verdict-contests`.
+The question thread's `creationContext` SHALL instruct Clack, on each human reply in the thread, to re-read the ORIGINAL question message before responding and to answer according to whether that message still shows the question as pending or shows the revealed answer. For a revealed question, it SHALL refer Clack to the follow-ups section of the `trivia-check` instruction.
 
 #### Scenario: Pending question leans toward clarification
 
@@ -1001,11 +1004,11 @@ The question thread's `creationContext` SHALL instruct Clack, on each human repl
 - **GIVEN** the original message shows the revealed answer
 - **WHEN** a human replies in the thread
 - **THEN** the `creationContext` directs Clack to stop giving clarification help aimed at answering the question
-- **AND** to keep discussing and evaluating the revealed verdict when a player contests it, per the contest-guidance text
+- **AND** to keep discussing and evaluating the revealed verdict when a player contests it, per the follow-ups section of `trivia-check`
 
 ### Requirement: Question-thread creationContext matches the cheating-detection carve-out
 
-The `creationContext` SHALL match the `trivia-cheating-detection` carve-out: both describe the same boundary (clarification of a pending question is allowed; fishing for the answer is cheating) using the same examples, and both carry the same contest-guidance text, so they cannot drift. As it also reaches the thread's pre-analysis judge, the gate SHALL see the same pending-vs-revealed boundary when deciding whether to engage a reply.
+The `creationContext` SHALL match the `trivia-cheating-detection` carve-out: both describe the same boundary (clarification of a pending question is allowed; fishing for the answer is cheating) using the same examples, so they cannot drift. As it also reaches the thread's pre-analysis judge, the gate SHALL see the same pending-vs-revealed boundary when deciding whether to engage a reply.
 
 #### Scenario: Pre-analysis judge sees the pending-vs-revealed boundary
 
@@ -1144,4 +1147,3 @@ The locked roster SHALL apply the same cheater-row filter the unlocked roster ap
 
 - **WHEN** a question posts with resolved `answeringType: "individual"`
 - **THEN** the stored record contains neither `answeringType` nor `teamsStamp`
-

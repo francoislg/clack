@@ -195,6 +195,12 @@ export interface SessionUserMessage {
   ts: number;
   /** Machine value for `source: "choice"` (the action value, not the button label) */
   value?: string;
+  /** Slack user ID of the message's author. Absent on messages persisted before authors were recorded. */
+  userId?: string;
+  /** Author's Slack @username, when known at append time. */
+  username?: string;
+  /** Author's Slack display name, when known at append time. */
+  displayName?: string;
 }
 
 export interface SessionAssistantMessage {
@@ -487,6 +493,23 @@ export interface SynthesizeInput extends LegacySessionShape {
   messageTs?: string;
 }
 
+/** A legacy user entry rebuilt with its narrowed source, keeping the optional fields it carries. */
+function toSynthesizedUserMessage(
+  legacy: SessionUserMessage,
+  source: SessionUserMessageSource,
+): SessionUserMessage {
+  return {
+    role: "user",
+    source,
+    text: legacy.text,
+    ts: legacy.ts,
+    ...(legacy.value !== undefined ? { value: legacy.value } : {}),
+    ...(legacy.userId !== undefined ? { userId: legacy.userId } : {}),
+    ...(legacy.username !== undefined ? { username: legacy.username } : {}),
+    ...(legacy.displayName !== undefined ? { displayName: legacy.displayName } : {}),
+  };
+}
+
 /** Synthesize a `{ trigger, messages }` pair from an on-disk session that predates the
  *  trigger split. Handles two input shapes:
  *   (a) Pre-unified-log (originalQuestion + refinements + lastAnswer + lastResponse): build
@@ -520,13 +543,7 @@ export function synthesizeMessagesFromLegacy(input: SynthesizeInput): Synthesize
           legacySource === "choice" || legacySource === "followup"
             ? (legacySource as "choice" | "followup")
             : "reply";
-        firstWaveUserMessages.push({
-          role: "user",
-          source: narrowedSource,
-          text: asLegacy.text,
-          ts: asLegacy.ts,
-          ...(asLegacy.value !== undefined ? { value: asLegacy.value } : {}),
-        });
+        firstWaveUserMessages.push(toSynthesizedUserMessage(asLegacy, narrowedSource));
       } else {
         firstWaveAssistantMessages.push(msg);
       }
@@ -554,13 +571,7 @@ export function synthesizeMessagesFromLegacy(input: SynthesizeInput): Synthesize
           legacySource === "choice" || legacySource === "followup"
             ? (legacySource as "choice" | "followup")
             : "reply";
-        messages.push({
-          role: "user",
-          source: narrowedSource,
-          text: asLegacy.text,
-          ts: asLegacy.ts,
-          ...(asLegacy.value !== undefined ? { value: asLegacy.value } : {}),
-        });
+        messages.push(toSynthesizedUserMessage(asLegacy, narrowedSource));
       } else {
         messages.push(msg);
       }
@@ -1095,10 +1106,6 @@ export function isEngaged(session: Pick<SessionContext, "attentionLevel">): bool
 
 /**
  * Append a user message to the session's unified conversation log.
- *
- * Dual-writes the legacy `refinements[]` field so pre-migration readers (prompt
- * builder, find_recent_interactions, etc.) keep working during the transition.
- * The legacy dual-write is removed in §9 of the unified-conversation-log change.
  *
  * For `source: "initial"` (the first message), call `createSession()` instead —
  * `appendUserMessage` is for continuations only.

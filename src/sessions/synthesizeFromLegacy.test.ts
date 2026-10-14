@@ -186,4 +186,37 @@ describe("synthesizeMessagesFromLegacy", () => {
     assert.equal(messages[1].role, "user");
     assert.equal((messages[1] as { source: string }).source, "reply");
   });
+
+  it("carries a user message's author fields through, and adds none to an authorless one", () => {
+    const { messages } = synthesizeMessagesFromLegacy({
+      triggerType: "mentions",
+      userId: "U1",
+      createdAt: 1000,
+      lastActivity: 2000,
+      messages: [
+        {
+          role: "user",
+          source: "reply",
+          text: "r1",
+          ts: 1500,
+          userId: "U2",
+          username: "bob",
+          displayName: "Bob",
+        },
+        { role: "user", source: "reply", text: "r2", ts: 1800 },
+      ],
+    });
+    assert.deepEqual(messages, [
+      {
+        role: "user",
+        source: "reply",
+        text: "r1",
+        ts: 1500,
+        userId: "U2",
+        username: "bob",
+        displayName: "Bob",
+      },
+      { role: "user", source: "reply", text: "r2", ts: 1800 },
+    ]);
+  });
 });

@@ -615,14 +615,14 @@ describe("buildPrompt", () => {
       ],
     });
     const prompt = buildPrompt(session);
-    assert.ok(prompt.includes("ADDITIONAL INSTRUCTIONS FROM USER"));
-    assert.ok(prompt.includes("Also check the tests"));
-    assert.ok(prompt.includes("Focus on error handling"));
+    assert.ok(prompt.includes("CURRENT MESSAGE:\nAlso check the tests\nFocus on error handling"));
+    assert.ok(!prompt.includes("EARLIER FOLLOW-UPS"));
   });
 
-  it("omits refinements section when empty", () => {
+  it("omits refinements sections when empty", () => {
     const prompt = buildPrompt(makeSession());
-    assert.ok(!prompt.includes("ADDITIONAL INSTRUCTIONS"));
+    assert.ok(!prompt.includes("EARLIER FOLLOW-UPS"));
+    assert.ok(!prompt.includes("CURRENT MESSAGE"));
   });
 
   // ---- attachment metadata ----
@@ -1499,6 +1499,169 @@ describe("buildPrompt — requester attribution", () => {
     );
     assert.ok(!line.includes("Alice"));
     assert.ok(!line.includes("@alice"));
+  });
+});
+
+describe("buildPrompt — reused-session speakers", () => {
+  const questionLine = (prompt: string): string =>
+    prompt.split("\n").find((l) => l.startsWith("QUESTION")) ?? "";
+
+  /** The lines under `heading`, up to the next blank line. */
+  const section = (prompt: string, heading: string): string[] => {
+    const lines = prompt.split("\n");
+    const start = lines.indexOf(heading);
+    if (start === -1) return [];
+    const rest = lines.slice(start + 1);
+    const end = rest.indexOf("");
+    return end === -1 ? rest : rest.slice(0, end);
+  };
+
+  const assistant = (ts: number) => ({ role: "assistant" as const, ts, text: "answer" });
+
+  const reusedSession = (overrides: Partial<SessionContext> = {}): SessionContext =>
+    makeSession({
+      triggerType: "mentions",
+      userId: "UA",
+      username: "alice",
+      displayName: "Alice",
+      trigger: { type: "mentions", userId: "UA", messageTs: "1.0", messageText: "Original ask" },
+      ...overrides,
+    });
+
+  const bobMsg = {
+    role: "user" as const,
+    source: "reply" as const,
+    text: "Bob adds context",
+    ts: 2,
+    userId: "UB",
+    username: "bob",
+    displayName: "Bob",
+  };
+  const carolMsg = {
+    role: "user" as const,
+    source: "reply" as const,
+    text: "Carol asks now",
+    ts: 4,
+    userId: "UC",
+    username: "carol",
+    displayName: "Carol",
+  };
+
+  it("keeps a current message from someone other than the requester under its own author", () => {
+    const session = reusedSession({ messages: [assistant(1), bobMsg, carolMsg] });
+    const prompt = buildPrompt(session, {
+      requester: {
+        userId: "UC",
+        username: "carol",
+        displayName: "Carol",
+        githubUsername: "carol-gh",
+      },
+    });
+    assert.deepEqual(section(prompt, "CURRENT MESSAGE:"), [
+      "[Bob (@bob - ID: UB)] Bob adds context",
+      "[Carol (@carol - ID: UC), GitHub @carol-gh] Carol asks now",
+    ]);
+  });
+
+  it("attributes the trigger, earlier follow-ups and the current message to their own speakers", () => {
+    const session = reusedSession({
+      messages: [assistant(1), bobMsg, assistant(3), carolMsg],
+    });
+    const prompt = buildPrompt(session, {
+      requester: { userId: "UC", username: "carol", displayName: "Carol" },
+    });
+    const line = questionLine(prompt);
+    assert.equal(line, "QUESTION [from Alice (@alice - ID: UA)]: Original ask");
+    assert.ok(!line.includes("Carol"));
+    assert.deepEqual(section(prompt, "EARLIER FOLLOW-UPS:"), [
+      "[Bob (@bob - ID: UB)] Bob adds context",
+    ]);
+    assert.deepEqual(section(prompt, "CURRENT MESSAGE:"), [
+      "[Carol (@carol - ID: UC)] Carol asks now",
+    ]);
+  });
+
+  it("carries the requester's GitHub mapping on the current message", () => {
+    const session = reusedSession({ messages: [assistant(1), carolMsg] });
+    const prompt = buildPrompt(session, {
+      requester: {
+        userId: "UC",
+        username: "carol",
+        displayName: "Carol",
+        githubUsername: "carol-gh",
+      },
+    });
+    const [current] = section(prompt, "CURRENT MESSAGE:");
+    assert.ok(current.startsWith("[Carol (@carol - ID: UC), GitHub @carol-gh] "));
+  });
+
+  it("renders a choice as the current message with the clicker's attribution", () => {
+    const session = reusedSession({
+      messages: [assistant(1), { ...carolMsg, source: "choice", text: "Go Left", value: "left" }],
+    });
+    const prompt = buildPrompt(session, {
+      requester: { userId: "UC", username: "carol", displayName: "Carol" },
+    });
+    assert.deepEqual(section(prompt, "CURRENT MESSAGE:"), [
+      "[Carol (@carol - ID: UC)] The user chose: Go Left",
+    ]);
+  });
+
+  it("puts every user message under EARLIER FOLLOW-UPS when the log ends with an assistant turn", () => {
+    const session = reusedSession({
+      messages: [assistant(1), bobMsg, carolMsg, assistant(5)],
+    });
+    const prompt = buildPrompt(session);
+    assert.ok(!prompt.includes("CURRENT MESSAGE:"));
+    assert.deepEqual(section(prompt, "EARLIER FOLLOW-UPS:"), [
+      "[Bob (@bob - ID: UB)] Bob adds context",
+      "[Carol (@carol - ID: UC)] Carol asks now",
+    ]);
+  });
+
+  it("renders a legacy authorless follow-up without a speaker prefix", () => {
+    const session = reusedSession({
+      messages: [assistant(1), { role: "user", source: "reply", text: "No author here", ts: 2 }],
+    });
+    const prompt = buildPrompt(session);
+    assert.deepEqual(section(prompt, "CURRENT MESSAGE:"), ["No author here"]);
+  });
+
+  it("renders a legacy authorless earlier follow-up without a speaker prefix", () => {
+    const session = reusedSession({
+      messages: [
+        assistant(1),
+        { role: "user", source: "reply", text: "No author here", ts: 2 },
+        assistant(3),
+        carolMsg,
+      ],
+    });
+    const prompt = buildPrompt(session);
+    assert.deepEqual(section(prompt, "EARLIER FOLLOW-UPS:"), ["No author here"]);
+  });
+
+  it("leaves the QUESTION line unattributed for a scheduled trigger while attributing the current message", () => {
+    const session = reusedSession({
+      triggerType: "threadReply",
+      trigger: { type: "scheduled", prompt: "Nightly report", jobId: "nightly" },
+      messages: [assistant(1), carolMsg],
+    });
+    const prompt = buildPrompt(session, {
+      requester: { userId: "UC", username: "carol", displayName: "Carol" },
+    });
+    assert.equal(questionLine(prompt), "QUESTION: Nightly report");
+    assert.deepEqual(section(prompt, "CURRENT MESSAGE:"), [
+      "[Carol (@carol - ID: UC)] Carol asks now",
+    ]);
+  });
+
+  it("attributes a first turn's QUESTION line to the requester with no follow-up headings", () => {
+    const prompt = buildPrompt(reusedSession(), {
+      requester: { userId: "UC", username: "carol", displayName: "Carol" },
+    });
+    assert.equal(questionLine(prompt), "QUESTION [from Carol (@carol - ID: UC)]: Original ask");
+    assert.ok(!prompt.includes("EARLIER FOLLOW-UPS:"));
+    assert.ok(!prompt.includes("CURRENT MESSAGE:"));
   });
 });
 

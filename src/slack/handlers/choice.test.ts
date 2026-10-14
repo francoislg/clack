@@ -168,18 +168,16 @@ describe("registerChoiceHandler", () => {
 
     const client = makeClient();
     const [, handler] = app.action.mock.calls[0];
-    const args = createBlockActionArgs({ value: "raw", client });
+    const args = createBlockActionArgs({ value: "raw", client, userId: "U_CLICKER" });
     await handler(args);
 
-    // unified-conversation-log: choice presses now append a structured user message
-    // with source: "choice". The dual-write inside appendUserMessage still produces
-    // "The user chose: ${text}" in the legacy refinements[] for prompt-builder parity.
     assert.equal(mockAppendUserMessage.mock.calls.length, 1);
     assert.equal(mockAppendUserMessage.mock.calls[0][0], "sess-1");
     const appended = mockAppendUserMessage.mock.calls[0][1];
     assert.equal(appended.source, "choice");
     assert.equal(appended.text, "option-a");
     assert.equal(appended.value, "option-a");
+    assert.equal(appended.userId, "U_CLICKER");
 
     assert.equal(mockExecuteAndDeliver.mock.calls.length, 1);
     const deliverArgs = mockExecuteAndDeliver.mock.calls[0][0];

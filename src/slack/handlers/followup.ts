@@ -48,13 +48,12 @@ export function registerFollowupHandler(app: App, deps: FollowupDeps = defaultFo
     }
 
     // Record the followup press as a structured user message in the conversation log.
-    // appendUserMessage dual-writes the prompt text to legacy refinements[] so prompt
-    // builder behavior is preserved during the unified-conversation-log transition.
     await deps.appendUserMessage(session.sessionId, {
       role: "user",
       source: "followup",
       text: prompt,
       ts: Date.now(),
+      userId: body.user.id,
     });
     const updatedSession = (await deps.getSession(session.sessionId))!;
 

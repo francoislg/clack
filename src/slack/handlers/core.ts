@@ -83,6 +83,7 @@ async function persistQueuedFollowup(
   channelId: string,
   threadTs: string,
   text: string,
+  userId: string,
 ): Promise<void> {
   try {
     const session = await deps.findSessionByThread(channelId, threadTs);
@@ -97,6 +98,7 @@ async function persistQueuedFollowup(
       source: "reply",
       text,
       ts: Date.now(),
+      userId,
     });
   } catch (err) {
     logger.warn(
@@ -582,14 +584,24 @@ async function setupSession(
     // The trigger on the session is immutable after creation.
     const updatedMessages: SessionMessage[] = [
       ...session.messages,
-      { role: "user", source: "reply", text: processedMessageText, ts: Date.now() },
+      {
+        role: "user",
+        source: "reply",
+        text: processedMessageText,
+        ts: Date.now(),
+        userId,
+        ...(userInfo?.username ? { username: userInfo.username } : {}),
+        ...(userInfo?.displayName ? { displayName: userInfo.displayName } : {}),
+      },
     ];
     const updates: Partial<SessionContext> = {
       messages: updatedMessages,
       triggerType: ctx.triggerType,
     };
-    if (!session.username && userInfo?.username) updates.username = userInfo.username;
-    if (!session.displayName && userInfo?.displayName) updates.displayName = userInfo.displayName;
+    if (userId === session.userId && !session.username && userInfo?.username)
+      updates.username = userInfo.username;
+    if (userId === session.userId && !session.displayName && userInfo?.displayName)
+      updates.displayName = userInfo.displayName;
     if (!session.channelName && channelInfo?.name) updates.channelName = channelInfo.name;
     await deps.updateSession(session.sessionId, updates);
     session = (await deps.getSession(session.sessionId))!;
@@ -795,7 +807,7 @@ export async function processMessage(
             added,
           });
         }
-        await persistQueuedFollowup(deps, channelId, effectiveThreadTs, messageText);
+        await persistQueuedFollowup(deps, channelId, effectiveThreadTs, messageText, userId);
         // Queued onto the existing run — nothing to register, so release the lock now.
         release();
         return { success: true, skipped: true, answer: "" };

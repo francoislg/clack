@@ -13,6 +13,7 @@ import { triviaLogger as logger } from "../core/pluginLogger.js";
 import { selectAnsweringStrategy } from "../answering/select.js";
 import { t } from "../i18n/t.js";
 import { resolveCascade } from "../domain/resolveCascade.js";
+import { resolveRevealResponses } from "../domain/revealResponses.js";
 import { weightedPick } from "../domain/weightedPick.js";
 import { judgeSubmissions, type JudgeSubmission } from "../freeform/judge.js";
 import {
@@ -576,7 +577,7 @@ function buildFreeformVoters(
   correctVoters: FreeformVoter[],
   incorrectVoters: FreeformVoter[],
 ): VoterBuckets {
-  const mode = question.revealResponses ?? "yes";
+  const mode = resolveRevealResponses(question);
   if (mode === "no") {
     return { revealResponses: "no", reactions: [] };
   }

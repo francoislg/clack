@@ -3,6 +3,7 @@ import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import type { SlackBlocks } from "../../../plugins-sdk/sdk.js";
 import { t } from "../i18n/t.js";
 import type { JsonValue } from "../core/configTypes.js";
+import { resolveRevealResponses } from "../domain/revealResponses.js";
 import type { SubmittedAnswer, TriviaQuestion, TriviaUser } from "../core/types.js";
 import type { Voter, VoterBuckets } from "../tools/reveal/types.js";
 import { buildExcludeSet, isScoredAnswer, loadQuestionCheaterIds } from "./cheaterFilter.js";
@@ -255,7 +256,7 @@ function assembleBooleanVoters(
   cheaterIds: ReadonlySet<string>,
   deps: ProjectRevealDeps,
 ): VoterBuckets {
-  const mode = question.revealResponses ?? "yes";
+  const mode = resolveRevealResponses(question);
   const excludeIds = buildExcludeSet(deps.botUserId, cheaterIds);
   const reactorIndex = buildReactorIndex(rawReactions, excludeIds);
   const reactions = buildReactionsList(reactorIndex, deps.users);

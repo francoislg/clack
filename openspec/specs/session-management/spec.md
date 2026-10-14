@@ -47,7 +47,7 @@ The system SHALL persist a session's conversation as a structured **`trigger`** 
 - **WHEN** a session has had at least one assistant turn
 - **THEN** `context.json` contains a `messages` array
 - **AND** each entry is one of:
-  - a `SessionUserMessage` with `role: "user"`, `source` of `"reply" | "choice" | "followup"`, `text`, `ts`, and — only when `source: "choice"` — a `value`
+  - a `SessionUserMessage` with `role: "user"`, `source` of `"reply" | "choice" | "followup"`, `text`, `ts`, — only when `source: "choice"` — a `value`, and optional author fields `userId`, `username`, `displayName`
   - a `SessionAssistantMessage` with `role: "assistant"`, `ts`, and optional `text`, `payload`, `toolCalls`, `skipped`, `disengaged`, `postedTopLevel`, `error`, `preAnalysis`
 - **AND** `messages[0]` is ALWAYS a `SessionAssistantMessage` (Clack's first delivered response)
 - **AND** entries appear in chronological order by `ts`
@@ -64,17 +64,29 @@ The system SHALL persist a session's conversation as a structured **`trigger`** 
 
 - **WHEN** a user posts a thread reply on an existing session
 - **THEN** a `SessionUserMessage` with `source: "reply"` is appended to `messages` with the message text and current timestamp
+- **AND** the message records its author's `userId`, plus `username` and `displayName` when known
 - **AND** the trigger is untouched
+
+#### Scenario: Message queued onto a live run records its author
+
+- **WHEN** a user's message is queued onto a run already in flight for the thread and persisted to `messages`
+- **THEN** the appended `SessionUserMessage` records that user's `userId`
+
+#### Scenario: Legacy user message without an author
+
+- **GIVEN** a persisted `SessionUserMessage` written without author fields
+- **WHEN** the session is read
+- **THEN** the message is kept as is, with no author
 
 #### Scenario: Choice button press appended as structured user message
 
 - **WHEN** a user presses a choice action button
-- **THEN** a `SessionUserMessage` with `source: "choice"` is appended with `text` set to the choice label, `value` set to the machine value, and the current timestamp
+- **THEN** a `SessionUserMessage` with `source: "choice"` is appended with `text` set to the choice label, `value` set to the machine value, the current timestamp, and the clicking user's `userId`
 
 #### Scenario: Followup button press appended as structured user message
 
 - **WHEN** a user presses a followup action button
-- **THEN** a `SessionUserMessage` with `source: "followup"` is appended with `text` set to the followup prompt and the current timestamp
+- **THEN** a `SessionUserMessage` with `source: "followup"` is appended with `text` set to the followup prompt, the current timestamp, and the clicking user's `userId`
 
 #### Scenario: Assistant turn appended after submit_response
 
@@ -108,7 +120,7 @@ The system SHALL persist a session's conversation as a structured **`trigger`** 
 #### Scenario: Session reuse always appends — no abort-edit rewrite
 
 - **WHEN** a handler fires on an existing session (found via `findSessionByThread`)
-- **THEN** a `SessionUserMessage` with `source: "reply"` is appended with the new message text
+- **THEN** a `SessionUserMessage` with `source: "reply"` is appended with the new message text and its author
 - **AND** the trigger's `messageText` is NOT mutated
 - **AND** `messages[0]` is NOT mutated
 

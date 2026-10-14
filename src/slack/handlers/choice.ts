@@ -57,14 +57,13 @@ export function registerChoiceHandler(app: App, deps: ChoiceDeps = defaultChoice
     }
 
     // Record the user's choice as a structured message in the conversation log.
-    // appendUserMessage dual-writes "The user chose: ${text}" to legacy refinements[]
-    // during the unified-conversation-log transition so prompt builder behavior is preserved.
     await deps.appendUserMessage(session.sessionId, {
       role: "user",
       source: "choice",
       text: choiceValue,
       value: choiceValue,
       ts: Date.now(),
+      userId: body.user.id,
     });
     const updatedSession = (await deps.getSession(session.sessionId))!;
 

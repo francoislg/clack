@@ -61,3 +61,27 @@ export function latestAssistantPayload(session: SessionContext): SubmitResponseP
 export function userContinuations(session: SessionContext): SessionUserMessage[] {
   return allMessages(session).filter((m): m is SessionUserMessage => m.role === "user");
 }
+
+/** User messages split at the last assistant turn: `earlier` were sent before Claude's latest
+ *  reply, `current` arrived after it (empty when the log ends with an assistant turn). */
+export function splitUserMessagesAtLastAssistant(session: SessionContext): {
+  earlier: SessionUserMessage[];
+  current: SessionUserMessage[];
+} {
+  const messages = allMessages(session);
+  let lastAssistant = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "assistant") {
+      lastAssistant = i;
+      break;
+    }
+  }
+  const earlier: SessionUserMessage[] = [];
+  const current: SessionUserMessage[] = [];
+  messages.forEach((m, i) => {
+    if (m.role !== "user") return;
+    if (i < lastAssistant) earlier.push(m);
+    else current.push(m);
+  });
+  return { earlier, current };
+}

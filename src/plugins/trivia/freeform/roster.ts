@@ -4,6 +4,7 @@ import { triviaLogger as logger } from "../core/pluginLogger.js";
 import { stripAnswerButtons } from "../revealCards/answerActions.js";
 import { t } from "../i18n/t.js";
 import { selectAnsweringStrategy } from "../answering/select.js";
+import { resolveRevealResponses } from "../domain/revealResponses.js";
 import type { AnswerTypeHandler } from "../answerTypes/types.js";
 import type {
   ScopedTriviaDataLayer,
@@ -254,7 +255,7 @@ export async function resolveLiveOrLockedCard(params: {
   }
 
   const locked = question.answerLocked === true;
-  const revealResponses = question.revealResponses ?? "yes";
+  const revealResponses = resolveRevealResponses(question);
 
   let blocks: KnownBlock[];
   if (locked && revealResponses === "no") {

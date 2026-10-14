@@ -3,7 +3,9 @@
 ## Purpose
 
 Question creation and discovery for trivia questions, including validation, search, and storage. All operations are scoped per-game: every tool takes a required `game: string` argument validated against `config.trivia.games[]`, and reads/writes target `data/plugins/trivia/games/<name>/`.
+
 ## Requirements
+
 ### Requirement: Find previous questions tool
 
 The system SHALL provide a `find_previous_questions` MCP tool (member role) that searches past trivia questions by combining one or more array-shaped criteria with a top-level boolean combinator.
@@ -677,12 +679,29 @@ The Trivia plugin SHALL expose a `get_question_history` MCP tool that returns th
 - **AND** `cheaterUserIds` (string array) — the deduplicated list of `cheaterUserId` values from every entry in the named game's `cheats.json` whose `questionId` matches the requested question
 - **AND** when the question was posed under `answeringType: "byTeam"`, each `teamAnswers` entry SHALL carry the slot's `judgeReason` and `judgeExplanation` when present, the same way individual freeform rows do
 - **AND** when the resolved question record carries `context`, `sourceUrl`, or `eventDate`, the tool SHALL include those fields in the response payload (cross-format extras)
+- **AND** `revealResponses` — the question's stamped reveal mode (`"yes" | "just-correctness" | "just-winners" | "no"`), `"yes"` when the record carries no stamp
 
 #### Scenario: Tool description keeps cheater identities internal
 
 - **WHEN** the `get_question_history` tool description is read
 - **THEN** it SHALL instruct Claude that cheater identities are internal — Claude MUST NOT name caught cheaters in any user-facing output unless an admin explicitly asks for the list
 - **AND** it SHALL also document all three format response shapes, including `judgeExplanation`, so Claude knows which fields to expect for each
+
+#### Scenario: Tool description keeps respondent identities private
+
+- **WHEN** the `get_question_history` tool description is read
+- **THEN** it SHALL instruct Claude to describe other players' answers in counts in user-facing output, in every `revealResponses` mode, and to name the players behind an answer only when an admin explicitly asks for the names
+
+#### Scenario: Unstamped question reports the default reveal mode
+
+- **GIVEN** a question record with no `revealResponses` stamp
+- **WHEN** `get_question_history` is called for it
+- **THEN** the response carries `revealResponses: "yes"`
+
+#### Scenario: Stamped reveal mode is passed through
+- **GIVEN** a question record stamped `revealResponses: "no"`
+- **WHEN** `get_question_history` is called for it
+- **THEN** the response carries `revealResponses: "no"`
 
 #### Scenario: Returns boolean answer key, cheaters, and responses scoped to the game
 
@@ -871,4 +890,3 @@ This makes the resolved-at-generation phase auditable after the fact — the sam
 - **GIVEN** a question record with no `phase` key
 - **WHEN** `find_previous_questions` returns that record
 - **THEN** the entry contains no `phase` key
-

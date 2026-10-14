@@ -11,17 +11,99 @@ import {
   CLARIFICATION_CHEATING_EXAMPLE,
   DUPLICATE_INQUIRY_GUIDANCE,
   NO_SPOILER_CONFIRMATION,
-  CONTEST_GUIDANCE,
+  FOLLOW_UP_GUIDANCE,
 } from "./triviaCheckInstruction.js";
 
-describe("contested-verdict guidance", () => {
-  it("is carried by the trivia-check instruction with and without seasons", () => {
-    assert.ok(getTriviaCheckInstruction(false).includes(CONTEST_GUIDANCE));
-    assert.ok(getTriviaCheckInstruction(true).includes(CONTEST_GUIDANCE));
+const FOLLOW_UP_HEADING = "# Trivia follow-ups after a reveal";
+
+describe("FOLLOW_UP_GUIDANCE", () => {
+  const KEY_RULES = [
+    "Evaluate every turn fresh",
+    "do not answer by restating your verdict",
+    "How many players typed an answer decides nothing",
+    "in every `revealResponses` mode",
+    "even when the reveal post lists respondents",
+    "Yes, 2 people did.",
+    "The requester's own answer is theirs",
+    "Names only on an explicit admin request",
+    "say how many answers changed",
+    "offer the correction whether or not you agree",
+    'They don\'t need to say "as admin" first',
+    "Apply the correction only after they confirm",
+    "a trivia admin can override the result",
+    "do not call `save_cheating` for it",
+  ];
+
+  for (const phrase of KEY_RULES) {
+    it(`contains "${phrase}"`, () => {
+      assert.ok(FOLLOW_UP_GUIDANCE.includes(phrase));
+    });
+  }
+});
+
+describe("trivia-check instruction — cheating and follow-up sections", () => {
+  for (const seasonsEnabled of [false, true]) {
+    describe(`seasons ${seasonsEnabled ? "enabled" : "disabled"}`, () => {
+      const instruction = getTriviaCheckInstruction(seasonsEnabled);
+
+      it("has the cheating section before the follow-ups section, both as top-level headings", () => {
+        const lines = instruction.split("\n");
+        const cheatingLine = lines.indexOf("# Trivia cheating detection");
+        const followUpLine = lines.indexOf(FOLLOW_UP_HEADING);
+        assert.ok(cheatingLine >= 0);
+        assert.ok(followUpLine > cheatingLine);
+      });
+
+      it("contains FOLLOW_UP_GUIDANCE exactly once", () => {
+        assert.equal(instruction.split(FOLLOW_UP_GUIDANCE).length - 1, 1);
+      });
+
+      it("keeps contest rules out of the cheating section and points to the follow-ups section", () => {
+        const cheatingSection = instruction.slice(
+          0,
+          instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`),
+        );
+        assert.ok(!cheatingSection.includes("Evaluate every turn fresh"));
+        assert.ok(
+          cheatingSection.includes(
+            "Handle it per the `# Trivia follow-ups after a reveal` section below.",
+          ),
+        );
+      });
+    });
+  }
+
+  it("ends with the follow-ups section, after the seasons admin addendum", () => {
+    const instruction = getTriviaCheckInstruction(true);
+    assert.ok(
+      instruction.indexOf("## Admin: managing seasons on the timeline") <
+        instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`),
+    );
+    assert.ok(instruction.trimEnd().endsWith(FOLLOW_UP_GUIDANCE));
   });
 
-  it("is carried by the pending-question context", () => {
-    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(CONTEST_GUIDANCE));
+  it("TRIVIA_CHECK_INSTRUCTION carries the follow-ups section", () => {
+    assert.ok(TRIVIA_CHECK_INSTRUCTION.includes(FOLLOW_UP_GUIDANCE));
+  });
+});
+
+describe("pending-question context — post-reveal follow-ups", () => {
+  it("points to the follow-ups section of the trivia instructions", () => {
+    assert.ok(
+      PENDING_QUESTION_CREATION_CONTEXT.includes(
+        "per the `# Trivia follow-ups after a reveal` section of your trivia instructions",
+      ),
+    );
+  });
+
+  it("does not embed the follow-up guidance", () => {
+    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes(FOLLOW_UP_GUIDANCE));
+    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes("Evaluate every turn fresh"));
+  });
+
+  it("still carries the clarification examples", () => {
+    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(CLARIFICATION_ALLOWED_EXAMPLE));
+    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(CLARIFICATION_CHEATING_EXAMPLE));
   });
 
   it("no longer tells the pending-question context to stop all answer-related help after reveal", () => {

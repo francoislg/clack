@@ -432,6 +432,56 @@ describe("processMessage — requester identity", () => {
       assert.equal("displayName" in updates, false);
     }
   });
+
+  it("records the current speaker's identity on the reused session's appended message", async () => {
+    const existing = makeSession({ sessionId: "existing", userId: "UA" });
+    mockFindSessionByThread.mockImplementation(async () => existing);
+    mockGetSession.mockImplementation(async () => existing);
+    mockGetUserInfo.mockImplementation(async () => ({
+      userId: "UB",
+      username: "bob",
+      displayName: "Bob",
+    }));
+
+    await processMessage(
+      makeParams({ triggerType: "mentions", userId: "UB", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    const updates = mockUpdateSession.mock.calls[0]![1];
+    expect(updates.messages!.at(-1)).toEqual({
+      role: "user",
+      source: "reply",
+      text: "What does this function do?",
+      ts: expect.any(Number),
+      userId: "UB",
+      username: "bob",
+      displayName: "Bob",
+    });
+    // A different speaker never back-fills the session author's identity.
+    assert.equal("username" in updates, false);
+    assert.equal("displayName" in updates, false);
+  });
+
+  it("back-fills the session author's identity when the author speaks again", async () => {
+    const existing = makeSession({ sessionId: "existing", userId: "UA" });
+    mockFindSessionByThread.mockImplementation(async () => existing);
+    mockGetSession.mockImplementation(async () => existing);
+    mockGetUserInfo.mockImplementation(async () => ({
+      userId: "UA",
+      username: "alice",
+      displayName: "Alice",
+    }));
+
+    await processMessage(
+      makeParams({ triggerType: "mentions", userId: "UA", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    const updates = mockUpdateSession.mock.calls[0]![1];
+    assert.equal(updates.username, "alice");
+    assert.equal(updates.displayName, "Alice");
+  });
 });
 
 // In-flight tracking moved out of `processMessage`: `askClaude` self-registers via
@@ -713,6 +763,31 @@ describe("processMessage — concurrent same-thread dedup", () => {
     assert.equal(result.skipped, true);
     expect(sendUpdate).toHaveBeenCalledTimes(1);
     expect(mockExecuteAndDeliver).not.toHaveBeenCalled();
+  });
+
+  it("persists the queued follow-up with the speaker's userId", async () => {
+    const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
+    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    mockFindSessionByThread.mockImplementation(async () => makeSession({ sessionId: "queued" }));
+
+    await processMessage(
+      makeParams({
+        triggerType: "directMessages",
+        userId: "UQ",
+        threadTs: THREAD,
+        messageTs: "1700000000.000116",
+        messageText: "follow-up",
+      }),
+      makeDeps(),
+    );
+
+    expect(mockAppendUserMessage).toHaveBeenCalledWith("queued", {
+      role: "user",
+      source: "reply",
+      text: "follow-up",
+      ts: expect.any(Number),
+      userId: "UQ",
+    });
   });
 });
 
