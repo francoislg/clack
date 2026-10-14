@@ -479,10 +479,12 @@ This project uses OpenSpec for spec-driven development.
 
 **For new features, breaking changes, or architectural decisions:**
 
-1. Read `openspec/project.md` for project context
+1. Project context and per-artifact rules live in `openspec/config.yaml`; OpenSpec injects them into every artifact instruction
 2. Run `openspec list` to see active changes and `openspec list --specs` to see existing capabilities
-3. Create proposals in `openspec/changes/[change-id]/` with `proposal.md`, `tasks.md`, and spec deltas
-4. Validate with `openspec validate [change-id] --strict` before implementation
+3. Start a change with `/opsx:propose` (or `/opsx:explore` to think it through first). It creates `openspec/changes/<change-id>/` with `proposal.md`, `design.md`, `tasks.md` and spec deltas
+4. Validate with `openspec validate <change-id> --strict` before implementation. Strict fails on any requirement body over 500 characters; move detail into `#### Scenario:` blocks
+5. Implement with `/opsx:apply`, revise the plan with `/opsx:update`, and finish with `/opsx:archive`, which syncs the deltas into `openspec/specs/`
+6. All main specs pass `openspec validate --specs --strict`; keep it that way
 
 **Skip proposals for:** bug fixes, typos, dependency updates, config changes.
 
