@@ -20,8 +20,4 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run build
-
-      - run: npx tsc -p tsconfig.scripts.json
-
-      - run: npm test
+      - run: npm run check

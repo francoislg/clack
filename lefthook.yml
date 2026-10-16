@@ -1,12 +1,18 @@
 pre-commit:
   parallel: true
   commands:
+    typecheck:
+      glob: "*.{ts,json}"
+      run: npm run typecheck
+    typecheck-scripts:
+      glob: "*.{ts,json}"
+      run: npm run typecheck:scripts
     lint:
       glob: "*.{ts,js}"
-      run: npx oxlint {staged_files}
+      run: npx oxlint --deny-warnings {staged_files}
     format:
       glob: "*.{ts,js,json}"
       run: npx oxfmt --check {staged_files}
     test:
       glob: "*.ts"
-      run: npm test
+      run: npm run test:related -- {staged_files}

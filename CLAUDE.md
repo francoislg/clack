@@ -17,18 +17,27 @@
 ## Development
 
 ```bash
-npm run build        # Compile TypeScript
-npm run dev          # Watch mode (tsc --watch & node --watch)
-npm run start        # Run compiled output
-npm run test         # Run tests (node --test)
-npx tsc --noEmit     # Type-check (use to verify changes) — `--noEmit` is required, a bare `npx tsc` writes dist/
+npm run build              # Compile TypeScript into dist/
+npm run dev                # Watch mode (tsc --watch & node --watch)
+npm run start              # Run compiled output
+npm run check              # Every gate CI runs: both type-checks, lint, format check, full test suite
+npm run typecheck          # tsc --noEmit over src/, test files included
+npm run typecheck:scripts  # tsc --noEmit over scripts/
+npm run lint               # oxlint --deny-warnings over src/, scripts/, vitest.config.ts
+npm run format:check       # oxfmt --check over the same paths (`npm run format` fixes)
+npm test                   # Full vitest suite
+npm run test:related -- <files>  # Only the tests that import <files>
 ```
 
-**Linter:** **oxlint**, not ESLint. Run `npx oxlint <files>`.
+Never run a bare `npx tsc`: it writes compiled files into the repo. Type-check with the scripts above, or add `--noEmit`.
 
-**Formatter:** **oxfmt**, not Prettier. Run `npx oxfmt <files>` to fix. Do NOT run `prettier --write` — its output differs from oxfmt's and the pre-commit hook will still reject the commit.
+**Linter:** **oxlint**, not ESLint.
 
-**Pre-commit hook (lefthook):** runs three checks in parallel on staged files — `oxlint`, `oxfmt --check`, and the full `npm test` suite. All three must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage.
+**Formatter:** **oxfmt**, not Prettier. Do NOT run `prettier --write` — its output differs from oxfmt's and the pre-commit hook will still reject the commit.
+
+**CI** (`.github/workflows/ci.yml`) runs `npm run check`.
+
+**Pre-commit hook (lefthook):** runs in parallel — both type-checks over the whole project, `oxlint --deny-warnings` and `oxfmt --check` on the staged files, and `vitest related` on the staged `.ts` files. All must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage. `vitest related` follows imports only, so guard tests that scan the filesystem (plugin boundary, credential paths, i18n parity) run only in the full suite — run `npm run check` before pushing a change they cover.
 
 ## Key Conventions
 
