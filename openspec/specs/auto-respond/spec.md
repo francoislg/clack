@@ -2,7 +2,9 @@
 
 ## Purpose
 Automated response trigger mode. Watches configured channels for matching messages (by user/bot filter or keyword) and automatically triggers a Clack response as a thread reply. Rules are managed by admins from the Home Tab.
+
 ## Requirements
+
 ### Requirement: Auto-Respond Rule Persistence
 
 The system SHALL persist standing auto-respond rules in `data/state/auto-respond.json` and ephemeral rules in `data/state/auto-respond-ephemeral.json`, with in-memory caching. `loadRules()` SHALL merge both sources (ephemeral first). Both readers SHALL be graceful/permissive zod loaders.
@@ -171,7 +173,7 @@ The system SHALL support `"autoRespond"` as a trigger type throughout the proces
 
 ### Requirement: Thread Auto-Respond
 
-The system SHALL support automatic responses to thread replies in threads with existing Clack sessions, gated by tracking state and pre-analysis to avoid responding to noise. When a Claude run is already active for the same thread (per the `active-runs-registry` capability), incoming messages SHALL be delivered to that run via `handle.sendUpdate(text)` instead of being dropped or spawned as a parallel run.
+The system SHALL support automatic responses to thread replies in threads with existing Clack sessions, gated by tracking state and pre-analysis to avoid responding to noise. When a Claude run is already active for the same thread (per the `active-runs-registry` capability), a reply from the run's requester SHALL be delivered to that run via `handle.sendUpdate(text)`, and a reply from anyone else SHALL be queued as its own turn.
 
 #### Scenario: Thread reply in an engaged session
 
@@ -196,6 +198,11 @@ The system SHALL support automatic responses to thread replies in threads with e
 - **WHEN** a message arrives in a thread that has no existing Clack session
 - **THEN** the system does NOT trigger a response
 
+#### Scenario: Another user's reply in a reaction session's thread
+
+- **WHEN** user `B` replies in a thread whose session was created by user `A`'s reaction
+- **THEN** the system handles it as a thread with no session and does NOT trigger a response
+
 #### Scenario: Thread auto-respond disabled
 
 - **WHEN** `threadAutoRespond` is `false` in config
@@ -208,12 +215,17 @@ The system SHALL support automatic responses to thread replies in threads with e
 
 #### Scenario: Active run receives the reply via sendUpdate
 
-- **WHEN** a thread reply triggers auto-respond
+- **WHEN** a thread reply from the active run's requester triggers auto-respond
 - **AND** the active-runs registry contains a `ClaudeRunHandle` for the thread (or, for DMs, for the per-user DM key)
 - **THEN** `processMessage()` consults the registry and calls `handle.sendUpdate(text)` to push the message into the live run
-- **AND** adds a `:speech_balloon:` reaction to the user's message as visible ack
+- **AND** adds the configured queued-followup reaction (`reactions.queuedFollowup`) to the user's message as visible ack
 - **AND** does NOT create a new streamer or new session resume
 - **AND** the active run's existing streamer continues to render its in-flight response (no second response is rendered for the queued message; the model folds the new context into its turn-after-current)
+
+#### Scenario: Another user's reply during an active run is queued
+
+- **WHEN** a thread reply from a user other than the active run's requester gets an `"append"` verdict from the active-run gate
+- **THEN** `processMessage()` queues it as that user's own turn instead of calling `handle.sendUpdate`
 
 #### Scenario: sendUpdate rejection falls through to fresh spawn
 
@@ -509,4 +521,3 @@ The select SHALL offer the four settable rungs (`always | high | medium | low`) 
 - **GIVEN** a rule with `attentionLevel: "always"` configured outside the Home Tab
 - **WHEN** an admin edits only its channels from the Edit Rule modal and submits
 - **THEN** the rule's `attentionLevel` is still `"always"`
-

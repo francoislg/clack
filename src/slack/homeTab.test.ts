@@ -2269,6 +2269,31 @@ describe("buildSchedulesModalView — scheduled messages groups", () => {
     assert.ok(rendered.includes("<@U002>"), "creator mention should be present");
   });
 
+  it("shows the owner on shared rows to a non-admin viewer", async () => {
+    setDefaultMocks("member");
+    mockGetJobs.mockImplementation(async () => [
+      baseUserJob("U002", { id: "shared", editableByAnyone: true, name: "Shared Job" }),
+    ]);
+
+    const deps = makeDeps();
+    const view = await renderSchedules({ userId: "U001" }, deps);
+    const sharedRow = JSON.stringify(view.blocks).match(/Shared Job[^"]*/)?.[0] ?? "";
+
+    assert.ok(sharedRow.includes("<@U002>"), "shared row should name its owner");
+  });
+
+  it("does not repeat the viewer's own name on their shared rows", async () => {
+    setDefaultMocks("member");
+    mockGetJobs.mockImplementation(async () => [
+      baseUserJob("U001", { id: "shared", editableByAnyone: true, name: "Shared Job" }),
+    ]);
+
+    const deps = makeDeps();
+    const view = await renderSchedules({ userId: "U001" }, deps);
+
+    assert.ok(!JSON.stringify(view.blocks).includes("<@U001>"));
+  });
+
   it("drops DM-targeted jobs that the viewer can't access", async () => {
     setDefaultMocks("member");
     mockGetJobs.mockImplementation(async () => [

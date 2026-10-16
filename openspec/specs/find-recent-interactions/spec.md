@@ -2,7 +2,9 @@
 
 ## Purpose
 Query tool that searches persisted Q&A session history, enabling Claude to recover context from prior interactions with privacy-aware filtering.
+
 ## Requirements
+
 ### Requirement: Find Recent Interactions Tool
 
 The system SHALL provide a `find_recent_interactions` query tool that searches persisted Q&A session history so Claude can recover context from prior interactions, returning a lightweight summary per session derived from the session's `trigger` metadata and `messages[]` log. Full transcripts SHALL be retrieved separately via `find_session_transcript`.
@@ -41,7 +43,13 @@ The system SHALL provide a `find_recent_interactions` query tool that searches p
 
 - **WHEN** any user calls `find_recent_interactions`
 - **AND** a candidate session's channel has been confirmed public via Slack's `conversations.info` (`is_private: false`)
+- **AND** the session was not created by a reaction
 - **THEN** the session is included in results regardless of which user triggered it
+
+#### Scenario: Privacy — reaction sessions are owner-only
+
+- **WHEN** a candidate session's `triggerType` is `reactions` and the caller is not its owner
+- **THEN** the session is not returned and is not matched by keywords, even when its origin channel is public
 
 #### Scenario: Privacy — channel-prefix alone does not imply public
 
@@ -69,7 +77,7 @@ The system SHALL provide a `find_recent_interactions` query tool that searches p
 #### Scenario: Type filter — public_channels
 
 - **WHEN** Claude calls `find_recent_interactions` with `type: "public_channels"`
-- **THEN** only sessions in channels confirmed public via `conversations.info` are returned (no DMs, no private channels, no channels with unknown privacy)
+- **THEN** only sessions in channels confirmed public via `conversations.info` are returned (no DMs, no private channels, no channels with unknown privacy, no other users' reaction sessions)
 
 #### Scenario: Type filter — dm
 
@@ -79,7 +87,7 @@ The system SHALL provide a `find_recent_interactions` query tool that searches p
 #### Scenario: Type filter — all (default)
 
 - **WHEN** Claude calls `find_recent_interactions` with `type: "all"` or no `type`
-- **THEN** public channel sessions and the calling user's own DM sessions are both included
+- **THEN** public channel sessions (other users' reaction sessions excluded) and the calling user's own DM sessions are both included
 
 #### Scenario: Pagination via offset
 
@@ -211,4 +219,3 @@ When `"usage"` is in `include`, the tool SHALL return a `totalUsage` object summ
 
 - **WHEN** `cacheReadTokens` is `0`
 - **THEN** `summary` omits the `(<cacheReadTokens> cached)` part
-

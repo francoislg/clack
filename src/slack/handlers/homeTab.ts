@@ -15,7 +15,15 @@ import {
 } from "../../roles.js";
 import { clearQuarantinedWorker } from "../../workers/index.js";
 import { userCanManageRoles, userCanEditConfig } from "../../permissions.js";
-import { canToggleShared } from "../../tools/cronJobAccess.js";
+import {
+  canDelete,
+  canEdit,
+  canToggleShared,
+  canViewFull,
+  scheduleRebind,
+  type Viewer,
+} from "../../tools/cronJobAccess.js";
+import { checkConversationAccess } from "../requesterAccess.js";
 import {
   buildHomeView,
   buildUserSelectModal,
@@ -55,9 +63,16 @@ import { getConfig, type JsonObject } from "../../config.js";
 import { discoverUserSkills } from "../../userSkills.js";
 import { t } from "../../i18n/t.js";
 import type { StringKey } from "../../i18n/strings/en.js";
-import { toggleJob, deleteJob, getJob, updateJob, MAX_JITTER_MINUTES } from "../../cronJobs.js";
+import {
+  toggleJob,
+  deleteJob,
+  getJob,
+  updateJob,
+  MAX_JITTER_MINUTES,
+  type UpdateCronJobParams,
+} from "../../cronJobs.js";
 import { getQuarantineStore } from "../../state/stateQuarantineRegistry.js";
-import { runJobNow } from "../../cronScheduler.js";
+import { resolveRunNowGrant, runJobNow } from "../../cronScheduler.js";
 import { openDmChannel } from "../channelResolver.js";
 import { getUserInfo } from "../userCache.js";
 import { CronExpressionParser } from "cron-parser";
@@ -166,6 +181,17 @@ function viewIdFromBody(body: object): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
+/** An ephemeral notice to a Home Tab user, posted in their DM with the bot. */
+async function postHomeNotice(client: App["client"], userId: string, text: string): Promise<void> {
+  const dmChannelId = await openDmChannel(client, userId);
+  if (!dmChannelId) return;
+  await client.chat.postEphemeral({ channel: dmChannelId, user: userId, text });
+}
+
+async function homeViewer(deps: HomeTabDeps, userId: string): Promise<Viewer> {
+  return { userId, role: await deps.getRole(userId) };
+}
+
 // Open a modal, or stack it via views.push when the interaction came from within an
 // already-open modal (Slack rejects views.open there). Child editors reached from the
 // Configuration list modals go through this so they stack instead of erroring.
@@ -222,6 +248,8 @@ export interface HomeTabDeps {
   getJob: typeof getJob;
   updateJob: typeof updateJob;
   runJobNow: typeof runJobNow;
+  resolveRunNowGrant: typeof resolveRunNowGrant;
+  checkConversationAccess: typeof checkConversationAccess;
   getRole: typeof getRole;
   clearQuarantinedWorker: typeof clearQuarantinedWorker;
   getInvestigationsChannel: () => string | null;
@@ -266,6 +294,8 @@ export const defaultHomeTabDeps: HomeTabDeps = {
   getJob,
   updateJob,
   runJobNow,
+  resolveRunNowGrant,
+  checkConversationAccess,
   getRole,
   clearQuarantinedWorker,
   getInvestigationsChannel,
@@ -1346,8 +1376,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
   );
 
   // Edit scheduled message button → open modal. For plugin-managed jobs, the modal opens
-  // in a read-only variant (`buildCronJobModal` branches on `job.pluginManaged`) — the
-  // `cron_edit_job_modal` submission handler below still rejects plugin-managed updates.
+  // in a read-only variant (`buildCronJobModal` branches on `job.pluginManaged`).
   app.action<BlockAction<ButtonAction>>(
     /^cron_edit_job:/,
     async ({ ack, body, client, action }) => {
@@ -1356,9 +1385,13 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         const jobId = action.action_id.split(":")[1];
         const job = await deps.getJob(jobId);
         if (!job) return;
+        const viewer = await homeViewer(deps, body.user.id);
+        if (!canViewFull(job, viewer)) {
+          await postHomeNotice(client, body.user.id, t("home.scheduled.refused_view"));
+          return;
+        }
         const viewerTz = (await getUserInfo(client, body.user.id))?.tz;
-        const role = await deps.getRole(body.user.id);
-        const canShare = canToggleShared(job, { userId: body.user.id, role });
+        const canShare = canToggleShared(job, viewer);
         await openOrPushModal(
           client,
           body,
@@ -1378,13 +1411,19 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       await ack();
       try {
         const jobId = action.action_id.split(":")[1];
+        const job = await deps.getJob(jobId);
+        if (!job) return;
+        const viewer = await homeViewer(deps, body.user.id);
+        if (!canEdit(job, viewer)) {
+          await postHomeNotice(client, body.user.id, t("home.scheduled.refused_edit"));
+          return;
+        }
         const updated = await deps.toggleJob(jobId);
         if (updated) {
           const viewId = viewIdFromBody(body);
           if (viewId) {
             const viewerTz = (await getUserInfo(client, body.user.id))?.tz;
-            const role = await deps.getRole(body.user.id);
-            const canShare = canToggleShared(updated, { userId: body.user.id, role });
+            const canShare = canToggleShared(updated, viewer);
             await client.views.update({
               view_id: viewId,
               view: deps.buildCronJobModal(updated, viewerTz, canShare),
@@ -1405,6 +1444,20 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       const jobId = action.action_id.split(":")[1];
       const job = await deps.getJob(jobId);
       if (!job) return;
+      const viewer = await homeViewer(deps, body.user.id);
+      if (!canEdit(job, viewer)) {
+        await postHomeNotice(client, body.user.id, t("home.scheduled.refused_run"));
+        return;
+      }
+      const grant = await deps.resolveRunNowGrant(job, client, viewer);
+      if (!grant.allowed) {
+        await postHomeNotice(
+          client,
+          body.user.id,
+          t("home.scheduled.run_channel_denied", { channel: job.channel ?? "" }),
+        );
+        return;
+      }
 
       // Close the modal with a confirmation message
       const viewId = viewIdFromBody(body);
@@ -1429,7 +1482,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       }
 
       // Execute in background — don't block the modal interaction
-      deps.runJobNow(job, client).catch((error) => {
+      deps.runJobNow(job, client, undefined, viewer).catch((error) => {
         logger.error(`Failed to run cron job ${jobId} on demand:`, error);
       });
     } catch (error) {
@@ -1448,9 +1501,19 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         // but reject any direct invocation too. Plugin-managed jobs are removed by editing
         // the plugin's config block, not the Home Tab.
         const existing = await deps.getJob(jobId);
-        if (existing?.pluginManaged) {
+        if (!existing) return;
+        if (existing.pluginManaged) {
           logger.warn(
             `Refused to delete plugin-managed cron job ${jobId} (plugin: ${existing.plugin ?? "unknown"})`,
+          );
+          return;
+        }
+        const viewer = await homeViewer(deps, body.user.id);
+        if (!canDelete(existing, viewer)) {
+          await postHomeNotice(
+            client,
+            body.user.id,
+            t("home.scheduled.refused_remove", { owner: existing.createdBy ?? "" }),
           );
           return;
         }
@@ -1548,24 +1611,39 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       jitterMinutes = parsed;
     }
 
-    await ack();
+    let acked = false;
     try {
       const job = await deps.getJob(jobId);
-      if (!job) return;
+      if (!job) {
+        acked = true;
+        await ack();
+        return;
+      }
 
-      const role = await deps.getRole(body.user.id);
-      const viewer = { userId: body.user.id, role };
-      const canShare = canToggleShared(job, viewer);
+      const viewer = await homeViewer(deps, body.user.id);
+      if (!canEdit(job, viewer)) {
+        acked = true;
+        await ack({
+          response_action: "errors",
+          errors: { cron_prompt_block: t("home.scheduled.refused_edit") },
+        });
+        return;
+      }
+      acked = true;
+      await ack();
 
-      const updates: {
-        name: string;
-        channel: string;
-        cronExpression: string;
-        prompt: string;
-        skipConditions: string;
-        jitterMinutes: number | null;
-        editableByAnyone?: boolean;
-      } = {
+      const updates: Pick<
+        UpdateCronJobParams,
+        | "name"
+        | "channel"
+        | "cronExpression"
+        | "prompt"
+        | "skipConditions"
+        | "jitterMinutes"
+        | "editableByAnyone"
+        | "createdBy"
+        | "accessGranted"
+      > = {
         name,
         channel,
         cronExpression,
@@ -1574,14 +1652,34 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         jitterMinutes,
       };
 
-      if (canShare && sharedChecked !== (job.editableByAnyone ?? false)) {
+      if (canToggleShared(job, viewer) && sharedChecked !== (job.editableByAnyone ?? false)) {
         updates.editableByAnyone = sharedChecked;
       }
 
+      // A prompt or channel change by anyone but the owner makes them the owner: the job's runs
+      // then act as them, with their own grant for the job's resulting channel.
+      const { rebind, accessCheckChannel } = scheduleRebind(job, viewer, { prompt, channel });
+      if (accessCheckChannel !== undefined) {
+        const access = await deps.checkConversationAccess(
+          { client, userId: viewer.userId, role: viewer.role },
+          accessCheckChannel,
+        );
+        if (!access.allowed) {
+          await postHomeNotice(client, body.user.id, t("home.scheduled.error_channel_denied"));
+          return;
+        }
+        updates.accessGranted = [accessCheckChannel];
+      }
+      if (rebind) updates.createdBy = viewer.userId;
+
       await deps.updateJob(jobId, updates);
+      if (rebind) {
+        await postHomeNotice(client, body.user.id, t("home.scheduled.now_owned_text"));
+      }
       await publishHomeView(client, body.user.id, deps);
     } catch (error) {
       logger.error("Failed to update cron job:", error);
+      if (!acked) await ack();
     }
   });
 

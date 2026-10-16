@@ -2,7 +2,7 @@ import { describe, it, vi, expect, beforeEach } from "vitest";
 import type { SessionContext } from "../../sessions.js";
 import { processMessage, type CoreDeps } from "./core.js";
 import { createSlackClientMock } from "../testSlackClient.js";
-import { withThreadLock, _resetForTesting as resetActiveRuns } from "../activeRuns.js";
+import { withThreadLock, enqueueTurn, _resetForTesting as resetActiveRuns } from "../activeRuns.js";
 import { resolveSlackRefs } from "../slackRefs.js";
 import { checkFileAccess } from "../requesterAccess.js";
 import { stub } from "../../testStubs.js";
@@ -71,6 +71,7 @@ function makeDeps(session: SessionContext): CoreDeps {
     appendUserMessage: vi.fn<CoreDeps["appendUserMessage"]>(async () => null),
     withThreadLock,
     trackQueuedAck: vi.fn<CoreDeps["trackQueuedAck"]>(),
+    enqueueTurn,
     getRole: vi.fn<CoreDeps["getRole"]>(async () => "dev"),
     resolveSlackRefs,
   };

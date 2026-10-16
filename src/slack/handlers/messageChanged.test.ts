@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
 import type { SessionContext } from "../../sessions.js";
@@ -16,6 +16,7 @@ const mockProcessMessage = vi.fn<ProcessMessageFn>(async (): Promise<ClaudeRespo
 const mockGetActiveRun = vi.fn<MessageChangedDeps["getActiveRunForChannelMessage"]>(
   () => undefined,
 );
+const mockGetRunRequester = vi.fn<MessageChangedDeps["getRunRequester"]>(() => "U001");
 const mockFindSessionByThread = vi.fn<MessageChangedDeps["findSessionByThread"]>(async () => null);
 
 const fakeConfig: ConfigShape = {
@@ -27,6 +28,7 @@ function makeDeps(): MessageChangedDeps {
   return {
     getConfig: () => fakeConfig,
     getActiveRunForChannelMessage: mockGetActiveRun,
+    getRunRequester: mockGetRunRequester,
     findSessionByThread: mockFindSessionByThread,
     processMessage: mockProcessMessage,
   };
@@ -64,6 +66,8 @@ beforeEach(() => {
   mockProcessMessage.mockClear();
   mockGetActiveRun.mockClear();
   mockGetActiveRun.mockImplementation(() => undefined);
+  mockGetRunRequester.mockClear();
+  mockGetRunRequester.mockImplementation(() => "U001");
   mockFindSessionByThread.mockClear();
   mockFindSessionByThread.mockImplementation(async () => null);
 
@@ -179,6 +183,52 @@ describe("registerMessageChangedHandler", () => {
     assert.deepEqual(handle.sendUpdateCalls, ["edited DM"]);
     assert.deepEqual(handle.stopCalls, []);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
+  });
+
+  it("pushes the run requester's edit into the live run", async () => {
+    const handle = makeFakeRunHandle();
+    mockGetActiveRun.mockImplementation(() => handle);
+    mockGetRunRequester.mockImplementation(() => "UA");
+    mockFindSessionByThread.mockImplementation(async () => makeSession("directMessages"));
+
+    await capturedHandler({
+      event: {
+        subtype: "message_changed",
+        channel: "D001",
+        message: { ts: "1700000000.000001", text: "edited DM", user: "UA" },
+        previous_message: { ts: "1700000000.000001", text: "original DM" },
+      },
+      client: makeClient(),
+    });
+
+    expect(mockGetRunRequester).toHaveBeenCalledWith(handle);
+    assert.deepEqual(handle.sendUpdateCalls, ["edited DM"]);
+  });
+
+  it("drops another user's edit for the live run", async () => {
+    const handle = makeFakeRunHandle();
+    mockGetActiveRun.mockImplementation(() => handle);
+    mockGetRunRequester.mockImplementation(() => "UA");
+    mockFindSessionByThread.mockImplementation(async () => makeSession("directMessages"));
+
+    await capturedHandler({
+      event: {
+        subtype: "message_changed",
+        channel: "C001",
+        message: {
+          ts: "1700000000.000002",
+          text: "edited reply",
+          user: "UB",
+          thread_ts: "1700000000.000001",
+        },
+        previous_message: { ts: "1700000000.000002", text: "original reply" },
+      },
+      client: makeClient(),
+    });
+
+    assert.deepEqual(handle.sendUpdateCalls, []);
+    assert.deepEqual(handle.stopCalls, []);
+    expect(mockProcessMessage).not.toHaveBeenCalled();
   });
 
   it("ignores already-settled handles", async () => {

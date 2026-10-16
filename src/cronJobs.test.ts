@@ -399,6 +399,53 @@ describe("cronJobs", () => {
     });
   });
 
+  describe("updateJob (createdBy)", () => {
+    it("re-binds the job to a new owner and persists it", async () => {
+      const job = await createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "Summarize PRs",
+        createdBy: "U456",
+        timezone: "UTC",
+      });
+
+      await updateJob(job.id, { createdBy: "U789" });
+
+      clearCronJobsCache();
+      assert.equal((await getJob(job.id))?.createdBy, "U789");
+    });
+
+    it("clears systemActor when a system job is re-bound to a user", async () => {
+      const job = await createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "Summarize PRs",
+        createdBy: null,
+        systemActor: "plugin:test",
+        timezone: "UTC",
+      });
+
+      const updated = await updateJob(job.id, { createdBy: "U789" });
+
+      assert.equal(updated?.createdBy, "U789");
+      assert.equal(updated?.systemActor, undefined);
+    });
+
+    it("leaves createdBy unchanged when undefined", async () => {
+      const job = await createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "Summarize PRs",
+        createdBy: "U456",
+        timezone: "UTC",
+      });
+
+      const updated = await updateJob(job.id, { prompt: "New prompt" });
+
+      assert.equal(updated?.createdBy, "U456");
+    });
+  });
+
   describe("updateJob (accessGranted)", () => {
     async function seedGrantedJob() {
       return createJob({

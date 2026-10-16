@@ -1,7 +1,9 @@
 import { logger } from "../logger.js";
+import { errorMessage } from "../errors.js";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import type { SessionContext } from "../sessions.js";
 import type { SlackRef } from "./slackRefs.js";
+import type { SlackFileBase } from "./slackFileBase.js";
 
 /**
  * In-memory registry of active `ClaudeRunHandle`s, keyed by `(channelId, threadTs)`.
@@ -24,6 +26,8 @@ function makeThreadKey(channelId: string, threadTs: string): string {
 
 interface RegistryEntry {
   handle: ClaudeRunHandle;
+  /** User id of the person whose turn the run is serving. Only their messages are pushed in. */
+  requester: string;
   /** Epoch millis at which the run was registered. Used to report run age. */
   startedAt: number;
 }
@@ -46,6 +50,8 @@ const handleKeys = new WeakMap<ClaudeRunHandle, string>();
 export interface RegisterOptions {
   channelId: string;
   threadTs: string;
+  /** The user who triggered the run's turn (not the session's first user). */
+  requester: string;
 }
 
 /**
@@ -59,7 +65,7 @@ export function register(opts: RegisterOptions, handle: ClaudeRunHandle): boolea
     logger.debug(`active-runs: slot already occupied for ${key}`);
     return false;
   }
-  registry.set(key, { handle, startedAt: Date.now() });
+  registry.set(key, { handle, requester: opts.requester, startedAt: Date.now() });
   handleKeys.set(handle, key);
   logger.debug(`active-runs: registered ${key}`);
   return true;
@@ -86,18 +92,116 @@ export function getForChannelMessage(
   return getByThread(channelId, threadTs);
 }
 
+/** The requester of a registered run, or `undefined` when the handle isn't registered. */
+export function getRunRequester(handle: ClaudeRunHandle): string | undefined {
+  const key = handleKeys.get(handle);
+  if (!key) return undefined;
+  const entry = registry.get(key);
+  return entry?.handle === handle ? entry.requester : undefined;
+}
+
 /**
  * Remove the handle's registry entry. Idempotent. The key is recovered from the
- * `handleKeys` map so the caller doesn't need to remember it.
+ * `handleKeys` map so the caller doesn't need to remember it. Unregistering the run that owns
+ * a thread starts that thread's queued turns, whether the run ended or was stopped.
  */
 export function unregister(handle: ClaudeRunHandle): void {
   const key = handleKeys.get(handle);
   if (!key) return;
-  if (registry.get(key)?.handle === handle) {
+  const owned = registry.get(key)?.handle === handle;
+  if (owned) {
     registry.delete(key);
   }
   handleKeys.delete(handle);
   logger.debug(`active-runs: unregistered ${key}`);
+  if (owned) startQueuedTurns(key);
+}
+
+/** Most authors that can wait in one thread's turn queue at a time. */
+export const MAX_QUEUED_AUTHORS = 10;
+
+export interface QueuedMessage {
+  text: string;
+  ts: string;
+  files?: SlackFileBase[];
+}
+
+/** One author's waiting messages, started together as one turn by that author. */
+export interface QueuedTurn {
+  userId: string;
+  messages: QueuedMessage[];
+}
+
+/** Starts a drained turn, once the run that owned the thread unregisters. */
+export type QueuedTurnStarter = (turn: QueuedTurn) => void;
+
+export type EnqueueTurnResult =
+  | { status: "queued"; appended: boolean }
+  | { status: "rejected"; reason: "full" };
+
+interface QueueEntry {
+  turn: QueuedTurn;
+  start: QueuedTurnStarter;
+}
+
+/**
+ * Messages from users other than a live run's requester, per thread key, one entry per author
+ * in arrival order. They are never pushed into the live run.
+ */
+const turnQueues = new Map<string, QueueEntry[]>();
+
+/**
+ * Queue a message as its author's own turn on a thread. A message from an author already
+ * queued joins that author's entry, keeping its place in line, and its `start` replaces the
+ * entry's starter. A new author past `MAX_QUEUED_AUTHORS` is rejected.
+ */
+export function enqueueTurn(
+  channelId: string,
+  threadTs: string,
+  userId: string,
+  message: QueuedMessage,
+  start: QueuedTurnStarter,
+): EnqueueTurnResult {
+  const key = makeThreadKey(channelId, threadTs);
+  const queue = turnQueues.get(key) ?? [];
+  const existing = queue.find((entry) => entry.turn.userId === userId);
+  if (existing) {
+    existing.turn.messages.push(message);
+    existing.start = start;
+    return { status: "queued", appended: true };
+  }
+  if (queue.length >= MAX_QUEUED_AUTHORS) {
+    logger.debug(`active-runs: turn queue full for ${key}; rejected ${userId}`);
+    return { status: "rejected", reason: "full" };
+  }
+  queue.push({ turn: { userId, messages: [message] }, start });
+  turnQueues.set(key, queue);
+  return { status: "queued", appended: false };
+}
+
+function takeQueueEntries(key: string): QueueEntry[] {
+  const queue = turnQueues.get(key) ?? [];
+  turnQueues.delete(key);
+  return queue;
+}
+
+/** Remove and return a thread's queued turns, in arrival order, without starting them. */
+export function drainQueuedTurns(channelId: string, threadTs: string): QueuedTurn[] {
+  return takeQueueEntries(makeThreadKey(channelId, threadTs)).map((entry) => entry.turn);
+}
+
+/** Drain a thread's queue and start each turn in arrival order. A throwing starter never
+ *  blocks the turns behind it. */
+function startQueuedTurns(key: string): void {
+  for (const entry of takeQueueEntries(key)) {
+    try {
+      entry.start(entry.turn);
+    } catch (err) {
+      logger.warn(
+        `active-runs: queued turn for ${entry.turn.userId} on ${key} failed to start: ${errorMessage(err)}`,
+      );
+    }
+  }
 }
 
 /** A `queuedFollowup` reaction added to a message that was queued onto an in-flight run. */
@@ -246,6 +350,7 @@ export function snapshotHandles(): ClaudeRunHandle[] {
 export function _resetForTesting(): void {
   registry.clear();
   threadLocks.clear();
+  turnQueues.clear();
 }
 
 /** Returns the number of active runs. */

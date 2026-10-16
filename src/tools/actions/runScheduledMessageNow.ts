@@ -3,14 +3,25 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { getJob, type CronJob } from "../../cronJobs.js";
-import { runJobNow, type JobOutcome } from "../../cronScheduler.js";
+import {
+  resolveRunNowGrant,
+  runJobNow,
+  RunNowChannelDeniedError,
+  type JobOutcome,
+} from "../../cronScheduler.js";
 import { logger } from "../../logger.js";
 import { errorMessage } from "../../errors.js";
 import { canViewFull, canEdit, isPrivateTarget, type Viewer } from "../cronJobAccess.js";
 import type { App } from "@slack/bolt";
 
 export interface RunScheduledMessageNowDeps {
-  runJobNow: (job: CronJob, client: App["client"], asOf?: Date) => Promise<JobOutcome>;
+  runJobNow: (
+    job: CronJob,
+    client: App["client"],
+    asOf: Date | undefined,
+    actor: Viewer,
+  ) => Promise<JobOutcome>;
+  resolveRunNowGrant: typeof resolveRunNowGrant;
   chatDelete: (params: { channel: string; ts: string }) => Promise<void>;
 }
 
@@ -23,6 +34,7 @@ export function createRunScheduledMessageNowTool(
 
   const deps: RunScheduledMessageNowDeps = {
     runJobNow,
+    resolveRunNowGrant,
     chatDelete: (params) => client.chat.delete(params).then(() => undefined),
     ...depsOverride,
   };
@@ -39,6 +51,8 @@ export function createRunScheduledMessageNowTool(
       "(3) replace with `replaceResponseTs` deletes a prior bot post in the job's channel before firing — " +
       "the supplied ts must match a `responseTs` from this job's run history. " +
       "Permissions: the job's creator, an admin, or anyone on a shared job (editableByAnyone) can run it. " +
+      "The run acts as the caller: it reads the job's channel only when the caller can see it, and is " +
+      "refused otherwise. " +
       "Limits: tool calls during the run use real wall-clock time (you must translate relative date " +
       "phrases to absolute dates anchored on `asOf`); `skipConditions` evaluate against present-time state, " +
       "so a replay may post when the original skipped or vice versa. " +
@@ -100,6 +114,10 @@ export function createRunScheduledMessageNowTool(
         asOfDate = parsed;
       }
 
+      // Checked before any delete, so a refused run never removes the prior post.
+      const grant = await deps.resolveRunNowGrant(job, client, viewer);
+      if (!grant.allowed) return channelDeniedResult(job.channel);
+
       let replacedPriorPost = false;
       let replaceError: string | undefined;
       if (args.replaceResponseTs) {
@@ -129,8 +147,9 @@ export function createRunScheduledMessageNowTool(
 
       let outcome: JobOutcome;
       try {
-        outcome = await deps.runJobNow(job, client, asOfDate);
+        outcome = await deps.runJobNow(job, client, asOfDate, viewer);
       } catch (err) {
+        if (err instanceof RunNowChannelDeniedError) return channelDeniedResult(err.channel);
         logger.error("run_scheduled_message_now: runJobNow failed:", err);
         return errorResult(`Failed to run scheduled message: ${errorMessage(err)}`);
       }
@@ -160,5 +179,12 @@ export function createRunScheduledMessageNowTool(
           : {}),
       });
     },
+  );
+}
+
+function channelDeniedResult(channel: string | undefined) {
+  return errorResult(
+    `You can't see <#${channel ?? ""}>, so this scheduled message can't run as you. ` +
+      "Only someone who can see its channel can run it.",
   );
 }

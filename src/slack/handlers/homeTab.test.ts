@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { App, ViewOutput, ViewStateValue } from "@slack/bolt";
@@ -22,7 +22,6 @@ import type { AutoRespondRule } from "../../autoRespond.js";
 import type { SettableAttentionLevel } from "../../sessions.js";
 import type { CronJob } from "../../cronJobs.js";
 import type { RoleChangeResult, UserRole } from "../../roles.js";
-import type { JobOutcome } from "../../cronScheduler.js";
 import type { JsonObject } from "../../config.js";
 import type { RegisteredPreferences } from "../../plugins-sdk/sdk.js";
 
@@ -104,9 +103,9 @@ const mockUpdateJob = vi.fn<(jobId: string, params: Partial<CronJob>) => Promise
   async () => null,
 );
 const mockGetRole = vi.fn<(userId: string) => Promise<UserRole>>(async () => "member" as UserRole);
-const mockRunJobNow = vi.fn<(job: CronJob, client: App["client"]) => Promise<JobOutcome>>(
-  async () => ({ skipped: false }),
-);
+const mockRunJobNow = vi.fn<HomeTabDeps["runJobNow"]>(async () => ({ skipped: false }));
+const mockResolveRunNowGrant = vi.fn<HomeTabDeps["resolveRunNowGrant"]>();
+const mockCheckConversationAccess = vi.fn<HomeTabDeps["checkConversationAccess"]>();
 const mockStoreRetry = vi.fn<(key: string) => Promise<{ ok: boolean; error?: string }>>(
   async () => ({
     ok: true,
@@ -166,7 +165,9 @@ function makeDeps(): HomeTabDeps {
     getInvestigationsChannel: mockGetInvestigationsChannel,
     listOpenInvestigations: mockListOpenInvestigations,
     updateJob: mockUpdateJob as HomeTabDeps["updateJob"],
-    runJobNow: mockRunJobNow as HomeTabDeps["runJobNow"],
+    runJobNow: mockRunJobNow,
+    resolveRunNowGrant: mockResolveRunNowGrant,
+    checkConversationAccess: mockCheckConversationAccess,
   };
 }
 
@@ -2144,5 +2145,346 @@ describe("publishHomeView block cap", () => {
     assert.ok(published);
     assert.equal(published.view.blocks.length, 100);
     assert.equal(published.view.blocks[99]?.type, "context");
+  });
+});
+
+// ============================================================================
+// Scheduled job actions — permission checks and ownership re-bind
+// ============================================================================
+
+describe("scheduled job actions", () => {
+  function job(overrides: Partial<CronJob> = {}): CronJob {
+    return {
+      id: "job-1",
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "Summarize PRs",
+      createdBy: "U_CREATOR",
+      createdAt: new Date().toISOString(),
+      enabled: true,
+      timezone: "UTC",
+      accessGranted: ["C456"],
+      ...overrides,
+    };
+  }
+
+  function editSubmitArgs(
+    userId: string,
+    fields: { prompt?: string; channel?: string; cron?: string } = {},
+    client?: MockSlackClient,
+  ) {
+    return createViewSubmitArgs({
+      userId,
+      client,
+      privateMetadata: "job-1",
+      values: {
+        cron_name_block: { cron_name: textInputValue("Daily") },
+        cron_channel_block: {
+          channel: {
+            type: "conversations_select",
+            selected_conversation: fields.channel ?? "C456",
+          },
+        },
+        cron_expression_block: { cron_expression: textInputValue(fields.cron ?? "0 9 * * *") },
+        cron_prompt_block: { prompt: textInputValue(fields.prompt ?? "Summarize PRs") },
+      },
+    });
+  }
+
+  function expectNotice(client: MockSlackClient, userId: string, text: string) {
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "D_DM_CHANNEL",
+      user: userId,
+      text,
+    });
+  }
+
+  beforeEach(() => {
+    mockRunJobNow.mockReset().mockResolvedValue({ skipped: false });
+    mockResolveRunNowGrant.mockReset().mockResolvedValue({ allowed: true });
+    mockCheckConversationAccess.mockReset().mockResolvedValue({ allowed: true });
+    mockToggleJob.mockReset().mockResolvedValue(null);
+    mockDeleteJob.mockReset().mockResolvedValue(true);
+    mockUpdateJob.mockReset().mockResolvedValue(null);
+    mockBuildCronJobModal.mockReset().mockReturnValue(dummyView);
+  });
+
+  describe("cron_edit_job (open modal)", () => {
+    it("refuses a user who can't fully view the job, without opening a modal", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const client = makeClient();
+
+      await getActionHandler("cron_edit_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_edit_job:job-1", client }),
+      );
+
+      expect(client.views.open).not.toHaveBeenCalled();
+      expect(mockBuildCronJobModal).not.toHaveBeenCalled();
+      expectNotice(client, "U_STRANGER", t("home.scheduled.refused_view"));
+    });
+
+    it("opens the modal for the creator", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const client = makeClient();
+
+      await getActionHandler("cron_edit_job:job-1")(
+        createBlockActionArgs({ userId: "U_CREATOR", actionId: "cron_edit_job:job-1", client }),
+      );
+
+      expect(client.views.open).toHaveBeenCalledTimes(1);
+      expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cron_toggle_job", () => {
+    it("refuses a stale toggle by a user who can't edit the job", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const client = makeClient();
+
+      await getActionHandler("cron_toggle_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_toggle_job:job-1", client }),
+      );
+
+      expect(mockToggleJob).not.toHaveBeenCalled();
+      expectNotice(client, "U_STRANGER", t("home.scheduled.refused_edit"));
+    });
+
+    it("toggles a shared job for any user", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const client = makeClient();
+
+      await getActionHandler("cron_toggle_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_toggle_job:job-1", client }),
+      );
+
+      expect(mockToggleJob).toHaveBeenCalledWith("job-1");
+    });
+  });
+
+  describe("cron_run_job", () => {
+    it("refuses a stale run-now by a user who can't edit the job", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_run_job:job-1", client }),
+      );
+
+      expect(mockRunJobNow).not.toHaveBeenCalled();
+      expect(mockResolveRunNowGrant).not.toHaveBeenCalled();
+      expectNotice(client, "U_STRANGER", t("home.scheduled.refused_run"));
+    });
+
+    it("refuses a clicker who can't see the job's channel", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      mockResolveRunNowGrant.mockResolvedValue({ allowed: false });
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_run_job:job-1", client }),
+      );
+
+      expect(mockRunJobNow).not.toHaveBeenCalled();
+      expectNotice(
+        client,
+        "U_STRANGER",
+        t("home.scheduled.run_channel_denied", { channel: "C456" }),
+      );
+    });
+
+    it("runs the job as the clicker", async () => {
+      const shared = job({ editableByAnyone: true });
+      mockGetJob.mockResolvedValue(shared);
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_run_job:job-1", client }),
+      );
+
+      const viewer = { userId: "U_STRANGER", role: "member" };
+      expect(mockResolveRunNowGrant).toHaveBeenCalledWith(shared, client, viewer);
+      expect(mockRunJobNow).toHaveBeenCalledWith(shared, client, undefined, viewer);
+    });
+  });
+
+  describe("cron_delete_job", () => {
+    it("refuses a shared-job editor who isn't the creator", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const client = makeClient();
+
+      await getActionHandler("cron_delete_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_delete_job:job-1", client }),
+      );
+
+      expect(mockDeleteJob).not.toHaveBeenCalled();
+      expectNotice(
+        client,
+        "U_STRANGER",
+        t("home.scheduled.refused_remove", { owner: "U_CREATOR" }),
+      );
+    });
+
+    it("refuses a non-admin deleting a plugin-managed job without a notice", async () => {
+      mockGetJob.mockResolvedValue(
+        job({ createdBy: null, systemActor: "plugin:trivia", pluginManaged: true }),
+      );
+      const client = makeClient();
+
+      await getActionHandler("cron_delete_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_delete_job:job-1", client }),
+      );
+
+      expect(mockDeleteJob).not.toHaveBeenCalled();
+      expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+    });
+
+    it("deletes for the creator", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const client = makeClient();
+
+      await getActionHandler("cron_delete_job:job-1")(
+        createBlockActionArgs({ userId: "U_CREATOR", actionId: "cron_delete_job:job-1", client }),
+      );
+
+      expect(mockDeleteJob).toHaveBeenCalledWith("job-1");
+    });
+  });
+
+  describe("cron_edit_job_modal submission", () => {
+    it("refuses a stale submission by a user who can't edit the job", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const args = editSubmitArgs("U_STRANGER", { prompt: "Hijack" });
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockUpdateJob).not.toHaveBeenCalled();
+      expect(args.ack).toHaveBeenCalledWith({
+        response_action: "errors",
+        errors: { cron_prompt_block: t("home.scheduled.refused_edit") },
+      });
+    });
+
+    it("re-binds a shared job to a non-creator who rewrites its prompt and confirms it", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const client = makeClient();
+      const args = editSubmitArgs("U_STRANGER", { prompt: "New prompt" }, client);
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockCheckConversationAccess).toHaveBeenCalledWith(
+        { client, userId: "U_STRANGER", role: "member" },
+        "C456",
+      );
+      expect(mockUpdateJob).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({
+          prompt: "New prompt",
+          createdBy: "U_STRANGER",
+          accessGranted: ["C456"],
+        }),
+      );
+      expect(args.ack).toHaveBeenCalledWith();
+      expect(args.ack.mock.invocationCallOrder[0]).toBeLessThan(
+        mockCheckConversationAccess.mock.invocationCallOrder[0],
+      );
+      expectNotice(client, "U_STRANGER", t("home.scheduled.now_owned_text"));
+    });
+
+    it("refuses a non-creator's prompt edit when they can't see the channel", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      mockCheckConversationAccess.mockResolvedValue({ allowed: false, reason: "not_member" });
+      const client = makeClient();
+      const args = editSubmitArgs("U_STRANGER", { prompt: "New prompt" }, client);
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockUpdateJob).not.toHaveBeenCalled();
+      expect(args.ack).toHaveBeenCalledWith();
+      expectNotice(client, "U_STRANGER", t("home.scheduled.error_channel_denied"));
+    });
+
+    it("checks a non-creator's channel change against the new channel", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const args = editSubmitArgs("U_STRANGER", { channel: "C789" });
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockCheckConversationAccess).toHaveBeenCalledWith(expect.anything(), "C789");
+      expect(mockUpdateJob).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({ createdBy: "U_STRANGER", accessGranted: ["C789"] }),
+      );
+    });
+
+    it("keeps the owner on a schedule-only edit by a non-creator", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      const args = editSubmitArgs("U_STRANGER", { cron: "0 10 * * *" });
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockCheckConversationAccess).not.toHaveBeenCalled();
+      const updates = mockUpdateJob.mock.calls[0]?.[1];
+      assert.ok(updates);
+      assert.equal("createdBy" in updates, false);
+      assert.equal("accessGranted" in updates, false);
+      expect(args.ack).toHaveBeenCalledWith();
+    });
+
+    it("re-binds a private job to an admin who rewrites it", async () => {
+      mockGetJob.mockResolvedValue(job());
+      mockGetRole.mockResolvedValue("admin");
+      const args = editSubmitArgs("U_ADMIN", { prompt: "Admin prompt" });
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockUpdateJob).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({ createdBy: "U_ADMIN", accessGranted: ["C456"] }),
+      );
+    });
+
+    it("grants the owner's new channel when they can see it, without a re-bind", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const client = makeClient();
+      const args = editSubmitArgs("U_CREATOR", { channel: "C789" }, client);
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockCheckConversationAccess).toHaveBeenCalledWith(
+        { client, userId: "U_CREATOR", role: "member" },
+        "C789",
+      );
+      const updates = mockUpdateJob.mock.calls[0]?.[1];
+      assert.ok(updates);
+      assert.equal(updates.channel, "C789");
+      assert.deepEqual(updates.accessGranted, ["C789"]);
+      assert.equal("createdBy" in updates, false);
+      expect(args.ack).toHaveBeenCalledWith();
+    });
+
+    it("refuses the owner's move to a channel they can't see and leaves the job unchanged", async () => {
+      mockGetJob.mockResolvedValue(job());
+      mockCheckConversationAccess.mockResolvedValue({ allowed: false, reason: "not_member" });
+      const client = makeClient();
+      const args = editSubmitArgs("U_CREATOR", { channel: "C789" }, client);
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockUpdateJob).not.toHaveBeenCalled();
+      expect(args.ack).toHaveBeenCalledWith();
+      expectNotice(client, "U_CREATOR", t("home.scheduled.error_channel_denied"));
+    });
+
+    it("leaves the creator's own prompt edit without a re-bind", async () => {
+      mockGetJob.mockResolvedValue(job());
+      const args = editSubmitArgs("U_CREATOR", { prompt: "Owner prompt" });
+
+      await getViewHandler("cron_edit_job_modal")(args);
+
+      expect(mockCheckConversationAccess).not.toHaveBeenCalled();
+      const updates = mockUpdateJob.mock.calls[0]?.[1];
+      assert.ok(updates);
+      assert.equal("createdBy" in updates, false);
+    });
   });
 });

@@ -6,7 +6,12 @@ import { resolveChannelLabel, resolveUserLabel, slackLink } from "../logContext.
 import { extractAttachments } from "../fileExtractor.js";
 import { isImageFile } from "../slackRefs.js";
 import { processMessage } from "./core.js";
-import { findSessionByThread, setAttentionLevel, isEngaged } from "../../sessions.js";
+import {
+  findSessionByThread,
+  setAttentionLevel,
+  isEngaged,
+  isReactionSession,
+} from "../../sessions.js";
 import { matchesInlineStopEmoji } from "../stopEmoji.js";
 import { stopThread, type StopResult } from "../stopPipeline.js";
 
@@ -82,7 +87,7 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
     // a clarification typed while Clack is still answering is evaluated rather than dropped by
     // the isEngaged gate. Whether the lift outlives the turn is decided once the answer lands.
     const revivedSessionId = event.thread_ts
-      ? await liftStopForTurn(client, event.channel, event.thread_ts, deps)
+      ? await liftStopForTurn(client, event.channel, event.thread_ts, event.user, deps)
       : undefined;
 
     const fallbackText = event.thread_ts
@@ -111,15 +116,20 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
 /**
  * Raise a disengaged thread to `"low"` before its mention turn runs. Returns the session id when
  * a stop was actually lifted (so the caller must settle it afterwards), `undefined` otherwise.
+ * A reaction session belongs to its reactor: another user's mention leaves its level alone.
  */
 async function liftStopForTurn(
   client: App["client"],
   channel: string,
   threadTs: string,
+  mentioningUserId: string | undefined,
   deps: MentionDeps,
 ): Promise<string | undefined> {
   const existingSession = await deps.findSessionByThread(channel, threadTs);
   if (!existingSession || isEngaged(existingSession)) return undefined;
+  if (isReactionSession(existingSession) && existingSession.userId !== mentioningUserId) {
+    return undefined;
+  }
 
   logger.info(
     `Lifting stop to "low" for the mention turn on session ${existingSession.sessionId}${await slackLink(client, channel, threadTs)}`,

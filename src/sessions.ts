@@ -363,6 +363,10 @@ export interface SessionContext {
   followedThreads?: FollowedThread[];
   /** Conversation and file ids the requester-access check allowed during this session. */
   accessGranted?: string[];
+  /** A session created for another user's turn in a reaction session's thread. `false` keeps it
+   *  out of the thread index, so the thread keeps resolving to the reaction session. Absent reads
+   *  as indexed. */
+  threadIndexed?: boolean;
 }
 
 function generateSessionId(channelId: string, messageTs: string, userId: string): string {
@@ -673,6 +677,8 @@ export interface CreateSessionOptions {
   /** Conversation or file ids the session starts with as already allowed by the
    *  requester-access check. See `SessionContext.accessGranted`. */
   accessGranted?: string[];
+  /** `false` creates the session outside the thread index. See `SessionContext.threadIndexed`. */
+  threadIndexed?: false;
 }
 
 export async function createSession(opts: CreateSessionOptions): Promise<SessionContext> {
@@ -711,6 +717,7 @@ export async function createSession(opts: CreateSessionOptions): Promise<Session
     ...(opts.accessGranted && opts.accessGranted.length > 0
       ? { accessGranted: opts.accessGranted }
       : {}),
+    ...(opts.threadIndexed === false ? { threadIndexed: false } : {}),
   };
 
   // Write to disk (strip runtime fields)
@@ -718,7 +725,9 @@ export async function createSession(opts: CreateSessionOptions): Promise<Session
 
   // Populate caches and index
   sessionCache.set(sessionId, context);
-  threadIndex.set(getThreadKey(opts.channelId, opts.threadTs), sessionId);
+  if (context.threadIndexed !== false) {
+    threadIndex.set(getThreadKey(opts.channelId, opts.threadTs), sessionId);
+  }
 
   logger.debug(`Created session ${sessionId}`);
   return context;
@@ -869,16 +878,18 @@ export async function getSession(sessionId: string): Promise<SessionContext | nu
     const ac = getActiveChange(sessionId);
     if (ac) session.activeChange = ac;
 
-    // Cache for future lookups and populate thread index
+    // Cache for future lookups and populate thread index (sessions kept out of it skip this)
     sessionCache.set(sessionId, session);
-    const key = getThreadKey(session.channelId, session.threadTs);
-    if (!threadIndex.has(key)) {
-      threadIndex.set(key, sessionId);
-    }
-    if (session.responseTs) {
-      const responseKey = getThreadKey(session.channelId, session.responseTs);
-      if (!threadIndex.has(responseKey)) {
-        threadIndex.set(responseKey, sessionId);
+    if (session.threadIndexed !== false) {
+      const key = getThreadKey(session.channelId, session.threadTs);
+      if (!threadIndex.has(key)) {
+        threadIndex.set(key, sessionId);
+      }
+      if (session.responseTs) {
+        const responseKey = getThreadKey(session.channelId, session.responseTs);
+        if (!threadIndex.has(responseKey)) {
+          threadIndex.set(responseKey, sessionId);
+        }
       }
     }
 
@@ -952,7 +963,12 @@ export async function findSessionByThread(
   const sessionDirs = await readdir(sessionsDir);
   for (const dir of sessionDirs) {
     const session = await getSession(dir);
-    if (session && session.channelId === channelId && session.threadTs === threadTs) {
+    if (
+      session &&
+      session.threadIndexed !== false &&
+      session.channelId === channelId &&
+      session.threadTs === threadTs
+    ) {
       return session;
     }
   }
@@ -1010,7 +1026,7 @@ async function updateSessionUnlocked(
   sessionCache.set(sessionId, updated);
 
   // Index responseTs so findSessionByThread can find this session by the posted message
-  if (updates.responseTs) {
+  if (updates.responseTs && updated.threadIndexed !== false) {
     threadIndex.set(getThreadKey(updated.channelId, updates.responseTs), sessionId);
   }
 
@@ -1096,6 +1112,16 @@ export async function setAttentionLevel(sessionId: string, level: AttentionLevel
 
 export async function setDeliveryMode(sessionId: string, mode: DeliveryMode): Promise<void> {
   await updateSession(sessionId, { deliveryMode: mode });
+}
+
+/**
+ * A session created by a reaction. Its answer is private to the person who reacted. Reads the
+ * immutable `trigger` first: `triggerType` follows the latest turn's trigger.
+ */
+export function isReactionSession(
+  session: Pick<SessionContext, "triggerType"> & { trigger?: Pick<SessionTrigger, "type"> },
+): boolean {
+  return (session.trigger?.type ?? session.triggerType) === "reactions";
 }
 
 /** A session is engaged for thread auto-respond unless its attention level is `"off"`.
@@ -1232,7 +1258,12 @@ export async function deleteSession(sessionId: string): Promise<void> {
   // Clean up in-memory state
   const session = sessionCache.get(sessionId);
   if (session) {
-    threadIndex.delete(getThreadKey(session.channelId, session.threadTs));
+    // Drop the entry only when it points at this session — a session kept out of the index
+    // shares its thread key with the session that owns it.
+    const key = getThreadKey(session.channelId, session.threadTs);
+    if (threadIndex.get(key) === sessionId) {
+      threadIndex.delete(key);
+    }
   }
   sessionCache.delete(sessionId);
   clearActiveChange(sessionId);

@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import assert from "node:assert/strict";
 import {
   canViewFull,
@@ -6,6 +6,7 @@ import {
   canDelete,
   canToggleShared,
   isPrivateTarget,
+  scheduleRebind,
 } from "./cronJobAccess.js";
 import type { CronJob } from "../cronJobs.js";
 import type { UserRole } from "../roles.js";
@@ -141,6 +142,114 @@ describe("cronJobAccess", () => {
         editableByAnyone: true,
       });
       assert.equal(canEdit(job, viewer), false);
+    });
+  });
+
+  describe("canEdit implies canViewFull", () => {
+    const roles: UserRole[] = ["system", "owner", "admin", "dev", "member"];
+    const flags = [undefined, false, true];
+    for (const role of roles) {
+      for (const isCreator of [true, false]) {
+        for (const editableByAnyone of flags) {
+          for (const pluginManaged of flags) {
+            it(`role=${role} creator=${isCreator} shared=${editableByAnyone} plugin=${pluginManaged}`, () => {
+              const viewer = { userId: "U002", role };
+              const job = makeJob({
+                createdBy: isCreator ? "U002" : "U001",
+                editableByAnyone,
+                pluginManaged,
+              });
+              expect(!canEdit(job, viewer) || canViewFull(job, viewer)).toBe(true);
+            });
+          }
+        }
+      }
+    }
+  });
+
+  describe("scheduleRebind", () => {
+    const creator = { userId: "U001", role: "member" as UserRole };
+    const stranger = { userId: "U002", role: "member" as UserRole };
+    const admin = { userId: "U999", role: "admin" as UserRole };
+
+    it("re-binds on a prompt change by a non-creator and checks the current channel", () => {
+      const job = makeJob({ channel: "C1" });
+      assert.deepEqual(scheduleRebind(job, stranger, { prompt: "new" }), {
+        rebind: true,
+        accessCheckChannel: "C1",
+      });
+    });
+
+    it("re-binds on a channel change by a non-creator and checks the new channel", () => {
+      const job = makeJob({ channel: "C1" });
+      assert.deepEqual(scheduleRebind(job, stranger, { channel: "C2" }), {
+        rebind: true,
+        accessCheckChannel: "C2",
+      });
+    });
+
+    it("re-binds for an admin who is not the creator", () => {
+      const job = makeJob({ channel: "C1" });
+      assert.deepEqual(scheduleRebind(job, admin, { prompt: "new" }), {
+        rebind: true,
+        accessCheckChannel: "C1",
+      });
+    });
+
+    it("re-binds a channelless job with no channel to check", () => {
+      const job = makeJob({ channel: undefined });
+      assert.deepEqual(scheduleRebind(job, stranger, { prompt: "new" }), {
+        rebind: true,
+        accessCheckChannel: undefined,
+      });
+    });
+
+    it("does not re-bind when the prompt and channel are resubmitted unchanged", () => {
+      const job = makeJob({ channel: "C1", prompt: "same" });
+      assert.deepEqual(scheduleRebind(job, stranger, { prompt: "same", channel: "C1" }), {
+        rebind: false,
+        accessCheckChannel: undefined,
+      });
+    });
+
+    it("does not re-bind when neither prompt nor channel is supplied", () => {
+      const job = makeJob({ channel: "C1" });
+      assert.deepEqual(scheduleRebind(job, stranger, {}), {
+        rebind: false,
+        accessCheckChannel: undefined,
+      });
+    });
+
+    it("does not re-bind the creator's own edit, but checks a new channel", () => {
+      const job = makeJob({ channel: "C1" });
+      assert.deepEqual(scheduleRebind(job, creator, { prompt: "new" }), {
+        rebind: false,
+        accessCheckChannel: undefined,
+      });
+      assert.deepEqual(scheduleRebind(job, creator, { channel: "C2" }), {
+        rebind: false,
+        accessCheckChannel: "C2",
+      });
+    });
+
+    it("never re-binds a plugin-managed job, but checks a new channel", () => {
+      const job = makeJob({ channel: "C1", createdBy: null, pluginManaged: true });
+      assert.deepEqual(scheduleRebind(job, admin, { prompt: "new" }), {
+        rebind: false,
+        accessCheckChannel: undefined,
+      });
+      assert.deepEqual(scheduleRebind(job, admin, { channel: "C2" }), {
+        rebind: false,
+        accessCheckChannel: "C2",
+      });
+    });
+
+    it("never re-binds a core system job", () => {
+      const job = makeJob({ channel: "C1", createdBy: null, systemActor: "memory" });
+      assert.deepEqual(scheduleRebind(job, admin, { prompt: "new" }), {
+        rebind: false,
+        accessCheckChannel: undefined,
+      });
     });
   });
 

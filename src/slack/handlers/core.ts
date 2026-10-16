@@ -12,6 +12,7 @@ import {
   updateSession,
   updateThreadContext,
   appendUserMessage,
+  isReactionSession,
 } from "../../sessions.js";
 import { getConfig, type Config } from "../../config.js";
 import { logger } from "../../logger.js";
@@ -31,9 +32,12 @@ import { mergeBuiltinTopics } from "../../claude/builtinTopics.js";
 import { getReactionDelivery } from "../../userPreferences.js";
 import {
   getForChannelMessage as getActiveRunForChannelMessage,
+  getRunRequester,
   withThreadLock,
   trackQueuedAck,
+  enqueueTurn,
   getRunRefs,
+  type QueuedTurn,
 } from "../activeRuns.js";
 import { addDeliveryReactions } from "../messageReactions.js";
 import { storeDmCoordinates } from "../dmResponse.js";
@@ -137,6 +141,7 @@ export interface CoreDeps {
   appendUserMessage: typeof appendUserMessage;
   withThreadLock: typeof withThreadLock;
   trackQueuedAck: typeof trackQueuedAck;
+  enqueueTurn: typeof enqueueTurn;
   getRole: typeof getRole;
   resolveSlackRefs: typeof resolveSlackRefs;
 }
@@ -164,6 +169,7 @@ export const defaultCoreDeps: CoreDeps = {
   appendUserMessage,
   withThreadLock,
   trackQueuedAck,
+  enqueueTurn,
   getRole,
   resolveSlackRefs,
 };
@@ -375,6 +381,13 @@ export interface ProcessMessageParams {
    *  triggers (`autoRespond`, `threadReply`, `channelReply`); a caller whose borrowed trigger type
    *  doesn't match whether anyone is waiting overrides it. */
   deferProgress?: boolean;
+  /**
+   * Reaction-delivery choice already resolved for this message (reaction triggers only). Set on a
+   * queued turn's params when the message is enqueued, so the drained turn reaches the thread
+   * lock with no await before it and keeps its place in arrival order. Absent → resolved from the
+   * user's preference.
+   */
+  reactionDelivery?: string;
 }
 
 interface ProcessingContext {
@@ -532,6 +545,17 @@ async function setupSession(
       ? await deps.findSessionByThread(channelId, threadTs)
       : null;
 
+  // A reaction session belongs to its reactor: another user's turn in its thread gets a
+  // fresh session kept out of the thread index, so the reaction session keeps the index.
+  let threadIndexed: false | undefined;
+  if (!ctx.resumeSessionId && session && isReactionSession(session) && session.userId !== userId) {
+    logger.debug(
+      `Reaction session ${session.sessionId} belongs to ${session.userId}; creating a separate session for ${userId}`,
+    );
+    session = null;
+    threadIndexed = false;
+  }
+
   // Resolve user and channel info for session attribution. For channelless cron
   // dispatch (synthetic `channelless:<jobId>` sentinel), skip the Slack lookup —
   // the channel doesn't exist as a real Slack resource. See `src/channelless.ts`.
@@ -575,6 +599,7 @@ async function setupSession(
       channelName: channelInfo?.name,
       attentionLevel: ctx.attentionLevel,
       accessGranted: ctx.accessGranted,
+      ...(threadIndexed === false ? { threadIndexed } : {}),
     });
     logger.debug(`Created session ${session.sessionId}`);
   } else {
@@ -704,6 +729,157 @@ async function storeAssistantContext(
 }
 
 // ============================================================
+// QUEUED MESSAGES
+// ============================================================
+
+/**
+ * Visible ack on a message pushed into, or queued behind, a live run. Configurable via
+ * `reactions.queuedFollowup` (null/empty disables). A pushed message's ack is retracted if `run`
+ * ends without a response (skip or a cancel before anything was delivered), so it is recorded
+ * before any await: a run that settles in the meantime must still find it. A message queued as
+ * another user's turn passes no run: its turn still runs whatever the live run does.
+ */
+function addQueuedAck(
+  run: ClaudeRunHandle | undefined,
+  params: ProcessMessageParams,
+  config: Config,
+  deps: CoreDeps,
+): void {
+  const ackEmoji = resolveQueuedFollowupReaction(config);
+  if (!ackEmoji) return;
+  const added = addDeliveryReactions(params.client, params.channelId, params.messageTs, [
+    ackEmoji,
+  ]).catch((err: unknown) => {
+    logger.warn(`addDeliveryReactions threw: ${errorMessage(err)}`);
+  });
+  if (!run) return;
+  deps.trackQueuedAck(run, {
+    channel: params.channelId,
+    ts: params.messageTs,
+    emoji: ackEmoji,
+    added,
+  });
+}
+
+/**
+ * The params of a drained turn: the author's latest message's params, carrying every queued
+ * message's text and files, so the messages start together as one turn by their author.
+ */
+function queuedTurnParams(params: ProcessMessageParams, turn: QueuedTurn): ProcessMessageParams {
+  const latest = turn.messages[turn.messages.length - 1];
+  const files = turn.messages.flatMap((message) => message.files ?? []);
+  return {
+    ...params,
+    userId: turn.userId,
+    messageText: turn.messages.map((message) => message.text).join("\n\n"),
+    messageTs: latest?.ts ?? params.messageTs,
+    files: files.length > 0 ? files : undefined,
+  };
+}
+
+/** Start a drained turn as a normal new turn by its author. */
+function startQueuedTurn(params: ProcessMessageParams, turn: QueuedTurn, deps: CoreDeps): void {
+  processMessage(queuedTurnParams(params, turn), deps).catch((err: unknown) => {
+    logger.warn(
+      `processMessage: queued turn for ${turn.userId} in ${params.channelId} failed: ${errorMessage(err)}`,
+    );
+  });
+}
+
+function skippedResponse(): ClaudeResponse {
+  return { success: true, skipped: true, answer: "" };
+}
+
+/** Post an ephemeral notice to a user; a failure only logs a warning naming `label`. */
+async function postEphemeralNotice(
+  client: App["client"],
+  notice: { channel: string; user: string; thread_ts?: string; text: string },
+  label: string,
+): Promise<void> {
+  try {
+    await client.chat.postEphemeral(notice);
+  } catch (err) {
+    logger.warn(`${label} ephemeral notice failed: ${errorMessage(err)}`);
+  }
+}
+
+/**
+ * Queue another user's message behind the live run as its author's own turn, carrying the
+ * reaction-delivery choice already resolved for it. A full queue gets a thread-busy notice.
+ */
+async function queueOtherUsersTurn(
+  params: ProcessMessageParams,
+  effectiveThreadTs: string,
+  reactionDelivery: string | undefined,
+  config: Config,
+  deps: CoreDeps,
+  release: () => void,
+): Promise<ClaudeResponse> {
+  const { client, userId, channelId, messageTs, messageText } = params;
+  const turnParams: ProcessMessageParams =
+    reactionDelivery === undefined ? params : { ...params, reactionDelivery };
+  const queuedResult = deps.enqueueTurn(
+    channelId,
+    effectiveThreadTs,
+    userId,
+    { text: messageText, ts: messageTs, ...(params.files && { files: params.files }) },
+    (turn) => startQueuedTurn(turnParams, turn, deps),
+  );
+  release();
+  if (queuedResult.status === "rejected") {
+    await postEphemeralNotice(
+      client,
+      {
+        channel: channelId,
+        user: userId,
+        thread_ts: effectiveThreadTs,
+        text: t("errors.thread_busy"),
+      },
+      "Thread-busy",
+    );
+    return skippedResponse();
+  }
+  logger.debug(
+    `processMessage: queued ${userId}'s turn behind the active run for ${channelId}:${effectiveThreadTs}`,
+  );
+  addQueuedAck(undefined, params, config, deps);
+  return skippedResponse();
+}
+
+/**
+ * Push the requester's message into their live run via `handle.sendUpdate`. Returns the response
+ * to return, or null when the run rejected the push (it settled meanwhile) and the caller should
+ * spawn a fresh run.
+ */
+async function pushIntoLiveRun(
+  existingRun: ClaudeRunHandle,
+  params: ProcessMessageParams,
+  effectiveThreadTs: string,
+  config: Config,
+  deps: CoreDeps,
+  release: () => void,
+): Promise<ClaudeResponse | null> {
+  const { userId, channelId, messageText } = params;
+  const pushedText = await registerQueuedRefs(existingRun, params, config, deps);
+  try {
+    await existingRun.sendUpdate(pushedText);
+  } catch (err) {
+    logger.debug(
+      `processMessage: existing run rejected sendUpdate (${errorMessage(err)}); spawning a fresh run`,
+    );
+    return null;
+  }
+  logger.debug(
+    `processMessage: appended follow-up to active run for ${channelId}:${effectiveThreadTs}`,
+  );
+  addQueuedAck(existingRun, params, config, deps);
+  await persistQueuedFollowup(deps, channelId, effectiveThreadTs, messageText, userId);
+  // Queued onto the existing run — nothing to register, so release the lock now.
+  release();
+  return skippedResponse();
+}
+
+// ============================================================
 // MAIN ENTRY POINT
 // ============================================================
 
@@ -734,27 +910,24 @@ export async function processMessage(
       triggerType === "threadReply" ||
       triggerType === "channelReply";
     if (interactive) {
-      try {
-        await client.chat.postEphemeral({
-          channel: channelId,
-          user: userId,
-          text: t("shutdown.restarting_notice"),
-        });
-      } catch (err) {
-        logger.warn(`Quiesce ephemeral notice failed: ${errorMessage(err)}`);
-      }
+      await postEphemeralNotice(
+        client,
+        { channel: channelId, user: userId, text: t("shutdown.restarting_notice") },
+        "Quiesce",
+      );
     }
-    return { success: true, skipped: true, answer: "" };
+    return skippedResponse();
   }
 
   const config = deps.getConfig();
 
-  // Resolve DM delivery for reaction triggers based on user preference
-  let isDm = false;
-  if (triggerType === "reactions") {
-    const delivery = await deps.getReactionDelivery(userId);
-    isDm = delivery === "dm";
-  }
+  // Resolve DM delivery for reaction triggers: a drained queued turn carries the choice resolved
+  // when it was first processed, so it takes the thread lock with no await before it.
+  const reactionDelivery =
+    triggerType === "reactions"
+      ? (params.reactionDelivery ?? (await deps.getReactionDelivery(userId)))
+      : undefined;
+  let isDm = reactionDelivery === "dm";
 
   const effectiveThreadTs = threadTs || messageTs;
 
@@ -774,44 +947,26 @@ export async function processMessage(
     // Skip empty/whitespace text — pushing "" into the live SDK stream is not useful.
     const existingRun = getActiveRunForChannelMessage(channelId, effectiveThreadTs, userId);
     if (existingRun && messageText.trim().length > 0) {
-      const pushedText = await registerQueuedRefs(existingRun, params, config, deps);
-      let queued = false;
-      try {
-        await existingRun.sendUpdate(pushedText);
-        queued = true;
-      } catch (err) {
-        logger.debug(
-          `processMessage: existing run rejected sendUpdate (${errorMessage(err)}); spawning a fresh run`,
+      // Another user's message never enters the live run: it waits as its author's own turn.
+      if (getRunRequester(existingRun) !== userId) {
+        return queueOtherUsersTurn(
+          params,
+          effectiveThreadTs,
+          reactionDelivery,
+          config,
+          deps,
+          release,
         );
       }
-      if (queued) {
-        logger.debug(
-          `processMessage: appended follow-up to active run for ${channelId}:${effectiveThreadTs}`,
-        );
-        // Visible ack so the user sees their follow-up was accepted into the running
-        // conversation. Configurable via `reactions.queuedFollowup` (null/empty disables).
-        // The ack is retracted if the run ends without a response (skip or a cancel before
-        // anything was delivered), so it is recorded before any await: a run that settles in
-        // the meantime must still find it.
-        const ackEmoji = resolveQueuedFollowupReaction(config);
-        if (ackEmoji) {
-          const added = addDeliveryReactions(client, channelId, messageTs, [ackEmoji]).catch(
-            (err: unknown) => {
-              logger.warn(`addDeliveryReactions threw: ${errorMessage(err)}`);
-            },
-          );
-          deps.trackQueuedAck(existingRun, {
-            channel: channelId,
-            ts: messageTs,
-            emoji: ackEmoji,
-            added,
-          });
-        }
-        await persistQueuedFollowup(deps, channelId, effectiveThreadTs, messageText, userId);
-        // Queued onto the existing run — nothing to register, so release the lock now.
-        release();
-        return { success: true, skipped: true, answer: "" };
-      }
+      const pushed = await pushIntoLiveRun(
+        existingRun,
+        params,
+        effectiveThreadTs,
+        config,
+        deps,
+        release,
+      );
+      if (pushed) return pushed;
     }
 
     const ctx: ProcessingContext = {

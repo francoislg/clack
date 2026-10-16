@@ -9,6 +9,10 @@ import { createSlackClientMock } from "../testSlackClient.js";
 import {
   withThreadLock,
   register as registerActiveRun,
+  unregister as unregisterActiveRun,
+  enqueueTurn,
+  drainQueuedTurns,
+  MAX_QUEUED_AUTHORS,
   attachRunRefs,
   _resetForTesting as resetActiveRuns,
 } from "../activeRuns.js";
@@ -21,6 +25,7 @@ import type { TriggerType } from "../../changes/types.js";
 import type { AskClaudeOptions } from "../../claude/index.js";
 import type { UserRecord } from "../../userRegistry.js";
 import { stub } from "../../testStubs.js";
+import { t } from "../../i18n/t.js";
 
 function makeUserRecord(overrides: Partial<UserRecord> & { userId: string }): UserRecord {
   return { displayName: "", lastFetched: 0, ...overrides };
@@ -80,7 +85,7 @@ function makeParams(overrides: Partial<ProcessMessageParams> = {}): ProcessMessa
 
 const mockFindSessionByThread =
   vi.fn<(channelId: string, threadTs: string) => Promise<SessionContext | null>>();
-const mockCreateSession = vi.fn<() => Promise<SessionContext>>();
+const mockCreateSession = vi.fn<CoreDeps["createSession"]>();
 const mockGetSession = vi.fn<(sessionId: string) => Promise<SessionContext | null>>();
 const mockUpdateSession =
   vi.fn<(sessionId: string, updates: Partial<SessionContext>) => Promise<SessionContext | null>>();
@@ -145,6 +150,7 @@ function makeDeps(): CoreDeps {
     appendUserMessage: mockAppendUserMessage,
     withThreadLock,
     trackQueuedAck: mockTrackQueuedAck,
+    enqueueTurn,
     getRole: mockGetRole,
     resolveSlackRefs: mockResolveSlackRefs,
   };
@@ -171,6 +177,7 @@ function resetAllMocks() {
   mockStoreDmCoordinates.mockClear();
   mockExecuteAndDeliver.mockClear();
   mockTrackQueuedAck.mockClear();
+  mockAppendUserMessage.mockClear();
   mockGetRole.mockClear();
   mockResolveSlackRefs.mockClear();
 
@@ -238,6 +245,88 @@ describe("processMessage — session setup", () => {
     assert.equal(mockUpdateThreadContext.mock.calls.length, 1);
     // Check that updateThreadContext was called for the existing session
     assert.equal(mockUpdateThreadContext.mock.calls.length, 1);
+  });
+});
+
+describe("processMessage — reaction session ownership", () => {
+  const reactionSession = () =>
+    makeSession({
+      sessionId: "reaction-session",
+      userId: "U001",
+      triggerType: "reactions",
+      trigger: {
+        type: "reactions",
+        userId: "U001",
+        emoji: "eyes",
+        messageTs: "1700000000.000001",
+        messageText: "original",
+      },
+    });
+
+  beforeEach(() => {
+    resetAllMocks();
+  });
+
+  afterEach(() => {
+    resetShutdown();
+  });
+
+  it("creates an unindexed session for another user's mention in a reaction session's thread", async () => {
+    mockFindSessionByThread.mockImplementation(async () => reactionSession());
+
+    await processMessage(
+      makeParams({ userId: "U002", triggerType: "mentions", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "U002", threadIndexed: false }),
+    );
+    expect(mockUpdateSession).not.toHaveBeenCalledWith("reaction-session", expect.anything());
+    expect(mockUpdateThreadContext).not.toHaveBeenCalled();
+  });
+
+  it("creates an unindexed session for another user's reaction in a reaction session's thread", async () => {
+    mockFindSessionByThread.mockImplementation(async () => reactionSession());
+
+    await processMessage(
+      makeParams({ userId: "U002", triggerType: "reactions", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "U002", threadIndexed: false }),
+    );
+    expect(mockUpdateSession).not.toHaveBeenCalledWith("reaction-session", expect.anything());
+    expect(mockUpdateThreadContext).not.toHaveBeenCalled();
+  });
+
+  it("resumes the reaction session for its owner's mention", async () => {
+    mockFindSessionByThread.mockImplementation(async () => reactionSession());
+
+    await processMessage(
+      makeParams({ userId: "U001", triggerType: "mentions", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockUpdateSession).toHaveBeenCalledWith("reaction-session", expect.anything());
+  });
+
+  it("still resumes a non-reaction session for another user", async () => {
+    mockFindSessionByThread.mockImplementation(async () =>
+      makeSession({ sessionId: "mention-session", userId: "U001", triggerType: "mentions" }),
+    );
+
+    await processMessage(
+      makeParams({ userId: "U002", triggerType: "mentions", threadTs: "1700000000.000001" }),
+      makeDeps(),
+    );
+
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockUpdateSession).toHaveBeenCalledWith("mention-session", expect.anything());
   });
 });
 
@@ -522,7 +611,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
 
   it("routes to an already-registered run via sendUpdate instead of spawning", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
 
     const deps = makeDeps();
     const result = await processMessage(
@@ -549,7 +641,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {
       throw new Error("Cannot sendUpdate: run already delivered a response");
     });
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
 
     const deps = makeDeps();
     const result = await processMessage(
@@ -576,7 +671,11 @@ describe("processMessage — concurrent same-thread dedup", () => {
     // keep the run "alive" until we let it finish.
     mockExecuteAndDeliver.mockImplementation(async (params) => {
       registerActiveRun(
-        { channelId: params.sessionInfo.channelId, threadTs: params.sessionInfo.threadTs },
+        {
+          channelId: params.sessionInfo.channelId,
+          threadTs: params.sessionInfo.threadTs,
+          requester: params.sessionInfo.userId,
+        },
         fakeRunHandle(sendUpdate),
       );
       params.claudeOptions.onRegistered?.();
@@ -630,7 +729,11 @@ describe("processMessage — concurrent same-thread dedup", () => {
     const runGate = deferred();
     mockExecuteAndDeliver.mockImplementation(async (params) => {
       registerActiveRun(
-        { channelId: params.sessionInfo.channelId, threadTs: params.sessionInfo.threadTs },
+        {
+          channelId: params.sessionInfo.channelId,
+          threadTs: params.sessionInfo.threadTs,
+          requester: params.sessionInfo.userId,
+        },
         fakeRunHandle(sendUpdate),
       );
       params.claudeOptions.onRegistered?.();
@@ -679,7 +782,7 @@ describe("processMessage — concurrent same-thread dedup", () => {
   it("records the queued ack against the registered run under the default config", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
     const handle = fakeRunHandle(sendUpdate);
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, handle);
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "U001" }, handle);
 
     const deps = makeDeps();
     await processMessage(
@@ -703,7 +806,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
 
   it("records no ack when reactions.queuedFollowup is null", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
     const nullAckConfig = stub<ReturnType<CoreDeps["getConfig"]>>({
       slack: { fetchAndStoreUsername: false },
       reactions: { queuedFollowup: null },
@@ -726,7 +832,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
 
   it("records the queued ack before persisting the follow-up", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
 
     await processMessage(
       makeParams({
@@ -747,7 +856,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
 
   it("stays queued (no fresh run) when persisting the follow-up fails", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
     mockFindSessionByThread.mockRejectedValueOnce(new Error("disk unavailable"));
 
     const result = await processMessage(
@@ -767,7 +879,10 @@ describe("processMessage — concurrent same-thread dedup", () => {
 
   it("persists the queued follow-up with the speaker's userId", async () => {
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "UQ" },
+      fakeRunHandle(sendUpdate),
+    );
     mockFindSessionByThread.mockImplementation(async () => makeSession({ sessionId: "queued" }));
 
     await processMessage(
@@ -788,6 +903,224 @@ describe("processMessage — concurrent same-thread dedup", () => {
       ts: expect.any(Number),
       userId: "UQ",
     });
+  });
+});
+
+describe("processMessage — other users' messages during a live run", () => {
+  const THREAD = "1700000000.000211";
+  let sendUpdate: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
+  let handle: ClaudeRunHandle;
+
+  beforeEach(() => {
+    resetAllMocks();
+    resetActiveRuns();
+    sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
+    handle = fakeRunHandle(sendUpdate);
+  });
+
+  function message(userId: string, messageTs: string, messageText: string): ProcessMessageParams {
+    return makeParams({
+      triggerType: "mentions",
+      userId,
+      threadTs: THREAD,
+      messageTs,
+      messageText,
+    });
+  }
+
+  /** Resolves with the params of the next `executeAndDeliver` call. */
+  function nextDelivery(): Promise<Parameters<CoreDeps["executeAndDeliver"]>[0]> {
+    const delivered = deferred<Parameters<CoreDeps["executeAndDeliver"]>[0]>();
+    mockExecuteAndDeliver.mockImplementationOnce(async (params) => {
+      delivered.resolve(params);
+      return { success: true, answer: "done" };
+    });
+    return delivered.promise;
+  }
+
+  it("pushes the requester's own message into the run", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+
+    const result = await processMessage(message("UA", "1.1", "more context"), makeDeps());
+
+    assert.equal(result.skipped, true);
+    expect(sendUpdate).toHaveBeenCalledWith("more context");
+    expect(drainQueuedTurns("C001", THREAD)).toEqual([]);
+  });
+
+  it("queues another user's message with the queued-followup ack instead of pushing it", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+
+    const params = message("UB", "1.2", "my question");
+    const result = await processMessage(params, makeDeps());
+
+    assert.equal(result.skipped, true);
+    expect(sendUpdate).not.toHaveBeenCalled();
+    expect(mockExecuteAndDeliver).not.toHaveBeenCalled();
+    expect(mockAppendUserMessage).not.toHaveBeenCalled();
+    expect(params.client.reactions.add).toHaveBeenCalledWith({
+      channel: "C001",
+      timestamp: "1.2",
+      name: "eyes",
+    });
+    // The ack isn't tied to UA's run: UB's turn runs whatever that run does.
+    expect(mockTrackQueuedAck).not.toHaveBeenCalled();
+    expect(drainQueuedTurns("C001", THREAD)).toEqual([
+      { userId: "UB", messages: [{ text: "my question", ts: "1.2" }] },
+    ]);
+  });
+
+  it("starts the queued messages as one turn by their author once the run ends", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+    const deps = makeDeps();
+    await processMessage(message("UB", "1.3", "first"), deps);
+    await processMessage(message("UB", "1.4", "second"), deps);
+    const delivery = nextDelivery();
+
+    unregisterActiveRun(handle);
+    const delivered = await delivery;
+
+    expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1);
+    expect(delivered.sessionInfo).toMatchObject({ userId: "UB", threadTs: THREAD });
+    expect(mockGetClaudeOptions).toHaveBeenCalledWith("UB", "mentions", expect.anything());
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "UB",
+        messageTs: "1.4",
+        trigger: expect.objectContaining({ userId: "UB", messageText: "first\n\nsecond" }),
+      }),
+    );
+    expect(sendUpdate).not.toHaveBeenCalled();
+  });
+
+  it("starts the queued turn after the run is cancelled", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+    await processMessage(message("UB", "1.5", "my question"), makeDeps());
+    const delivery = nextDelivery();
+
+    await handle.stop("user requested");
+    unregisterActiveRun(handle);
+    const delivered = await delivery;
+
+    expect(delivered.sessionInfo.userId).toBe("UB");
+  });
+
+  it("posts a busy notice and adds no ack when the queue is full", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+    for (let i = 0; i < MAX_QUEUED_AUTHORS; i++) {
+      enqueueTurn("C001", THREAD, `U${i}`, { text: "q", ts: `0.${i}` }, vi.fn());
+    }
+    const params = message("UZ", "1.6", "one more");
+
+    const result = await processMessage(params, makeDeps());
+
+    assert.equal(result.skipped, true);
+    expect(params.client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C001",
+      user: "UZ",
+      thread_ts: THREAD,
+      text: t("errors.thread_busy"),
+    });
+    expect(mockTrackQueuedAck).not.toHaveBeenCalled();
+    expect(sendUpdate).not.toHaveBeenCalled();
+    expect(drainQueuedTurns("C001", THREAD)).toHaveLength(MAX_QUEUED_AUTHORS);
+  });
+
+  it("queues a race loser by another user behind the run the winner spawned", async () => {
+    const runGate = deferred();
+    mockExecuteAndDeliver.mockImplementation(async (params) => {
+      registerActiveRun(
+        {
+          channelId: params.sessionInfo.channelId,
+          threadTs: params.sessionInfo.threadTs,
+          requester: params.sessionInfo.userId,
+        },
+        handle,
+      );
+      params.claudeOptions.onRegistered?.();
+      await runGate.promise;
+      return { success: true, answer: "done" };
+    });
+
+    const deps = makeDeps();
+    const p1 = processMessage(message("UA", "a", "first"), deps);
+    const r2 = await processMessage(message("UB", "b", "second"), deps);
+
+    assert.equal(r2.skipped, true);
+    expect(sendUpdate).not.toHaveBeenCalled();
+    expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1);
+    expect(drainQueuedTurns("C001", THREAD).map((turn) => turn.userId)).toEqual(["UB"]);
+
+    runGate.resolve();
+    await p1;
+  });
+
+  it("hands the files of every queued message by one author to the drained turn", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+    const first = slackFile("F0QUEUED1", "first.png", "image/png");
+    const second = slackFile("F0QUEUED2", "second.pdf", "application/pdf");
+    const firstRef = resolvedRef("F0QUEUED1", "Image", true);
+    const secondRef = resolvedRef("F0QUEUED2", "Document", true);
+    mockResolveSlackRefs.mockImplementation(async (_req, input) =>
+      input.fromCurrentMessage ? [firstRef, secondRef] : [],
+    );
+    const deps = makeDeps();
+    await processMessage({ ...message("UB", "1.7", "first"), files: [first] }, deps);
+    await processMessage({ ...message("UB", "1.8", "second"), files: [second] }, deps);
+    const delivery = nextDelivery();
+
+    unregisterActiveRun(handle);
+    const delivered = await delivery;
+
+    expect(mockResolveSlackRefs).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ files: [first, second], fromCurrentMessage: true }),
+    );
+    expect(delivered.claudeOptions.availableRefs?.get("F0QUEUED1")).toBe(firstRef);
+    expect(delivered.claudeOptions.availableRefs?.get("F0QUEUED2")).toBe(secondRef);
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: expect.objectContaining({ userId: "UB", files: [first, second] }),
+      }),
+    );
+  });
+
+  it("starts a drained reaction turn on the thread lock ahead of a later queued turn", async () => {
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "UA" }, handle);
+    const deps = makeDeps();
+    const enqueueDelivery = deferred<string>();
+    mockGetReactionDelivery.mockImplementationOnce(() => enqueueDelivery.promise);
+    const queuedReaction = processMessage(
+      makeParams({
+        triggerType: "reactions",
+        userId: "UR",
+        threadTs: THREAD,
+        messageTs: "2.1",
+        messageText: "reacted message",
+      }),
+      deps,
+    );
+    enqueueDelivery.resolve("thread");
+    await queuedReaction;
+    await processMessage(message("UB", "2.2", "later message"), deps);
+
+    // A drained turn that re-resolved its delivery would wait here until the later turn ran.
+    const drainDelivery = deferred<string>();
+    mockGetReactionDelivery.mockImplementation(() => drainDelivery.promise);
+    const lockOrder = vi.fn<(userId: string) => void>();
+    const bothDelivered = deferred();
+    mockExecuteAndDeliver.mockImplementation(async (params) => {
+      lockOrder(params.sessionInfo.userId);
+      if (params.sessionInfo.userId === "UB") drainDelivery.resolve("thread");
+      if (lockOrder.mock.calls.length === 2) bothDelivered.resolve();
+      return { success: true, answer: "done" };
+    });
+
+    unregisterActiveRun(handle);
+    await bothDelivered.promise;
+
+    expect(lockOrder.mock.calls).toEqual([["UR"], ["UB"]]);
+    expect(mockGetReactionDelivery).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -932,7 +1265,7 @@ describe("processMessage — Slack reference registry", () => {
     const THREAD = "1700000000.000222";
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
     const handle = fakeRunHandle(sendUpdate);
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, handle);
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "U001" }, handle);
     const liveSession = makeSession({ sessionId: "live" });
     const liveRefs = new Map<string, SlackRef>();
     attachRunRefs(handle, { refs: liveRefs, session: liveSession });
@@ -979,7 +1312,10 @@ describe("processMessage — Slack reference registry", () => {
   it("pushes a queued message unchanged onto a run with no attached registry", async () => {
     const THREAD = "1700000000.000333";
     const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
-    registerActiveRun({ channelId: "C001", threadTs: THREAD }, fakeRunHandle(sendUpdate));
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
 
     await processMessage(
       makeParams({ triggerType: "directMessages", threadTs: THREAD, messageText: "more" }),

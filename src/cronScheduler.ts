@@ -23,7 +23,8 @@ import { isSlackAccessError } from "./slackErrors.js";
 import { isQuiescing } from "./shutdown.js";
 import { humanReadableSchedule } from "./cronFormatter.js";
 import { resolveJobActor, actorDmTarget, actorDisplay, type Actor } from "./actor.js";
-import { loadRoles } from "./roles.js";
+import { loadRoles, type UserRole } from "./roles.js";
+import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
 
 // ============================================================================
@@ -353,11 +354,63 @@ export async function executeJob(
   }
 }
 
+/** The user who clicked or asked for a run-now; the run acts as them. */
+export interface RunNowActor {
+  userId: string;
+  role: UserRole;
+}
+
+export type RunNowGrant = { allowed: true; accessGranted?: string[] } | { allowed: false };
+
+/** Thrown by {@link runJobNow} when the clicker can't see the job's channel; nothing was fired. */
+export class RunNowChannelDeniedError extends Error {
+  constructor(readonly channel: string | undefined) {
+    super(`The requester cannot see channel ${channel ?? "(none)"}, so the job was not run.`);
+    this.name = "RunNowChannelDeniedError";
+  }
+}
+
+/**
+ * The Slack access grants a run-now fires with. The job's creator (or no clicker) gets the
+ * job's stored grants, and so does a system or plugin-managed job (`createdBy: null`), which
+ * always runs as its system actor; anyone else gets only their own access to the job's
+ * channel, and is refused when they can't see it. A channelless job gives another clicker no
+ * grant.
+ */
+export async function resolveRunNowGrant(
+  job: CronJob,
+  client: App["client"],
+  actor?: RunNowActor,
+): Promise<RunNowGrant> {
+  if (!actor || job.createdBy === null || actor.userId === job.createdBy) {
+    return { allowed: true, accessGranted: job.accessGranted };
+  }
+  if (job.channel === undefined) return { allowed: true };
+  const access = await checkConversationAccess(
+    { client, userId: actor.userId, role: actor.role },
+    job.channel,
+  );
+  return access.allowed ? { allowed: true, accessGranted: [job.channel] } : { allowed: false };
+}
+
+/**
+ * Fire a job on demand. With an `actor`, the run acts as that user and carries the grants
+ * {@link resolveRunNowGrant} gives them; throws {@link RunNowChannelDeniedError} before firing
+ * when they're refused. A system or plugin-managed job (`createdBy: null`) ignores the actor
+ * and runs as its system actor with its stored grants.
+ */
 export async function runJobNow(
   job: CronJob,
   client: App["client"],
   asOf?: Date,
+  actor?: RunNowActor,
+  deps: CronSchedulerDeps = defaultDeps,
 ): Promise<JobOutcome> {
+  const grant = await resolveRunNowGrant(job, client, actor);
+  if (!grant.allowed) {
+    logger.info(`Cron job ${job.id} run-now refused: ${actor?.userId} cannot see ${job.channel}`);
+    throw new RunNowChannelDeniedError(job.channel);
+  }
   if (job.channel !== undefined) {
     const channelLabel = await resolveChannelLabel(client, job.channel);
     logger.info(
@@ -367,11 +420,17 @@ export async function runJobNow(
     logger.info(`Cron job ${job.id} executing manually (channelless)`);
   }
   const replayOf = asOf?.toISOString();
-  const outcome = await executeDynamicJob(job, client, defaultDeps, asOf);
+  const outcome = await executeDynamicJob(
+    job,
+    client,
+    deps,
+    asOf,
+    actor && job.createdBy !== null ? { actor, accessGranted: grant.accessGranted } : undefined,
+  );
   if (outcome.skipped) {
-    await updateJobRunStatus(job.id, "skipped", undefined, replayOf);
+    await deps.updateJobRunStatus(job.id, "skipped", undefined, replayOf);
   } else {
-    await updateJobRunStatus(job.id, "success", outcome.responseTs, replayOf);
+    await deps.updateJobRunStatus(job.id, "success", outcome.responseTs, replayOf);
   }
   return outcome;
 }
@@ -386,9 +445,12 @@ export async function executeDynamicJob(
   client: App["client"],
   deps: CronSchedulerDeps,
   asOf?: Date,
+  override?: { actor: RunNowActor; accessGranted?: string[] },
 ): Promise<JobOutcome> {
   const messageTs = `${Date.now() / 1000}`;
-  const actor = await resolveJobActor(job);
+  const actor: Actor = override
+    ? { kind: "user", userId: override.actor.userId, role: override.actor.role }
+    : await resolveJobActor(job);
   // System actors have no real Slack userId; the systemActor source doubles
   // as a stable identifier for session lookups and trigger metadata.
   const effectiveUserId = actor.kind === "user" ? actor.userId : actor.source;
@@ -416,7 +478,7 @@ export async function executeDynamicJob(
     roleOverride: actor.kind === "system" ? "system" : undefined,
     asOf,
     preAttachedTopics: job.attachedTopics,
-    accessGranted: job.accessGranted,
+    accessGranted: override ? override.accessGranted : job.accessGranted,
     attentionLevel: job.attentionLevel,
   });
 

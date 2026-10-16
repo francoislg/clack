@@ -578,7 +578,14 @@ export async function askClaude(
   // Register in the active-runs registry so concurrent messages on the same thread can
   // route through `sendUpdate` instead of spawning a parallel session. Slot is freed by
   // the `onTerminal` hook above when the run settles or stops.
-  if (registerActiveRun({ channelId: session.channelId, threadTs: session.threadTs }, run)) {
+  // The requester is the user whose turn this run serves, so only their follow-ups are pushed in.
+  const runRequester = options?.requester?.userId ?? session.userId;
+  if (
+    registerActiveRun(
+      { channelId: session.channelId, threadTs: session.threadTs, requester: runRequester },
+      run,
+    )
+  ) {
     registeredHandle = run;
     // Messages queued onto this run register their refs into the run's own registry.
     if (options?.availableRefs) {

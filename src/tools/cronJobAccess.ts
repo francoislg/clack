@@ -64,6 +64,33 @@ export function canToggleShared(job: CronJob, viewer: Viewer): boolean {
   return false;
 }
 
+export interface ScheduleRebind {
+  /** True when the edit makes the viewer the job's owner. */
+  rebind: boolean;
+  /** The channel the acting user's access must be checked against, if any. */
+  accessCheckChannel: string | undefined;
+}
+
+/**
+ * Decides whether an edit re-binds a schedule to the editor, and which channel the editor's
+ * access must be checked against. A prompt or channel change by anyone but the owner makes
+ * them the owner. A system job (`createdBy: null`, plugin-managed or core) never re-binds: it
+ * keeps acting as its system actor. The new channel is checked whenever it changes, for owners
+ * too; on a re-bind that keeps the channel, the job's current channel is.
+ */
+export function scheduleRebind(
+  job: CronJob,
+  viewer: Viewer,
+  change: { prompt?: string; channel?: string },
+): ScheduleRebind {
+  const promptChanges = change.prompt !== undefined && change.prompt !== job.prompt;
+  const channelChanges = change.channel !== undefined && change.channel !== job.channel;
+  const rebind =
+    job.createdBy !== null && viewer.userId !== job.createdBy && (promptChanges || channelChanges);
+  if (channelChanges) return { rebind, accessCheckChannel: change.channel };
+  return { rebind, accessCheckChannel: rebind ? job.channel : undefined };
+}
+
 /**
  * True when the job is private to its creator or the system.
  * DM-targeted jobs and channelless non-plugin jobs are considered private.

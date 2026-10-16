@@ -7,8 +7,17 @@ import { textResult, errorResult } from "../helpers.js";
 import { getSessionsDir } from "../../config.js";
 import { fileExists } from "../../fs.js";
 import { getChannelInfo } from "../../slack/channelCache.js";
-import type { SessionMessage, SessionTrigger } from "../../sessions.js";
-import { readLegacyImageFiles, synthesizeMessagesFromLegacy } from "../../sessions.js";
+import type {
+  SessionAssistantMessage,
+  SessionMessage,
+  SessionTrigger,
+  SessionUserMessage,
+} from "../../sessions.js";
+import {
+  isReactionSession,
+  readLegacyImageFiles,
+  synthesizeMessagesFromLegacy,
+} from "../../sessions.js";
 import type { TriggerType } from "../../changes/types.js";
 
 export interface FindSessionTranscriptDeps {
@@ -50,6 +59,16 @@ interface PersistedSession {
   imageFiles?: unknown;
 }
 
+/** A tool call as shown to someone other than the session owner: which tool ran and when,
+ *  with no args and no result. */
+export type ToolCallSummary = Pick<ToolCallRecord, "tool" | "timestamp">;
+
+export type TranscriptAssistantMessage = Omit<SessionAssistantMessage, "toolCalls"> & {
+  toolCalls?: ToolCallRecord[] | ToolCallSummary[];
+};
+
+export type TranscriptMessage = SessionUserMessage | TranscriptAssistantMessage;
+
 export interface TranscriptResult {
   sessionId: string;
   channelId: string;
@@ -61,7 +80,18 @@ export interface TranscriptResult {
   lastActivity: number;
   trigger: SessionTrigger;
   totalMessages: number;
-  messages: SessionMessage[];
+  messages: TranscriptMessage[];
+}
+
+/** Strip every assistant turn's tool calls down to name + timestamp. */
+function summarizeToolCalls(messages: SessionMessage[]): TranscriptMessage[] {
+  return messages.map((m) => {
+    if (m.role !== "assistant" || !m.toolCalls) return m;
+    return {
+      ...m,
+      toolCalls: m.toolCalls.map(({ tool, timestamp }) => ({ tool, timestamp })),
+    };
+  });
 }
 
 async function loadSession(
@@ -144,9 +174,14 @@ export async function fetchSessionTranscript(
     return { error: `Session not found: ${args.sessionId}` };
   }
 
-  // Privacy gate — owner always; non-owner requires a known-public channel.
+  // Privacy gate — owner always; non-owner requires a known-public channel and a
+  // non-reaction session (a reaction answer is private to the person who reacted).
   const callerUserId = ctx.userId;
-  if (session.userId !== callerUserId) {
+  const isOwner = session.userId === callerUserId;
+  if (!isOwner) {
+    if (isReactionSession(session)) {
+      return { error: "session not visible" };
+    }
     const privacyMap = new Map<string, boolean | undefined>();
     if (session.channelId.startsWith("C")) {
       privacyMap.set(session.channelId, await deps.getChannelPrivacy(session.channelId));
@@ -158,7 +193,8 @@ export async function fetchSessionTranscript(
 
   const { trigger, messages } = resolveTriggerAndMessages(session);
   const totalMessages = messages.length;
-  const paginated = messages.slice(args.offset, args.offset + args.limit);
+  const page = messages.slice(args.offset, args.offset + args.limit);
+  const paginated = isOwner ? page : summarizeToolCalls(page);
 
   return {
     sessionId: session.sessionId,

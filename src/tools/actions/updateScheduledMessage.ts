@@ -13,7 +13,13 @@ import { validateRequiredToolNames, formatRequiredToolNameError } from "../toolN
 import { collectKnownTopics, validateTopicNames } from "./topicValidation.js";
 import { logger } from "../../logger.js";
 import { errorMessage } from "../../errors.js";
-import { canViewFull, canEdit, isPrivateTarget, canToggleShared } from "../cronJobAccess.js";
+import {
+  canViewFull,
+  canEdit,
+  isPrivateTarget,
+  canToggleShared,
+  scheduleRebind,
+} from "../cronJobAccess.js";
 import type { Viewer } from "../cronJobAccess.js";
 
 export interface UpdateScheduledMessageDeps {
@@ -241,7 +247,6 @@ export function createUpdateScheduledMessageTool(
 
       // Resolve channel if provided
       let channelId = args.channel;
-      let accessGranted: string[] | undefined;
       if (channelId && ctx.slackClient) {
         const resolved = await resolveChannelId(
           { client: ctx.slackClient, userId: ctx.userId },
@@ -249,20 +254,38 @@ export function createUpdateScheduledMessageTool(
         );
         if (!resolved.ok) return errorResult(resolved.error);
         channelId = resolved.channelId;
+      }
 
+      // A prompt or channel change by anyone but the owner makes them the owner: the job's runs
+      // then act as them, with their own grant for the job's resulting channel.
+      const { rebind, accessCheckChannel } = scheduleRebind(job, viewer, {
+        prompt: args.prompt,
+        channel: channelId,
+      });
+      const previousOwner = job.createdBy;
+      let accessGranted: string[] | undefined;
+      if (accessCheckChannel !== undefined && ctx.slackClient) {
+        // A re-bind stores the grant on the job, so it must come from the editor's own access,
+        // never from grants recorded on the calling session.
         const access = await checkConversationAccess(
-          { client: ctx.slackClient, userId: ctx.userId, role: ctx.role, session: ctx.session },
-          channelId,
+          {
+            client: ctx.slackClient,
+            userId: ctx.userId,
+            role: ctx.role,
+            ...(!rebind && { session: ctx.session }),
+          },
+          accessCheckChannel,
         );
         if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);
-        accessGranted = [channelId];
-      } else if (channelId) {
-        // A channel set without a check carries no grant, and must not keep the old channel's.
+        accessGranted = [accessCheckChannel];
+      } else if (accessCheckChannel !== undefined || rebind) {
+        // A channel set or a re-bind without a check carries no grant, and must not keep the old one.
         accessGranted = [];
       }
 
       try {
         const updated = await updateJob(args.id, {
+          ...(rebind && { createdBy: ctx.userId }),
           ...(newCronExpression && { cronExpression: newCronExpression }),
           ...(args.timezone !== undefined && { timezone: args.timezone }),
           ...(args.jitterMinutes !== undefined && { jitterMinutes: args.jitterMinutes }),
@@ -296,6 +319,12 @@ export function createUpdateScheduledMessageTool(
           type: updated.prompt ? "dynamic" : "static",
           enabled: updated.enabled,
           editableByAnyone: updated.editableByAnyone ?? false,
+          ...(rebind && {
+            ownershipTransferredFrom: previousOwner,
+            ownershipNote:
+              "You changed what this schedule does, so you now own it: its runs act as you " +
+              "and read its channel with your access. Tell the user.",
+          }),
         });
       } catch (error) {
         logger.error("Failed to update scheduled message:", error);

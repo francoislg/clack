@@ -21,6 +21,7 @@ import {
   findSessionByThread,
   setAttentionLevel,
   isEngaged,
+  isReactionSession,
   type SettableAttentionLevel,
 } from "../../sessions.js";
 import type { PreAnalysisLevel } from "../../claude/preAnalysis.js";
@@ -261,6 +262,13 @@ export async function resolveAutoRespondContext(
       );
       return null;
     }
+    // A reaction session belongs to its reactor: another user's reply gets no auto-respond.
+    if (isReactionSession(session) && session.userId !== messageUser) {
+      logger.debug(
+        `Thread auto-respond: reaction session ${session.sessionId} belongs to another user, skipping ${userLabel} in ${channelLabel}${threadLink}`,
+      );
+      return null;
+    }
     // Skip disengaged threads without running pre-analysis
     if (!isEngaged(session)) {
       logger.debug(
@@ -365,7 +373,8 @@ export async function resolveAutoRespondContext(
     // If a Claude run is already in flight for this thread, switch to the active-run
     // pre-analysis variant: a different prompt that biases toward "append" (the user is
     // actively engaged) and only returns "append" or "skip" — there's no "stop" because
-    // the live run owns the thread.
+    // the live run owns the thread. An "append" goes to `processMessage`, which pushes the
+    // run's requester's message into the run and queues anyone else's as their own turn.
     const activeRun = deps.getActiveRun(channelId, threadTs, messageUser);
     if (activeRun && activeRun.status === "running") {
       const activeVerdict = await deps.activeRunPreAnalysis(

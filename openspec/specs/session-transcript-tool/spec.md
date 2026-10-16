@@ -8,15 +8,25 @@ Query tool that provides paginated full conversation transcripts for a given ses
 
 ### Requirement: Session Transcript Query Tool
 
-The system SHALL provide a `find_session_transcript` query tool that returns the paginated full conversation transcript for a given `sessionId`, including per-turn payload, tool calls, outcome flags, and errors. Results include the session's structured `trigger` alongside the `messages` array so callers see both the session-creating event and the subsequent conversation.
+The system SHALL provide a `find_session_transcript` query tool that returns the paginated full conversation transcript for a given `sessionId`, including per-turn payload, tool calls, outcome flags, and errors. Results include the session's structured `trigger` alongside the `messages` array so callers see both the session-creating event and the subsequent conversation. Tool-call args and results SHALL be returned to the session owner only.
 
 #### Scenario: Returns paginated messages for a session
 
 - **WHEN** Claude calls `find_session_transcript` with a `sessionId` and optional `offset` and `limit`
 - **THEN** the system loads the session's persisted `messages` array
-- **AND** returns `messages.slice(offset, offset + limit)` with full shape preserved
+- **AND** returns `messages.slice(offset, offset + limit)` with full shape preserved, except for the non-owner tool-call reduction below
 - **AND** each `SessionUserMessage` includes `role`, `source` (`"reply" | "choice" | "followup"`), `text`, `ts`, and optionally `value` (for choice)
 - **AND** each `SessionAssistantMessage` includes `role`, `ts`, and optionally `text`, `payload`, `toolCalls`, `error`, `skipped`, `disengaged`, `postedTopLevel`, `preAnalysis`
+
+#### Scenario: Owner reads their own tool calls
+
+- **WHEN** the session owner fetches the transcript
+- **THEN** each tool call carries its args and result as stored (already passed through secret redaction when written)
+
+#### Scenario: Non-owner sees tool names only
+
+- **WHEN** a member fetches the transcript of another user's session that is visible to them
+- **THEN** each message's `toolCalls` lists only `tool` and `timestamp`, with no args and no result
 
 #### Scenario: Default and maximum pagination
 
@@ -44,8 +54,14 @@ The system SHALL provide a `find_session_transcript` query tool that returns the
 
 - **WHEN** a different user than the session owner requests a transcript
 - **AND** the session's channel is confirmed public via `conversations.info` (`is_private: false`)
+- **AND** the session was not created by a reaction
 - **THEN** the transcript is returned
 - **AND** otherwise the tool returns an error `"session not visible"`
+
+#### Scenario: Privacy — reaction sessions are owner-only
+
+- **WHEN** the session's `triggerType` is `reactions` and the caller is not the session owner
+- **THEN** the tool returns an error `"session not visible"`, even when the origin channel is public
 
 #### Scenario: Privacy — DMs are only visible to their owner
 

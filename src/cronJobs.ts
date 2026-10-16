@@ -617,6 +617,11 @@ export async function toggleJob(jobId: string): Promise<CronJob | null> {
 }
 
 export interface UpdateCronJobParams {
+  /**
+   * Re-binds the job to a user (the job's runs then act as them). Clears `systemActor`, which
+   * only a `createdBy: null` job carries. Undefined leaves the owner unchanged.
+   */
+  createdBy?: string;
   cronExpression?: string;
   /**
    * When `undefined`, the persisted `channel` is unchanged. When `null`, the field is
@@ -676,6 +681,10 @@ export async function updateJob(
   const job = jobs.find((j) => j.id === jobId);
   if (!job) return null;
 
+  if (params.createdBy !== undefined) {
+    job.createdBy = params.createdBy;
+    job.systemActor = undefined;
+  }
   if (params.cronExpression !== undefined) job.cronExpression = params.cronExpression;
   if (params.channel !== undefined) {
     job.channel = params.channel === null ? undefined : params.channel;

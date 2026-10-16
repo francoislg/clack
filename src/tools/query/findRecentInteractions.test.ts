@@ -286,6 +286,51 @@ describe("searchRecentInteractions", () => {
       const results = await search(deps, makeCtx("U001"));
       assert.equal(results.length, 1);
     });
+
+    it("excludes another user's reaction session in a public channel", async () => {
+      const deps = makeDeps(
+        {
+          "sess-1": makeSessionFile({
+            channelId: "C001",
+            userId: "U999",
+            triggerType: "reactions",
+          }),
+        },
+        { C001: false },
+      );
+      const results = await search(deps, makeCtx("U001"));
+      assert.deepEqual(results, []);
+    });
+
+    it("does not let a non-owner keyword-match another user's reaction session", async () => {
+      const deps = makeDeps(
+        {
+          "sess-1": makeSessionFile({
+            channelId: "C001",
+            userId: "U999",
+            triggerType: "reactions",
+          }),
+        },
+        { C001: false },
+      );
+      const results = await search(deps, makeCtx("U001"), { keywords: "capital of france" });
+      assert.deepEqual(results, []);
+    });
+
+    it("includes the caller's own reaction session", async () => {
+      const deps = makeDeps(
+        {
+          "sess-1": makeSessionFile({
+            channelId: "C001",
+            userId: "U001",
+            triggerType: "reactions",
+          }),
+        },
+        { C001: false },
+      );
+      const results = await search(deps, makeCtx("U001"), { keywords: "capital of france" });
+      assert.equal(results.length, 1);
+    });
   });
 
   describe("type filter", () => {

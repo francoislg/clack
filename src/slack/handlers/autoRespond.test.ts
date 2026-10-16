@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { describe, it, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { SlackEventMiddlewareArgs } from "@slack/bolt";
 import { createSlackClientMock } from "../testSlackClient.js";
@@ -55,6 +55,21 @@ function session(overrides: Partial<SessionContext> = {}): SessionContext {
     attentionLevel: "medium",
     ...overrides,
   };
+}
+
+/** A session created by `userId`'s reaction. */
+function reactionSession(userId: string): SessionContext {
+  return session({
+    userId,
+    triggerType: "reactions",
+    trigger: {
+      type: "reactions",
+      userId,
+      emoji: "eyes",
+      messageTs: "1700000001.000000",
+      messageText: "test",
+    },
+  });
 }
 
 function makeDeps(overrides: Partial<AutoRespondDeps> = {}): AutoRespondDeps {
@@ -155,6 +170,32 @@ describe("resolveAutoRespondContext — auto-respond tracking", () => {
 
     assert.equal(result, null);
     assert.equal(preAnalysis.mock.calls.length, 0);
+  });
+
+  it("skips another user's reply in a reaction session's thread without pre-analysis", async () => {
+    const preAnalysis = vi.fn(async () => "respond" as const);
+    const deps = makeDeps({
+      findSession: async () => reactionSession("U_REACTOR"),
+      preAnalysis,
+    });
+
+    const result = await call(deps);
+
+    expect(result).toBeNull();
+    expect(preAnalysis).not.toHaveBeenCalled();
+  });
+
+  it("evaluates the owner's reply in their reaction session's thread", async () => {
+    const preAnalysis = vi.fn(async () => "respond" as const);
+    const deps = makeDeps({
+      findSession: async () => reactionSession("U_USER"),
+      preAnalysis,
+    });
+
+    const result = await call(deps);
+
+    expect(result?.triggerType).toBe("threadReply");
+    expect(preAnalysis).toHaveBeenCalledTimes(1);
   });
 
   it("disengages session when pre-analysis returns 'stop'", async () => {
@@ -434,6 +475,27 @@ describe("resolveAutoRespondContext — elapsed-time signal", () => {
     const gap = activeRunPreAnalysis.mock.calls[0]?.[8];
     assert.equal(typeof gap, "number");
     assert.ok(Math.abs((gap as number) - 15) < 2, `expected ~15s, got ${gap}`);
+  });
+});
+
+describe("resolveAutoRespondContext — active-run gate for a non-requester", () => {
+  it("routes another user's append verdict to processMessage as that user's turn", async () => {
+    const handle = runningHandle();
+    const sendUpdate = vi.spyOn(handle, "sendUpdate");
+    const deps = makeDeps({
+      findSession: async () => session({ userId: "U_OWNER", attentionLevel: "medium" }),
+      activeRunPreAnalysis: vi.fn<typeof runActiveRunPreAnalysis>(async () => "append" as const),
+      getActiveRun: () => handle,
+    });
+
+    const result = await call(deps);
+
+    assert.deepEqual(result, {
+      triggerType: "threadReply",
+      userId: "U_USER",
+      preAnalysis: "active-run-append",
+    });
+    expect(sendUpdate).not.toHaveBeenCalled();
   });
 });
 

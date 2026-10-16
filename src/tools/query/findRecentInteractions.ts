@@ -9,7 +9,7 @@ import { fileExists } from "../../fs.js";
 import { getChannelInfo } from "../../slack/channelCache.js";
 import { extractDisplayText } from "../../slack/blockText.js";
 import type { SessionMessage, SessionTrigger } from "../../sessions.js";
-import { synthesizeMessagesFromLegacy } from "../../sessions.js";
+import { isReactionSession, synthesizeMessagesFromLegacy } from "../../sessions.js";
 import {
   addUsage,
   formatUsageSummary,
@@ -101,6 +101,7 @@ function isVisible(
   privacyMap: Map<string, boolean | undefined>,
 ): boolean {
   if (session.userId === callerUserId) return true;
+  if (isReactionSession(session)) return false;
   return isKnownPublic(session.channelId, privacyMap);
 }
 

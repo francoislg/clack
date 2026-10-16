@@ -411,6 +411,17 @@ export const fr: Partial<Record<StringKey, string>> = {
   "home.scheduled.modal_share_hint":
     "Chacun peut éditer, désactiver et lancer une programmation partagée. La suppression et la modification de ce paramètre restent vôtres et aux admins.",
   "home.scheduled.unnamed": "(sans nom)",
+  "home.scheduled.refused_view": "Vous ne pouvez pas ouvrir cette programmation.",
+  "home.scheduled.refused_edit": "Vous ne pouvez pas modifier cette programmation.",
+  "home.scheduled.refused_run": "Vous ne pouvez pas exécuter cette programmation.",
+  "home.scheduled.refused_remove":
+    "Seul <@{owner}> ou un admin peut retirer cette programmation. Vous pouvez la désactiver à la place.",
+  "home.scheduled.error_channel_denied":
+    "Vous ne voyez pas ce canal, donc vous ne pouvez pas changer ce que fait cette programmation.",
+  "home.scheduled.run_channel_denied":
+    "Vous ne voyez pas <#{channel}>, donc vous ne pouvez pas exécuter cette programmation.",
+  "home.scheduled.now_owned_text":
+    "Cette programmation vous appartient maintenant : ses exécutions agissent en votre nom.",
 
   // ─── Action buttons ────────────────────────────────────────────────
   "blocks.action_label_choice": "Sélectionner",
@@ -575,6 +586,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "errors.session_expired": "Désolé, la session a expiré. Veuillez relancer une nouvelle requête.",
   "errors.resend_sent": "Le message a été renvoyé.",
   "errors.no_active_session": "Aucune session active trouvée pour ce fil.",
+  "errors.thread_busy":
+    "Ce fil est occupé par les questions d'autres personnes. Republiez une fois la réponse en cours terminée.",
   "errors.change_failed_unexpectedly":
     "La demande de changement a échoué de façon inattendue : {error}",
   "errors.change_permission_denied":

@@ -1,4 +1,4 @@
-import { describe, it, vi, afterEach } from "vitest";
+import { describe, it, vi, afterEach, beforeEach, expect, type Mock } from "vitest";
 import assert from "node:assert/strict";
 import { WebClient } from "@slack/web-api";
 import {
@@ -6,6 +6,9 @@ import {
   matchesCron,
   matchesSkipDate,
   notifyCreatorOfError,
+  resolveRunNowGrant,
+  RunNowChannelDeniedError,
+  runJobNow,
   seededOffsetMs,
   shouldSkipUserJob,
   type CronSchedulerDeps,
@@ -15,6 +18,15 @@ import type { CronJob } from "./cronJobs.js";
 import type { ClaudeResponse } from "./claude/index.js";
 import type { RolesConfig } from "./roles.js";
 import { beginQuiesce, _resetForTesting } from "./shutdown.js";
+import { checkConversationAccess } from "./slack/requesterAccess.js";
+import { createSlackClientMock, type MockSlackClient } from "./slack/testSlackClient.js";
+
+vi.mock("./slack/requesterAccess.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./slack/requesterAccess.js")>()),
+  checkConversationAccess: vi.fn(),
+}));
+
+type MockedCronDeps = { [K in keyof CronSchedulerDeps]: Mock<CronSchedulerDeps[K]> };
 
 function makeNotifyDeps(roles: RolesConfig): NotifyErrorDeps {
   return {
@@ -423,163 +435,139 @@ describe("cronScheduler", () => {
       };
     }
 
-    function makeDeps(responseOverride: Partial<ClaudeResponse> = {}): {
-      deps: CronSchedulerDeps;
-      calls: {
-        processMessage: Parameters<CronSchedulerDeps["processMessage"]>[0][];
-        markJobStarted: Parameters<CronSchedulerDeps["markJobStarted"]>[];
-        updateJobRunStatus: Parameters<CronSchedulerDeps["updateJobRunStatus"]>[];
-        deleteJob: Parameters<CronSchedulerDeps["deleteJob"]>[];
-        notifyCreatorOfError: Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[];
-      };
-      order: string[];
-    } {
-      const calls = {
-        processMessage: [] as Parameters<CronSchedulerDeps["processMessage"]>[0][],
-        markJobStarted: [] as Parameters<CronSchedulerDeps["markJobStarted"]>[],
-        updateJobRunStatus: [] as Parameters<CronSchedulerDeps["updateJobRunStatus"]>[],
-        deleteJob: [] as Parameters<CronSchedulerDeps["deleteJob"]>[],
-        notifyCreatorOfError: [] as Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[],
-      };
-      const order: string[] = [];
-      const deps: CronSchedulerDeps = {
-        processMessage: async (params) => {
-          order.push("processMessage");
-          calls.processMessage.push(params);
-          return {
-            success: true,
-            answer: "",
-            ...responseOverride,
-          };
-        },
+    function makeDeps(responseOverride: Partial<ClaudeResponse> = {}): { deps: MockedCronDeps } {
+      const deps: MockedCronDeps = {
+        processMessage: vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+          success: true,
+          answer: "",
+          ...responseOverride,
+        })),
         // Stubbed so the post-response session read-back never touches the real disk-scan
         // fallback in sessions.ts (which would scan data/sessions/ and make the test slow).
-        findSessionByMessage: async () => null,
-        markJobStarted: async (...args) => {
-          order.push("markJobStarted");
-          calls.markJobStarted.push(args);
-        },
-        updateJobRunStatus: async (...args) => {
-          order.push("updateJobRunStatus");
-          calls.updateJobRunStatus.push(args);
-        },
-        deleteJob: async (...args) => {
-          calls.deleteJob.push(args);
-          return true;
-        },
-        notifyCreatorOfError: async (...args) => {
-          calls.notifyCreatorOfError.push(args);
-        },
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
       };
-      return { deps, calls, order };
+      return { deps };
     }
 
     it("records 'skipped' and does NOT DM creator when Claude skips", async () => {
-      const { deps, calls } = makeDeps({ skipped: true });
+      const { deps } = makeDeps({ skipped: true });
       const client = fakeClient();
 
       await executeJob(baseJob({ skipConditions: "Skip on weekends" }), client, deps);
 
-      assert.equal(calls.updateJobRunStatus.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][0], "job-skip-1");
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
-      assert.equal(calls.updateJobRunStatus[0][2], undefined, "skipped runs have no responseTs");
-      assert.equal(calls.notifyCreatorOfError.length, 0, "skip is intentional, not an error");
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][0], "job-skip-1");
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
+      assert.equal(
+        deps.updateJobRunStatus.mock.calls[0][2],
+        undefined,
+        "skipped runs have no responseTs",
+      );
+      assert.equal(
+        deps.notifyCreatorOfError.mock.calls.length,
+        0,
+        "skip is intentional, not an error",
+      );
     });
 
     it("passes job.skipConditions to processMessage", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob({ skipConditions: "Skip if nothing changed" }), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.equal(calls.processMessage[0].skipConditions, "Skip if nothing changed");
-      assert.equal(calls.processMessage[0].triggerType, "scheduled");
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.processMessage.mock.calls[0][0].skipConditions, "Skip if nothing changed");
+      assert.equal(deps.processMessage.mock.calls[0][0].triggerType, "scheduled");
     });
 
     it("forwards job.attachedTopics to processMessage as preAttachedTopics", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob({ attachedTopics: ["trivia"] }), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.deepEqual(calls.processMessage[0].preAttachedTopics, ["trivia"]);
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.deepEqual(deps.processMessage.mock.calls[0][0].preAttachedTopics, ["trivia"]);
     });
 
     it("passes undefined preAttachedTopics when attachedTopics is absent", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.equal(calls.processMessage[0].preAttachedTopics, undefined);
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.processMessage.mock.calls[0][0].preAttachedTopics, undefined);
     });
 
     it("forwards job.accessGranted to processMessage", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob({ accessGranted: ["C123"] }), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.deepEqual(calls.processMessage[0].accessGranted, ["C123"]);
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.deepEqual(deps.processMessage.mock.calls[0][0].accessGranted, ["C123"]);
     });
 
     it("passes undefined accessGranted when the job carries none", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.equal(calls.processMessage[0].accessGranted, undefined);
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.processMessage.mock.calls[0][0].accessGranted, undefined);
     });
 
     it("cleans up one-shot jobs after a skipped run", async () => {
-      const { deps, calls } = makeDeps({ skipped: true });
+      const { deps } = makeDeps({ skipped: true });
       const client = fakeClient();
 
       await executeJob(baseJob({ oneShot: true, skipConditions: "Skip always" }), client, deps);
 
-      assert.equal(calls.deleteJob.length, 1);
-      assert.equal(calls.deleteJob[0][0], "job-skip-1");
+      assert.equal(deps.deleteJob.mock.calls.length, 1);
+      assert.equal(deps.deleteJob.mock.calls[0][0], "job-skip-1");
     });
 
     it("marks job started BEFORE processMessage runs (restart-safety)", async () => {
-      const { deps, calls, order } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.markJobStarted.length, 1);
-      assert.equal(calls.markJobStarted[0][0], "job-skip-1");
+      assert.equal(deps.markJobStarted.mock.calls.length, 1);
+      assert.equal(deps.markJobStarted.mock.calls[0][0], "job-skip-1");
       assert.ok(
-        order.indexOf("markJobStarted") < order.indexOf("processMessage"),
+        deps.markJobStarted.mock.invocationCallOrder[0] <
+          deps.processMessage.mock.invocationCallOrder[0],
         "markJobStarted must run before processMessage so a mid-execution restart doesn't double-fire the slot",
       );
     });
 
     it("records 'success' with responseTs on normal (non-skipped) runs", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.updateJobRunStatus[0][1], "success");
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "success");
       // responseTs comes from findSessionByMessage which returns undefined without a real session
     });
 
     it("does NOT include REPLAY CONTEXT when asOf is omitted", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      const additional = calls.processMessage[0].additionalSystemPrompt ?? "";
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      const additional = deps.processMessage.mock.calls[0][0].additionalSystemPrompt ?? "";
       assert.ok(
         !additional.includes("REPLAY CONTEXT"),
         `expected no REPLAY CONTEXT but got: ${additional}`,
@@ -587,14 +575,14 @@ describe("cronScheduler", () => {
     });
 
     it("injects REPLAY CONTEXT into additionalSystemPrompt when asOf is set", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
       const asOf = new Date("2026-05-08T09:00:00.000Z");
 
       await executeJob(baseJob(), client, deps, asOf);
 
-      assert.equal(calls.processMessage.length, 1);
-      const additional = calls.processMessage[0].additionalSystemPrompt ?? "";
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      const additional = deps.processMessage.mock.calls[0][0].additionalSystemPrompt ?? "";
       assert.ok(
         additional.includes("REPLAY CONTEXT"),
         `expected REPLAY CONTEXT in additionalSystemPrompt`,
@@ -606,27 +594,27 @@ describe("cronScheduler", () => {
     });
 
     it("forwards replayOf to updateJobRunStatus on successful replay", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
       const asOf = new Date("2026-05-08T09:00:00.000Z");
 
       await executeJob(baseJob(), client, deps, asOf);
 
-      assert.equal(calls.updateJobRunStatus.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
       // updateJobRunStatus(jobId, status, responseTs, replayOf)
-      assert.equal(calls.updateJobRunStatus[0][3], "2026-05-08T09:00:00.000Z");
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][3], "2026-05-08T09:00:00.000Z");
     });
 
     it("forwards replayOf to updateJobRunStatus on skipped replay", async () => {
-      const { deps, calls } = makeDeps({ skipped: true });
+      const { deps } = makeDeps({ skipped: true });
       const client = fakeClient();
       const asOf = new Date("2026-05-08T09:00:00.000Z");
 
       await executeJob(baseJob({ skipConditions: "Skip on weekends" }), client, deps, asOf);
 
-      assert.equal(calls.updateJobRunStatus.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
-      assert.equal(calls.updateJobRunStatus[0][3], "2026-05-08T09:00:00.000Z");
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][3], "2026-05-08T09:00:00.000Z");
     });
   });
 
@@ -658,48 +646,23 @@ describe("cronScheduler", () => {
       };
     }
 
-    function makeDeps(): {
-      deps: CronSchedulerDeps;
-      calls: {
-        processMessage: Parameters<CronSchedulerDeps["processMessage"]>[0][];
-        markJobStarted: Parameters<CronSchedulerDeps["markJobStarted"]>[];
-        updateJobRunStatus: Parameters<CronSchedulerDeps["updateJobRunStatus"]>[];
-        deleteJob: Parameters<CronSchedulerDeps["deleteJob"]>[];
-        notifyCreatorOfError: Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[];
+    function makeDeps(): { deps: MockedCronDeps } {
+      const deps: MockedCronDeps = {
+        processMessage: vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+          success: true,
+          answer: "",
+        })),
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
       };
-    } {
-      const calls = {
-        processMessage: [] as Parameters<CronSchedulerDeps["processMessage"]>[0][],
-        markJobStarted: [] as Parameters<CronSchedulerDeps["markJobStarted"]>[],
-        updateJobRunStatus: [] as Parameters<CronSchedulerDeps["updateJobRunStatus"]>[],
-        deleteJob: [] as Parameters<CronSchedulerDeps["deleteJob"]>[],
-        notifyCreatorOfError: [] as Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[],
-      };
-      const deps: CronSchedulerDeps = {
-        processMessage: async (params) => {
-          calls.processMessage.push(params);
-          return { success: true, answer: "" };
-        },
-        findSessionByMessage: async () => null,
-        markJobStarted: async (...args) => {
-          calls.markJobStarted.push(args);
-        },
-        updateJobRunStatus: async (...args) => {
-          calls.updateJobRunStatus.push(args);
-        },
-        deleteJob: async (...args) => {
-          calls.deleteJob.push(args);
-          return true;
-        },
-        notifyCreatorOfError: async (...args) => {
-          calls.notifyCreatorOfError.push(args);
-        },
-      };
-      return { deps, calls };
+      return { deps };
     }
 
     it("skips deterministically without opening a Claude session on a matched off-day", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const job = baseJob({
         skipDates: [{ date: "12-25", label: "Christmas" }],
@@ -708,19 +671,23 @@ describe("cronScheduler", () => {
 
       await executeJob(job, client, deps, asOf);
 
-      assert.equal(calls.processMessage.length, 0, "Claude session should not be opened");
-      assert.equal(calls.updateJobRunStatus.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
-      assert.equal(calls.updateJobRunStatus[0][2], undefined, "skipped runs have no responseTs");
+      assert.equal(deps.processMessage.mock.calls.length, 0, "Claude session should not be opened");
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
       assert.equal(
-        calls.updateJobRunStatus[0][3],
+        deps.updateJobRunStatus.mock.calls[0][2],
+        undefined,
+        "skipped runs have no responseTs",
+      );
+      assert.equal(
+        deps.updateJobRunStatus.mock.calls[0][3],
         "2026-12-25T09:00:00.000Z",
         "replayOf forwarded",
       );
     });
 
     it("still fires on a non-off-day", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const job = baseJob({
         skipDates: [{ date: "12-25", label: "Christmas" }],
@@ -729,11 +696,11 @@ describe("cronScheduler", () => {
 
       await executeJob(job, client, deps, asOf);
 
-      assert.equal(calls.processMessage.length, 1, "Claude session should be opened");
+      assert.equal(deps.processMessage.mock.calls.length, 1, "Claude session should be opened");
     });
 
     it("deletes a one-shot job when it skips on an off-day", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const job = baseJob({
         oneShot: true,
@@ -743,12 +710,12 @@ describe("cronScheduler", () => {
 
       await executeJob(job, client, deps, asOf);
 
-      assert.equal(calls.deleteJob.length, 1);
-      assert.equal(calls.deleteJob[0][0], "job-skipdates-1");
+      assert.equal(deps.deleteJob.mock.calls.length, 1);
+      assert.equal(deps.deleteJob.mock.calls[0][0], "job-skipdates-1");
     });
 
     it("skipDates wins over skipConditions when both could apply", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const job = baseJob({
         skipDates: [{ date: "12-25", label: "Christmas" }],
@@ -759,12 +726,12 @@ describe("cronScheduler", () => {
       await executeJob(job, client, deps, asOf);
 
       // The skipDates gate short-circuits — Claude is never asked to evaluate skipConditions.
-      assert.equal(calls.processMessage.length, 0);
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
+      assert.equal(deps.processMessage.mock.calls.length, 0);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
     });
 
     it("respects the job's timezone when evaluating the off-day", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const job = baseJob({
         timezone: "Australia/Sydney",
@@ -775,19 +742,19 @@ describe("cronScheduler", () => {
 
       await executeJob(job, client, deps, asOf);
 
-      assert.equal(calls.processMessage.length, 0);
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
+      assert.equal(deps.processMessage.mock.calls.length, 0);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
     });
 
     it("does not affect jobs without skipDates", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps, new Date("2026-12-25T09:00:00.000Z"));
 
       // No skipDates means the gate is a no-op and the run proceeds normally.
-      assert.equal(calls.processMessage.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][1], "success");
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "success");
     });
   });
 
@@ -870,85 +837,71 @@ describe("cronScheduler", () => {
       };
     }
 
-    function makeDeps(responseOverride: Partial<ClaudeResponse> = {}): {
-      deps: CronSchedulerDeps;
-      calls: {
-        processMessage: Parameters<CronSchedulerDeps["processMessage"]>[0][];
-        updateJobRunStatus: Parameters<CronSchedulerDeps["updateJobRunStatus"]>[];
-        notifyCreatorOfError: Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[];
+    function makeDeps(responseOverride: Partial<ClaudeResponse> = {}): { deps: MockedCronDeps } {
+      const deps: MockedCronDeps = {
+        processMessage: vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+          success: true,
+          answer: "",
+          ...responseOverride,
+        })),
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
       };
-    } {
-      const processMessageCalls: Parameters<CronSchedulerDeps["processMessage"]>[0][] = [];
-      const updateJobRunStatusCalls: Parameters<CronSchedulerDeps["updateJobRunStatus"]>[] = [];
-      const notifyCalls: Parameters<CronSchedulerDeps["notifyCreatorOfError"]>[] = [];
-      const calls = {
-        processMessage: processMessageCalls,
-        updateJobRunStatus: updateJobRunStatusCalls,
-        notifyCreatorOfError: notifyCalls,
-      };
-      const deps: CronSchedulerDeps = {
-        processMessage: async (params) => {
-          calls.processMessage.push(params);
-          return { success: true, answer: "", ...responseOverride };
-        },
-        findSessionByMessage: async () => null,
-        markJobStarted: async () => {},
-        updateJobRunStatus: async (...args) => {
-          calls.updateJobRunStatus.push(args);
-        },
-        deleteJob: async () => true,
-        notifyCreatorOfError: async (...args) => {
-          calls.notifyCreatorOfError.push(args);
-        },
-      };
-      return { deps, calls };
+      return { deps };
     }
 
     it("synthesizes channelless:<jobId> sentinel for channelless dispatch", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(channellessJob(), client, deps);
 
-      assert.equal(calls.processMessage.length, 1);
-      assert.equal(calls.processMessage[0].channelId, "channelless:job-cl-1");
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.processMessage.mock.calls[0][0].channelId, "channelless:job-cl-1");
     });
 
     it("passes the real channel through unchanged for channel-bound jobs (regression)", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(channellessJob({ channel: "C789" }), client, deps);
 
-      assert.equal(calls.processMessage[0].channelId, "C789");
+      assert.equal(deps.processMessage.mock.calls[0][0].channelId, "C789");
     });
 
     it("records 'skipped' status and does NOT notify on channelless skipped run", async () => {
       // skip-without-post is a legitimate outcome for channelless — Claude decided no
       // candidate channel was a good fit. It must NOT trigger an error notification.
-      const { deps, calls } = makeDeps({ skipped: true });
+      const { deps } = makeDeps({ skipped: true });
       const client = fakeClient();
 
       await executeJob(channellessJob({ skipConditions: "Skip on weekends" }), client, deps);
 
-      assert.equal(calls.updateJobRunStatus.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][1], "skipped");
-      assert.equal(calls.updateJobRunStatus[0][2], undefined, "skipped runs have no responseTs");
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "skipped");
       assert.equal(
-        calls.notifyCreatorOfError.length,
+        deps.updateJobRunStatus.mock.calls[0][2],
+        undefined,
+        "skipped runs have no responseTs",
+      );
+      assert.equal(
+        deps.notifyCreatorOfError.mock.calls.length,
         0,
         "skip is a legitimate outcome — no error DM",
       );
     });
 
     it("records 'success' status on a non-skipped channelless run", async () => {
-      const { deps, calls } = makeDeps({ skipped: false });
+      const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(channellessJob(), client, deps);
 
-      assert.equal(calls.updateJobRunStatus.length, 1);
-      assert.equal(calls.updateJobRunStatus[0][1], "success");
+      assert.equal(deps.updateJobRunStatus.mock.calls.length, 1);
+      assert.equal(deps.updateJobRunStatus.mock.calls[0][1], "success");
       // responseTs comes from findSessionByMessage(dispatchChannelId, ...) — undefined
       // in this test harness since no real session exists. The contract is that responseTs
       // is plumbed through from session.responseTs when present.
@@ -987,63 +940,42 @@ describe("cronScheduler", () => {
       };
     }
 
-    function makeDeps(): {
-      deps: CronSchedulerDeps;
-      calls: {
-        processMessage: Parameters<CronSchedulerDeps["processMessage"]>[0][];
-        markJobStarted: Parameters<CronSchedulerDeps["markJobStarted"]>[];
-        updateJobRunStatus: Parameters<CronSchedulerDeps["updateJobRunStatus"]>[];
-        deleteJob: Parameters<CronSchedulerDeps["deleteJob"]>[];
+    function makeDeps(): { deps: MockedCronDeps } {
+      const deps: MockedCronDeps = {
+        processMessage: vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+          success: true,
+          answer: "",
+        })),
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
       };
-    } {
-      const calls = {
-        processMessage: [] as Parameters<CronSchedulerDeps["processMessage"]>[0][],
-        markJobStarted: [] as Parameters<CronSchedulerDeps["markJobStarted"]>[],
-        updateJobRunStatus: [] as Parameters<CronSchedulerDeps["updateJobRunStatus"]>[],
-        deleteJob: [] as Parameters<CronSchedulerDeps["deleteJob"]>[],
-      };
-      const deps: CronSchedulerDeps = {
-        processMessage: async (params) => {
-          calls.processMessage.push(params);
-          return { success: true, answer: "" };
-        },
-        findSessionByMessage: async () => null,
-        markJobStarted: async (...args) => {
-          calls.markJobStarted.push(args);
-        },
-        updateJobRunStatus: async (...args) => {
-          calls.updateJobRunStatus.push(args);
-        },
-        deleteJob: async (...args) => {
-          calls.deleteJob.push(args);
-          return true;
-        },
-        notifyCreatorOfError: async () => {},
-      };
-      return { deps, calls };
+      return { deps };
     }
 
     it("skips the job when quiescing, without calling markJobStarted or processMessage", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
 
       beginQuiesce();
       await executeJob(baseJob(), client, deps);
 
       assert.equal(
-        calls.markJobStarted.length,
+        deps.markJobStarted.mock.calls.length,
         0,
         "markJobStarted should not be called when quiescing",
       );
       assert.equal(
-        calls.processMessage.length,
+        deps.processMessage.mock.calls.length,
         0,
         "processMessage should not be called when quiescing",
       );
     });
 
     it("returns early before adding the job to runningJobs", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
       const jobId = "job-quiesce-2";
 
@@ -1051,34 +983,182 @@ describe("cronScheduler", () => {
       await executeJob(baseJob({ id: jobId }), client, deps);
 
       assert.equal(
-        calls.processMessage.length,
+        deps.processMessage.mock.calls.length,
         0,
         "Job should have returned early without processing",
       );
     });
 
     it("does not update job run status when quiescing", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
 
       beginQuiesce();
       await executeJob(baseJob(), client, deps);
 
       assert.equal(
-        calls.updateJobRunStatus.length,
+        deps.updateJobRunStatus.mock.calls.length,
         0,
         "updateJobRunStatus should not be called when quiescing",
       );
     });
 
     it("continues to process jobs normally when quiescing is not set", async () => {
-      const { deps, calls } = makeDeps();
+      const { deps } = makeDeps();
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
-      assert.equal(calls.markJobStarted.length, 1, "markJobStarted should be called");
-      assert.equal(calls.processMessage.length, 1, "processMessage should be called");
+      assert.equal(deps.markJobStarted.mock.calls.length, 1, "markJobStarted should be called");
+      assert.equal(deps.processMessage.mock.calls.length, 1, "processMessage should be called");
+    });
+  });
+  describe("runJobNow (actor override)", () => {
+    let client: MockSlackClient;
+    let deps: CronSchedulerDeps;
+    let processMessage: ReturnType<typeof vi.fn<CronSchedulerDeps["processMessage"]>>;
+    let updateJobRunStatus: ReturnType<typeof vi.fn<CronSchedulerDeps["updateJobRunStatus"]>>;
+
+    function job(overrides: Partial<CronJob> = {}): CronJob {
+      return {
+        id: "job-run-now",
+        cronExpression: "0 9 * * *",
+        channel: "C456",
+        prompt: "Summarize PRs",
+        createdBy: "U_CREATOR",
+        createdAt: new Date().toISOString(),
+        enabled: true,
+        timezone: "UTC",
+        accessGranted: ["C456", "C_STORED"],
+        ...overrides,
+      };
+    }
+
+    beforeEach(() => {
+      client = createSlackClientMock();
+      client.conversations.info.mockResolvedValue({
+        ok: true,
+        channel: { id: "C456", name: "ops", is_im: false },
+      });
+      client.auth.test.mockResolvedValue({ ok: true, url: "https://t.slack.com/" });
+      processMessage = vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+        success: true,
+        answer: "",
+      }));
+      updateJobRunStatus = vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {});
+      deps = {
+        processMessage,
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus,
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+      };
+      vi.mocked(checkConversationAccess).mockReset();
+    });
+
+    it("runs as the creator with the job's stored grants when the creator clicks", async () => {
+      await runJobNow(job(), client, undefined, { userId: "U_CREATOR", role: "dev" }, deps);
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "U_CREATOR", accessGranted: ["C456", "C_STORED"] }),
+      );
+    });
+
+    it("runs as another clicker with only their own grant for the job's channel", async () => {
+      vi.mocked(checkConversationAccess).mockResolvedValue({ allowed: true });
+
+      await runJobNow(job(), client, undefined, { userId: "U_OTHER", role: "admin" }, deps);
+
+      expect(checkConversationAccess).toHaveBeenCalledWith(
+        { client, userId: "U_OTHER", role: "admin" },
+        "C456",
+      );
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "U_OTHER", accessGranted: ["C456"] }),
+      );
+      expect(updateJobRunStatus).toHaveBeenCalledWith(
+        "job-run-now",
+        "success",
+        undefined,
+        undefined,
+      );
+    });
+
+    it("refuses before firing when another clicker can't see the job's channel", async () => {
+      vi.mocked(checkConversationAccess).mockResolvedValue({
+        allowed: false,
+        reason: "not_member",
+      });
+
+      await expect(
+        runJobNow(job(), client, undefined, { userId: "U_OTHER", role: "member" }, deps),
+      ).rejects.toBeInstanceOf(RunNowChannelDeniedError);
+
+      expect(processMessage).not.toHaveBeenCalled();
+      expect(updateJobRunStatus).not.toHaveBeenCalled();
+    });
+
+    it("runs a system job as its system actor with its stored grants when an admin clicks", async () => {
+      const systemJob = job({ createdBy: null, systemActor: "system:auth-monitor" });
+
+      await runJobNow(systemJob, client, undefined, { userId: "U_ADMIN", role: "admin" }, deps);
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: "system:auth-monitor",
+          roleOverride: "system",
+          accessGranted: ["C456", "C_STORED"],
+        }),
+      );
+    });
+
+    it("runs a plugin-managed job as its plugin actor when an admin clicks", async () => {
+      const pluginJob = job({
+        createdBy: null,
+        systemActor: "plugin:trivia",
+        pluginManaged: true,
+      });
+
+      await runJobNow(pluginJob, client, undefined, { userId: "U_ADMIN", role: "admin" }, deps);
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: "plugin:trivia",
+          roleOverride: "system",
+          accessGranted: ["C456", "C_STORED"],
+        }),
+      );
+    });
+
+    it("resolves a system job's run-now grant to its stored grants", async () => {
+      const systemJob = job({ createdBy: null, systemActor: "system:auth-monitor" });
+
+      const grant = await resolveRunNowGrant(systemJob, client, {
+        userId: "U_ADMIN",
+        role: "admin",
+      });
+
+      expect(grant).toEqual({ allowed: true, accessGranted: ["C456", "C_STORED"] });
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+    });
+
+    it("gives another clicker no grant on a channelless job", async () => {
+      await runJobNow(
+        job({ channel: undefined, accessGranted: undefined }),
+        client,
+        undefined,
+        { userId: "U_OTHER", role: "member" },
+        deps,
+      );
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "U_OTHER", accessGranted: undefined }),
+      );
     });
   });
 });

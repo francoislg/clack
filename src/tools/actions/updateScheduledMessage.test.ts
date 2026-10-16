@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -640,5 +640,217 @@ describe("update_scheduled_message tool — skipConditions", () => {
 
     const unchanged = await getJob(job.id);
     assert.equal(unchanged?.prompt, "Summarize PRs");
+  });
+  describe("ownership re-bind on content edits", () => {
+    async function seedOwnedJob(overrides: Partial<Parameters<typeof createJob>[0]> = {}) {
+      return createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C456",
+        prompt: "Summarize PRs",
+        createdBy: "U123",
+        timezone: "UTC",
+        accessGranted: ["C456"],
+        editableByAnyone: true,
+        ...overrides,
+      });
+    }
+
+    function strangerTool(overrides: Partial<QueryToolContext> = {}) {
+      const ctx = buildCtx({
+        userId: "U_STRANGER",
+        role: "member",
+        slackClient: createSlackClientMock(),
+        ...overrides,
+      });
+      return { ctx, tool: createUpdateScheduledMessageTool(ctx) };
+    }
+
+    it("re-binds a shared job to a non-creator who rewrites its prompt and can see its channel", async () => {
+      const job = await seedOwnedJob();
+      const { ctx, tool } = strangerTool();
+
+      const result = await callHandler(tool, { id: job.id, prompt: "New prompt" });
+
+      assert.notEqual(result.isError, true);
+      expect(checkConversationAccess).toHaveBeenCalledWith(
+        { client: ctx.slackClient, userId: "U_STRANGER", role: "member" },
+        "C456",
+      );
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U_STRANGER");
+      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      assert.equal(updated?.prompt, "New prompt");
+      assert.equal(parseToolResult(result).ownershipTransferredFrom, "U123");
+    });
+
+    it("refuses a prompt-only edit by a non-creator who can't see the channel", async () => {
+      vi.mocked(checkConversationAccess).mockResolvedValue({
+        allowed: false,
+        reason: "not_member",
+      });
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool();
+
+      const result = await callHandler(tool, { id: job.id, prompt: "New prompt" });
+
+      assert.equal(result.isError, true);
+      assert.equal(parseToolResult(result).error, ACCESS_DENIED_MESSAGE);
+      const unchanged = await getJob(job.id);
+      assert.equal(unchanged?.createdBy, "U123");
+      assert.equal(unchanged?.prompt, "Summarize PRs");
+      assert.deepEqual(unchanged?.accessGranted, ["C456"]);
+    });
+
+    it("refuses a re-bind when only the calling session holds a grant for the channel", async () => {
+      vi.mocked(checkConversationAccess).mockImplementation(async (req, channelId) =>
+        req.session?.accessGranted?.includes(channelId)
+          ? { allowed: true }
+          : { allowed: false, reason: "not_member" },
+      );
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool({
+        session: {
+          sessionId: "test-session",
+          accessGranted: ["C456"],
+        } as QueryToolContext["session"],
+      });
+
+      const result = await callHandler(tool, { id: job.id, prompt: "New prompt" });
+
+      assert.equal(result.isError, true);
+      assert.equal(parseToolResult(result).error, ACCESS_DENIED_MESSAGE);
+      expect(checkConversationAccess).toHaveBeenCalledWith(
+        expect.not.objectContaining({ session: expect.anything() }),
+        "C456",
+      );
+      const unchanged = await getJob(job.id);
+      assert.equal(unchanged?.createdBy, "U123");
+      assert.equal(unchanged?.prompt, "Summarize PRs");
+    });
+
+    it("re-binds on a channel-only edit to a channel the non-creator can see", async () => {
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool();
+
+      const result = await callHandler(tool, { id: job.id, channel: "C789" });
+
+      assert.notEqual(result.isError, true);
+      expect(checkConversationAccess).toHaveBeenCalledTimes(1);
+      expect(checkConversationAccess).toHaveBeenCalledWith(expect.anything(), "C789");
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U_STRANGER");
+      assert.equal(updated?.channel, "C789");
+      assert.deepEqual(updated?.accessGranted, ["C789"]);
+    });
+
+    it("refuses a channel-only edit to a channel the non-creator can't see", async () => {
+      vi.mocked(checkConversationAccess).mockResolvedValue({
+        allowed: false,
+        reason: "not_member",
+      });
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool();
+
+      const result = await callHandler(tool, { id: job.id, channel: "C789" });
+
+      assert.equal(result.isError, true);
+      const unchanged = await getJob(job.id);
+      assert.equal(unchanged?.createdBy, "U123");
+      assert.equal(unchanged?.channel, "C456");
+    });
+
+    it("keeps the owner on a schedule-only edit by a non-creator", async () => {
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool();
+
+      const result = await callHandler(tool, {
+        id: job.id,
+        schedule: { minute: "0", hour: "10", dayOfMonth: "*", month: "*", dayOfWeek: "*" },
+        name: "Renamed",
+        enabled: false,
+      });
+
+      assert.notEqual(result.isError, true);
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U123");
+      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      assert.equal(parseToolResult(result).ownershipTransferredFrom, undefined);
+    });
+
+    it("keeps the owner when the prompt is resubmitted unchanged", async () => {
+      const job = await seedOwnedJob();
+      const { tool } = strangerTool();
+
+      await callHandler(tool, { id: job.id, prompt: "Summarize PRs" });
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      assert.equal((await getJob(job.id))?.createdBy, "U123");
+    });
+
+    it("refuses an admin's prompt edit on a private job whose DM they can't see", async () => {
+      vi.mocked(checkConversationAccess).mockResolvedValue({
+        allowed: false,
+        reason: "not_member",
+      });
+      const job = await seedOwnedJob({
+        channel: "D123",
+        accessGranted: ["D123"],
+        editableByAnyone: undefined,
+      });
+      const { tool } = strangerTool({ userId: "U_ADMIN", role: "admin" });
+
+      const result = await callHandler(tool, { id: job.id, prompt: "Admin prompt" });
+
+      assert.equal(result.isError, true);
+      const unchanged = await getJob(job.id);
+      assert.equal(unchanged?.createdBy, "U123");
+      assert.equal(unchanged?.prompt, "Summarize PRs");
+    });
+
+    it("re-binds a private job to an admin who rewrites it and can see its channel", async () => {
+      const job = await seedOwnedJob({ editableByAnyone: undefined });
+      const { tool } = strangerTool({ userId: "U_ADMIN", role: "admin" });
+
+      const result = await callHandler(tool, { id: job.id, prompt: "Admin prompt" });
+
+      assert.notEqual(result.isError, true);
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U_ADMIN");
+      assert.deepEqual(updated?.accessGranted, ["C456"]);
+    });
+
+    it("re-binds a channelless job with no grant and no access check", async () => {
+      const job = await seedOwnedJob({
+        channel: undefined,
+        accessGranted: ["C_OLD"],
+        editableByAnyone: undefined,
+      });
+      const { tool } = strangerTool({ userId: "U_ADMIN", role: "admin" });
+
+      const result = await callHandler(tool, { id: job.id, prompt: "Admin prompt" });
+
+      assert.notEqual(result.isError, true);
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U_ADMIN");
+      assert.equal(updated?.accessGranted, undefined);
+      assert.equal(parseToolResult(result).ownershipTransferredFrom, "U123");
+    });
+
+    it("leaves the owner's own prompt edit unchanged: no re-bind, no ownership field", async () => {
+      const job = await seedOwnedJob();
+      const tool = createUpdateScheduledMessageTool(
+        buildCtx({ slackClient: createSlackClientMock() }),
+      );
+
+      const result = await callHandler(tool, { id: job.id, prompt: "Owner prompt" });
+
+      expect(checkConversationAccess).not.toHaveBeenCalled();
+      const updated = await getJob(job.id);
+      assert.equal(updated?.createdBy, "U123");
+      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      assert.equal(parseToolResult(result).ownershipTransferredFrom, undefined);
+    });
   });
 });

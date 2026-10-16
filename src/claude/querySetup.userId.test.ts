@@ -70,8 +70,21 @@ vi.mock("../tools/server.js", () => ({
   })),
 }));
 
-import { buildQuerySetup } from "./index.js";
+vi.mock("./query.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./query.js")>();
+  return { ...actual, clackSession: vi.fn<typeof actual.clackSession>() };
+});
+
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { askClaude, buildQuerySetup } from "./index.js";
 import { prepareMcpSession } from "./mcpServerManager.js";
+import { clackSession, type ClackSessionRun } from "./query.js";
+import { createRunHandle } from "./runHandle.js";
+import {
+  getByThread,
+  getRunRequester,
+  _resetForTesting as resetActiveRuns,
+} from "../slack/activeRuns.js";
 
 function makeSession(overrides: Partial<SessionContext> = {}): SessionContext {
   return {
@@ -199,5 +212,45 @@ describe("buildQuerySetup pre-attached topics", () => {
       "response-rendering",
       "metabase",
     ]);
+  });
+});
+
+/** A run whose SDK stream never yields, so the run stays registered for the assertion. */
+function makePendingRun(): ClackSessionRun {
+  const driver = createRunHandle({ push: () => {}, closeInput: () => {} });
+  const messages: AsyncIterable<SDKMessage> = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => new Promise<IteratorResult<SDKMessage>>(() => {}),
+    }),
+  };
+  return Object.assign(driver, { messages });
+}
+
+describe("askClaude run requester", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetActiveRuns();
+    stubBuildQueryContext();
+    vi.mocked(clackSession).mockImplementation(() => makePendingRun());
+  });
+
+  it("registers the run under options.requester when it differs from the session creator", async () => {
+    const session = makeSession({ userId: "U_CREATOR" });
+
+    const handle = await askClaude(session, {
+      requester: { userId: "U_SPEAKER", username: "speaker" },
+    });
+
+    assert.strictEqual(getByThread("C123", "1.0"), handle);
+    assert.equal(getRunRequester(handle), "U_SPEAKER");
+  });
+
+  it("registers the run under the session creator without a requester", async () => {
+    const session = makeSession({ userId: "U_CREATOR" });
+
+    const handle = await askClaude(session, { role: "member" });
+
+    assert.strictEqual(getByThread("C123", "1.0"), handle);
+    assert.equal(getRunRequester(handle), "U_CREATOR");
   });
 });

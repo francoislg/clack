@@ -1,7 +1,10 @@
 import type { App } from "@slack/bolt";
 import { getConfig } from "../../config.js";
 import { logger } from "../../logger.js";
-import { getForChannelMessage as getActiveRunForChannelMessage } from "../activeRuns.js";
+import {
+  getForChannelMessage as getActiveRunForChannelMessage,
+  getRunRequester,
+} from "../activeRuns.js";
 import { findSessionByThread } from "../../sessions.js";
 import { processMessage } from "./core.js";
 import { getBotUserId } from "../botIdentity.js";
@@ -9,6 +12,7 @@ import { getBotUserId } from "../botIdentity.js";
 export interface MessageChangedDeps {
   getConfig: typeof getConfig;
   getActiveRunForChannelMessage: typeof getActiveRunForChannelMessage;
+  getRunRequester: typeof getRunRequester;
   findSessionByThread: typeof findSessionByThread;
   processMessage: typeof processMessage;
 }
@@ -16,6 +20,7 @@ export interface MessageChangedDeps {
 export const defaultMessageChangedDeps: MessageChangedDeps = {
   getConfig,
   getActiveRunForChannelMessage,
+  getRunRequester,
   findSessionByThread,
   processMessage,
 };
@@ -99,6 +104,9 @@ async function handleMessageChanged(
     // consumed).
     return;
   }
+  // Only the requester's edits reach their run; anyone else's edit is read as thread context
+  // on the next turn.
+  if (!editorUserId || deps.getRunRequester(handle) !== editorUserId) return;
 
   const session = await deps.findSessionByThread(channel, threadTs);
   if (!session) return;

@@ -2136,8 +2136,13 @@ function renderJobRow(
   const jitterLabel = job.jitterMinutes
     ? t("home.scheduled.jitter_suffix", { minutes: job.jitterMinutes })
     : "";
+  // Shared jobs show their owner to every viewer: anyone may edit them, and a prompt or channel
+  // edit makes the editor the owner, so everyone needs to see whose identity the runs carry.
+  const showCreator = isAdmin || job.editableByAnyone === true;
   const creator =
-    isAdmin && job.createdBy !== null && job.createdBy !== userId ? ` · <@${job.createdBy}>` : "";
+    showCreator && job.createdBy !== null && job.createdBy !== userId
+      ? ` · <@${job.createdBy}>`
+      : "";
   const namePrefix = job.name ? `*${escapeMrkdwn(job.name)}* — ` : "";
 
   const channelRef = job.channel ? `<#${job.channel}> · ` : "";

@@ -506,10 +506,24 @@ describe("registerMentionHandler — re-engagement of a disengaged thread", () =
     };
   }
 
-  async function mentionInThread(): Promise<void> {
+  function reactionSession(attentionLevel: AttentionLevel): SessionContext {
+    return {
+      ...session(attentionLevel),
+      triggerType: "reactions",
+      trigger: {
+        type: "reactions",
+        userId: "U001",
+        emoji: "eyes",
+        messageTs: "1700000000.000001",
+        messageText: "original message",
+      },
+    };
+  }
+
+  async function mentionInThread(user = "U001"): Promise<void> {
     await capturedHandler({
       event: {
-        user: "U001",
+        user,
         channel: "C001",
         text: "<@B001> which model are you running on?",
         ts: "1700000000.000002",
@@ -623,5 +637,41 @@ describe("registerMentionHandler — re-engagement of a disengaged thread", () =
 
     assert.equal(mockSetAttentionLevel.mock.calls.length, 0);
     assert.equal(mockProcessMessage.mock.calls.length, 1);
+  });
+
+  it("leaves another user's disengaged reaction session untouched, before and after the turn", async () => {
+    mockProcessMessage.mockImplementation(async () => ({
+      success: true,
+      answer: "",
+      skipped: true,
+    }));
+    registerMentionHandler(makeApp(), {
+      ...makeReengageDeps("off"),
+      findSessionByThread: async () => reactionSession("off"),
+    });
+
+    await mentionInThread("U002");
+
+    assert.equal(mockSetAttentionLevel.mock.calls.length, 0);
+    assert.equal(mockProcessMessage.mock.calls.length, 1);
+  });
+
+  it("still lifts another user's disengaged non-reaction session", async () => {
+    registerMentionHandler(makeApp(), makeReengageDeps("off"));
+
+    await mentionInThread("U002");
+
+    assert.deepEqual(mockSetAttentionLevel.mock.calls, [["S1", "low"]]);
+  });
+
+  it("lifts the reactor's own disengaged reaction session", async () => {
+    registerMentionHandler(makeApp(), {
+      ...makeReengageDeps("off"),
+      findSessionByThread: async () => reactionSession("off"),
+    });
+
+    await mentionInThread("U001");
+
+    assert.deepEqual(mockSetAttentionLevel.mock.calls, [["S1", "low"]]);
   });
 });

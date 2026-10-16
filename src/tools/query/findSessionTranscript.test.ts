@@ -224,6 +224,101 @@ describe("fetchSessionTranscript", () => {
     });
   });
 
+  describe("tool calls and reaction sessions", () => {
+    const withToolCalls = (overrides: SessionFileFields = {}): string =>
+      makeSessionFile({
+        messages: [
+          {
+            role: "assistant",
+            ts: 1100,
+            text: "A1",
+            toolCalls: [
+              { tool: "git_log", args: { repo: "secret" }, result: { out: "x" }, timestamp: 1050 },
+            ],
+          },
+        ],
+        ...overrides,
+      });
+
+    it("returns tool calls unchanged to the owner", async () => {
+      const deps = makeDeps({ "sess-1": withToolCalls() });
+      const result = await fetchSessionTranscript(
+        makeCtx("U001"),
+        { sessionId: "sess-1", offset: 0, limit: 20 },
+        deps,
+      );
+      if ("error" in result) return assert.fail(result.error);
+      const msg = result.messages[0];
+      assert.equal(msg?.role, "assistant");
+      if (msg?.role !== "assistant") return;
+      expect(msg.toolCalls).toEqual([
+        { tool: "git_log", args: { repo: "secret" }, result: { out: "x" }, timestamp: 1050 },
+      ]);
+    });
+
+    it("reduces tool calls to name and timestamp for a non-owner in a public channel", async () => {
+      const deps = makeDeps({ "sess-1": withToolCalls() }, { C001: false });
+      const result = await fetchSessionTranscript(
+        makeCtx("U999"),
+        { sessionId: "sess-1", offset: 0, limit: 20 },
+        deps,
+      );
+      if ("error" in result) return assert.fail(result.error);
+      const msg = result.messages[0];
+      assert.equal(msg?.role, "assistant");
+      if (msg?.role !== "assistant") return;
+      expect(msg.toolCalls).toEqual([{ tool: "git_log", timestamp: 1050 }]);
+    });
+
+    it("hides a reaction session in a public channel from a non-owner", async () => {
+      const deps = makeDeps(
+        { "sess-r": withToolCalls({ triggerType: "reactions", channelId: "C001" }) },
+        { C001: false },
+      );
+      const result = await fetchSessionTranscript(
+        makeCtx("U999"),
+        { sessionId: "sess-r", offset: 0, limit: 20 },
+        deps,
+      );
+      expect(result).toEqual({ error: "session not visible" });
+    });
+
+    it("hides a reaction session identified only by its trigger from a non-owner", async () => {
+      const trigger: SessionTrigger = {
+        type: "reactions",
+        userId: "U001",
+        emoji: "eyes",
+        messageTs: "1.0",
+        messageText: "hello",
+      };
+      const deps = makeDeps(
+        { "sess-r": withToolCalls({ triggerType: undefined, trigger }) },
+        { C001: false },
+      );
+      const result = await fetchSessionTranscript(
+        makeCtx("U999"),
+        { sessionId: "sess-r", offset: 0, limit: 20 },
+        deps,
+      );
+      expect(result).toEqual({ error: "session not visible" });
+    });
+
+    it("shows a reaction session to its owner", async () => {
+      const deps = makeDeps(
+        { "sess-r": withToolCalls({ sessionId: "sess-r", triggerType: "reactions" }) },
+        { C001: false },
+      );
+      const result = await fetchSessionTranscript(
+        makeCtx("U001"),
+        { sessionId: "sess-r", offset: 0, limit: 20 },
+        deps,
+      );
+      if ("error" in result) return assert.fail(result.error);
+      assert.equal(result.sessionId, "sess-r");
+      assert.equal(result.triggerType, "reactions");
+    });
+  });
+
   describe("pagination", () => {
     it("slices the transcript by offset and limit", async () => {
       const deps = makeDeps({

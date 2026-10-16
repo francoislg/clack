@@ -395,6 +395,16 @@ export const en = {
   "home.scheduled.modal_share_hint":
     "Anyone can edit, disable, and run a shared schedule. Deleting it — and changing this setting — stays with you and admins.",
   "home.scheduled.unnamed": "(unnamed)",
+  "home.scheduled.refused_view": "You can't open this schedule.",
+  "home.scheduled.refused_edit": "You can't change this schedule.",
+  "home.scheduled.refused_run": "You can't run this schedule.",
+  "home.scheduled.refused_remove":
+    "Only <@{owner}> or an admin can remove this schedule. You can disable it instead.",
+  "home.scheduled.error_channel_denied":
+    "You can't see this channel, so you can't change what this schedule does.",
+  "home.scheduled.run_channel_denied":
+    "You can't see <#{channel}>, so you can't run this schedule.",
+  "home.scheduled.now_owned_text": "You now own this schedule: its runs act as you.",
 
   // ─── Action buttons (default labels for submit_response actions) ───
   "blocks.action_label_choice": "Select",
@@ -558,6 +568,8 @@ export const en = {
   "errors.session_expired": "Sorry, the session has expired. Please start a new query.",
   "errors.resend_sent": "The message was sent again.",
   "errors.no_active_session": "Could not find an active session for this thread.",
+  "errors.thread_busy":
+    "This thread is busy with other people's questions. Post again once the current answer is in.",
   "errors.change_failed_unexpectedly": "Change request failed unexpectedly: {error}",
   "errors.change_permission_denied":
     "You don't have permission to start changes. Requires dev role or higher.",

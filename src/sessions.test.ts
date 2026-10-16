@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,9 @@ import {
   addSessionUsage,
   addAccessGrant,
   recordMcpAttach,
+  findSessionByThread,
+  deleteSession,
+  isReactionSession,
 } from "./sessions.js";
 import type { SessionContext, SessionAssistantMessage } from "./sessions.js";
 import type { SessionUsage } from "./claude/usage.js";
@@ -1231,5 +1234,140 @@ describe("legacy imageFiles on load", () => {
       loaded.threadContext[0].files?.map((f) => f.id),
       ["F5"],
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sessions kept out of the thread index (`threadIndexed: false`)
+// ---------------------------------------------------------------------------
+describe("threadIndexed: false sessions", () => {
+  const tmpBase = resolve(tmpdir(), `sessions-thread-indexed-${process.pid}`);
+  const sessionsDir = join(tmpBase, "data", "sessions");
+  const originalCwd = process.cwd();
+
+  beforeEach(() => {
+    if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
+    mkdirSync(sessionsDir, { recursive: true });
+    process.chdir(tmpBase);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
+  });
+
+  function opts(channelId: string, threadTs: string, messageTs: string, userId: string) {
+    return {
+      channelId,
+      messageTs,
+      threadTs,
+      userId,
+      trigger: { type: "mentions" as const, userId, messageTs, messageText: "hi" },
+    };
+  }
+
+  /** A fresh copy of the module: empty cache and thread index, as after a restart. */
+  async function restartedSessions(): Promise<typeof import("./sessions.js")> {
+    vi.resetModules();
+    return import("./sessions.js");
+  }
+
+  it("persists the flag and keeps a flagged session out of findSessionByThread", async () => {
+    const flagged = await createSession({
+      ...opts("CIDX1", "7100.0001", "7100.0002", "UOTHER"),
+      threadIndexed: false,
+    });
+
+    assert.equal(flagged.threadIndexed, false);
+    const onDisk: unknown = JSON.parse(
+      readFileSync(join(getSessionPath(flagged.sessionId), "context.json"), "utf-8"),
+    );
+    assert.ok(typeof onDisk === "object" && onDisk !== null && "threadIndexed" in onDisk);
+    assert.equal(onDisk.threadIndexed, false);
+    assert.equal(await findSessionByThread("CIDX1", "7100.0001"), null);
+  });
+
+  it("keeps the thread resolving to the real session when a flagged sibling exists", async () => {
+    const real = await createSession(opts("CIDX2", "7200.0001", "7200.0001", "UOWNER"));
+    await createSession({
+      ...opts("CIDX2", "7200.0001", "7200.0002", "UOTHER"),
+      threadIndexed: false,
+    });
+
+    const found = await findSessionByThread("CIDX2", "7200.0001");
+    assert.equal(found?.sessionId, real.sessionId);
+  });
+
+  it("skips a flagged session in the disk scan after a restart", async () => {
+    await createSession({
+      ...opts("CIDX3", "7300.0001", "7300.0002", "UOTHER"),
+      threadIndexed: false,
+    });
+
+    const fresh = await restartedSessions();
+    assert.equal(await fresh.findSessionByThread("CIDX3", "7300.0001"), null);
+  });
+
+  it("does not index a flagged session read by getSession, nor its responseTs", async () => {
+    const flagged = await createSession({
+      ...opts("CIDX4", "7400.0001", "7400.0002", "UOTHER"),
+      threadIndexed: false,
+    });
+    await updateSession(flagged.sessionId, { responseTs: "7400.0003" });
+    assert.equal(await findSessionByThread("CIDX4", "7400.0003"), null);
+
+    const fresh = await restartedSessions();
+    const loaded = await fresh.getSession(flagged.sessionId);
+    assert.equal(loaded?.threadIndexed, false);
+    assert.equal(await fresh.findSessionByThread("CIDX4", "7400.0001"), null);
+    assert.equal(await fresh.findSessionByThread("CIDX4", "7400.0003"), null);
+  });
+
+  it("keeps the real session's index entry when a flagged sibling is deleted", async () => {
+    const real = await createSession(opts("CIDX5", "7500.0001", "7500.0001", "UOWNER"));
+    const flagged = await createSession({
+      ...opts("CIDX5", "7500.0001", "7500.0002", "UOTHER"),
+      threadIndexed: false,
+    });
+    // Remove the real session's directory so only the index (→ cache) can resolve it: the disk
+    // scan no longer lists it.
+    rmSync(getSessionPath(real.sessionId), { recursive: true, force: true });
+
+    await deleteSession(flagged.sessionId);
+
+    const found = await findSessionByThread("CIDX5", "7500.0001");
+    assert.equal(found?.sessionId, real.sessionId);
+  });
+
+  it("indexes and un-indexes an unflagged session as before", async () => {
+    const plain = await createSession(opts("CIDX6", "7600.0001", "7600.0001", "UOWNER"));
+    assert.equal("threadIndexed" in plain, false);
+    assert.equal((await findSessionByThread("CIDX6", "7600.0001"))?.sessionId, plain.sessionId);
+
+    await updateSession(plain.sessionId, { responseTs: "7600.0002" });
+    assert.equal((await findSessionByThread("CIDX6", "7600.0002"))?.sessionId, plain.sessionId);
+
+    await deleteSession(plain.sessionId);
+    assert.equal(await findSessionByThread("CIDX6", "7600.0001"), null);
+  });
+});
+
+describe("isReactionSession", () => {
+  it("reads the creating trigger's type", () => {
+    assert.equal(isReactionSession({ trigger: { type: "reactions" } }), true);
+    assert.equal(isReactionSession({ trigger: { type: "directMessages" } }), false);
+  });
+
+  it("stays true after a later turn rewrote triggerType", () => {
+    assert.equal(
+      isReactionSession({ trigger: { type: "reactions" }, triggerType: "mentions" }),
+      true,
+    );
+  });
+
+  it("falls back to triggerType when there is no trigger", () => {
+    assert.equal(isReactionSession({ triggerType: "reactions" }), true);
+    assert.equal(isReactionSession({ triggerType: "mentions" }), false);
+    assert.equal(isReactionSession({}), false);
   });
 });

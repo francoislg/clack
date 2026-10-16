@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import {
@@ -14,6 +14,12 @@ import {
   takeQueuedAcks,
   attachRunRefs,
   getRunRefs,
+  getRunRequester,
+  enqueueTurn,
+  drainQueuedTurns,
+  MAX_QUEUED_AUTHORS,
+  type QueuedMessage,
+  type QueuedTurnStarter,
   _resetForTesting,
 } from "./activeRuns.js";
 import { makeFakeRunHandle } from "../claude/runHandle.testFixtures.js";
@@ -54,32 +60,32 @@ describe("activeRuns", () => {
 
   it("registers and looks up a handle by thread key", () => {
     const h = fakeHandle("a");
-    assert.equal(register({ channelId: "C1", threadTs: "T1" }, h), true);
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "U1" }, h), true);
     assert.strictEqual(getByThread("C1", "T1"), h);
   });
 
   it("rejects double registration for the same thread key", () => {
     const a = fakeHandle("a");
     const b = fakeHandle("b");
-    assert.equal(register({ channelId: "C1", threadTs: "T1" }, a), true);
-    assert.equal(register({ channelId: "C1", threadTs: "T1" }, b), false);
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "U1" }, a), true);
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "U1" }, b), false);
     assert.strictEqual(getByThread("C1", "T1"), a);
   });
 
   it("allows registering the same key after unregister", () => {
     const a = fakeHandle("a");
     const b = fakeHandle("b");
-    register({ channelId: "C1", threadTs: "T1" }, a);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, a);
     unregister(a);
-    assert.equal(register({ channelId: "C1", threadTs: "T1" }, b), true);
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "U1" }, b), true);
     assert.strictEqual(getByThread("C1", "T1"), b);
   });
 
   it("treats different threads as independent slots", () => {
     const a = fakeHandle("a");
     const b = fakeHandle("b");
-    register({ channelId: "C1", threadTs: "T1" }, a);
-    register({ channelId: "C1", threadTs: "T2" }, b);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, a);
+    register({ channelId: "C1", threadTs: "T2", requester: "U1" }, b);
     assert.strictEqual(getByThread("C1", "T1"), a);
     assert.strictEqual(getByThread("C1", "T2"), b);
     assert.equal(size(), 2);
@@ -88,21 +94,21 @@ describe("activeRuns", () => {
   it("treats the same thread in different channels as independent", () => {
     const a = fakeHandle("a");
     const b = fakeHandle("b");
-    register({ channelId: "C1", threadTs: "T1" }, a);
-    register({ channelId: "C2", threadTs: "T1" }, b);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, a);
+    register({ channelId: "C2", threadTs: "T1", requester: "U1" }, b);
     assert.strictEqual(getByThread("C1", "T1"), a);
     assert.strictEqual(getByThread("C2", "T1"), b);
   });
 
   it("supports the top-level invariant (messageTs == threadTs)", () => {
     const h = fakeHandle("top");
-    register({ channelId: "C1", threadTs: "M1" }, h);
+    register({ channelId: "C1", threadTs: "M1", requester: "U1" }, h);
     assert.strictEqual(getByThread("C1", "M1"), h);
   });
 
   it("unregister is a no-op for handles that were never registered", () => {
     const a = fakeHandle("a");
-    register({ channelId: "C1", threadTs: "T1" }, a);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, a);
     const b = fakeHandle("b");
     unregister(b); // never registered, should not affect a
     assert.strictEqual(getByThread("C1", "T1"), a);
@@ -119,8 +125,8 @@ describe("activeRuns", () => {
     // remain isolated. A run in thread T1 must NOT be returned when looking up T2.
     const a = fakeHandle("a");
     const b = fakeHandle("b");
-    register({ channelId: "D1", threadTs: "T1" }, a);
-    register({ channelId: "D1", threadTs: "T2" }, b);
+    register({ channelId: "D1", threadTs: "T1", requester: "U1" }, a);
+    register({ channelId: "D1", threadTs: "T2", requester: "U1" }, b);
     assert.strictEqual(getByThread("D1", "T1"), a);
     assert.strictEqual(getByThread("D1", "T2"), b);
     // The combined-lookup helper must also respect the thread boundary in DMs.
@@ -254,7 +260,7 @@ describe("activeRuns snapshot", () => {
   });
 
   it("reports per-run identity, status, and age", () => {
-    register({ channelId: "C1", threadTs: "1700000000.0001" }, fakeHandle("a"));
+    register({ channelId: "C1", threadTs: "1700000000.0001", requester: "U1" }, fakeHandle("a"));
     vi.advanceTimersByTime(2500);
 
     const snap = snapshot();
@@ -268,13 +274,13 @@ describe("activeRuns snapshot", () => {
   });
 
   it("reports many runs", () => {
-    register({ channelId: "C1", threadTs: "T1" }, fakeHandle("a"));
-    register({ channelId: "C2", threadTs: "T2" }, fakeHandle("b"));
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, fakeHandle("a"));
+    register({ channelId: "C2", threadTs: "T2", requester: "U1" }, fakeHandle("b"));
     assert.equal(snapshot().count, 2);
   });
 
   it("age advances with time", () => {
-    register({ channelId: "C1", threadTs: "T1" }, fakeHandle("a"));
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, fakeHandle("a"));
     vi.advanceTimersByTime(1000);
     assert.equal(snapshot().runs[0].ageMs, 1000);
     vi.advanceTimersByTime(4000);
@@ -282,7 +288,7 @@ describe("activeRuns snapshot", () => {
   });
 
   it("reports a stale run but does not evict it", () => {
-    register({ channelId: "C1", threadTs: "T1" }, fakeHandle("a"));
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, fakeHandle("a"));
     vi.advanceTimersByTime(60 * 60 * 1000);
 
     const snap = snapshot();
@@ -361,13 +367,171 @@ describe("queued acks", () => {
 
   it("survives unregister(handle)", () => {
     const h = fakeHandle("a");
-    register({ channelId: "C1", threadTs: "T1" }, h);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, h);
     trackQueuedAck(h, { channel: "C1", ts: "T1", emoji: "eyes", added: Promise.resolve() });
     unregister(h);
     assert.deepEqual(
       takeQueuedAcks(h).map((x) => x.ts),
       ["T1"],
     );
+  });
+});
+
+describe("run requester", () => {
+  beforeEach(() => {
+    _resetForTesting();
+  });
+
+  it("exposes the requester recorded at registration", () => {
+    const h = fakeHandle("a");
+    register({ channelId: "C1", threadTs: "T1", requester: "UB" }, h);
+    assert.equal(getRunRequester(h), "UB");
+  });
+
+  it("returns undefined once the run unregisters", () => {
+    const h = fakeHandle("a");
+    register({ channelId: "C1", threadTs: "T1", requester: "UB" }, h);
+    unregister(h);
+    assert.equal(getRunRequester(h), undefined);
+  });
+});
+
+describe("queued turns", () => {
+  beforeEach(() => {
+    _resetForTesting();
+  });
+
+  function msg(ts: string): QueuedMessage {
+    return { text: `text ${ts}`, ts };
+  }
+
+  it("appends a second message from a queued author to that author's entry", () => {
+    const start = vi.fn<QueuedTurnStarter>();
+    assert.deepEqual(enqueueTurn("C1", "T1", "UB", msg("1"), start), {
+      status: "queued",
+      appended: false,
+    });
+    assert.deepEqual(enqueueTurn("C1", "T1", "UB", msg("2"), start), {
+      status: "queued",
+      appended: true,
+    });
+    assert.deepEqual(drainQueuedTurns("C1", "T1"), [
+      { userId: "UB", messages: [msg("1"), msg("2")] },
+    ]);
+  });
+
+  it("keeps authors in arrival order", () => {
+    const start = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), start);
+    enqueueTurn("C1", "T1", "UC", msg("2"), start);
+    enqueueTurn("C1", "T1", "UB", msg("3"), start);
+    assert.deepEqual(
+      drainQueuedTurns("C1", "T1").map((turn) => turn.userId),
+      ["UB", "UC"],
+    );
+  });
+
+  it("drain removes the entries", () => {
+    enqueueTurn("C1", "T1", "UB", msg("1"), vi.fn<QueuedTurnStarter>());
+    drainQueuedTurns("C1", "T1");
+    assert.deepEqual(drainQueuedTurns("C1", "T1"), []);
+  });
+
+  it("rejects a new author past the cap but still appends for a queued author", () => {
+    const start = vi.fn<QueuedTurnStarter>();
+    for (let i = 0; i < MAX_QUEUED_AUTHORS; i++) {
+      assert.equal(enqueueTurn("C1", "T1", `U${i}`, msg(`${i}`), start).status, "queued");
+    }
+    assert.deepEqual(enqueueTurn("C1", "T1", "ULATE", msg("x"), start), {
+      status: "rejected",
+      reason: "full",
+    });
+    assert.equal(enqueueTurn("C1", "T1", "U0", msg("y"), start).status, "queued");
+    assert.equal(drainQueuedTurns("C1", "T1").length, MAX_QUEUED_AUTHORS);
+  });
+
+  it("keeps threads independent", () => {
+    enqueueTurn("C1", "T1", "UB", msg("1"), vi.fn<QueuedTurnStarter>());
+    assert.deepEqual(drainQueuedTurns("C1", "T2"), []);
+    assert.equal(drainQueuedTurns("C1", "T1").length, 1);
+  });
+
+  it("starts each queued turn in arrival order when the owning run ends", () => {
+    const run = makeFakeRunHandle();
+    register({ channelId: "C1", threadTs: "T1", requester: "UA" }, run);
+    const startB = vi.fn<QueuedTurnStarter>();
+    const startC = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), startB);
+    enqueueTurn("C1", "T1", "UC", msg("2"), startC);
+
+    unregister(run);
+
+    expect(startB).toHaveBeenCalledWith({ userId: "UB", messages: [msg("1")] });
+    expect(startC).toHaveBeenCalledWith({ userId: "UC", messages: [msg("2")] });
+    expect(startB.mock.invocationCallOrder[0]).toBeLessThan(
+      startC.mock.invocationCallOrder[0] ?? 0,
+    );
+    assert.deepEqual(drainQueuedTurns("C1", "T1"), []);
+  });
+
+  it("starts queued turns when the owning run is cancelled", async () => {
+    const run = makeFakeRunHandle();
+    register({ channelId: "C1", threadTs: "T1", requester: "UA" }, run);
+    const start = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), start);
+
+    await run.stop("user requested");
+    unregister(run);
+
+    expect(run.status).toBe("stopped");
+    expect(start).toHaveBeenCalledWith({ userId: "UB", messages: [msg("1")] });
+  });
+
+  it("starts the latest starter of an author's entry", () => {
+    const run = makeFakeRunHandle();
+    register({ channelId: "C1", threadTs: "T1", requester: "UA" }, run);
+    const first = vi.fn<QueuedTurnStarter>();
+    const latest = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), first);
+    enqueueTurn("C1", "T1", "UB", msg("2"), latest);
+
+    unregister(run);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledWith({ userId: "UB", messages: [msg("1"), msg("2")] });
+  });
+
+  it("does not start queued turns when a handle that doesn't own the slot unregisters", () => {
+    const owner = makeFakeRunHandle();
+    const other = makeFakeRunHandle();
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "UA" }, owner), true);
+    assert.equal(register({ channelId: "C1", threadTs: "T1", requester: "UC" }, other), false);
+    const start = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), start);
+
+    unregister(other);
+
+    expect(start).not.toHaveBeenCalled();
+    assert.strictEqual(getByThread("C1", "T1"), owner);
+
+    unregister(owner);
+
+    expect(start).toHaveBeenCalledWith({ userId: "UB", messages: [msg("1")] });
+  });
+
+  it("a throwing starter does not block the turns behind it", () => {
+    const run = makeFakeRunHandle();
+    register({ channelId: "C1", threadTs: "T1", requester: "UA" }, run);
+    const failing = vi.fn<QueuedTurnStarter>(() => {
+      throw new Error("boom");
+    });
+    const next = vi.fn<QueuedTurnStarter>();
+    enqueueTurn("C1", "T1", "UB", msg("1"), failing);
+    enqueueTurn("C1", "T1", "UC", msg("2"), next);
+
+    unregister(run);
+
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -385,8 +549,8 @@ describe("snapshotHandles", () => {
     const handle1 = makeFakeRunHandle();
     const handle2 = makeFakeRunHandle();
 
-    register({ channelId: "C1", threadTs: "T1" }, handle1);
-    register({ channelId: "C2", threadTs: "T2" }, handle2);
+    register({ channelId: "C1", threadTs: "T1", requester: "U1" }, handle1);
+    register({ channelId: "C2", threadTs: "T2", requester: "U1" }, handle2);
 
     const handles = snapshotHandles();
     assert.equal(handles.length, 2);
