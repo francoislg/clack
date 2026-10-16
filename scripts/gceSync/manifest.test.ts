@@ -60,7 +60,8 @@ describe("unpushableEntries", () => {
 describe("PULL_ALL_PRUNED_PATHS", () => {
   it("prunes only paths under data/, so the pull --all scope stays inside data/", () => {
     for (const path of PULL_ALL_PRUNED_PATHS) {
-      expect(isUnder(path, "data") && path !== "data").toBe(true);
+      expect(isUnder(path, "data")).toBe(true);
+      expect(path).not.toBe("data");
     }
   });
 });

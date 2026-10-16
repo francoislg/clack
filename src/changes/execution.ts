@@ -64,6 +64,27 @@ export const defaultRunClaudeDeps: RunClaudeDeps = {
   getConfig,
 };
 
+/** Built-in tools of an implement-kind worker run, before `additionalAllowedTools`. */
+export const WORKER_BUILT_IN_TOOLS: readonly string[] = [
+  "Read",
+  "Glob",
+  "Grep",
+  "Write",
+  "Edit",
+  "Bash",
+  "ToolSearch",
+];
+
+export const TESTER_BUILT_IN_TOOLS: readonly string[] = [
+  "Read",
+  "Glob",
+  "Grep",
+  "Bash",
+  "ToolSearch",
+];
+
+export const TESTER_DISALLOWED_TOOLS: readonly string[] = ["Task", "TaskOutput", "Write", "Edit"];
+
 /**
  * Run Claude via the Agent SDK with the given prompt and options
  */
@@ -459,10 +480,9 @@ export async function executeChange(opts: ExecuteChangeOptions): Promise<Executi
   }
 
   // Build the allowed tools list
-  const defaultTools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "ToolSearch"];
   const additionalTools = config.changesWorkflow?.additionalAllowedTools ?? [];
-  const allowedTools = [...defaultTools, ...additionalTools];
-  const tools = [...defaultTools, ...additionalTools.filter(isBuiltInToolName)];
+  const allowedTools = [...WORKER_BUILT_IN_TOOLS, ...additionalTools];
+  const tools = [...WORKER_BUILT_IN_TOOLS, ...additionalTools.filter(isBuiltInToolName)];
 
   // Always disallow Task/TaskOutput to prevent sub-agents
   const disallowedTools = ["Task", "TaskOutput"];
@@ -679,8 +699,8 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
     clack: testerTools.mcpServer,
     playwright: buildPlaywrightMcpServerConfig(tester.sidecarUrl),
   };
-  const allowedTools = ["Read", "Glob", "Grep", "Bash", "ToolSearch"];
-  const disallowedTools = ["Task", "TaskOutput", "Write", "Edit"];
+  const allowedTools = [...TESTER_BUILT_IN_TOOLS];
+  const disallowedTools = [...TESTER_DISALLOWED_TOOLS];
 
   let capturedSdkSessionId: string | undefined;
   try {

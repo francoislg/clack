@@ -26,7 +26,11 @@
 import { statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { loadConfig } from "../src/config.js";
-import { runClaude } from "../src/changes/execution.js";
+import {
+  runClaude,
+  TESTER_BUILT_IN_TOOLS,
+  TESTER_DISALLOWED_TOOLS,
+} from "../src/changes/execution.js";
 import { buildTesterSystemPrompt, buildTesterUserPrompt } from "../src/tester/prompt.js";
 import { teardownAppProcess } from "../src/tester/processTeardown.js";
 import { buildPlaywrightMcpServerConfig, checkSidecarReachable } from "../src/tester/sidecar.js";
@@ -159,12 +163,14 @@ Requires the sidecar: docker compose -f docker-compose.tester.yml up -d
       prompt: buildTesterUserPrompt(promptOpts),
       cwd,
       systemPrompt: buildTesterSystemPrompt(promptOpts) + LOCAL_MODE_NOTE,
-      allowedTools: ["Read", "Glob", "Grep", "Bash", "ToolSearch"],
-      disallowedTools: ["Task", "TaskOutput", "Write", "Edit"],
+      tools: [...TESTER_BUILT_IN_TOOLS],
+      allowedTools: [...TESTER_BUILT_IN_TOOLS],
+      disallowedTools: [...TESTER_DISALLOWED_TOOLS],
       mcpServers: {
         clack: testerTools.mcpServer,
         playwright: buildPlaywrightMcpServerConfig(sidecarUrl),
       },
+      toolRedactions: testerTools.toolRedactions,
       timeout,
       onProgress: (message) => {
         console.log(`[Progress] ${message}`);

@@ -19,7 +19,7 @@
  */
 
 import { loadConfig } from "../src/config.js";
-import { runClaude } from "../src/changes/execution.js";
+import { runClaude, WORKER_BUILT_IN_TOOLS } from "../src/changes/execution.js";
 import { truncate } from "../src/text.js";
 
 async function main() {
@@ -94,6 +94,8 @@ Options:
     prompt,
     cwd,
     systemPrompt,
+    tools: [...WORKER_BUILT_IN_TOOLS],
+    toolRedactions: new Map(),
     timeout,
     branchName,
     onProgress: (message) => {
