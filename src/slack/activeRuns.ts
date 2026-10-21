@@ -4,6 +4,7 @@ import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import type { SessionContext } from "../sessions.js";
 import type { SlackRef } from "./slackRefs.js";
 import type { SlackFileBase } from "./slackFileBase.js";
+import type { TurnConnectionAccess } from "../tools/pluginConnectionGate.js";
 
 /**
  * In-memory registry of active `ClaudeRunHandle`s, keyed by `(channelId, threadTs)`.
@@ -242,6 +243,10 @@ export function takeQueuedAcks(handle: ClaudeRunHandle): QueuedAck[] {
 export interface RunRefRegistry {
   refs: Map<string, SlackRef>;
   session: SessionContext;
+  /** The run's connection access, so a queued message's refs see the run's plugin tools. */
+  connectionAccess?: TurnConnectionAccess;
+  /** Topics the run pre-attached. */
+  preAttachedTopics?: readonly string[];
 }
 
 /** Keyed by the handle reference, like the queued acks, so a forgotten handle drops it. */

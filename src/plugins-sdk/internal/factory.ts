@@ -34,6 +34,13 @@ import { createFile, reservePath } from "../../managedFiles/files.js";
 import { isPathInside, isPathInsideSync } from "../../pathContainment.js";
 import { pluginOwner } from "../../managedFiles/roots.js";
 import { readPluginSecret } from "../../pluginSecrets.js";
+import {
+  featureId,
+  registerConnectionFeature,
+  registerConnectionProvider,
+} from "../../connections/registry.js";
+import { connectionsFetch } from "../../connections/fetch.js";
+import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import type { Lang } from "../../i18n/languages.js";
 import type { App } from "@slack/bolt";
 import type {
@@ -44,12 +51,14 @@ import type {
   PluginLoadResult,
   PluginLogger,
   PluginMcpServerSpec,
+  PluginToolDefinition,
   PluginVars,
   RegisteredActionEntry,
   RegisteredInstruction,
   RegisteredMcpServer,
   RegisteredTool,
   RegisteredViewEntry,
+  RegisterToolOptions,
   ToolMapping,
   RegisterPreferencesInput,
   RegisteredPreferences,
@@ -138,13 +147,22 @@ export function createClackSdk(
       fullName,
       registerTool<T extends AnyZodRawShape>(
         minRole: UserRole,
-        toolDef: SdkMcpToolDefinition<T>,
+        toolDef: PluginToolDefinition<T>,
         mapping: ToolMapping,
+        options?: RegisterToolOptions,
       ): void {
+        const connection = options?.requires?.connection;
         tools.push({
           name: toolDef.name,
           minRole,
           serverKey,
+          ...(connection && {
+            requiresConnection: {
+              provider: connection.provider,
+              feature: featureId(pluginName, connection.feature),
+            },
+          }),
+          ...(toolDef.redact && { redact: toolDef.redact }),
           pushTo: (target) => target.push(toolDef as SdkMcpToolDefinition<AnyZodRawShape>),
         });
         toolMappings.set(toolDef.name, mapping);
@@ -280,11 +298,25 @@ export function createClackSdk(
 
     registerTool<T extends AnyZodRawShape>(
       minRole: UserRole,
-      toolDef: SdkMcpToolDefinition<T>,
+      toolDef: PluginToolDefinition<T>,
       mapping: ToolMapping,
+      options?: RegisterToolOptions,
     ): void {
-      defaultMcpServer.registerTool(minRole, toolDef, mapping);
+      defaultMcpServer.registerTool(minRole, toolDef, mapping, options);
     },
+
+    registerConnectionProvider: (spec) => registerConnectionProvider(pluginName, spec),
+
+    registerConnectionFeature: (spec) => registerConnectionFeature(pluginName, spec),
+
+    connections: {
+      fetch: (ctx, provider, url, init) => connectionsFetch(pluginName, ctx, provider, url, init),
+    },
+
+    registerRefKind: (spec) =>
+      registerPluginRefKind(pluginName, spec, (toolName) =>
+        tools.some((registered) => registered.name === toolName),
+      ),
 
     async readFile(path: string): Promise<string | null> {
       validateRelativePath(path);

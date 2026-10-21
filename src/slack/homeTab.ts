@@ -1,4 +1,4 @@
-import type { View, KnownBlock, Block } from "@slack/types";
+import type { View, KnownBlock, Block, Button } from "@slack/types";
 import { getConfig } from "../config.js";
 import { getConfiguredMcpServerNames, resolveEffectiveRegistry } from "../mcp.js";
 import { getFailedMcpServers } from "../mcpStatus.js";
@@ -48,6 +48,9 @@ import {
 } from "../plugins-core/state.js";
 import { getInvestigationsChannel, listOpenInvestigations } from "../investigations/state.js";
 import type { InvestigationSummary } from "../investigations/types.js";
+import { hasProviders, listFeatures, listProviders } from "../connections/registry.js";
+import { connectionsEnabled } from "../connections/secretsKey.js";
+import { getConnection } from "../connections/store.js";
 
 export interface ClackPluginSummary {
   name: string;
@@ -216,6 +219,8 @@ export async function buildHomeView(
       deps,
     ),
   );
+
+  blocks.push(...(await buildConnectedAccountsSection(userId)));
 
   // Workers section — unified view of active changes (disposable mode) or
   // the physical worker pool (reusable mode). Visible to devs and higher;
@@ -628,6 +633,92 @@ export function buildConfigurationSection(
 
   blocks.push({ type: "divider" });
 
+  return blocks;
+}
+
+export const ACTION_CONNECTIONS_CONNECT = "connections_connect";
+export const ACTION_CONNECTIONS_RECONNECT = "connections_reconnect";
+export const ACTION_CONNECTIONS_ADD_FEATURES = "connections_add_features";
+export const ACTION_CONNECTIONS_DISCONNECT = "connections_disconnect";
+
+function connectionButton(text: string, actionId: string, providerKey: string): Button {
+  return {
+    type: "button",
+    text: { type: "plain_text", text, emoji: true },
+    action_id: actionId,
+    value: providerKey,
+  };
+}
+
+/**
+ * The viewing user's Connected accounts section: one row per registered provider with that
+ * user's status and its actions. Empty when no provider is registered or connections are off.
+ */
+export async function buildConnectedAccountsSection(userId: string): Promise<KnownBlock[]> {
+  if (!hasProviders() || !connectionsEnabled()) return [];
+  const blocks: KnownBlock[] = [groupHeader(t("connections.home.title"))];
+
+  for (const { spec } of listProviders()) {
+    const provider = spec.label;
+    const features = listFeatures(spec.key).map((feature) => ({
+      id: feature.id,
+      label: feature.label,
+    }));
+    const grant = await getConnection(userId, spec.key);
+    const buttons: Button[] = [];
+    let text: string;
+
+    if (!grant) {
+      text = t("connections.home.not_connected", { provider });
+      buttons.push(
+        connectionButton(
+          t("connections.home.connect_button"),
+          ACTION_CONNECTIONS_CONNECT,
+          spec.key,
+        ),
+      );
+    } else if (grant.status === "expired") {
+      text = t("connections.home.expired", { provider, account: grant.account });
+      buttons.push(
+        connectionButton(
+          t("connections.home.reconnect_button"),
+          ACTION_CONNECTIONS_RECONNECT,
+          spec.key,
+        ),
+      );
+    } else {
+      const granted = features.filter((feature) => grant.features.includes(feature.id));
+      const featureList =
+        granted.length > 0
+          ? granted.map((feature) => feature.label).join(", ")
+          : t("connections.home.no_features");
+      text = [
+        t("connections.home.active", { provider, account: grant.account }),
+        t("connections.home.features", { features: featureList }),
+      ].join("\n");
+      if (granted.length < features.length) {
+        buttons.push(
+          connectionButton(
+            t("connections.home.add_features_button"),
+            ACTION_CONNECTIONS_ADD_FEATURES,
+            spec.key,
+          ),
+        );
+      }
+      buttons.push(
+        connectionButton(
+          t("connections.home.disconnect_button"),
+          ACTION_CONNECTIONS_DISCONNECT,
+          spec.key,
+        ),
+      );
+    }
+
+    blocks.push({ type: "section", text: { type: "mrkdwn", text } });
+    blocks.push({ type: "actions", elements: buttons });
+  }
+
+  blocks.push({ type: "divider" });
   return blocks;
 }
 

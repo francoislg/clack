@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { z } from "zod";
 import type {
   ClackSdk,
+  ClackSdkConnections,
   ClackSdkMemoryData,
   ClackSdkUserData,
   ClackSdkUsers,
@@ -58,7 +59,10 @@ type MockedSdkKeys =
   | "startThreadConversation"
   | "requestSoftRestart"
   | "registerDictionary"
-  | "registerPreferences";
+  | "registerPreferences"
+  | "registerConnectionProvider"
+  | "registerConnectionFeature"
+  | "registerRefKind";
 
 type RegisterToolParams = Parameters<RegisteredMcpServer["registerTool"]>;
 
@@ -74,6 +78,7 @@ type RegisterToolFn = (
   minRole: RegisterToolParams[0],
   tool: { name: string },
   mapping: RegisterToolParams[2],
+  options?: RegisterToolParams[3],
 ) => void;
 
 type MockedLogger = { [K in keyof PluginLogger]: Mock<PluginLogger[K]> };
@@ -105,6 +110,11 @@ export type FakeSdkFiles = {
   reservePath: Mock<ClackSdkFiles["reservePath"]>;
 };
 
+/** `ClackSdkConnections` with `fetch` observable; it refuses every request by default. */
+export type FakeSdkConnections = {
+  fetch: Mock<ClackSdkConnections["fetch"]>;
+};
+
 /**
  * `ClackSdkPreferences` — preferences surface. The generic `get` method is not mocked
  * since vi.fn does not preserve generic type parameters; tests override get by calling
@@ -132,6 +142,7 @@ export type FakeSdk = {
   users: FakeSdkUsers;
   memory: FakeSdkMemory;
   files: FakeSdkFiles;
+  connections: FakeSdkConnections;
   preferences: FakeSdkPreferences;
 } & { [K in MockedSdkKeys]: Mock<Extract<ClackSdk[K], AnyFn>> } & ClackSdk;
 
@@ -287,7 +298,10 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     ),
     registerTool: vi.fn<RegisterToolFn>(
       overrides.registerTool ??
-        ((minRole, tool, mapping) => defaultServer.registerTool(minRole, tool, mapping)),
+        ((minRole, tool, mapping, options) =>
+          options === undefined
+            ? defaultServer.registerTool(minRole, tool, mapping)
+            : defaultServer.registerTool(minRole, tool, mapping, options)),
     ),
     mcpServer: defaultServer,
     registerMcpServer: vi.fn<
@@ -376,6 +390,21 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     preferences: createFakeSdkPreferences(preferencesStore),
     registerPreferences: vi.fn<ClackSdk["registerPreferences"]>(
       overrides.registerPreferences ?? (() => {}),
+    ),
+    registerConnectionProvider: vi.fn<ClackSdk["registerConnectionProvider"]>(
+      overrides.registerConnectionProvider ?? (() => ({ ok: true })),
+    ),
+    registerConnectionFeature: vi.fn<ClackSdk["registerConnectionFeature"]>(
+      overrides.registerConnectionFeature ?? (() => ({ ok: true })),
+    ),
+    connections: {
+      fetch: vi.fn<ClackSdkConnections["fetch"]>(async () => ({
+        ok: false,
+        error: "connections are not available in the fake SDK",
+      })),
+    },
+    registerRefKind: vi.fn<ClackSdk["registerRefKind"]>(
+      overrides.registerRefKind ?? (() => ({ ok: true })),
     ),
   };
 

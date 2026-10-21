@@ -18,6 +18,7 @@ import type { SkillsManager } from "../claude/skillsManager.js";
 import type { SlackRef } from "../slack/slackRefs.js";
 import type { SpinoffIntentData } from "../changes/spinoff.js";
 import type { ChangeKind } from "../changes/types.js";
+import type { TurnConnectionAccess } from "./pluginConnectionGate.js";
 
 // ============================================================================
 // Query handle — shared mutable ref for the SDK Query object
@@ -239,6 +240,12 @@ export interface QueryToolContext {
    * caller-declared topics). Consumed by `submit_response`'s formatting-hint gate.
    */
   preAttachedTopics?: string[];
+  /**
+   * The turn's requester, conversation kind and usable connection features, resolved before
+   * tool assembly. Absent → no requester and conversation `"none"`: connection-gated plugin
+   * tools are absent.
+   */
+  connectionAccess?: TurnConnectionAccess;
   /**
    * Owns the session's MCP-server lifecycle — tracks session-start servers, attached
    * servers, the effective registry, and wraps every `setMcpServers` call so the
@@ -771,6 +778,8 @@ interface ClackToolsResultBase {
 /** Query-mode result: map of MCP servers (one `clack` core server plus one per loaded plugin). */
 export interface ClackQueryToolsResult extends ClackToolsResultBase {
   mcpServers: Record<string, McpSdkServerConfigWithInstance>;
+  /** One line per connection feature that is usable only in a DM with Clack, for the prompt. */
+  connectionNotes: string[];
 }
 
 /** Worker-mode result: single MCP server (no plugin tools in worker mode). */

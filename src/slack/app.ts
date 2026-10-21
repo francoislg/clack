@@ -30,6 +30,7 @@ import { registerStopReactionHandler } from "./handlers/stopReaction.js";
 import { registerInvestigateReactionHandler } from "./handlers/investigateReaction.js";
 import { registerInvestigationFollowHandler } from "./handlers/investigationFollow.js";
 import { registerInvestigationsHomeActions } from "./handlers/investigationsHomeActions.js";
+import { registerConnectionHandlers } from "./handlers/connections.js";
 import { registerStateQuarantineNotifier } from "../state/stateQuarantineNotifier.js";
 import { registerCronQuarantineStore } from "../state/cronQuarantineAdapter.js";
 
@@ -123,6 +124,7 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerListItemsDeleteActionHandler(app);
   deps.registerSkillActionHandler(app);
   deps.registerUserSkillsHomeActions(app);
+  registerConnectionHandlers(app);
   deps.registerChangeThreadActionHandlers(app);
 
   // DM reaction handlers (always enabled — DM delivery is a per-user preference)

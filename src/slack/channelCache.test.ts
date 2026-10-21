@@ -1,6 +1,6 @@
 import { describe, it, beforeEach } from "vitest";
 import assert from "node:assert/strict";
-import { getChannelInfo, clearChannelCache } from "./channelCache.js";
+import { getChannelInfo, clearChannelCache, conversationKind } from "./channelCache.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
 type ChannelInfoResponse = Awaited<ReturnType<MockSlackClient["conversations"]["info"]>>;
@@ -109,5 +109,31 @@ describe("channelCache", () => {
     const client = makeClient();
     const info = await getChannelInfo(client, "C222");
     assert.deepEqual(info, { id: "C222", name: "general" });
+  });
+
+  it("captures is_mpim=true as isGroupDm", async () => {
+    const client = makeClient({ ok: true, channel: { name: "mpdm-a--b--c-1", is_mpim: true } });
+    const info = await getChannelInfo(client, "G333");
+    assert.deepEqual(info, { id: "G333", name: "mpdm-a--b--c-1", isGroupDm: true });
+  });
+
+  it("omits isGroupDm when is_mpim is false", async () => {
+    const client = makeClient({ ok: true, channel: { name: "general", is_mpim: false } });
+    const info = await getChannelInfo(client, "C444");
+    assert.deepEqual(info, { id: "C444", name: "general" });
+  });
+});
+
+describe("conversationKind", () => {
+  it("is dm for a DM", () => {
+    assert.equal(conversationKind({ id: "D1", name: "DM", isDm: true }), "dm");
+  });
+
+  it("is group for a group DM", () => {
+    assert.equal(conversationKind({ id: "G1", name: "mpdm", isGroupDm: true }), "group");
+  });
+
+  it("is channel otherwise", () => {
+    assert.equal(conversationKind({ id: "C1", name: "general", isPrivate: true }), "channel");
   });
 });

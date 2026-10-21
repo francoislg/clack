@@ -78,6 +78,8 @@ export interface BuildQueryContextParams {
    * gate to inline queued texts into its error result.
    */
   consumePendingPushedTexts?: () => string[];
+  /** See {@link QueryToolContext.connectionAccess}. */
+  connectionAccess?: QueryToolContext["connectionAccess"];
 }
 
 export function buildQueryContext(params: BuildQueryContextParams): QueryToolContext {

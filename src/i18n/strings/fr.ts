@@ -516,6 +516,47 @@ export const fr: Partial<Record<StringKey, string>> = {
   "plugins.bad_name.dm_entry": "• Plugin `{plugin}` : {refused} refusé",
   "plugins.bad_name.dm_footer":
     "Un plugin refusé n'est pas chargé. Renommez son dossier en n'utilisant que des lettres, des chiffres, `_` et `-`, puis redémarrez.",
+  "connections.key_missing.dm_title":
+    ":rotating_light: Les connexions utilisateur sont désactivées parce que la clé de chiffrement est absente ou invalide",
+  "connections.key_missing.dm_entry":
+    "• `{variable}` n'est pas défini ou n'est pas une valeur base64 de 32 octets",
+  "connections.key_missing.dm_footer":
+    "Définissez-la à 32 octets aléatoires en base64 (par exemple `openssl rand -base64 32`), puis redémarrez.",
+
+  // ─── Onglet Accueil : comptes connectés ────────────────────────────
+  "connections.home.title": "Comptes connectés",
+  "connections.home.not_connected": "*{provider}* : non connecté",
+  "connections.home.active": "*{provider}* : connecté en tant que {account}",
+  "connections.home.expired": "*{provider}* : la connexion de {account} a expiré, reconnectez-la",
+  "connections.home.features": "Fonctionnalités : {features}",
+  "connections.home.no_features": "aucune",
+  "connections.home.connect_button": "Connecter",
+  "connections.home.reconnect_button": "Reconnecter",
+  "connections.home.add_features_button": "Ajouter des fonctionnalités",
+  "connections.home.disconnect_button": "Déconnecter",
+  "connections.modal.title": "Connecter un compte",
+  "connections.modal.submit": "Terminer",
+  "connections.modal.intro":
+    "Choisissez les accès {provider} à accorder, puis obtenez le lien de consentement.",
+  "connections.modal.features_label": "Fonctionnalités",
+  "connections.modal.get_link_button": "Obtenir le lien de consentement",
+  "connections.modal.consent_link": "<{url}|Ouvrir la page de consentement>",
+  "connections.modal.consent_hint":
+    "Après votre approbation, votre navigateur ouvre une page qui ne se charge pas. Copiez l'adresse complète de cette page et collez-la ci-dessous.",
+  "connections.modal.link_failed": "Impossible de créer le lien de consentement. Réessayez.",
+  "connections.modal.url_label": "URL de redirection",
+  "connections.modal.connecting": "Connexion de votre compte {provider} en cours…",
+  "connections.modal.connected": "Votre compte {provider} {account} est connecté.",
+  "connections.errors.not_redirect":
+    "Ce n'est pas l'URL de redirection. Collez l'adresse complète.",
+  "connections.errors.unknown_state":
+    "Ce lien n'est pas reconnu ou a déjà été utilisé. Obtenez un nouveau lien de consentement.",
+  "connections.errors.expired_state": "Ce lien de consentement a expiré. Obtenez-en un nouveau.",
+  "connections.errors.wrong_user": "Ce lien de consentement a été créé pour quelqu'un d'autre.",
+  "connections.errors.exchange_failed": "Le fournisseur a refusé la connexion. Réessayez.",
+  "connections.errors.account_check_failed": "Ce compte n'est pas autorisé pour cette connexion.",
+  "connections.errors.no_key": "Les connexions sont désactivées sur ce Clack.",
+  "connections.errors.failed": "La connexion a échoué. Réessayez.",
 
   // ─── État en quarantaine — panneau de l'onglet Accueil ─────────────
   "home.state_quarantine.header": "État en quarantaine",

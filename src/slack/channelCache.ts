@@ -6,6 +6,8 @@ export interface ChannelInfo {
   id: string;
   name: string;
   isDm?: boolean;
+  /** True for a group DM (`is_mpim`). */
+  isGroupDm?: boolean;
   /** True if the channel is private. Undefined for DMs. */
   isPrivate?: boolean;
   /** The channel's Slack purpose text. Omitted when absent or empty. */
@@ -56,6 +58,9 @@ export async function getChannelInfo(
     if (typeof result.channel.is_private === "boolean") {
       channelInfo.isPrivate = result.channel.is_private;
     }
+    if (result.channel.is_mpim === true) {
+      channelInfo.isGroupDm = true;
+    }
     const purpose = result.channel.purpose?.value;
     if (purpose) {
       channelInfo.purpose = purpose;
@@ -69,6 +74,13 @@ export async function getChannelInfo(
     logger.error(`Error fetching channel info for ${channelId}:`, error);
     return undefined;
   }
+}
+
+/** The kind of conversation a channel is: a DM, a group DM, or any other channel. */
+export function conversationKind(info: ChannelInfo): "dm" | "group" | "channel" {
+  if (info.isDm) return "dm";
+  if (info.isGroupDm) return "group";
+  return "channel";
 }
 
 /**

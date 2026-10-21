@@ -46,6 +46,11 @@ import type { SlackBlocks } from "../slack/blocks.js";
 import { extractDisplayText } from "../slack/blockText.js";
 import { buildQueryContext } from "../tools/context.js";
 import { buildClackTools } from "../tools/server.js";
+import {
+  resolveTurnConnections,
+  type TurnConnectionAccess,
+} from "../tools/pluginConnectionGate.js";
+import { getLoadedPlugins } from "../plugins-core/state.js";
 import { discoverEagerSkillPlugins, discoverSkillPluginInfo } from "../skillPlugins.js";
 import { prepareSkillsSession } from "./skillsManager.js";
 import { discoverUserSkills } from "../userSkills.js";
@@ -178,6 +183,8 @@ export interface AskClaudeOptions {
    * `attachedTopics` field is set. See the `plugin-topic-instructions` capability.
    */
   preAttachedTopics?: string[];
+  /** The turn's connection access, when the caller already resolved it. Resolved here otherwise. */
+  connectionAccess?: TurnConnectionAccess;
   /**
    * Fired exactly once the moment the run has attempted to claim its active-runs slot —
    * whether the claim succeeded or the slot was already occupied. Used by `processMessage`'s
@@ -231,6 +238,7 @@ export interface QuerySetup {
   clackTools: ClackToolsResult;
   mcpServers: Record<string, McpServerConfig>;
   mcpManager: McpServerManager;
+  connectionAccess: TurnConnectionAccess;
 }
 
 /**
@@ -266,25 +274,25 @@ export async function buildQuerySetup(
   // `prepareMcpSession` factory. We get back a manager and the pieces needed
   // to finalize the session-start mcpServers map after building the clack/
   // plugin servers below.
-  const mcpSetup = await prepareMcpSession(session, config, options?.preAttachedTopics);
-
-  const trackedMemoryKinds = await trackedMemoryKindsForRole(options?.role);
-  const systemPrompt = buildSystemPrompt({ ...options, trackedMemoryKinds });
-  const omitSkillCatalogs = shouldOmitSkillCatalogs(session.triggerType, options?.pluginManagedJob);
-  const userPrompt = buildPrompt(session, {
-    ...options,
-    mcpRegistry: mcpSetup.registry,
-    ...(omitSkillCatalogs
-      ? {}
-      : {
-          skillPluginsRegistry: config.skillPlugins,
-          userSkills: config.userSkills?.enabled
-            ? discoverUserSkills()
-                .filter((s) => !s.disabledAt)
-                .map((s) => ({ slug: s.slug, description: s.description }))
-            : undefined,
-        }),
-  });
+  // Per-turn requester userId, or session creator when turn has no requester (e.g. scheduled).
+  const userId = options?.requester?.userId ?? session.userId;
+  const role = options?.role ?? "member";
+  const [mcpSetup, connectionAccess, trackedMemoryKinds] = await Promise.all([
+    prepareMcpSession(session, config, options?.preAttachedTopics),
+    options?.connectionAccess ??
+      resolveTurnConnections(
+        {
+          userId,
+          role,
+          noRequester: options?.noRequester,
+          pluginActor: options?.pluginActor,
+          channelId: session.channelId,
+          slackClient: options?.slackClient,
+        },
+        getLoadedPlugins().results,
+      ),
+    trackedMemoryKindsForRole(options?.role),
+  ]);
 
   const skillsManager = prepareSkillsSession(
     session,
@@ -302,9 +310,8 @@ export async function buildQuerySetup(
   const maxAdditionalMessages = config.submitResponse?.maxAdditionalMessages;
 
   const toolCtx = buildQueryContext({
-    // Per-turn requester userId, or session creator when turn has no requester (e.g. scheduled).
-    userId: options?.requester?.userId ?? session.userId,
-    role: options?.role ?? "member",
+    userId,
+    role,
     noRequester: options?.noRequester,
     pluginActor: options?.pluginActor,
     session,
@@ -327,8 +334,27 @@ export async function buildQuerySetup(
     skillsManager,
     hasPendingInput,
     consumePendingPushedTexts,
+    connectionAccess,
   });
   const clackTools = buildClackTools(toolCtx);
+
+  const systemPrompt = buildSystemPrompt({ ...options, trackedMemoryKinds });
+  const omitSkillCatalogs = shouldOmitSkillCatalogs(session.triggerType, options?.pluginManagedJob);
+  const userPrompt = buildPrompt(session, {
+    ...options,
+    mcpRegistry: mcpSetup.registry,
+    connectionNotes: clackTools.connectionNotes,
+    ...(omitSkillCatalogs
+      ? {}
+      : {
+          skillPluginsRegistry: config.skillPlugins,
+          userSkills: config.userSkills?.enabled
+            ? discoverUserSkills()
+                .filter((s) => !s.disabledAt)
+                .map((s) => ({ slug: s.slug, description: s.description }))
+            : undefined,
+        }),
+  });
 
   // Hand the clack + plugin servers back to the factory. It hydrates the
   // manager's baseline and returns the merged `options.mcpServers` (baseline +
@@ -346,6 +372,7 @@ export async function buildQuerySetup(
     clackTools,
     mcpServers,
     mcpManager: mcpSetup.manager,
+    connectionAccess,
   };
 }
 
@@ -518,14 +545,22 @@ export async function askClaude(
   // before the run is constructed below. submit_response gates on this to refuse
   // finalizing while a sendUpdate push is unread.
   let runRef: ClaudeRunDriver | undefined;
-  const { reposDir, systemPrompt, userPrompt, model, clackTools, mcpServers, mcpManager } =
-    await buildQuerySetup(
-      session,
-      options,
-      () => runRef?.hasPendingInput() ?? false,
-      () => runRef?.consumePendingPushedTexts() ?? [],
-      () => runRef?.markDelivered(),
-    );
+  const {
+    reposDir,
+    systemPrompt,
+    userPrompt,
+    model,
+    clackTools,
+    mcpServers,
+    mcpManager,
+    connectionAccess,
+  } = await buildQuerySetup(
+    session,
+    options,
+    () => runRef?.hasPendingInput() ?? false,
+    () => runRef?.consumePendingPushedTexts() ?? [],
+    () => runRef?.markDelivered(),
+  );
 
   logger.debug(`Querying Claude via Agent SDK for session ${session.sessionId}...`);
 
@@ -595,7 +630,12 @@ export async function askClaude(
     registeredHandle = run;
     // Messages queued onto this run register their refs into the run's own registry.
     if (options?.availableRefs) {
-      attachRunRefs(run, { refs: options.availableRefs, session });
+      attachRunRefs(run, {
+        refs: options.availableRefs,
+        session,
+        connectionAccess,
+        ...(options.preAttachedTopics && { preAttachedTopics: options.preAttachedTopics }),
+      });
     }
   } else {
     // A registration collision means another run already owns this thread. Proceeding would

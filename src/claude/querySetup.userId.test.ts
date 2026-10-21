@@ -5,6 +5,7 @@ import type { AskClaudeOptions } from "./index.js";
 import { buildQueryContext } from "../tools/context.js";
 import type { BuildQueryContextParams } from "../tools/context.js";
 import type { QueryToolContext } from "../tools/types.js";
+import { stub } from "../testStubs.js";
 
 // Mock buildQueryContext at the boundary to capture what userId is passed.
 vi.mock("../tools/context.js", async (importOriginal) => {
@@ -70,6 +71,10 @@ vi.mock("../tools/server.js", () => ({
   })),
 }));
 
+vi.mock("../tools/pluginConnectionGate.js", () => ({
+  resolveTurnConnections: vi.fn(),
+}));
+
 vi.mock("./query.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./query.js")>();
   return { ...actual, clackSession: vi.fn<typeof actual.clackSession>() };
@@ -78,6 +83,10 @@ vi.mock("./query.js", async (importOriginal) => {
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { askClaude, buildQuerySetup } from "./index.js";
 import { prepareMcpSession } from "./mcpServerManager.js";
+import { buildClackTools } from "../tools/server.js";
+import { buildPrompt } from "./promptBuilder.js";
+import { resolveTurnConnections } from "../tools/pluginConnectionGate.js";
+import type { ClackQueryToolsResult } from "../tools/types.js";
 import { clackSession, type ClackSessionRun } from "./query.js";
 import { createRunHandle } from "./runHandle.js";
 import {
@@ -102,6 +111,16 @@ function makeSession(overrides: Partial<SessionContext> = {}): SessionContext {
     ...overrides,
   };
 }
+
+const DM_ACCESS = {
+  requesterId: "U_SPEAKER",
+  conversation: "dm" as const,
+  usableFeatures: new Set(["google:docs"]),
+};
+
+beforeEach(() => {
+  vi.mocked(resolveTurnConnections).mockReset().mockResolvedValue(DM_ACCESS);
+});
 
 function stubBuildQueryContext(): void {
   vi.mocked(buildQueryContext).mockImplementation(
@@ -232,6 +251,86 @@ describe("buildQuerySetup run-as identity", () => {
 
     expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
       expect.objectContaining({ noRequester: true, pluginActor: "trivia" }),
+    );
+  });
+});
+
+describe("buildQuerySetup connection access", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stubBuildQueryContext();
+  });
+
+  it("resolves the turn's connection access and hands it to tool assembly", async () => {
+    const session = makeSession({ channelId: "D123" });
+
+    await buildQuerySetup(
+      session,
+      { role: "dev", requester: { userId: "U_SPEAKER" }, pluginActor: "trivia" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(resolveTurnConnections).toHaveBeenCalledWith(
+      {
+        userId: "U_SPEAKER",
+        role: "dev",
+        noRequester: undefined,
+        pluginActor: "trivia",
+        channelId: "D123",
+        slackClient: undefined,
+      },
+      expect.any(Array),
+    );
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionAccess: DM_ACCESS }),
+    );
+  });
+
+  it("uses the caller's connection access without resolving it again", async () => {
+    const supplied = {
+      requesterId: "U_SPEAKER",
+      conversation: "channel" as const,
+      usableFeatures: new Set<string>(),
+    };
+
+    const setup = await buildQuerySetup(
+      makeSession(),
+      { role: "dev", connectionAccess: supplied },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(resolveTurnConnections).not.toHaveBeenCalled();
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionAccess: supplied }),
+    );
+    expect(setup.connectionAccess).toBe(supplied);
+  });
+
+  it("passes the assembled tools' connection notes to the prompt", async () => {
+    const notes = ["Google Docs (Google) is available only in a direct message with Clack."];
+    vi.mocked(buildClackTools).mockReturnValueOnce(
+      stub<ClackQueryToolsResult>({
+        mcpServers: {},
+        getStagedIntents: () => new Map(),
+        connectionNotes: notes,
+      }),
+    );
+
+    await buildQuerySetup(
+      makeSession(),
+      undefined,
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(vi.mocked(buildPrompt)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ connectionNotes: notes }),
     );
   });
 });

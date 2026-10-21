@@ -30,8 +30,22 @@ import { logger } from "../logger.js";
 import { scrub, scrubDeep } from "../secretRedaction.js";
 import { createReportStatusTool } from "./worker/reportStatus.js";
 import { withRedaction } from "./withRedaction.js";
+import {
+  NO_CONNECTION_ACCESS,
+  pluginToolTurnVerdict,
+  type TurnConnectionAccess,
+} from "./pluginConnectionGate.js";
+import { lookupCallContext } from "../connections/callContext.js";
 
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
+vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>();
+  return { ...actual, createSdkMcpServer: vi.fn(actual.createSdkMcpServer) };
+});
+vi.mock("./pluginConnectionGate.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./pluginConnectionGate.js")>();
+  return { ...actual, pluginToolTurnVerdict: vi.fn(actual.pluginToolTurnVerdict) };
+});
 vi.mock("./worker/reportStatus.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./worker/reportStatus.js")>();
   return { createReportStatusTool: vi.fn(actual.createReportStatusTool) };
@@ -688,6 +702,177 @@ describe("buildClackTools — plugin actor tier", () => {
     expect(result.toolNames).toContain("mcp__idler__dev_only");
     expect(result.toolNames).toContain("propose_change");
     expect(result.toolNames).not.toContain("admin_set_env");
+  });
+});
+
+describe("buildClackTools — connection-gated plugin tools", () => {
+  const DOCS = { provider: "google", feature: "google:docs" };
+  const DM_ACCESS: TurnConnectionAccess = {
+    requesterId: "U1",
+    conversation: "dm",
+    usableFeatures: new Set(["google:docs"]),
+  };
+
+  function textTool(name: string) {
+    return tool(name, name, { q: z.string() }, async () => ({
+      content: [{ type: "text" as const, text: "document text" }],
+    }));
+  }
+
+  function googlePlugin(
+    gated: Array<{ name: string; redact?: RegisteredTool["redact"] }>,
+  ): PluginLoadResult {
+    const plain = textTool("ping");
+    const gatedDefs = gated.map((entry) => textTool(entry.name));
+    const plugin = stubPlugin("google", [plain, ...gatedDefs]);
+    plugin.tools = plugin.tools.map((registered, index) => {
+      const entry = gated[index - 1];
+      if (entry === undefined) return registered;
+      return {
+        ...registered,
+        requiresConnection: DOCS,
+        ...(entry.redact && { redact: entry.redact }),
+      };
+    });
+    return plugin;
+  }
+
+  /** The tool definitions the plugin's default server was last created with. */
+  function defaultServerTools(name: string): SdkMcpToolDefinition<AnyZodRawShape>[] {
+    const calls = vi.mocked(createSdkMcpServer).mock.calls.filter(([opts]) => opts.name === name);
+    const last = calls.at(-1);
+    assert.ok(last, `expected a ${name} server`);
+    return last[0].tools ?? [];
+  }
+
+  beforeEach(() => {
+    vi.mocked(pluginToolTurnVerdict).mockReset();
+  });
+
+  afterEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+
+  it("registers a gated tool whose feature is usable, with its result redacted by default", () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+    setLoadedPlugins({ results: [googlePlugin([{ name: "search_docs" }])] });
+
+    const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+
+    expect(pluginToolTurnVerdict).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "google" }),
+      expect.objectContaining({ name: "search_docs", requiresConnection: DOCS }),
+      expect.objectContaining({ attachedIntegrations: [], preAttachedTopics: [] }),
+      DM_ACCESS,
+    );
+    expect(result.toolNames).toContain("mcp__google__search_docs");
+    expect(result.toolRedactions.get("mcp__google__search_docs")).toEqual({ result: true });
+    expect(result.toolRedactions.has("mcp__google__ping")).toBe(false);
+    expect(result.connectionNotes).toEqual([]);
+  });
+
+  it("keeps a gated tool's explicit result: false and its declared args", () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+    setLoadedPlugins({
+      results: [googlePlugin([{ name: "search_docs", redact: { args: ["q"], result: false } }])],
+    });
+
+    const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+
+    expect(result.toolRedactions.get("mcp__google__search_docs")).toEqual({
+      args: ["q"],
+      result: false,
+    });
+  });
+
+  it("registers one connect stub per feature in place of its tools", async () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({
+      kind: "stub",
+      stubName: "connect_google_docs",
+      message: "connect from the Home Tab",
+    });
+    setLoadedPlugins({
+      results: [googlePlugin([{ name: "search_docs" }, { name: "read_doc" }])],
+    });
+
+    const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+
+    const googleNames = result.toolNames.filter((name) => name.startsWith("mcp__google__"));
+    expect(googleNames).toEqual(["mcp__google__ping", "mcp__google__connect_google_docs"]);
+    const stubTool = defaultServerTools("google").find((t) => t.name === "connect_google_docs");
+    assert.ok(stubTool);
+    const out = await stubTool.handler({}, {});
+    expect(out.content).toEqual([
+      { type: "text", text: JSON.stringify("connect from the Home Tab") },
+    ]);
+  });
+
+  it("leaves gated tools out and collects one note per feature", () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({
+      kind: "absent",
+      note: "Google Docs (Google) is available only in a direct message with Clack.",
+    });
+    setLoadedPlugins({
+      results: [googlePlugin([{ name: "search_docs" }, { name: "read_doc" }])],
+    });
+
+    const result = buildClackTools(
+      makeQueryCtx({ connectionAccess: { ...DM_ACCESS, conversation: "channel" } }),
+    );
+
+    expect(result.toolNames).not.toContain("mcp__google__search_docs");
+    expect(result.toolNames).not.toContain("mcp__google__read_doc");
+    expect(result.connectionNotes).toEqual([
+      "Google Docs (Google) is available only in a direct message with Clack.",
+    ]);
+  });
+
+  it("hands each plugin handler a turn context that is live only during the call", async () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+    const seen: unknown[] = [];
+    const searchDocs = tool("search_docs", "search", { q: z.string() }, async (_args, extra) => {
+      seen.push(extra);
+      expect(lookupCallContext(extra)).toEqual({
+        requesterId: "U1",
+        conversation: "dm",
+        pluginName: "google",
+        feature: "google:docs",
+      });
+      return { content: [{ type: "text" as const, text: "ok" }] };
+    });
+    const plugin = stubPlugin("google", [searchDocs]);
+    plugin.tools = plugin.tools.map((t) => ({ ...t, requiresConnection: DOCS }));
+    setLoadedPlugins({ results: [plugin] });
+
+    buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+    const wrapped = defaultServerTools("google").find((t) => t.name === "search_docs");
+    assert.ok(wrapped);
+    await wrapped.handler({ q: "x" }, { sdkExtra: true });
+
+    expect(seen).toEqual([{ requesterId: "U1", conversation: "dm", callId: expect.any(String) }]);
+    expect(lookupCallContext(seen[0])).toBeUndefined();
+  });
+
+  it("gives a turn without connection access no requester and no conversation", async () => {
+    const seen: unknown[] = [];
+    const ping = tool("ping", "ping", { q: z.string() }, async (_args, extra) => {
+      seen.push(extra);
+      return { content: [{ type: "text" as const, text: "ok" }] };
+    });
+    setLoadedPlugins({ results: [stubPlugin("google", [ping])] });
+
+    buildClackTools(makeQueryCtx());
+    const wrapped = defaultServerTools("google").find((t) => t.name === "ping");
+    assert.ok(wrapped);
+    await wrapped.handler({ q: "x" }, {});
+
+    expect(seen).toEqual([{ requesterId: null, conversation: "none", callId: expect.any(String) }]);
+    expect(pluginToolTurnVerdict).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ name: "ping" }),
+      expect.anything(),
+      NO_CONNECTION_ACCESS,
+    );
   });
 });
 

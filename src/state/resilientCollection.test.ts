@@ -200,6 +200,24 @@ describe("loadResilientCollection + freeze lifecycle", () => {
     expect(isFrozen(path())).toBe(true);
   });
 
+  it("writes the snapshot with the injected writer when one is given", async () => {
+    await writeFile(path(), "{ not json");
+    const writeSnapshot = vi.fn<(p: string, data: string) => Promise<void>>().mockResolvedValue();
+    const result = await loadResilientCollection<Entry>({
+      path: path(),
+      source: "test store",
+      kind: "array",
+      collectionKey: "rules",
+      entrySchema: entryZod,
+      readFile: readUtf8,
+      writeSnapshot,
+    });
+    expect(result.frozen).toBe(true);
+    expect(writeSnapshot).toHaveBeenCalledWith(expect.stringContaining(".corrupt-"), "{ not json");
+    const files = await readdir(tempDir);
+    expect(files.some((f) => f.includes(".corrupt-"))).toBe(false);
+  });
+
   it("clears the freeze on a later clean load and resumes writes", async () => {
     await writeFile(path(), "broken");
     await load(readUtf8);

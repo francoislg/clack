@@ -26,6 +26,17 @@ import type { AskClaudeOptions } from "../../claude/index.js";
 import type { UserRecord } from "../../userRegistry.js";
 import { stub } from "../../testStubs.js";
 import { t } from "../../i18n/t.js";
+import {
+  NO_CONNECTION_ACCESS,
+  type TurnConnectionAccess,
+} from "../../tools/pluginConnectionGate.js";
+import type { PluginLoadResult } from "../../plugins-sdk/sdk.js";
+
+const DM_ACCESS: TurnConnectionAccess = {
+  requesterId: "U001",
+  conversation: "dm",
+  usableFeatures: new Set(["google:docs"]),
+};
 
 function makeUserRecord(overrides: Partial<UserRecord> & { userId: string }): UserRecord {
   return { displayName: "", lastFetched: 0, ...overrides };
@@ -125,6 +136,9 @@ const mockAppendUserMessage = vi.fn<CoreDeps["appendUserMessage"]>(async () => n
 const mockTrackQueuedAck = vi.fn<CoreDeps["trackQueuedAck"]>();
 const mockGetRole = vi.fn<CoreDeps["getRole"]>();
 const mockResolveSlackRefs = vi.fn<CoreDeps["resolveSlackRefs"]>();
+const mockResolveTurnConnections = vi.fn<CoreDeps["resolveTurnConnections"]>();
+const mockTurnPluginToolNames = vi.fn<CoreDeps["turnPluginToolNames"]>();
+const mockGetLoadedPlugins = vi.fn<CoreDeps["getLoadedPlugins"]>();
 
 function makeDeps(): CoreDeps {
   return {
@@ -153,6 +167,9 @@ function makeDeps(): CoreDeps {
     enqueueTurn,
     getRole: mockGetRole,
     resolveSlackRefs: mockResolveSlackRefs,
+    resolveTurnConnections: mockResolveTurnConnections,
+    turnPluginToolNames: mockTurnPluginToolNames,
+    getLoadedPlugins: mockGetLoadedPlugins,
   };
 }
 
@@ -184,6 +201,12 @@ function resetAllMocks() {
   // Reset to defaults
   mockGetRole.mockImplementation(async () => "dev");
   mockResolveSlackRefs.mockImplementation(async () => []);
+  mockResolveTurnConnections.mockReset();
+  mockResolveTurnConnections.mockResolvedValue(NO_CONNECTION_ACCESS);
+  mockTurnPluginToolNames.mockReset();
+  mockTurnPluginToolNames.mockReturnValue(new Set());
+  mockGetLoadedPlugins.mockReset();
+  mockGetLoadedPlugins.mockReturnValue({ results: [] });
   mockFindSessionByThread.mockImplementation(async () => null);
   mockCreateSession.mockImplementation(async () => makeSession());
   mockGetSession.mockImplementation(async () => makeSession());
@@ -1206,6 +1229,7 @@ describe("processMessage — Slack reference registry", () => {
     );
 
     const gates = { listsMode: "read", canvasesMode: "write" };
+    const registeredTools = new Set<string>();
     const req = { client, userId: "U001", role: "dev", noRequester: false, session };
     expect(mockResolveSlackRefs.mock.calls).toEqual([
       [
@@ -1215,16 +1239,119 @@ describe("processMessage — Slack reference registry", () => {
           files: undefined,
           fromCurrentMessage: true,
           gates,
+          registeredTools,
         },
       ],
-      [req, { text: "see the canvas", files: [triggerCanvas], fromCurrentMessage: false, gates }],
-      [req, { files: [triggerCanvas], fromCurrentMessage: false, gates }],
-      [req, { text: "a screenshot", files: [threadImage], fromCurrentMessage: false, gates }],
-      [req, { files: [lateList], fromCurrentMessage: true, gates }],
+      [
+        req,
+        {
+          text: "see the canvas",
+          files: [triggerCanvas],
+          fromCurrentMessage: false,
+          gates,
+          registeredTools,
+        },
+      ],
+      [req, { files: [triggerCanvas], fromCurrentMessage: false, gates, registeredTools }],
+      [
+        req,
+        {
+          text: "a screenshot",
+          files: [threadImage],
+          fromCurrentMessage: false,
+          gates,
+          registeredTools,
+        },
+      ],
+      [req, { files: [lateList], fromCurrentMessage: true, gates, registeredTools }],
     ]);
     const availableRefs = mockExecuteAndDeliver.mock.calls[0]![0].claudeOptions.availableRefs;
     expect(availableRefs?.get("F0BSE12AF7Z")).toBe(currentRef);
     expect(availableRefs?.get("F0IMAGE01")).toEqual(earlierRef);
+  });
+
+  it("passes the turn's registered plugin tool names into ref resolution", async () => {
+    const session = makeSession({ attachedIntegrations: ["google:admin"] });
+    mockFindSessionByThread.mockImplementation(async () => session);
+    mockCreateSession.mockImplementation(async () => session);
+    mockUpdateThreadContext.mockImplementation(async () => session);
+    mockGetSession.mockImplementation(async () => session);
+    mockUpdateSession.mockImplementation(async () => session);
+    const tools = new Set(["read_doc"]);
+    const plugins = [stub<PluginLoadResult>({ name: "google" })];
+    mockGetLoadedPlugins.mockReturnValue({ results: plugins });
+    mockResolveTurnConnections.mockResolvedValue(DM_ACCESS);
+    mockTurnPluginToolNames.mockReturnValue(tools);
+    const client = makeClient();
+
+    await processMessage(
+      makeParams({ client, triggerType: "directMessages", threadTs: "1.0" }),
+      makeDeps(),
+    );
+
+    expect(mockResolveTurnConnections).toHaveBeenCalledTimes(1);
+    expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+      {
+        userId: "U001",
+        role: "dev",
+        noRequester: false,
+        channelId: session.channelId,
+        slackClient: client,
+      },
+      plugins,
+    );
+    expect(mockTurnPluginToolNames).toHaveBeenCalledWith(
+      plugins,
+      {
+        role: "dev",
+        attachedIntegrations: ["google:admin"],
+        preAttachedTopics: expect.arrayContaining(["response-rendering"]),
+      },
+      DM_ACCESS,
+    );
+    expect(mockResolveSlackRefs).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ registeredTools: tools }),
+    );
+    expect(mockExecuteAndDeliver.mock.calls[0]![0].claudeOptions.connectionAccess).toBe(DM_ACCESS);
+  });
+
+  it("passes the turn's registered plugin tool names into a queued message's refs", async () => {
+    const THREAD = "1700000000.000444";
+    const handle = fakeRunHandle(vi.fn<(text: string) => Promise<void>>(async () => {}));
+    registerActiveRun({ channelId: "C001", threadTs: THREAD, requester: "U001" }, handle);
+    const liveSession = makeSession({ sessionId: "live", attachedIntegrations: ["google:admin"] });
+    attachRunRefs(handle, {
+      refs: new Map(),
+      session: liveSession,
+      connectionAccess: DM_ACCESS,
+      preAttachedTopics: ["google:management"],
+    });
+    const plugins = [stub<PluginLoadResult>({ name: "google" })];
+    mockGetLoadedPlugins.mockReturnValue({ results: plugins });
+    const tools = new Set(["read_doc", "manage"]);
+    mockTurnPluginToolNames.mockReturnValue(tools);
+    const client = makeClient();
+
+    await processMessage(
+      makeParams({ client, triggerType: "directMessages", threadTs: THREAD, messageText: "x" }),
+      makeDeps(),
+    );
+
+    expect(mockResolveTurnConnections).not.toHaveBeenCalled();
+    expect(mockTurnPluginToolNames).toHaveBeenCalledWith(
+      plugins,
+      {
+        role: "dev",
+        attachedIntegrations: ["google:admin"],
+        preAttachedTopics: ["google:management"],
+      },
+      DM_ACCESS,
+    );
+    expect(mockResolveSlackRefs).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ registeredTools: tools }),
+    );
   });
 
   it("defaults the reader gates to off when lists and canvases are unset", async () => {
@@ -1257,6 +1384,7 @@ describe("processMessage — Slack reference registry", () => {
       files: [attached],
       fromCurrentMessage: true,
       gates: { listsMode: "off", canvasesMode: "off" },
+      registeredTools: new Set(),
     });
     expect("text" in input).toBe(false);
   });
@@ -1300,6 +1428,7 @@ describe("processMessage — Slack reference registry", () => {
         files: [image],
         fromCurrentMessage: true,
         gates: { listsMode: "off", canvasesMode: "off" },
+        registeredTools: new Set(),
       },
     );
     expect(liveRefs.get("F0IMAGE01")).toBe(imageRef);

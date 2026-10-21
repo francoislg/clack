@@ -17,6 +17,24 @@ import { createTestClackSdk } from "../testHelpers.js";
 import type { ClackSdkDeps, AttentionLevel, ThreadEngagementOrigin } from "../sdk.js";
 import type { RolesConfig } from "../../roles.js";
 import type { CronJob } from "../../cronJobs.js";
+import {
+  registerConnectionFeature,
+  registerConnectionProvider,
+  type ConnectionProviderSpec,
+} from "../../connections/registry.js";
+import { connectionsFetch } from "../../connections/fetch.js";
+import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
+
+vi.mock("../../connections/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connections/registry.js")>()),
+  registerConnectionProvider: vi.fn(),
+  registerConnectionFeature: vi.fn(),
+}));
+vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
+vi.mock("../../slack/pluginRefKinds.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../slack/pluginRefKinds.js")>()),
+  registerPluginRefKind: vi.fn(),
+}));
 
 const EMPTY_ROLES: RolesConfig = { owner: null, admins: [], devs: [] };
 
@@ -321,6 +339,108 @@ describe("ClackSdk", () => {
       sdk.registerTool("admin", open, "Open label");
       const result = harvest();
       assert.equal(result.tools[0].serverKey, undefined);
+    });
+  });
+
+  describe("connection-gated tools", () => {
+    function docsTool(name: string) {
+      return tool(name, name, { q: z.string() }, async () => ({
+        content: [{ type: "text" as const, text: "ok" }],
+      }));
+    }
+
+    it("records the required connection with the plugin's full feature id", () => {
+      const { sdk, harvest } = makeSdk("google");
+      sdk.registerTool("member", docsTool("search_docs"), "Searching docs", {
+        requires: { connection: { provider: "google", feature: "docs" } },
+      });
+      const handle = sdk.registerMcpServer("admin", { description: "admin" });
+      handle.registerTool("admin", docsTool("audit_docs"), "Auditing", {
+        requires: { connection: { provider: "google", feature: "audit" } },
+      });
+
+      const [searchDocs, auditDocs] = harvest().tools;
+      expect(searchDocs?.requiresConnection).toEqual({
+        provider: "google",
+        feature: "google:docs",
+      });
+      expect(auditDocs?.requiresConnection).toEqual({
+        provider: "google",
+        feature: "google:audit",
+      });
+    });
+
+    it("records a tool's declared redaction and no connection when none is required", () => {
+      const { sdk, harvest } = makeSdk("google");
+      sdk.registerTool("member", { ...docsTool("ping"), redact: { args: ["q"] } }, "Pinging");
+
+      const [ping] = harvest().tools;
+      expect(ping?.redact).toEqual({ args: ["q"] });
+      expect(ping?.requiresConnection).toBeUndefined();
+    });
+  });
+
+  describe("connections and reference kinds", () => {
+    const PROVIDER = stub<ConnectionProviderSpec>({ key: "google" });
+
+    it("registers providers and features under the plugin's own name", () => {
+      vi.mocked(registerConnectionProvider).mockReturnValue({ ok: true });
+      vi.mocked(registerConnectionFeature).mockReturnValue({ ok: false, error: "nope" });
+      const { sdk } = makeSdk("google");
+      const feature = { provider: "google", key: "docs", label: "Docs", scopes: ["s"] };
+
+      const provider = sdk.registerConnectionProvider(PROVIDER);
+      const featureResult = sdk.registerConnectionFeature(feature);
+
+      expect(registerConnectionProvider).toHaveBeenCalledWith("google", PROVIDER);
+      expect(registerConnectionFeature).toHaveBeenCalledWith("google", feature);
+      expect(provider).toEqual({ ok: true });
+      expect(featureResult).toEqual({ ok: false, error: "nope" });
+    });
+
+    it("fetches through core with the plugin's own name", async () => {
+      vi.mocked(connectionsFetch).mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: [],
+        body: "{}",
+      });
+      const { sdk } = makeSdk("google");
+      const ctx = { callId: "c" };
+      const init = { method: "POST", body: "x" };
+
+      const result = await sdk.connections.fetch(ctx, "google", "https://a.example.com/x", init);
+
+      expect(connectionsFetch).toHaveBeenCalledWith(
+        "google",
+        ctx,
+        "google",
+        "https://a.example.com/x",
+        init,
+      );
+      expect(result).toEqual({ ok: true, status: 200, headers: [], body: "{}" });
+    });
+
+    it("registers a reference kind whose reader must be one of the plugin's tools", () => {
+      vi.mocked(registerPluginRefKind).mockReturnValue({ ok: true });
+      const { sdk } = makeSdk("google");
+      sdk.registerTool(
+        "member",
+        tool("read_doc", "read", { url: z.string() }, async () => ({
+          content: [{ type: "text" as const, text: "ok" }],
+        })),
+        "Reading",
+      );
+      const spec = { key: "doc", pattern: /docs\/d\/([\w-]+)/, reader: "read_doc", mustOpen: true };
+
+      const result = sdk.registerRefKind(spec);
+
+      expect(result).toEqual({ ok: true });
+      const [pluginName, passedSpec, ownsTool] = vi.mocked(registerPluginRefKind).mock.calls[0]!;
+      expect(pluginName).toBe("google");
+      expect(passedSpec).toBe(spec);
+      expect(ownsTool("read_doc")).toBe(true);
+      expect(ownsTool("other_tool")).toBe(false);
     });
   });
 

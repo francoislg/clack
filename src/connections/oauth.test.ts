@@ -1,0 +1,420 @@
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
+import {
+  completeConnect,
+  resetPendingConnectsForTesting,
+  revokeConnection,
+  startConnect,
+} from "./oauth.js";
+import {
+  getFeature,
+  getProvider,
+  type RegisteredFeature,
+  type RegisteredProvider,
+} from "./registry.js";
+import { readSecretsKey } from "./secretsKey.js";
+import {
+  connectionKey,
+  deleteConnection,
+  getConnection,
+  upsertConnection,
+  type ConnectionGrant,
+} from "./store.js";
+import {
+  clientCredentials,
+  postTokenEndpoint,
+  TokenEndpointError,
+  type TokenResponse,
+} from "./tokenEndpoint.js";
+import { forgetAccessToken } from "./tokens.js";
+
+vi.mock("./registry.js", () => ({ getProvider: vi.fn(), getFeature: vi.fn() }));
+vi.mock("./store.js", () => ({
+  connectionKey: vi.fn(),
+  getConnection: vi.fn(),
+  upsertConnection: vi.fn(),
+  deleteConnection: vi.fn(),
+}));
+vi.mock("./crypto.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./crypto.js")>()),
+  encryptSecret: vi.fn(),
+  decryptSecret: vi.fn(),
+}));
+vi.mock("./secretsKey.js", () => ({ readSecretsKey: vi.fn() }));
+vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./tokenEndpoint.js")>()),
+  postTokenEndpoint: vi.fn(),
+  clientCredentials: vi.fn(),
+}));
+vi.mock("./tokens.js", () => ({ forgetAccessToken: vi.fn() }));
+vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
+
+const KEY = Buffer.alloc(32, 1);
+const AAD = "aad-U1-google";
+const START = new Date("2026-10-21T12:00:00.000Z");
+const SEALED: SealedSecret = { iv: "bmV3", ciphertext: "bmV3", tag: "bmV3" };
+const OLD_SEALED: SealedSecret = { iv: "b2xk", ciphertext: "b2xk", tag: "b2xk" };
+
+const PROVIDER: RegisteredProvider = {
+  ownerPlugin: "google",
+  spec: {
+    key: "google",
+    label: "Google",
+    authorizeUrl: "https://accounts.example.com/auth",
+    tokenUrl: "https://oauth.example.com/token",
+    revokeUrl: "https://oauth.example.com/revoke",
+    clientIdKey: "CLIENT_ID",
+    clientSecretKey: "CLIENT_SECRET",
+    baseScopes: ["openid", "email"],
+    authorizeParams: [["access_type", "offline"]],
+    account: { emailClaim: "email", require: [{ claim: "hd", equals: "example.com" }] },
+    apiHosts: ["api.example.com"],
+  },
+};
+
+const FEATURES: { [id: string]: RegisteredFeature } = {
+  "google:docs": {
+    id: "google:docs",
+    provider: "google",
+    ownerPlugin: "google",
+    key: "docs",
+    label: "Docs",
+    scopes: ["docs.read"],
+  },
+  "google:drive": {
+    id: "google:drive",
+    provider: "google",
+    ownerPlugin: "google",
+    key: "drive",
+    label: "Drive",
+    scopes: ["drive.read"],
+  },
+};
+
+function idToken(claims: object): string {
+  return `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+}
+
+function tokenResponse(overrides: Partial<TokenResponse> = {}): TokenResponse {
+  return {
+    access_token: "access-1",
+    refresh_token: "refresh-1",
+    expires_in: 3600,
+    scope: "openid email docs.read",
+    id_token: idToken({ email: "u1@example.com", hd: "example.com" }),
+    ...overrides,
+  };
+}
+
+function existingGrant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
+  return {
+    userId: "U1",
+    provider: "google",
+    account: "u1@example.com",
+    scopes: ["openid", "email", "docs.read"],
+    features: ["google:docs"],
+    contexts: ["dm"],
+    status: "active",
+    connectedAt: "2026-10-01T00:00:00.000Z",
+    secret: OLD_SEALED,
+    ...overrides,
+  };
+}
+
+async function start(featureIds: string[] = ["google:docs"], userId = "U1") {
+  const { url } = await startConnect(userId, "google", featureIds);
+  const parsed = new URL(url);
+  return { url: parsed, state: parsed.searchParams.get("state") ?? "" };
+}
+
+function redirect(state: string, code = "code-1"): string {
+  return `http://127.0.0.1/?state=${state}&code=${code}&scope=openid`;
+}
+
+describe("oauth", () => {
+  let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+    resetPendingConnectsForTesting();
+    fetchMock = vi.fn<typeof fetch>();
+    vi.mocked(getProvider).mockReturnValue(PROVIDER);
+    vi.mocked(getFeature).mockImplementation((id) => FEATURES[id]);
+    vi.mocked(connectionKey).mockReturnValue(AAD);
+    vi.mocked(getConnection).mockResolvedValue(null);
+    vi.mocked(upsertConnection).mockResolvedValue(true);
+    vi.mocked(deleteConnection).mockResolvedValue(true);
+    vi.mocked(readSecretsKey).mockReturnValue(KEY);
+    vi.mocked(encryptSecret).mockReturnValue(SEALED);
+    vi.mocked(decryptSecret).mockReturnValue("old-refresh");
+    vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid", clientSecret: "csecret" });
+    vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("startConnect", () => {
+    it("builds the consent URL with PKCE, state, scopes and authorize params", async () => {
+      const { url, state } = await start();
+      expect(`${url.origin}${url.pathname}`).toBe("https://accounts.example.com/auth");
+      const params = url.searchParams;
+      expect(params.get("response_type")).toBe("code");
+      expect(params.get("client_id")).toBe("cid");
+      expect(params.get("redirect_uri")).toBe("http://127.0.0.1");
+      expect(params.get("scope")).toBe("openid email docs.read");
+      expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(params.get("code_challenge_method")).toBe("S256");
+      expect(params.get("access_type")).toBe("offline");
+
+      await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      const exchange = vi.mocked(postTokenEndpoint).mock.calls[0]?.[1];
+      const verifier = exchange?.get("code_verifier") ?? "";
+      expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(params.get("code_challenge")).toBe(
+        createHash("sha256").update(verifier).digest("base64url"),
+      );
+    });
+
+    it("adds the scopes of the existing grant's features, deduped", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { url } = await start(["google:drive", "google:docs"]);
+      expect(url.searchParams.get("scope")).toBe("openid email drive.read docs.read");
+    });
+
+    it("refuses an unknown feature", async () => {
+      await expect(startConnect("U1", "google", ["google:mail"])).rejects.toThrow(/google:mail/);
+    });
+  });
+
+  describe("completeConnect", () => {
+    it("refuses text without code or state and keeps the pending state", async () => {
+      const { state } = await start();
+      await expect(
+        completeConnect("U1", `http://127.0.0.1/?state=${state}`, { fetch: fetchMock }),
+      ).resolves.toEqual({ ok: false, reason: "not_redirect" });
+      await expect(completeConnect("U1", "not a url", { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "not_redirect",
+      });
+      await expect(
+        completeConnect("U1", redirect(state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
+    it("refuses an unknown state", async () => {
+      await expect(completeConnect("U1", redirect("nope"), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "unknown_state",
+      });
+    });
+
+    it("refuses a replayed state", async () => {
+      const { state } = await start();
+      await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "unknown_state",
+      });
+    });
+
+    it("refuses a state older than 10 minutes and drops it", async () => {
+      const { state } = await start();
+      vi.advanceTimersByTime(10 * 60_000 + 1);
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "expired_state",
+      });
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "unknown_state",
+      });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+    });
+
+    it("refuses another user's state and invalidates it", async () => {
+      const { state } = await start();
+      await expect(completeConnect("U2", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "wrong_user",
+      });
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "unknown_state",
+      });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+    });
+
+    it("refuses without a secrets key", async () => {
+      const { state } = await start();
+      vi.mocked(readSecretsKey).mockReturnValue(null);
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "no_key",
+      });
+      expect(upsertConnection).not.toHaveBeenCalled();
+    });
+
+    it("returns exchange_failed when the token endpoint rejects the code", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockRejectedValue(
+        new TokenEndpointError("refused", "invalid_grant", 400),
+      );
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "exchange_failed",
+      });
+      expect(upsertConnection).not.toHaveBeenCalled();
+    });
+
+    it("revokes the token and refuses when an account check fails", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockResolvedValue(
+        tokenResponse({ id_token: idToken({ email: "me@gmail.com", hd: "gmail.com" }) }),
+      );
+      fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "account_check_failed",
+      });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(url).toBe("https://oauth.example.com/revoke");
+      expect(String(init?.body)).toBe("token=refresh-1");
+      expect(upsertConnection).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the response has no id token", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      fetchMock.mockRejectedValue(new Error("network down"));
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "account_check_failed",
+      });
+    });
+
+    it("exchanges the code and stores an active DM grant", async () => {
+      const { state } = await start();
+      const result = await completeConnect(
+        "U1",
+        `<${redirect(state, "the-code")}|http://127.0.0.1/?state=…>`,
+        { fetch: fetchMock },
+      );
+      const expected: ConnectionGrant = {
+        userId: "U1",
+        provider: "google",
+        account: "u1@example.com",
+        scopes: ["openid", "email", "docs.read"],
+        features: ["google:docs"],
+        contexts: ["dm"],
+        status: "active",
+        connectedAt: START.toISOString(),
+        secret: SEALED,
+      };
+      expect(result).toEqual({ ok: true, grant: expected });
+      expect(upsertConnection).toHaveBeenCalledWith(expected);
+      expect(connectionKey).toHaveBeenCalledWith("U1", "google");
+      expect(encryptSecret).toHaveBeenCalledWith("refresh-1", KEY, AAD);
+
+      const [provider, params, deps] = vi.mocked(postTokenEndpoint).mock.calls[0] ?? [];
+      expect(provider).toBe("google");
+      expect(params?.get("grant_type")).toBe("authorization_code");
+      expect(params?.get("code")).toBe("the-code");
+      expect(params?.get("redirect_uri")).toBe("http://127.0.0.1");
+      expect(deps).toEqual({ fetch: fetchMock });
+      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+    });
+
+    it("drops a feature whose scope was declined", async () => {
+      const { state } = await start(["google:docs", "google:drive"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(
+        tokenResponse({ scope: "openid email drive.read" }),
+      );
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({
+        ok: true,
+        grant: { features: ["google:drive"], scopes: ["openid", "email", "drive.read"] },
+      });
+    });
+
+    it("falls back to the requested scopes when the response names none", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ scope: undefined }));
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({
+        ok: true,
+        grant: { features: ["google:docs"], scopes: ["openid", "email", "docs.read"] },
+      });
+    });
+
+    it("adds a feature to an existing grant (union)", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { state } = await start(["google:drive"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(
+        tokenResponse({ scope: "openid email docs.read drive.read" }),
+      );
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({
+        ok: true,
+        grant: {
+          features: ["google:docs", "google:drive"],
+          scopes: ["openid", "email", "docs.read", "drive.read"],
+          secret: SEALED,
+        },
+      });
+    });
+
+    it("returns exchange_failed on a first connect without a refresh token", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ refresh_token: undefined }));
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "exchange_failed",
+      });
+      expect(upsertConnection).not.toHaveBeenCalled();
+    });
+
+    it("keeps the existing sealed secret when no refresh token is returned", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { state } = await start(["google:docs"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ refresh_token: undefined }));
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({ ok: true, grant: { secret: OLD_SEALED } });
+      expect(encryptSecret).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("revokeConnection", () => {
+    it("posts the decrypted refresh token to the revoke endpoint, then deletes", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+      await revokeConnection("U1", "google", { fetch: fetchMock });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(url).toBe("https://oauth.example.com/revoke");
+      expect(String(init?.body)).toBe("token=old-refresh");
+      expect(connectionKey).toHaveBeenCalledWith("U1", "google");
+      expect(decryptSecret).toHaveBeenCalledWith(OLD_SEALED, KEY, AAD);
+      expect(deleteConnection).toHaveBeenCalledWith("U1", "google");
+      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+    });
+
+    it("still deletes when the revoke call fails", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      fetchMock.mockRejectedValue(new Error("timeout"));
+      await expect(revokeConnection("U1", "google", { fetch: fetchMock })).resolves.toBeUndefined();
+      expect(deleteConnection).toHaveBeenCalledWith("U1", "google");
+      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+    });
+
+    it("still deletes when the revoke endpoint returns an error status", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+      await revokeConnection("U1", "google", { fetch: fetchMock });
+      expect(deleteConnection).toHaveBeenCalledWith("U1", "google");
+    });
+  });
+});

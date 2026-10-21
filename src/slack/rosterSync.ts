@@ -21,6 +21,8 @@ export interface RosterSyncDeps {
   fileExists: (path: string) => Promise<boolean>;
   upsertRosterMembers: (members: RosterMember[]) => Promise<void>;
   now: () => number;
+  /** Called once per completed sync with the ids of deleted (deactivated) human members, when any. */
+  onDeletedMembers?: (userIds: string[]) => Promise<void>;
 }
 
 export const defaultRosterSyncDeps: RosterSyncDeps = {
@@ -80,8 +82,22 @@ async function writeSyncedAt(syncedAt: number): Promise<void> {
 // Sync
 // ============================================================================
 
-function isRealMember(member: { deleted?: boolean; is_bot?: boolean; id?: string }): boolean {
-  return !member.deleted && !member.is_bot && member.id !== "USLACKBOT";
+interface MemberFlags {
+  deleted?: boolean;
+  is_bot?: boolean;
+  id?: string;
+}
+
+function isHumanMember(member: MemberFlags): boolean {
+  return !member.is_bot && !!member.id && member.id !== "USLACKBOT";
+}
+
+function isRealMember(member: MemberFlags): boolean {
+  return !member.deleted && isHumanMember(member);
+}
+
+function isDeletedMember(member: MemberFlags): boolean {
+  return !!member.deleted && isHumanMember(member);
 }
 
 function toRosterMember(member: {
@@ -107,6 +123,7 @@ let inFlight: Promise<void> | null = null;
 
 async function runSync(client: App["client"]): Promise<void> {
   const members: RosterMember[] = [];
+  const deletedIds: string[] = [];
   let cursor: string | undefined;
 
   do {
@@ -117,6 +134,7 @@ async function runSync(client: App["client"]): Promise<void> {
     }
     for (const member of result.members) {
       if (isRealMember(member)) members.push(toRosterMember(member));
+      else if (isDeletedMember(member) && member.id) deletedIds.push(member.id);
     }
     cursor = result.response_metadata?.next_cursor || undefined;
   } while (cursor);
@@ -124,6 +142,14 @@ async function runSync(client: App["client"]): Promise<void> {
   await deps.upsertRosterMembers(members);
   await writeSyncedAt(deps.now());
   logger.debug(`Roster sync: upserted ${members.length} members into the registry`);
+
+  if (deps.onDeletedMembers && deletedIds.length > 0) {
+    try {
+      await deps.onDeletedMembers(deletedIds);
+    } catch (error) {
+      logger.error(`Roster sync: onDeletedMembers hook failed: ${error}`);
+    }
+  }
 }
 
 /** Force a full-roster sync now, coalescing with any in-flight sync. */

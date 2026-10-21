@@ -176,6 +176,8 @@ export interface PromptOptions {
    * then shows Slack identity only.
    */
   requester?: RequesterIdentity;
+  /** Connection features usable only in a DM with Clack, one line each (from tool assembly). */
+  connectionNotes?: readonly string[];
 }
 
 /** The current turn's speaker identity, for the `QUESTION:` attribution. See
@@ -536,6 +538,9 @@ function referencedItemLine(ref: SlackRef): string {
     const thread = ref.threadTs === undefined ? "" : `, thread ts ${ref.threadTs}`;
     return `- [${ref.label}] channel ${ref.channelId}, ts ${ref.ts}${thread} (id: ${ref.id}) → ${ref.reader}`;
   }
+  if (ref.type === "plugin") {
+    return `- ${ref.label} ${ref.url} — read with ${readerCall(ref)}`;
+  }
   if (ref.inaccessible) {
     return `- [Slack file] (id: ${ref.id}) — the requester can't access it; say so, never guess its contents`;
   }
@@ -546,7 +551,12 @@ function referencedItemLine(ref: SlackRef): string {
   }
   const title = ref.name === undefined ? "" : ` "${ref.name}"`;
   const item = ref.itemId === undefined ? "" : ` (item ${ref.itemId})`;
-  return `- ${ref.label}${title}${item} — read with ${ref.reader}(${ref.id})`;
+  return `- ${ref.label}${title}${item} — read with ${readerCall(ref)}`;
+}
+
+/** The reader call for a ref: a plugin ref is read by its URL, every other ref by its id. */
+function readerCall(ref: SlackRef): string {
+  return `${ref.reader}(${ref.type === "plugin" ? ref.url : ref.id})`;
 }
 
 /** A current-message ref Claude must open before answering. */
@@ -582,7 +592,7 @@ export function renderReferencedSlackItems(registry: Map<string, SlackRef> | und
 
   const required = current.filter(mustOpenNow);
   if (required.length > 0) {
-    const calls = required.map((ref) => `${ref.reader}(${ref.id})`).join(", ");
+    const calls = required.map(readerCall).join(", ");
     const hasPdf = required.some(
       (ref) => ref.type === "file" && ref.facts?.mimetype === "application/pdf",
     );
@@ -746,6 +756,12 @@ Use this context to understand the conversation flow and provide relevant answer
   if (options?.skillPluginsRegistry || options?.userSkills) {
     const catalog = buildSkillPacksCatalog(options.skillPluginsRegistry, options.userSkills);
     if (catalog.length > 0) parts.push(catalog);
+  }
+
+  if (options?.connectionNotes && options.connectionNotes.length > 0) {
+    parts.push(
+      `CONNECTED-ACCOUNT FEATURES NOT AVAILABLE HERE:\n${options.connectionNotes.map((note) => `- ${note}`).join("\n")}`,
+    );
   }
 
   // The QUESTION line is the trigger. On a first turn it is attributed to the requester; on a

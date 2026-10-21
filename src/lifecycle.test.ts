@@ -1,9 +1,11 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { restartAll } from "./lifecycle.js";
 import type { LifecycleDeps } from "./lifecycle.js";
 import type { Config } from "./config.js";
 import type { LoadedPlugins } from "./plugins-core/registry.js";
+import { setLoadedPlugins } from "./plugins-core/state.js";
+import type { PluginLoadResult } from "./plugins-sdk/sdk.js";
 import { createSlackClientMock } from "./slack/testSlackClient.js";
 import { stub } from "./testStubs.js";
 
@@ -76,7 +78,14 @@ function createMockDeps() {
   const mockStopManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["stopManagedFilesSweepScheduler"]>();
 
+  const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
+  const mockClearPluginRefKinds = vi.fn<LifecycleDeps["clearPluginRefKinds"]>();
+  const mockReportMissingSecretsKey = vi.fn<LifecycleDeps["reportMissingSecretsKey"]>(() => false);
+
   const mocks = {
+    mockClearPluginConnections,
+    mockClearPluginRefKinds,
+    mockReportMissingSecretsKey,
     mockLoadConfig,
     mockGetConfig,
     mockDotenvConfig,
@@ -166,6 +175,9 @@ function createMockDeps() {
     clearCronJobsCache: mockClearCronJobsCache,
     clearUserSkillBodyCache: mockClearUserSkillBodyCache,
     loadAndInstallPlugins: mockLoadAndInstallPlugins,
+    clearPluginConnections: mockClearPluginConnections,
+    clearPluginRefKinds: mockClearPluginRefKinds,
+    reportMissingSecretsKey: mockReportMissingSecretsKey,
     checkServedToolServers: mockCheckServedToolServers,
     checkTokenScopes: mockCheckTokenScopes,
     checkUserSkillSizes: mockCheckUserSkillSizes,
@@ -367,6 +379,39 @@ describe("restartAll", () => {
 
     assert.equal(mocks.mockLoadAndInstallPlugins.mock.calls.length, 1);
     assert.deepEqual(mocks.mockLoadAndInstallPlugins.mock.calls[0][0], []);
+  });
+
+  it("clears each prior plugin's connections and reference kinds before reloading", async () => {
+    const { deps, mocks } = createMockDeps();
+    setLoadedPlugins({
+      results: [stub<PluginLoadResult>({ name: "google", watchers: [] })],
+    });
+    mocks.mockLoadAndInstallPlugins.mockImplementation(async () => {
+      expect(mocks.mockClearPluginConnections).toHaveBeenCalledWith("google");
+      expect(mocks.mockClearPluginRefKinds).toHaveBeenCalledWith("google");
+      return { results: [] };
+    });
+
+    try {
+      await restartAll(deps);
+    } finally {
+      setLoadedPlugins({ results: [] });
+    }
+
+    expect(mocks.mockLoadAndInstallPlugins).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a missing secrets key after reloading plugins", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    expect(mocks.mockReportMissingSecretsKey).toHaveBeenCalledWith({
+      hasProviders: expect.any(Function),
+    });
+    expect(mocks.mockReportMissingSecretsKey.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.mockLoadAndInstallPlugins.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("surfaces plugin reload failures as warnings without aborting", async () => {

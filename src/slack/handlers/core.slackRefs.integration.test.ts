@@ -4,6 +4,8 @@ import { processMessage, type CoreDeps } from "./core.js";
 import { createSlackClientMock } from "../testSlackClient.js";
 import { withThreadLock, enqueueTurn, _resetForTesting as resetActiveRuns } from "../activeRuns.js";
 import { resolveSlackRefs } from "../slackRefs.js";
+import { resolveTurnConnections, turnPluginToolNames } from "../../tools/pluginConnectionGate.js";
+import { getLoadedPlugins } from "../../plugins-core/state.js";
 import { checkFileAccess } from "../requesterAccess.js";
 import { stub } from "../../testStubs.js";
 
@@ -74,6 +76,9 @@ function makeDeps(session: SessionContext): CoreDeps {
     enqueueTurn,
     getRole: vi.fn<CoreDeps["getRole"]>(async () => "dev"),
     resolveSlackRefs,
+    resolveTurnConnections,
+    turnPluginToolNames,
+    getLoadedPlugins,
   };
 }
 

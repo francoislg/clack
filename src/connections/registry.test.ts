@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../logger.js";
+import {
+  clearPluginConnections,
+  featureId,
+  getFeature,
+  getProvider,
+  hasProviders,
+  listFeatures,
+  listProviders,
+  registerConnectionFeature,
+  registerConnectionProvider,
+  resetConnectionRegistryForTesting,
+  type ConnectionProviderSpec,
+} from "./registry.js";
+
+vi.mock("../logger.js", () => ({
+  logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+function providerSpec(overrides: Partial<ConnectionProviderSpec> = {}): ConnectionProviderSpec {
+  return {
+    key: "google",
+    label: "Google",
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    revokeUrl: "https://oauth2.googleapis.com/revoke",
+    clientIdKey: "GOOGLE_CLIENT_ID",
+    clientSecretKey: "GOOGLE_CLIENT_SECRET",
+    baseScopes: ["openid", "email"],
+    authorizeParams: [["access_type", "offline"]],
+    account: { emailClaim: "email", require: [{ claim: "email_verified", equals: true }] },
+    apiHosts: ["docs.googleapis.com"],
+    ...overrides,
+  };
+}
+
+const docsFeature = { provider: "google", key: "docs", label: "Docs", scopes: ["docs.readonly"] };
+
+describe("connection registry", () => {
+  beforeEach(() => {
+    resetConnectionRegistryForTesting();
+  });
+
+  it("registers a provider and exposes it through the lookups", () => {
+    expect(hasProviders()).toBe(false);
+    expect(registerConnectionProvider("google", providerSpec())).toEqual({ ok: true });
+    expect(getProvider("google")).toEqual({ ownerPlugin: "google", spec: providerSpec() });
+    expect(listProviders()).toHaveLength(1);
+    expect(hasProviders()).toBe(true);
+  });
+
+  it("refuses a provider key another plugin owns and logs it", () => {
+    registerConnectionProvider("google", providerSpec());
+    const result = registerConnectionProvider("other", providerSpec({ label: "Other" }));
+    expect(result.ok).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"other"'));
+    expect(getProvider("google")?.ownerPlugin).toBe("google");
+    expect(getProvider("google")?.spec.label).toBe("Google");
+  });
+
+  it("replaces the provider when the same plugin re-registers it", () => {
+    registerConnectionProvider("google", providerSpec());
+    expect(registerConnectionProvider("google", providerSpec({ label: "Google 2" }))).toEqual({
+      ok: true,
+    });
+    expect(getProvider("google")?.spec.label).toBe("Google 2");
+    expect(listProviders()).toHaveLength(1);
+  });
+
+  it.each([
+    ["authorizeUrl", { authorizeUrl: "http://accounts.google.com/auth" }],
+    ["tokenUrl", { tokenUrl: "http://oauth2.googleapis.com/token" }],
+    ["revokeUrl", { revokeUrl: "http://oauth2.googleapis.com/revoke" }],
+  ])("refuses a non-https %s", (_field, overrides) => {
+    const result = registerConnectionProvider("google", providerSpec(overrides));
+    expect(result.ok).toBe(false);
+    expect(getProvider("google")).toBeUndefined();
+  });
+
+  it("refuses an empty apiHosts list", () => {
+    const result = registerConnectionProvider("google", providerSpec({ apiHosts: [] }));
+    expect(result.ok).toBe(false);
+    expect(hasProviders()).toBe(false);
+  });
+
+  it("refuses an apiHost with a scheme or path", () => {
+    expect(
+      registerConnectionProvider("google", providerSpec({ apiHosts: ["https://x.com"] })).ok,
+    ).toBe(false);
+    expect(registerConnectionProvider("google", providerSpec({ apiHosts: ["x.com/v1"] })).ok).toBe(
+      false,
+    );
+  });
+
+  it("builds a feature id as <plugin>:<key>", () => {
+    expect(featureId("google", "docs")).toBe("google:docs");
+  });
+
+  it("registers a feature under <plugin>:<key>", () => {
+    registerConnectionProvider("google", providerSpec());
+    expect(registerConnectionFeature("google", docsFeature)).toEqual({ ok: true });
+    expect(getFeature("google:docs")).toEqual({
+      id: "google:docs",
+      provider: "google",
+      ownerPlugin: "google",
+      key: "docs",
+      label: "Docs",
+      scopes: ["docs.readonly"],
+    });
+    expect(listFeatures("google")).toHaveLength(1);
+  });
+
+  it("refuses a feature on an unregistered provider and logs it", () => {
+    const result = registerConnectionFeature("google", docsFeature);
+    expect(result.ok).toBe(false);
+    expect(logger.warn).toHaveBeenCalled();
+    expect(getFeature("google:docs")).toBeUndefined();
+  });
+
+  it("refuses a feature on another plugin's provider", () => {
+    registerConnectionProvider("google", providerSpec());
+    const result = registerConnectionFeature("other", docsFeature);
+    expect(result.ok).toBe(false);
+    expect(getFeature("other:docs")).toBeUndefined();
+  });
+
+  it("clearPluginConnections removes only that plugin's providers and features", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", docsFeature);
+    registerConnectionProvider("slackish", providerSpec({ key: "slackish" }));
+    registerConnectionFeature("slackish", { ...docsFeature, provider: "slackish" });
+
+    clearPluginConnections("google");
+
+    expect(getProvider("google")).toBeUndefined();
+    expect(getFeature("google:docs")).toBeUndefined();
+    expect(getProvider("slackish")?.ownerPlugin).toBe("slackish");
+    expect(getFeature("slackish:docs")).toBeDefined();
+  });
+
+  it("a reload registers only the new feature set", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", docsFeature);
+
+    clearPluginConnections("google");
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", { ...docsFeature, key: "sheets", label: "Sheets" });
+
+    expect(listFeatures("google").map((feature) => feature.key)).toEqual(["sheets"]);
+  });
+});

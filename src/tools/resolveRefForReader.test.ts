@@ -7,6 +7,7 @@ import {
   type FileFacts,
 } from "../slack/requesterAccess.js";
 import type { SlackFileRef, SlackRef } from "../slack/slackRefs.js";
+import { listPluginRefKinds, type PluginRefKind } from "../slack/pluginRefKinds.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 
@@ -15,6 +16,21 @@ vi.mock("../slack/requesterAccess.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../slack/requesterAccess.js")>();
   return { ...actual, checkFileAccess: vi.fn() };
 });
+
+vi.mock("../slack/pluginRefKinds.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../slack/pluginRefKinds.js")>()),
+  listPluginRefKinds: vi.fn(),
+}));
+
+const DOC_KIND: PluginRefKind = {
+  id: "google:doc",
+  pluginName: "google",
+  key: "doc",
+  pattern: /^https:\/\/docs\.example\.com\/d\/([\w-]+)/,
+  reader: "read_doc",
+  mustOpen: true,
+};
+const DOC_URL = "https://docs.example.com/d/abc123";
 
 const LIST_FACTS: FileFacts = { filetype: "list", prettyType: "List", name: "Groceries" };
 const CANVAS_FACTS: FileFacts = { filetype: "quip", prettyType: "Canvas" };
@@ -63,6 +79,50 @@ describe("resolveRefForReader", () => {
       availableRefs: refs,
     };
     vi.mocked(checkFileAccess).mockReset();
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+  });
+
+  it("resolves a plugin-kind URL for its own reader without a Slack call", async () => {
+    const result = await resolveRefForReader(ctx, `<${DOC_URL}|Roadmap>`, ["google:doc"], {
+      alwaysCheckAccess: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      ref: { type: "plugin", id: "google:doc:abc123", reader: "read_doc", url: DOC_URL },
+    });
+    expect(checkFileAccess).not.toHaveBeenCalled();
+  });
+
+  it("resolves a registered plugin ref by its registry id", async () => {
+    const ref: SlackRef = {
+      type: "plugin",
+      id: "google:doc:abc123",
+      kind: "google:doc",
+      label: "doc",
+      reader: "read_doc",
+      mustOpen: true,
+      url: DOC_URL,
+      fromCurrentMessage: true,
+    };
+    refs.set(ref.id, ref);
+
+    const result = await resolveRefForReader(ctx, "google:doc:abc123", ["google:doc"], {
+      alwaysCheckAccess: false,
+    });
+
+    expect(result).toEqual({ ok: true, ref });
+  });
+
+  it("redirects a plugin-kind ref handed to another reader to its own reader", async () => {
+    const result = await resolveRefForReader(ctx, DOC_URL, ["canvas"], {
+      alwaysCheckAccess: true,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(parseToolResult(result.error).error).toBe('"google:doc:abc123" is a doc: use read_doc');
+    expect(checkFileAccess).not.toHaveBeenCalled();
   });
 
   it("refuses a value that is no Slack reference without a Slack call", async () => {

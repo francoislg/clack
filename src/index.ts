@@ -54,6 +54,10 @@ import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credent
 import { getAuthDirSync, initSecureDir } from "./secureDir.js";
 import { relocatePluginSecrets } from "./pluginSecretsRelocation.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
+import { reportMissingSecretsKey } from "./connections/secretsKey.js";
+import { hasProviders } from "./connections/registry.js";
+import { revokeDeletedMembersConnections } from "./connections/purge.js";
+import { setRosterSyncDeps } from "./slack/rosterSync.js";
 
 // Move credentials out of the legacy credentials folder under data/ and resolve the credentials
 // directory before anything reads a credential.
@@ -142,6 +146,11 @@ async function main(): Promise<void> {
       executeCronJob: executeJob,
     });
   }
+
+  // Step 1.85: User connections. A registered provider without a valid secrets key is reported to
+  // the owner; deactivated workspace members lose their connections on the next roster sync.
+  reportMissingSecretsKey({ hasProviders });
+  setRosterSyncDeps({ onDeletedMembers: revokeDeletedMembersConnections });
 
   // Step 1.9: Install pinned MCP packages. Each pinned entry in data/mcp.json
   // (with `package` + `version`) is installed into data/mcp_packages/<name>/

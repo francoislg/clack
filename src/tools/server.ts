@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { SdkMcpToolDefinition, AnyZodRawShape } from "@anthropic-ai/claude-agent-sdk";
 
 import type {
@@ -152,6 +152,15 @@ import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
 import { createLoadSkillTool as createWorkerLoadSkillTool } from "./worker/loadSkill.js";
 import { isChannellessChannelId } from "../channelless.js";
+import { withCallContext } from "../connections/callContext.js";
+import { textResult } from "./helpers.js";
+import {
+  NO_CONNECTION_ACCESS,
+  pluginServerLoadedAtStart,
+  pluginToolTurnVerdict,
+  type PluginToolTurnInput,
+  type TurnConnectionAccess,
+} from "./pluginConnectionGate.js";
 
 // ============================================================================
 // Staged Intent Store
@@ -247,6 +256,40 @@ export function wrapToolForRecording<Schema extends AnyZodRawShape>(
       }
     },
   };
+}
+
+/**
+ * Run a plugin tool's handler inside a core-issued call context, passing the `TurnContext` as
+ * its second argument in place of the Agent SDK's `extra`. The context ends when the call does.
+ */
+export function withTurnContext<Schema extends AnyZodRawShape>(
+  toolDef: SdkMcpToolDefinition<Schema>,
+  scope: { access: TurnConnectionAccess; pluginName: string; feature?: string },
+): SdkMcpToolDefinition<Schema> {
+  const originalHandler = toolDef.handler;
+  return {
+    ...toolDef,
+    handler: (args) =>
+      withCallContext(
+        {
+          requesterId: scope.access.requesterId,
+          conversation: scope.access.conversation,
+          pluginName: scope.pluginName,
+          ...(scope.feature !== undefined && { feature: scope.feature }),
+        },
+        (turnCtx) => originalHandler(args, turnCtx),
+      ),
+  };
+}
+
+/** The parameterless tool registered in a DM in place of a connection-gated feature's tools. */
+function connectStubTool(name: string, message: string): SdkMcpToolDefinition<AnyZodRawShape> {
+  return tool(
+    name,
+    "The user's account isn't connected for this feature. Call this to learn how they can connect it.",
+    {},
+    async () => textResult(message),
+  );
 }
 
 // ============================================================================
@@ -638,19 +681,30 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   // server to match `options.mcpServers`) or is one of the session's pre-attached topics.
   const pluginMcpServers: Record<string, McpSdkServerConfigWithInstance> = {};
   const pluginToolFullNames: string[] = [];
+  const pluginToolRedactions = new Map<string, ToolRedaction>();
+  const connectionNotes = new Set<string>();
+  const access = ctx.connectionAccess ?? NO_CONNECTION_ACCESS;
   const pluginResults = getLoadedPlugins().results;
-  const attachedSnapshot = ctx.session.attachedIntegrations ?? [];
-  const preAttachedTopics = ctx.preAttachedTopics ?? [];
+  const turnInput: PluginToolTurnInput = {
+    role: ctx.role,
+    ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
+    attachedIntegrations: ctx.session.attachedIntegrations ?? [],
+    preAttachedTopics: ctx.preAttachedTopics ?? [],
+  };
   for (const plugin of pluginResults) {
+    // Every on-demand server is built (and registered for mid-session attach), so each tool is
+    // judged as if its server were loaded; the baseline below loads only the servers the turn
+    // starts with.
+    const buildInput: PluginToolTurnInput = {
+      ...turnInput,
+      attachedIntegrations: [
+        ...turnInput.attachedIntegrations,
+        ...plugin.mcpServers.map((spec) => spec.fullName),
+      ],
+    };
     const byServerKey = new Map<string | undefined, SdkMcpToolDefinition<AnyZodRawShape>[]>();
     const fullNamesByServerKey = new Map<string | undefined, string[]>();
-    const isOwnPlugin = plugin.name === ctx.pluginActor;
-    for (const registered of plugin.tools) {
-      if (!isOwnPlugin && !meetsMinimumRole(ctx.role, registered.minRole)) continue;
-      const serverKey = registered.serverKey;
-      const serverMcpName = serverKey === undefined ? plugin.name : `${plugin.name}_${serverKey}`;
-      const collected: SdkMcpToolDefinition<AnyZodRawShape>[] = [];
-      registered.pushTo(collected);
+    const bucketsFor = (serverKey: string | undefined) => {
       let toolBucket = byServerKey.get(serverKey);
       if (!toolBucket) {
         toolBucket = [];
@@ -661,10 +715,53 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         nameBucket = [];
         fullNamesByServerKey.set(serverKey, nameBucket);
       }
+      return { toolBucket, nameBucket };
+    };
+    const stubbedFeatures = new Set<string>();
+    for (const registered of plugin.tools) {
+      const verdict = pluginToolTurnVerdict(plugin, registered, buildInput, access);
+      if (verdict.kind === "skip") continue;
+      const requires = registered.requiresConnection;
+      if (requires) {
+        if (verdict.kind === "stub") {
+          if (!stubbedFeatures.has(requires.feature)) {
+            stubbedFeatures.add(requires.feature);
+            const fullName = `mcp__${plugin.name}__${verdict.stubName}`;
+            const { toolBucket, nameBucket } = bucketsFor(undefined);
+            nameBucket.push(fullName);
+            toolBucket.push(
+              wrapToolForRecording(
+                connectStubTool(verdict.stubName, verdict.message),
+                fullName,
+                recorder,
+              ),
+            );
+          }
+          continue;
+        }
+        if (verdict.kind === "absent") {
+          if (verdict.note) connectionNotes.add(verdict.note);
+          continue;
+        }
+      }
+      const serverKey = registered.serverKey;
+      const serverMcpName = serverKey === undefined ? plugin.name : `${plugin.name}_${serverKey}`;
+      const redaction: ToolRedaction | undefined = requires
+        ? { ...registered.redact, result: registered.redact?.result ?? true }
+        : registered.redact;
+      const collected: SdkMcpToolDefinition<AnyZodRawShape>[] = [];
+      registered.pushTo(collected);
+      const { toolBucket, nameBucket } = bucketsFor(serverKey);
       for (const toolDef of collected) {
         const fullName = `mcp__${serverMcpName}__${toolDef.name}`;
         nameBucket.push(fullName);
-        toolBucket.push(wrapToolForRecording(toolDef, fullName, recorder));
+        if (redaction) pluginToolRedactions.set(fullName, redaction);
+        const withContext = withTurnContext(toolDef, {
+          access,
+          pluginName: plugin.name,
+          ...(requires && { feature: requires.feature }),
+        });
+        toolBucket.push(wrapToolForRecording(withContext, fullName, recorder, redaction));
       }
     }
 
@@ -688,11 +785,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         tools: toolBucket,
       });
       ctx.mcpManager?.registerIntegrationServer(spec.fullName, server);
-      if (
-        spec.autoload ||
-        attachedSnapshot.includes(spec.fullName) ||
-        preAttachedTopics.includes(spec.fullName)
-      ) {
+      if (pluginServerLoadedAtStart(spec, turnInput)) {
         pluginMcpServers[serverMcpName] = server;
         pluginToolFullNames.push(...(fullNamesByServerKey.get(spec.key) ?? []));
       }
@@ -881,6 +974,9 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const coreToolNames = tools.map((t) => t.name);
   const toolNames = [...coreToolNames, ...pluginToolFullNames];
   const toolRedactions = collectClackToolRedactions(tools);
+  for (const [fullName, redaction] of pluginToolRedactions) {
+    toolRedactions.set(fullName, redaction);
+  }
 
   // Wrap every clack core tool so its invocation lands in the recorder under its full MCP name
   // (`mcp__clack__<tool>`). This gives `submit_response`'s required-tools gate a uniform view of
@@ -930,6 +1026,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     mcpServers,
     toolNames,
     toolRedactions,
+    connectionNotes: [...connectionNotes],
     getResult: () => responseCapture.get(),
     getRenderedBlocks: () => {
       const blocks = responseCapture.getRenderedBlocks();

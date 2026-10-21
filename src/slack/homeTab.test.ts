@@ -28,6 +28,11 @@ import {
   buildConfigEditorModal,
   buildConfigCreateFileModal,
   buildCronJobModal,
+  buildConnectedAccountsSection,
+  ACTION_CONNECTIONS_ADD_FEATURES,
+  ACTION_CONNECTIONS_CONNECT,
+  ACTION_CONNECTIONS_DISCONNECT,
+  ACTION_CONNECTIONS_RECONNECT,
   type HomeTabDeps,
   type ClackPluginSummary,
 } from "./homeTab.js";
@@ -39,6 +44,29 @@ import {
   clearQuarantineStores,
 } from "../state/stateQuarantineRegistry.js";
 import type { QuarantineEntry } from "../state/resilientCollection.js";
+import { t } from "../i18n/t.js";
+import type { RegisteredFeature, RegisteredProvider } from "../connections/registry.js";
+import type { ConnectionGrant } from "../connections/store.js";
+
+const connectionMocks = vi.hoisted(() => ({
+  hasProviders: vi.fn<() => boolean>(),
+  listProviders: vi.fn<() => RegisteredProvider[]>(),
+  listFeatures: vi.fn<(providerKey: string) => RegisteredFeature[]>(),
+  connectionsEnabled: vi.fn<() => boolean>(),
+  getConnection: vi.fn<(userId: string, provider: string) => Promise<ConnectionGrant | null>>(),
+}));
+
+vi.mock("../connections/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../connections/registry.js")>()),
+  hasProviders: connectionMocks.hasProviders,
+  listProviders: connectionMocks.listProviders,
+  listFeatures: connectionMocks.listFeatures,
+}));
+vi.mock("../connections/secretsKey.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../connections/secretsKey.js")>()),
+  connectionsEnabled: connectionMocks.connectionsEnabled,
+}));
+vi.mock("../connections/store.js", () => ({ getConnection: connectionMocks.getConnection }));
 
 // ============================================================================
 // Mocks
@@ -254,6 +282,7 @@ function setDefaultMocks(role: UserRole = "member") {
 
 beforeEach(() => {
   resetAllMocks();
+  for (const mock of Object.values(connectionMocks)) mock.mockReset();
 });
 
 // ============================================================================
@@ -2578,5 +2607,152 @@ describe("buildHomeView — state quarantine panel", () => {
     const text = getSectionTexts(view.blocks as KnownBlock[]).join("\n");
     assert.ok(text.includes("cron schedules"));
     assert.ok(text.includes("user preferences"));
+  });
+});
+
+// ============================================================================
+// Connected accounts section
+// ============================================================================
+
+describe("buildConnectedAccountsSection", () => {
+  const provider: RegisteredProvider = {
+    ownerPlugin: "google",
+    spec: {
+      key: "google",
+      label: "Google",
+      authorizeUrl: "https://accounts.example.com/auth",
+      tokenUrl: "https://accounts.example.com/token",
+      clientIdKey: "CLIENT_ID",
+      clientSecretKey: "CLIENT_SECRET",
+      baseScopes: ["openid"],
+      account: { emailClaim: "email", require: [] },
+      apiHosts: ["api.example.com"],
+    },
+  };
+  const features: RegisteredFeature[] = [
+    {
+      id: "google:drive",
+      provider: "google",
+      ownerPlugin: "google",
+      key: "drive",
+      label: "Drive",
+      scopes: ["d"],
+    },
+    {
+      id: "google:mail",
+      provider: "google",
+      ownerPlugin: "google",
+      key: "mail",
+      label: "Mail",
+      scopes: ["m"],
+    },
+  ];
+
+  function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
+    return {
+      userId: "U001",
+      provider: "google",
+      account: "me@example.com",
+      scopes: ["openid", "d", "m"],
+      features: ["google:drive", "google:mail"],
+      contexts: ["dm"],
+      status: "active",
+      connectedAt: "2026-10-01T00:00:00.000Z",
+      secret: { iv: "iv", ciphertext: "c", tag: "t" },
+      ...overrides,
+    };
+  }
+
+  function buttonIds(blocks: KnownBlock[]): Array<[string | undefined, string | undefined]> {
+    return blocks
+      .filter(isActionBlock)
+      .flatMap((b) => b.elements)
+      .map((e) => {
+        const button = e as { action_id?: string; value?: string };
+        return [button.action_id, button.value];
+      });
+  }
+
+  beforeEach(() => {
+    connectionMocks.hasProviders.mockReturnValue(true);
+    connectionMocks.connectionsEnabled.mockReturnValue(true);
+    connectionMocks.listProviders.mockReturnValue([provider]);
+    connectionMocks.listFeatures.mockReturnValue(features);
+    connectionMocks.getConnection.mockResolvedValue(null);
+  });
+
+  it("shows Connect for a user without a connection", async () => {
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.deepEqual(getHeaderTexts(blocks), [t("connections.home.title")]);
+    assert.ok(
+      getSectionTexts(blocks).includes(t("connections.home.not_connected", { provider: "Google" })),
+    );
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_CONNECT, "google"]]);
+    assert.deepEqual(connectionMocks.getConnection.mock.calls, [["U001", "google"]]);
+  });
+
+  it("shows the account, granted features and Disconnect for a full grant", async () => {
+    connectionMocks.getConnection.mockResolvedValue(grant());
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    const text = getSectionTexts(blocks).join("\n");
+    assert.ok(
+      text.includes(
+        t("connections.home.active", { provider: "Google", account: "me@example.com" }),
+      ),
+    );
+    assert.ok(text.includes(t("connections.home.features", { features: "Drive, Mail" })));
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+  });
+
+  it("adds Add features when an enabled feature isn't granted", async () => {
+    connectionMocks.getConnection.mockResolvedValue(grant({ features: ["google:drive"] }));
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    const text = getSectionTexts(blocks).join("\n");
+    assert.ok(text.includes(t("connections.home.features", { features: "Drive" })));
+    assert.deepEqual(buttonIds(blocks), [
+      [ACTION_CONNECTIONS_ADD_FEATURES, "google"],
+      [ACTION_CONNECTIONS_DISCONNECT, "google"],
+    ]);
+  });
+
+  it("shows Reconnect for an expired connection", async () => {
+    connectionMocks.getConnection.mockResolvedValue(grant({ status: "expired" }));
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.ok(
+      getSectionTexts(blocks).includes(
+        t("connections.home.expired", { provider: "Google", account: "me@example.com" }),
+      ),
+    );
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_RECONNECT, "google"]]);
+  });
+
+  it("is empty when no provider is registered", async () => {
+    connectionMocks.hasProviders.mockReturnValue(false);
+
+    assert.deepEqual(await buildConnectedAccountsSection("U001"), []);
+    assert.equal(connectionMocks.getConnection.mock.calls.length, 0);
+  });
+
+  it("is empty when connections are disabled", async () => {
+    connectionMocks.connectionsEnabled.mockReturnValue(false);
+
+    assert.deepEqual(await buildConnectedAccountsSection("U001"), []);
+    assert.equal(connectionMocks.getConnection.mock.calls.length, 0);
+  });
+
+  it("is rendered on the Home view for the viewing user", async () => {
+    setDefaultMocks("member");
+
+    const view = await buildHomeView({ userId: "U001" }, makeDeps());
+
+    assert.ok(getHeaderTexts(view.blocks as KnownBlock[]).includes(t("connections.home.title")));
+    assert.deepEqual(connectionMocks.getConnection.mock.calls, [["U001", "google"]]);
   });
 });

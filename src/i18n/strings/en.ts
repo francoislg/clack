@@ -498,6 +498,44 @@ export const en = {
   "plugins.bad_name.dm_entry": "• `{plugin}`: refused {refused}",
   "plugins.bad_name.dm_footer":
     "A refused plugin is not loaded. Rename its folder to letters, digits, `_` and `-` only, then restart.",
+  "connections.key_missing.dm_title":
+    ":rotating_light: User connections are disabled because the secrets key is missing or invalid",
+  "connections.key_missing.dm_entry": "• `{variable}` is unset or is not base64 of 32 bytes",
+  "connections.key_missing.dm_footer":
+    "Set it to 32 random bytes in base64 (for example `openssl rand -base64 32`), then restart.",
+
+  // ─── Home Tab: connected accounts ──────────────────────────────────
+  "connections.home.title": "Connected accounts",
+  "connections.home.not_connected": "*{provider}*: not connected",
+  "connections.home.active": "*{provider}*: connected as {account}",
+  "connections.home.expired": "*{provider}*: the connection for {account} expired, reconnect it",
+  "connections.home.features": "Features: {features}",
+  "connections.home.no_features": "none",
+  "connections.home.connect_button": "Connect",
+  "connections.home.reconnect_button": "Reconnect",
+  "connections.home.add_features_button": "Add features",
+  "connections.home.disconnect_button": "Disconnect",
+  "connections.modal.title": "Connect an account",
+  "connections.modal.submit": "Finish",
+  "connections.modal.intro": "Choose what {provider} access to grant, then get the consent link.",
+  "connections.modal.features_label": "Features",
+  "connections.modal.get_link_button": "Get consent link",
+  "connections.modal.consent_link": "<{url}|Open consent page>",
+  "connections.modal.consent_hint":
+    "After you approve, your browser opens a page that does not load. Copy that page's full address and paste it below.",
+  "connections.modal.link_failed": "Could not build the consent link. Try again.",
+  "connections.modal.url_label": "Redirected URL",
+  "connections.modal.connecting": "Connecting your {provider} account…",
+  "connections.modal.connected": "Your {provider} account {account} is connected.",
+  "connections.errors.not_redirect": "This is not the redirected URL. Paste the full address.",
+  "connections.errors.unknown_state":
+    "This link is not recognized or was already used. Get a new consent link.",
+  "connections.errors.expired_state": "This consent link expired. Get a new one.",
+  "connections.errors.wrong_user": "This consent link was made for someone else.",
+  "connections.errors.exchange_failed": "The provider refused the connection. Try again.",
+  "connections.errors.account_check_failed": "This account is not allowed for this connection.",
+  "connections.errors.no_key": "Connections are disabled on this Clack.",
+  "connections.errors.failed": "The connection failed. Try again.",
 
   // ─── Quarantined state Home Tab panel ──────────────────────────────
   "home.state_quarantine.header": "Quarantined state",

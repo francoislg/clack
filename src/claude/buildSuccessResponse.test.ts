@@ -14,6 +14,7 @@ describe("buildSuccessResponse escalation propagation", () => {
     tools = {
       toolNames: [],
       toolRedactions: new Map(),
+      connectionNotes: [],
       mcpServers: {},
       getResult: vi.fn<ClackQueryToolsResult["getResult"]>(() => null),
       getRenderedBlocks: vi.fn<ClackQueryToolsResult["getRenderedBlocks"]>(() => null),

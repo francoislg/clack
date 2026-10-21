@@ -11,11 +11,13 @@ import {
   mergeRefs,
   messageRef,
   parsedRefId,
+  parsePluginRef,
   parseSlackRef,
+  pluginRef,
   readerGatesOf,
+  type AnyRefKind,
   type SlackFileRef,
   type SlackRef,
-  type SlackRefKind,
 } from "../slack/slackRefs.js";
 import { MAX_FILE_SIZE } from "../slack/slackFileBase.js";
 
@@ -57,7 +59,7 @@ export function wrongKindMessage(ref: SlackRef): string {
 
 function checkKind(
   ref: SlackRef,
-  expected: readonly SlackRefKind[],
+  expected: readonly AnyRefKind[],
   rest: { itemId?: string; access?: AllowedFileAccess },
 ): ReaderRef {
   if (!expected.includes(ref.kind)) return { ok: false, error: errorResult(wrongKindMessage(ref)) };
@@ -65,19 +67,37 @@ function checkKind(
 }
 
 /**
+ * A plugin-kind ref named by its URL or by its registry id, or undefined when the argument is
+ * neither.
+ */
+function resolvePluginArg(ctx: ReaderContext, ref: string): SlackRef | undefined {
+  const parsed = parsePluginRef(ref);
+  if (parsed === undefined) {
+    const registered = ctx.availableRefs?.get(ref.trim());
+    return registered?.type === "plugin" ? registered : undefined;
+  }
+  const registered = ctx.availableRefs?.get(parsedRefId(parsed));
+  return registered?.type === "plugin" ? registered : pluginRef(parsed, false);
+}
+
+/**
  * Turn a reader tool's argument into a `SlackRef` of the kind the reader handles. A message
- * permalink is parse-only. A file id registered in `availableRefs` supplies its kind; otherwise
+ * permalink and a plugin-kind URL are parse-only. A file id registered in `availableRefs` supplies its kind; otherwise
  * (or always, with `alwaysCheckAccess`) the requester's access is checked, the file is classified
  * from the verdict's facts and registered. A ref of another kind gets the kind table's redirect.
  */
 export async function resolveRefForReader(
   ctx: ReaderContext,
   ref: string,
-  expected: readonly SlackRefKind[],
+  expected: readonly AnyRefKind[],
   opts: ReaderRefOptions,
 ): Promise<ReaderRef> {
   const parsed = parseSlackRef(ref);
-  if (parsed === undefined) return { ok: false, error: errorResult(notASlackRefMessage(ref)) };
+  if (parsed === undefined) {
+    const plugin = resolvePluginArg(ctx, ref);
+    if (plugin !== undefined) return checkKind(plugin, expected, {});
+    return { ok: false, error: errorResult(notASlackRefMessage(ref)) };
+  }
 
   if (parsed.type === "message") {
     const registered = ctx.availableRefs?.get(parsedRefId(parsed));

@@ -47,6 +47,8 @@ interface CommonOptions<T> {
   getPath: () => string;
   entrySchema: z.ZodType<T>;
   deps?: ResilientStoreDeps;
+  /** Write the corrupt-file snapshot with `deps.writeFile` instead of `node:fs` (e.g. to keep a file mode). */
+  snapshotWithDepsWriter?: boolean;
 }
 
 export interface ArrayStoreHandle<T> {
@@ -104,6 +106,7 @@ export function createArrayStore<T>(
       readFile: deps.readFile,
       fileExists: deps.fileExists,
       onQuarantine: emitStateQuarantine,
+      ...(opts.snapshotWithDepsWriter ? { writeSnapshot: deps.writeFile } : {}),
     });
     const valid = Array.isArray(result.valid) ? result.valid : [];
     cache = { valid, quarantine: result.quarantine };
@@ -182,6 +185,7 @@ export function createRecordStore<T>(opts: CommonOptions<T>): RecordStoreHandle<
       readFile: deps.readFile,
       fileExists: deps.fileExists,
       onQuarantine: emitStateQuarantine,
+      ...(opts.snapshotWithDepsWriter ? { writeSnapshot: deps.writeFile } : {}),
     });
     const valid = Array.isArray(result.valid) ? {} : result.valid;
     cache = { valid, quarantine: result.quarantine };

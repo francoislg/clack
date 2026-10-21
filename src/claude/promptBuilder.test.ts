@@ -594,6 +594,22 @@ describe("buildPrompt", () => {
     assert.ok(!prompt.includes("WORK MODE"));
   });
 
+  // ---- connection notes ----
+  it("lists each connection feature that works only in a DM", () => {
+    const prompt = buildPrompt(makeSession(), {
+      connectionNotes: ["Google Docs (Google) is available only in a direct message with Clack."],
+    });
+    assert.ok(
+      prompt.includes(
+        "CONNECTED-ACCOUNT FEATURES NOT AVAILABLE HERE:\n- Google Docs (Google) is available only in a direct message with Clack.",
+      ),
+    );
+  });
+
+  it("omits the connection section when there is no note", () => {
+    assert.ok(!buildPrompt(makeSession(), { connectionNotes: [] }).includes("CONNECTED-ACCOUNT"));
+  });
+
   // ---- GitHub access ----
   it("always includes GitHub access hint", () => {
     const prompt = buildPrompt(makeSession());
@@ -797,6 +813,23 @@ describe("buildPrompt", () => {
         "You MUST make these calls before answering: view_slack_file(F0IMAGE01), view_slack_file(F0IMAGE02).",
       ),
     );
+  });
+
+  it("lists a plugin-kind ref and requires a must-open one by its URL", () => {
+    const url = "https://docs.example.com/d/abc123";
+    const pluginRef: SlackRef = {
+      type: "plugin",
+      id: "google:doc:abc123",
+      kind: "google:doc",
+      label: "doc",
+      reader: "read_doc",
+      mustOpen: true,
+      url,
+      fromCurrentMessage: true,
+    };
+    const prompt = buildPrompt(makeSession(), { availableRefs: registry(pluginRef) });
+    assert.ok(prompt.includes(`- doc ${url} — read with read_doc(${url})`));
+    assert.ok(prompt.includes(`You MUST make these calls before answering: read_doc(${url}).`));
   });
 
   it("adds the PDF sentence only when a required ref is a PDF", () => {

@@ -7,8 +7,10 @@ import {
   setRosterSyncDeps,
   resetRosterSyncDeps,
   clearRosterSyncState,
+  type RosterSyncDeps,
 } from "./rosterSync.js";
 import type { RosterMember } from "../userRegistry.js";
+import { logger } from "../logger.js";
 
 const MARKER_PATH = `${process.cwd()}/data/state/roster-sync.json`;
 const SIX_HOURS = 6 * 60 * 60 * 1000;
@@ -17,7 +19,7 @@ let store: Map<string, string>;
 let upsertSpy: ReturnType<typeof vi.fn<(members: RosterMember[]) => Promise<void>>>;
 let clock: number;
 
-function install(seed?: Record<string, string>): void {
+function install(seed?: Record<string, string>, extra?: Partial<RosterSyncDeps>): void {
   store = new Map(Object.entries(seed ?? {}));
   upsertSpy = vi.fn<(members: RosterMember[]) => Promise<void>>(async () => {});
   clock = 100_000_000;
@@ -34,6 +36,7 @@ function install(seed?: Record<string, string>): void {
     fileExists: async (path) => store.has(path),
     upsertRosterMembers: upsertSpy,
     now: () => clock,
+    ...extra,
   });
   clearRosterSyncState();
 }
@@ -165,6 +168,64 @@ describe("rosterSync.syncRoster", () => {
     const { client, listSpy } = makeClient(ONE_PAGE([{ id: "U1", name: "a", profile: {} }]));
     await Promise.all([syncRoster(client), syncRoster(client)]);
     assert.equal(listSpy.mock.calls.length, 1);
+  });
+});
+
+describe("rosterSync onDeletedMembers hook", () => {
+  let onDeletedMembers: ReturnType<typeof vi.fn<(userIds: string[]) => Promise<void>>>;
+
+  beforeEach(() => {
+    onDeletedMembers = vi.fn<(userIds: string[]) => Promise<void>>(async () => {});
+    install(undefined, { onDeletedMembers });
+  });
+
+  it("passes the ids of deleted human members across pages, excluding bots and USLACKBOT", async () => {
+    const { client } = makeClient({
+      "": {
+        members: [
+          { id: "U1", name: "alice", profile: {} },
+          { id: "U2", name: "gone", profile: {}, deleted: true },
+          { id: "U3", name: "deadbot", profile: {}, deleted: true, is_bot: true },
+        ],
+        next: "next",
+      },
+      next: {
+        members: [
+          { id: "USLACKBOT", name: "slackbot", profile: {}, deleted: true },
+          { id: "U4", name: "gone2", profile: {}, deleted: true },
+        ],
+      },
+    });
+    await syncRoster(client);
+    assert.deepEqual(onDeletedMembers.mock.calls, [[["U2", "U4"]]]);
+    assert.deepEqual(
+      upsertSpy.mock.calls[0][0].map((m) => m.userId),
+      ["U1"],
+    );
+  });
+
+  it("does not call the hook when no member is deleted", async () => {
+    const { client } = makeClient(ONE_PAGE([{ id: "U1", name: "alice", profile: {} }]));
+    await syncRoster(client);
+    assert.equal(onDeletedMembers.mock.calls.length, 0);
+    assert.equal(upsertSpy.mock.calls.length, 1);
+  });
+
+  it("logs a hook failure and still completes the sync", async () => {
+    onDeletedMembers.mockRejectedValue(new Error("boom"));
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const { client } = makeClient(
+      ONE_PAGE([
+        { id: "U1", name: "alice", profile: {} },
+        { id: "U2", name: "gone", profile: {}, deleted: true },
+      ]),
+    );
+    await syncRoster(client);
+    assert.deepEqual(onDeletedMembers.mock.calls, [[["U2"]]]);
+    assert.equal(upsertSpy.mock.calls.length, 1);
+    assert.equal(markerSyncedAt(), clock);
+    assert.equal(errorSpy.mock.calls.length, 1);
+    assert.match(String(errorSpy.mock.calls[0][0]), /onDeletedMembers hook failed: Error: boom/);
   });
 });
 

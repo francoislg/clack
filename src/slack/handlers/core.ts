@@ -54,6 +54,12 @@ import {
 } from "../slackRefs.js";
 import { accessRequestFrom, type AccessRequest } from "../requesterAccess.js";
 import { getRole } from "../../roles.js";
+import {
+  NO_CONNECTION_ACCESS,
+  resolveTurnConnections,
+  turnPluginToolNames,
+} from "../../tools/pluginConnectionGate.js";
+import { getLoadedPlugins } from "../../plugins-core/state.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
 import type { AskClaudeOptions, ClaudeResponse } from "../../claude/index.js";
 import { formatReferencedTag, type RequesterIdentity } from "../../claude/promptBuilder.js";
@@ -144,6 +150,9 @@ export interface CoreDeps {
   enqueueTurn: typeof enqueueTurn;
   getRole: typeof getRole;
   resolveSlackRefs: typeof resolveSlackRefs;
+  resolveTurnConnections: typeof resolveTurnConnections;
+  turnPluginToolNames: typeof turnPluginToolNames;
+  getLoadedPlugins: typeof getLoadedPlugins;
 }
 
 export const defaultCoreDeps: CoreDeps = {
@@ -172,6 +181,9 @@ export const defaultCoreDeps: CoreDeps = {
   enqueueTurn,
   getRole,
   resolveSlackRefs,
+  resolveTurnConnections,
+  turnPluginToolNames,
+  getLoadedPlugins,
 };
 
 /**
@@ -212,9 +224,10 @@ async function buildRunRefs(
   gates: ReaderGates,
   sources: readonly RefSource[],
   deps: CoreDeps,
+  registeredTools: ReadonlySet<string>,
 ): Promise<Map<string, SlackRef>> {
   const registry = new Map<string, SlackRef>();
-  await resolveRefsInto(req, gates, sources, registry, deps);
+  await resolveRefsInto(req, gates, sources, registry, deps, registeredTools);
   return registry;
 }
 
@@ -239,6 +252,16 @@ async function registerQueuedRefs(
   const live = getRunRefs(run);
   if (!live) return params.messageText;
   const role = params.roleOverride ?? (await deps.getRole(params.userId));
+  const registeredTools = deps.turnPluginToolNames(
+    deps.getLoadedPlugins().results,
+    {
+      role,
+      ...(params.pluginActor !== undefined && { pluginActor: params.pluginActor }),
+      attachedIntegrations: live.session.attachedIntegrations ?? [],
+      preAttachedTopics: live.preAttachedTopics ?? [],
+    },
+    live.connectionAccess ?? NO_CONNECTION_ACCESS,
+  );
   const [refs = []] = await resolveRefsInto(
     accessRequestFrom({
       slackClient: params.client,
@@ -257,6 +280,7 @@ async function registerQueuedRefs(
     ],
     live.refs,
     deps,
+    registeredTools,
   );
   const tag = formatReferencedTag(refs);
   return tag ? `${params.messageText}\n${tag}` : params.messageText;
@@ -1069,18 +1093,44 @@ export async function processMessage(
     });
 
     // 6. Resolve the Slack references of the current message, the original trigger and the
-    // thread context into the run's one registry.
+    // thread context into the run's one registry. A plugin ref is kept only when its reader
+    // tool is registered for this turn.
+    const preAttachedTopics = mergeBuiltinTopics(triggerType, ctx.preAttachedTopics);
+    const role = claudeOptions.role ?? "member";
+    const plugins = deps.getLoadedPlugins().results;
+    const connectionAccess = await deps.resolveTurnConnections(
+      {
+        userId,
+        role,
+        noRequester: runHasNoRequester(ctx),
+        ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
+        channelId: session.channelId,
+        slackClient: client,
+      },
+      plugins,
+    );
+    const registeredTools = deps.turnPluginToolNames(
+      plugins,
+      {
+        role,
+        ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
+        attachedIntegrations: session.attachedIntegrations ?? [],
+        preAttachedTopics: preAttachedTopics ?? [],
+      },
+      connectionAccess,
+    );
     const availableRefs = await buildRunRefs(
       accessRequestFrom({
         slackClient: client,
         userId,
-        role: claudeOptions.role ?? "member",
+        role,
         noRequester: ctx.noRequester,
         session,
       }),
       readerGatesOf(config),
       runRefSources(params, session),
       deps,
+      registeredTools,
     );
     const abortController = new AbortController();
 
@@ -1101,7 +1151,8 @@ export async function processMessage(
         pluginManagedJob: ctx.pluginManagedJob,
         ...(ctx.noRequester && { noRequester: true }),
         ...(ctx.pluginActor && { pluginActor: ctx.pluginActor }),
-        preAttachedTopics: mergeBuiltinTopics(triggerType, ctx.preAttachedTopics),
+        preAttachedTopics,
+        connectionAccess,
         // Releases the per-thread lock the instant this run claims its active-runs slot.
         onRegistered: release,
       },

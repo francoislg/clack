@@ -58,6 +58,15 @@ export type { SettableAttentionLevel, AttentionLevel, ThreadEngagementOrigin };
 import type { clackQuery as defaultClackQuery } from "../claude/query.js";
 import type { createFile, reservePath } from "../managedFiles/files.js";
 import type { readPluginSecret } from "../pluginSecrets.js";
+import type { ToolRedaction } from "../tools/types.js";
+import type { ConversationKind } from "../connections/gate.js";
+import type {
+  ConnectionFeatureSpec,
+  ConnectionProviderSpec,
+  RegistrationResult,
+} from "../connections/registry.js";
+import type { ConnectionsFetchInit, ConnectionsFetchResult } from "../connections/fetch.js";
+import type { PluginRefKindSpec, RegisterRefKindResult } from "../slack/pluginRefKinds.js";
 
 // ============================================================================
 // Types
@@ -80,6 +89,33 @@ export interface PluginDictionary {
 export type PluginVars = Record<string, string | number>;
 
 /**
+ * What core hands a plugin tool handler as its second argument: the turn's requester, the kind
+ * of conversation the turn runs in, and a call id that core tracks only while the call runs.
+ * Pass it unchanged to `sdk.connections.fetch`; a context kept past its call is refused.
+ */
+export interface TurnContext {
+  requesterId: string | null;
+  conversation: ConversationKind;
+  callId: string;
+}
+
+/** A plugin tool definition, optionally declaring which call fields persisted records redact. */
+export type PluginToolDefinition<T extends AnyZodRawShape> = SdkMcpToolDefinition<T> & {
+  redact?: ToolRedaction;
+};
+
+/** Options for `registerTool`. */
+export interface RegisterToolOptions {
+  /**
+   * The connection the tool needs: a provider key and one of this plugin's feature keys. The
+   * tool is registered only for a requester whose grant makes the feature usable in the turn's
+   * conversation, and its result is redacted from persisted records unless the definition sets
+   * `redact.result: false`.
+   */
+  requires?: { connection: { provider: string; feature: string } };
+}
+
+/**
  * Handle returned by `sdk.registerMcpServer` (and exposed for the always-on default at
  * `sdk.mcpServer`). Binds tools and topic instructions to the named server so the
  * three-way coupling (server + tools + topic instructions) is structural rather than
@@ -98,8 +134,9 @@ export interface RegisteredMcpServer {
    */
   registerTool<T extends AnyZodRawShape>(
     minRole: UserRole,
-    tool: SdkMcpToolDefinition<T>,
+    tool: PluginToolDefinition<T>,
     mapping: ToolMapping,
+    options?: RegisterToolOptions,
   ): void;
   /**
    * Add a topic instruction whose topic name is this server's full public name. For the
@@ -431,6 +468,20 @@ export interface ClackSdkMemory {
   onBeforeExpire(fn: BeforeExpireHook): void;
 }
 
+export interface ClackSdkConnections {
+  /**
+   * Send a request to one of the provider's API hosts with the requester's access token, from
+   * inside a connection-gated tool call. `ctx` is the `TurnContext` the handler received. The
+   * token never reaches the plugin; refused requests return `{ ok: false, error }`.
+   */
+  fetch(
+    ctx: unknown,
+    provider: string,
+    url: string,
+    init?: ConnectionsFetchInit,
+  ): Promise<ConnectionsFetchResult>;
+}
+
 export interface ClackSdkSecrets {
   /** The value of `key` in this plugin's own secrets file (`<secure>/plugins/<name>/.env`), or undefined. */
   get(key: string): string | undefined;
@@ -486,9 +537,24 @@ export interface ClackSdk {
    */
   registerTool<T extends AnyZodRawShape>(
     minRole: UserRole,
-    tool: SdkMcpToolDefinition<T>,
+    tool: PluginToolDefinition<T>,
     mapping: ToolMapping,
+    options?: RegisterToolOptions,
   ): void;
+  /**
+   * Declare a connection provider (OAuth endpoints, client secret key names, account checks,
+   * API hosts). The key belongs to this plugin; a key another plugin registered is refused.
+   */
+  registerConnectionProvider(spec: ConnectionProviderSpec): RegistrationResult;
+  /** Declare a feature of a provider this plugin registered: a label and the scopes it needs. */
+  registerConnectionFeature(spec: ConnectionFeatureSpec): RegistrationResult;
+  /** Requests against a provider API made by core with the requester's connection. */
+  connections: ClackSdkConnections;
+  /**
+   * Add a reference kind: URLs in messages matching `pattern` (exactly one capture group, the
+   * id) are listed for Claude with `reader`, one of this plugin's registered tools.
+   */
+  registerRefKind(spec: PluginRefKindSpec): RegisterRefKindResult;
   /**
    * Always-on default MCP server for this plugin. Tools registered via the SDK shorthand
    * `sdk.registerTool(...)` are equivalent to `sdk.mcpServer.registerTool(...)`. The full
@@ -761,6 +827,10 @@ export interface RegisteredTool {
    * `sdk.registerMcpServer(serverKey, ...)` — tool ends up at `mcp__<plugin>_<serverKey>__*`.
    */
   serverKey?: string;
+  /** The connection the tool needs; `feature` is the full feature id `<plugin>:<key>`. */
+  requiresConnection?: { provider: string; feature: string };
+  /** The redaction the tool definition declares. */
+  redact?: ToolRedaction;
   pushTo: (target: SdkMcpToolDefinition<AnyZodRawShape>[]) => void;
 }
 

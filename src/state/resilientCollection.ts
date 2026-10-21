@@ -214,12 +214,14 @@ export function serializeResilientCollection<T>(
 /**
  * Snapshot `path` (best-effort) and freeze its persistence. The freeze is set even if the snapshot
  * copy fails, so a save can never overwrite the corrupt original. Returns the snapshot path, or null
- * if it could not be written.
+ * if it could not be written. Read content is written with `writeSnapshot` when given (a store's own
+ * writer, e.g. one that sets a file mode), otherwise with `node:fs`.
  */
 export async function freezeAndSnapshot(
   path: string,
   content: string | null,
   error: unknown,
+  writeSnapshot?: (path: string, data: string) => Promise<void>,
 ): Promise<string | null> {
   frozenPaths.add(path);
   logger.error(`resilient-state: unreadable file ${path} — freezing to protect it:`, error);
@@ -229,7 +231,7 @@ export async function freezeAndSnapshot(
     path.replace(/\.json$/, "") + `.corrupt-${stamp}-${randomUUID().slice(0, 8)}.json`;
   try {
     if (content !== null) {
-      await writeFile(snapshotPath, content);
+      await (writeSnapshot ?? writeFile)(snapshotPath, content);
     } else {
       await copyFile(path, snapshotPath);
     }
@@ -255,6 +257,8 @@ export interface LoadOptions<T> extends ParseOptions<T> {
   fileExists?: (path: string) => Promise<boolean>;
   /** Best-effort quarantine/freeze sink. */
   onQuarantine?: (report: QuarantineReport) => void;
+  /** Writer for the corrupt-file snapshot (defaults to `node:fs` `writeFile`). */
+  writeSnapshot?: (path: string, data: string) => Promise<void>;
 }
 
 export interface LoadResult<T> {
@@ -279,7 +283,7 @@ export async function loadResilientCollection<T>(opts: LoadOptions<T>): Promise<
     content = await opts.readFile(opts.path);
     parsed = parseResilientCollection<T>(JSON.parse(content), opts);
   } catch (error) {
-    const snapshotPath = await freezeAndSnapshot(opts.path, content, error);
+    const snapshotPath = await freezeAndSnapshot(opts.path, content, error, opts.writeSnapshot);
     opts.onQuarantine?.({ source: opts.source, quarantined: [], frozen: { snapshotPath } });
     return { valid: emptyValid<T>(opts.kind), quarantine: [], frozen: true };
   }
@@ -289,6 +293,7 @@ export async function loadResilientCollection<T>(opts: LoadOptions<T>): Promise<
       opts.path,
       content,
       new Error("top-level shape is not a usable object"),
+      opts.writeSnapshot,
     );
     opts.onQuarantine?.({ source: opts.source, quarantined: [], frozen: { snapshotPath } });
     return { valid: emptyValid<T>(opts.kind), quarantine: [], frozen: true };

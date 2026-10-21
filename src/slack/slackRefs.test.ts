@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
+import { listPluginRefKinds, type PluginRefKind } from "./pluginRefKinds.js";
 import { checkFileAccess, type AccessRequest, type FileFacts } from "./requesterAccess.js";
 import {
   classifyFile,
@@ -16,6 +17,21 @@ import type { SlackFileBase } from "./slackFileBase.js";
 import { createSlackClientMock } from "./testSlackClient.js";
 
 vi.mock("./requesterAccess.js", () => ({ checkFileAccess: vi.fn() }));
+vi.mock("./pluginRefKinds.js", () => ({ listPluginRefKinds: vi.fn() }));
+
+const DOC_KIND: PluginRefKind = {
+  id: "google:doc",
+  pluginName: "google",
+  key: "doc",
+  pattern: /^https:\/\/docs\.example\.com\/d\/([\w-]+)/,
+  reader: "read_doc",
+  mustOpen: true,
+};
+const DOC_URL = "https://docs.example.com/d/abc123";
+
+beforeEach(() => {
+  vi.mocked(listPluginRefKinds).mockReturnValue([]);
+});
 
 const ALL_ON: ReaderGates = { listsMode: "read", canvasesMode: "read" };
 const LIST_FACTS: FileFacts = {
@@ -146,6 +162,33 @@ describe("parseSlackRef", () => {
 });
 
 describe("parseSlackRefs", () => {
+  it("matches a registered plugin pattern in plain text", () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    expect(parseSlackRefs(`see ${DOC_URL}.`)).toEqual([
+      { type: "plugin", kind: "google:doc", id: "abc123", url: DOC_URL },
+    ]);
+  });
+
+  it("matches a registered plugin pattern in Slack link markup", () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    expect(parseSlackRefs(`see <${DOC_URL}|Roadmap>`)).toEqual([
+      { type: "plugin", kind: "google:doc", id: "abc123", url: DOC_URL },
+    ]);
+  });
+
+  it("takes the first matching plugin kind", () => {
+    const other: PluginRefKind = { ...DOC_KIND, id: "other:doc", pluginName: "other" };
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND, other]);
+    expect(parseSlackRefs(DOC_URL)).toEqual([
+      { type: "plugin", kind: "google:doc", id: "abc123", url: DOC_URL },
+    ]);
+  });
+
+  it("ignores a URL no plugin pattern matches", () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    expect(parseSlackRefs("see https://example.com/d/abc123")).toEqual([]);
+  });
+
   it("finds a bare id in a DM", () => {
     expect(parseSlackRefs("F09SBU6D3FV")).toEqual([{ type: "file", fileId: "F09SBU6D3FV" }]);
   });
@@ -292,6 +335,50 @@ describe("resolveSlackRefs", () => {
   beforeEach(() => {
     req = makeRequest();
     vi.mocked(checkFileAccess).mockReset();
+  });
+
+  it("keeps a plugin ref whose reader is registered, with no Slack call", async () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    const refs = await resolveSlackRefs(req, {
+      text: `see <${DOC_URL}|Roadmap>`,
+      fromCurrentMessage: true,
+      gates: ALL_ON,
+      registeredTools: new Set(["read_doc"]),
+    });
+    expect(checkFileAccess).not.toHaveBeenCalled();
+    expect(refs).toEqual([
+      {
+        type: "plugin",
+        id: "google:doc:abc123",
+        kind: "google:doc",
+        label: "doc",
+        reader: "read_doc",
+        mustOpen: true,
+        url: DOC_URL,
+        fromCurrentMessage: true,
+      },
+    ]);
+  });
+
+  it("drops a plugin ref whose reader is not registered this turn", async () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    const refs = await resolveSlackRefs(req, {
+      text: DOC_URL,
+      fromCurrentMessage: true,
+      gates: ALL_ON,
+      registeredTools: new Set(["view_slack_file"]),
+    });
+    expect(refs).toEqual([]);
+  });
+
+  it("drops a plugin ref when no tool set is given", async () => {
+    vi.mocked(listPluginRefKinds).mockReturnValue([DOC_KIND]);
+    const refs = await resolveSlackRefs(req, {
+      text: DOC_URL,
+      fromCurrentMessage: true,
+      gates: ALL_ON,
+    });
+    expect(refs).toEqual([]);
   });
 
   it("classifies attached files without a Slack call", async () => {
@@ -598,6 +685,29 @@ describe("resolveRefsInto", () => {
     expect(result).toEqual([first, second]);
     expect(deps.resolveSlackRefs).toHaveBeenNthCalledWith(1, req, { ...sources[0], gates: ALL_ON });
     expect(deps.resolveSlackRefs).toHaveBeenNthCalledWith(2, req, { ...sources[1], gates: ALL_ON });
+  });
+
+  it("passes the turn's registered tools to every source", async () => {
+    const deps = makeDeps();
+    deps.resolveSlackRefs.mockResolvedValue([]);
+    const req = makeRequest();
+    const tools = new Set(["read_doc"]);
+
+    await resolveRefsInto(
+      req,
+      ALL_ON,
+      [{ text: "one", fromCurrentMessage: true }],
+      new Map(),
+      deps,
+      tools,
+    );
+
+    expect(deps.resolveSlackRefs).toHaveBeenCalledWith(req, {
+      text: "one",
+      fromCurrentMessage: true,
+      gates: ALL_ON,
+      registeredTools: tools,
+    });
   });
 
   it("merges into the target in source order, whatever order the sources settle in", async () => {

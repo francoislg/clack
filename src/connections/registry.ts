@@ -1,0 +1,183 @@
+/**
+ * In-memory registry of the connection providers and features plugins declare.
+ * A provider key belongs to the plugin that registered it first; features are
+ * registered by the provider's owning plugin and stored as `<plugin>:<key>`.
+ */
+
+import { z } from "zod";
+import { logger } from "../logger.js";
+import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
+
+const KEY_PATTERN = /^[a-z0-9-]+$/;
+const HOSTNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const httpsUrlZod = z.string().refine(isHttpsUrl, { message: "must be an https URL" });
+const keyZod = z.string().regex(KEY_PATTERN, { message: "must match ^[a-z0-9-]+$" });
+
+export const connectionProviderSpecZod = z.object({
+  key: keyZod,
+  label: z.string().min(1),
+  authorizeUrl: httpsUrlZod,
+  tokenUrl: httpsUrlZod,
+  revokeUrl: httpsUrlZod.optional(),
+  clientIdKey: z.string().min(1),
+  clientSecretKey: z.string().min(1),
+  baseScopes: z.array(z.string().min(1)),
+  authorizeParams: z.array(z.tuple([z.string().min(1), z.string()])).optional(),
+  account: z.object({
+    emailClaim: z.string().min(1),
+    require: z.array(
+      z.object({
+        claim: z.string().min(1),
+        equals: z.union([z.string(), z.boolean()]),
+      }),
+    ),
+  }),
+  apiHosts: z
+    .array(
+      z
+        .string()
+        .regex(HOSTNAME_PATTERN, { message: "must be a bare hostname (no scheme or path)" }),
+    )
+    .min(1),
+});
+
+export type ConnectionProviderSpec = z.infer<typeof connectionProviderSpecZod>;
+
+export const connectionFeatureSpecZod = z.object({
+  provider: z.string().min(1),
+  key: keyZod,
+  label: z.string().min(1),
+  scopes: z.array(z.string().min(1)).min(1),
+});
+
+export type ConnectionFeatureSpec = z.infer<typeof connectionFeatureSpecZod>;
+
+export interface RegisteredProvider {
+  ownerPlugin: string;
+  spec: ConnectionProviderSpec;
+}
+
+export interface RegisteredFeature {
+  /** `<plugin>:<key>`, built by `featureId`. */
+  id: string;
+  provider: string;
+  ownerPlugin: string;
+  key: string;
+  label: string;
+  scopes: string[];
+}
+
+export type RegistrationResult = { ok: true } | { ok: false; error: string };
+
+/** The id a plugin's connection feature is stored and granted under. */
+export function featureId(pluginName: string, key: string): string {
+  return `${pluginName}:${key}`;
+}
+
+const providers = new Map<string, RegisteredProvider>();
+const features = new Map<string, RegisteredFeature>();
+
+function refuse(pluginName: string, what: string, error: string): RegistrationResult {
+  logger.warn(`[connections] Refused ${what} from plugin "${pluginName}": ${error}`);
+  return { ok: false, error };
+}
+
+export function registerConnectionProvider(
+  pluginName: string,
+  spec: z.input<typeof connectionProviderSpecZod>,
+): RegistrationResult {
+  const parsed = connectionProviderSpecZod.safeParse(spec);
+  if (!parsed.success) {
+    return refuse(
+      pluginName,
+      "connection provider",
+      zodErrorToResult(parsed.error, "provider").error,
+    );
+  }
+  const existing = providers.get(parsed.data.key);
+  if (existing && existing.ownerPlugin !== pluginName) {
+    return refuse(
+      pluginName,
+      `connection provider "${parsed.data.key}"`,
+      `provider "${parsed.data.key}" is already registered by plugin "${existing.ownerPlugin}"`,
+    );
+  }
+  providers.set(parsed.data.key, { ownerPlugin: pluginName, spec: parsed.data });
+  return { ok: true };
+}
+
+export function registerConnectionFeature(
+  pluginName: string,
+  spec: z.input<typeof connectionFeatureSpecZod>,
+): RegistrationResult {
+  const parsed = connectionFeatureSpecZod.safeParse(spec);
+  if (!parsed.success) {
+    return refuse(
+      pluginName,
+      "connection feature",
+      zodErrorToResult(parsed.error, "feature").error,
+    );
+  }
+  const { provider, key, label, scopes } = parsed.data;
+  const owner = providers.get(provider);
+  if (!owner) {
+    return refuse(
+      pluginName,
+      `connection feature "${key}"`,
+      `provider "${provider}" is not registered`,
+    );
+  }
+  if (owner.ownerPlugin !== pluginName) {
+    return refuse(
+      pluginName,
+      `connection feature "${key}"`,
+      `provider "${provider}" is registered by plugin "${owner.ownerPlugin}"`,
+    );
+  }
+  const id = featureId(pluginName, key);
+  features.set(id, { id, provider, ownerPlugin: pluginName, key, label, scopes });
+  return { ok: true };
+}
+
+export function clearPluginConnections(pluginName: string): void {
+  for (const [key, entry] of providers) {
+    if (entry.ownerPlugin === pluginName) providers.delete(key);
+  }
+  for (const [id, entry] of features) {
+    if (entry.ownerPlugin === pluginName) features.delete(id);
+  }
+}
+
+export function getProvider(key: string): RegisteredProvider | undefined {
+  return providers.get(key);
+}
+
+export function listProviders(): RegisteredProvider[] {
+  return [...providers.values()];
+}
+
+export function getFeature(featureId: string): RegisteredFeature | undefined {
+  return features.get(featureId);
+}
+
+export function listFeatures(providerKey: string): RegisteredFeature[] {
+  return [...features.values()].filter((feature) => feature.provider === providerKey);
+}
+
+export function hasProviders(): boolean {
+  return providers.size > 0;
+}
+
+export function resetConnectionRegistryForTesting(): void {
+  providers.clear();
+  features.clear();
+}

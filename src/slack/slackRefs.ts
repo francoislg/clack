@@ -2,6 +2,7 @@ import type { Config } from "../config.js";
 import { logger } from "../logger.js";
 import { classifyMimeType } from "./fileExtractor.js";
 import { SLACK_FILE_ID_PATTERN, slackUrlSegments } from "./fileRef.js";
+import { listPluginRefKinds, type PluginRefKindId } from "./pluginRefKinds.js";
 import { checkFileAccess, type AccessRequest, type FileFacts } from "./requesterAccess.js";
 import { IMAGE_MIME_TYPES, MAX_FILE_SIZE, type SlackFileBase } from "./slackFileBase.js";
 
@@ -30,11 +31,25 @@ const URL_IN_TEXT_PATTERN = /<(https?:\/\/[^|>\s]+)(?:\|[^>]*)?>|(https?:\/\/[^\
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 const SLACK_LINK_MARKUP = /^<(https?:\/\/[^|>\s]+)(?:\|[^>]*)?>$/;
 
-export type ParsedSlackRef =
+/** A Slack file or message reference. */
+export type CoreParsedSlackRef =
   | { type: "file"; fileId: string; itemId?: string }
   | { type: "message"; channelId: string; ts: string; threadTs?: string };
 
+/** A URL matched by a plugin-registered kind's pattern. */
+export interface ParsedPluginRef {
+  type: "plugin";
+  kind: PluginRefKindId;
+  id: string;
+  url: string;
+}
+
+export type ParsedSlackRef = CoreParsedSlackRef | ParsedPluginRef;
+
 export type SlackRefKind = "message" | "list" | "canvas" | "image" | "document" | "file";
+
+/** A core kind, or a plugin kind id (`<plugin>:<key>`). */
+export type AnyRefKind = SlackRefKind | PluginRefKindId;
 
 export type SlackFeatureMode = "off" | "read" | "write";
 
@@ -63,7 +78,7 @@ export interface RefKind {
 
 interface SlackRefBase {
   id: string;
-  kind: SlackRefKind;
+  kind: AnyRefKind;
   label: string;
   reader: string;
   mustOpen: boolean;
@@ -89,7 +104,14 @@ export interface SlackMessageRef extends SlackRefBase {
   threadTs?: string;
 }
 
-export type SlackRef = SlackFileRef | SlackMessageRef;
+/** A plugin-kind ref: parse-only, no facts and no Slack call; its reader does any access check. */
+export interface SlackPluginRef extends SlackRefBase {
+  type: "plugin";
+  kind: PluginRefKindId;
+  url: string;
+}
+
+export type SlackRef = SlackFileRef | SlackMessageRef | SlackPluginRef;
 
 const VIEW_SLACK_FILE = "view_slack_file";
 
@@ -178,7 +200,7 @@ function fileIdAt(segments: string[], index: number): string | undefined {
   return candidate !== undefined && SLACK_FILE_ID_PATTERN.test(candidate) ? candidate : undefined;
 }
 
-function parseListUrl(segments: string[], url: URL): ParsedSlackRef | undefined {
+function parseListUrl(segments: string[], url: URL): CoreParsedSlackRef | undefined {
   const fileId = fileIdAt(segments, 2);
   if (!fileId) return undefined;
   const recordId = url.searchParams.get("record_id");
@@ -187,7 +209,7 @@ function parseListUrl(segments: string[], url: URL): ParsedSlackRef | undefined 
     : { type: "file", fileId };
 }
 
-function parsePermalink(segments: string[], url: URL): ParsedSlackRef | undefined {
+function parsePermalink(segments: string[], url: URL): CoreParsedSlackRef | undefined {
   const [, channelId, messageSegment] = segments;
   if (segments.length !== 3 || channelId === undefined || messageSegment === undefined) {
     return undefined;
@@ -202,7 +224,7 @@ function parsePermalink(segments: string[], url: URL): ParsedSlackRef | undefine
     : { type: "message", channelId, ts };
 }
 
-function parseSlackUrl(ref: string): ParsedSlackRef | undefined {
+function parseSlackUrl(ref: string): CoreParsedSlackRef | undefined {
   const parsed = slackUrlSegments(ref.replaceAll("&amp;", "&"));
   if (parsed === undefined) return undefined;
   const { segments, url } = parsed;
@@ -227,16 +249,43 @@ function parseSlackUrl(ref: string): ParsedSlackRef | undefined {
 }
 
 /** One tool argument: a bare file id, a Slack URL, or a Slack URL in `<url|label>` markup. */
-export function parseSlackRef(ref: string): ParsedSlackRef | undefined {
+export function parseSlackRef(ref: string): CoreParsedSlackRef | undefined {
   const trimmed = ref.trim();
   if (SLACK_FILE_ID_PATTERN.test(trimmed)) return { type: "file", fileId: trimmed };
   const markup = SLACK_LINK_MARKUP.exec(trimmed);
   return parseSlackUrl(markup ? markup[1] : trimmed);
 }
 
-/** The registry key of a parsed ref: the file id, or `<channel>:<ts>` for a message. */
+/** A URL matched against the registered plugin kinds' patterns; the first match wins. */
+function parsePluginUrl(rawUrl: string): ParsedPluginRef | undefined {
+  const url = rawUrl.replaceAll("&amp;", "&");
+  for (const kind of listPluginRefKinds()) {
+    const id = kind.pattern.exec(url)?.[1];
+    if (id) return { type: "plugin", kind: kind.id, id, url };
+  }
+  return undefined;
+}
+
+/** One tool argument naming a plugin-kind URL, plain or in `<url|label>` markup. */
+export function parsePluginRef(ref: string): ParsedPluginRef | undefined {
+  const trimmed = ref.trim();
+  const markup = SLACK_LINK_MARKUP.exec(trimmed);
+  return parsePluginUrl(markup ? markup[1] : trimmed);
+}
+
+/**
+ * The registry key of a parsed ref: the file id, `<channel>:<ts>` for a message, or
+ * `<kind>:<id>` for a plugin ref.
+ */
 export function parsedRefId(ref: ParsedSlackRef): string {
-  return ref.type === "file" ? ref.fileId : `${ref.channelId}:${ref.ts}`;
+  switch (ref.type) {
+    case "file":
+      return ref.fileId;
+    case "message":
+      return `${ref.channelId}:${ref.ts}`;
+    case "plugin":
+      return `${ref.kind}:${ref.id}`;
+  }
 }
 
 /** Every reference in free text, in order of appearance, deduped by id and capped. */
@@ -251,7 +300,7 @@ export function parseSlackRefs(text: string): ParsedSlackRef[] {
       " ".repeat(match[0].length) +
       remainder.slice(match.index + match[0].length);
     const url = match[1] ?? match[2].replace(TRAILING_PUNCTUATION, "");
-    const ref = parseSlackUrl(url);
+    const ref = parseSlackUrl(url) ?? parsePluginUrl(url);
     if (ref) found.push({ index: match.index, ref });
   }
   for (const match of remainder.matchAll(BARE_FILE_ID_PATTERN)) {
@@ -349,11 +398,35 @@ export function messageRef(
   };
 }
 
+/**
+ * A plugin ref built from its registration, or undefined when its kind is no longer registered.
+ * Its label is the kind key.
+ */
+export function pluginRef(
+  ref: ParsedPluginRef,
+  fromCurrentMessage: boolean,
+): SlackPluginRef | undefined {
+  const kind = listPluginRefKinds().find((entry) => entry.id === ref.kind);
+  if (kind === undefined) return undefined;
+  return {
+    type: "plugin",
+    id: parsedRefId(ref),
+    kind: kind.id,
+    label: kind.key,
+    reader: kind.reader,
+    mustOpen: kind.mustOpen,
+    url: ref.url,
+    fromCurrentMessage,
+  };
+}
+
 export interface ResolveSlackRefsInput {
   text?: string;
   files?: SlackFileBase[];
   fromCurrentMessage: boolean;
   gates: ReaderGates;
+  /** The turn's registered tool names. A plugin ref is kept only when its reader is in it. */
+  registeredTools?: ReadonlySet<string>;
 }
 
 async function resolveParsedRef(
@@ -361,9 +434,15 @@ async function resolveParsedRef(
   ref: ParsedSlackRef,
   attached: Map<string, SlackRef>,
   input: ResolveSlackRefsInput,
-): Promise<SlackRef> {
+): Promise<SlackRef | undefined> {
   const { fromCurrentMessage, gates } = input;
   if (ref.type === "message") return messageRef(ref, fromCurrentMessage);
+  if (ref.type === "plugin") {
+    const resolved = pluginRef(ref, fromCurrentMessage);
+    return resolved !== undefined && input.registeredTools?.has(resolved.reader)
+      ? resolved
+      : undefined;
+  }
 
   const known = attached.get(ref.fileId);
   if (known?.type === "file") {
@@ -384,7 +463,8 @@ async function resolveParsedRef(
  * Resolve one input's references. Attached files are classified from their own facts with no
  * Slack call; a file ref in text that no attachment covers goes through `checkFileAccess` once
  * (an allowance is classified from its facts, a denial yields an inaccessible ref with no name
- * or facts); message permalinks are parse-only.
+ * or facts); message permalinks are parse-only. A plugin-kind ref is parse-only and kept only
+ * when its reader is in `registeredTools`.
  */
 export async function resolveSlackRefs(
   req: AccessRequest,
@@ -405,13 +485,15 @@ export async function resolveSlackRefs(
 
   const parsed = input.text === undefined ? [] : parseSlackRefs(input.text);
   const resolved = await Promise.all(parsed.map((ref) => resolveParsedRef(req, ref, refs, input)));
-  for (const ref of resolved) refs.set(ref.id, ref);
+  for (const ref of resolved) {
+    if (ref !== undefined) refs.set(ref.id, ref);
+  }
 
   return [...refs.values()];
 }
 
 /** One message's references to resolve. */
-export type RefSource = Omit<ResolveSlackRefsInput, "gates">;
+export type RefSource = Omit<ResolveSlackRefsInput, "gates" | "registeredTools">;
 
 export interface ResolveRefsIntoDeps {
   resolveSlackRefs: typeof resolveSlackRefs;
@@ -427,9 +509,16 @@ export async function resolveRefsInto(
   sources: readonly RefSource[],
   target: Map<string, SlackRef>,
   deps: ResolveRefsIntoDeps = { resolveSlackRefs },
+  registeredTools?: ReadonlySet<string>,
 ): Promise<SlackRef[][]> {
   const resolved = await Promise.all(
-    sources.map((source) => deps.resolveSlackRefs(req, { ...source, gates })),
+    sources.map((source) =>
+      deps.resolveSlackRefs(req, {
+        ...source,
+        gates,
+        ...(registeredTools !== undefined && { registeredTools }),
+      }),
+    ),
   );
   for (const refs of resolved) mergeRefs(target, refs);
   return resolved;

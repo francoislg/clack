@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerSecret } from "../secretRedaction.js";
+import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
+import { readSecretsKey } from "./secretsKey.js";
+import {
+  getConnection,
+  markConnectionExpired,
+  updateConnectionSecret,
+  type ConnectionGrant,
+} from "./store.js";
+import { postTokenEndpoint, TokenEndpointError, type TokenResponse } from "./tokenEndpoint.js";
+import { forgetAccessToken, getAccessToken, resetTokenCacheForTesting } from "./tokens.js";
+
+vi.mock("./store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./store.js")>()),
+  getConnection: vi.fn(),
+  markConnectionExpired: vi.fn(),
+  updateConnectionSecret: vi.fn(),
+}));
+vi.mock("./crypto.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./crypto.js")>()),
+  decryptSecret: vi.fn(),
+  encryptSecret: vi.fn(),
+}));
+vi.mock("./secretsKey.js", () => ({ readSecretsKey: vi.fn() }));
+vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./tokenEndpoint.js")>()),
+  postTokenEndpoint: vi.fn(),
+}));
+vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
+
+const KEY = Buffer.alloc(32, 1);
+const START = new Date("2026-10-21T12:00:00.000Z");
+
+function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
+  return {
+    userId: "U1",
+    provider: "google",
+    account: "u1@example.com",
+    scopes: ["openid"],
+    features: ["google:docs"],
+    contexts: ["dm"],
+    status: "active",
+    connectedAt: "2026-10-01T00:00:00.000Z",
+    secret: { iv: "aXY=", ciphertext: "Y3Q=", tag: "dGFn" },
+    ...overrides,
+  };
+}
+
+function tokenResponse(accessToken: string, expiresIn = 3600): TokenResponse {
+  return { access_token: accessToken, expires_in: expiresIn };
+}
+
+describe("getAccessToken", () => {
+  const deps = { fetch: vi.fn<typeof fetch>() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+    resetTokenCacheForTesting();
+    vi.mocked(getConnection).mockResolvedValue(grant());
+    vi.mocked(readSecretsKey).mockReturnValue(KEY);
+    vi.mocked(decryptSecret).mockReturnValue("refresh-1");
+    vi.mocked(markConnectionExpired).mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refreshes with the decrypted refresh token and registers both tokens", async () => {
+    vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse("access-1"));
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+    });
+    const [provider, params, passedDeps] = vi.mocked(postTokenEndpoint).mock.calls[0] ?? [];
+    expect(provider).toBe("google");
+    expect(Object.fromEntries(params ?? [])).toEqual({
+      grant_type: "refresh_token",
+      refresh_token: "refresh-1",
+    });
+    expect(passedDeps).toBe(deps);
+    expect(decryptSecret).toHaveBeenCalledWith(grant().secret, KEY, "U1|google");
+    expect(registerSecret).toHaveBeenCalledWith("refresh-1");
+    expect(registerSecret).toHaveBeenCalledWith("access-1");
+    expect(updateConnectionSecret).not.toHaveBeenCalled();
+  });
+
+  it("seals and stores a rotated refresh token", async () => {
+    const sealed: SealedSecret = { iv: "bmV3", ciphertext: "bmV3", tag: "bmV3" };
+    vi.mocked(encryptSecret).mockReturnValue(sealed);
+    vi.mocked(updateConnectionSecret).mockResolvedValue(true);
+    vi.mocked(postTokenEndpoint).mockResolvedValue({
+      ...tokenResponse("access-1"),
+      refresh_token: "refresh-2",
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+    });
+    expect(encryptSecret).toHaveBeenCalledWith("refresh-2", KEY, "U1|google");
+    expect(updateConnectionSecret).toHaveBeenCalledWith("U1", "google", sealed);
+    expect(registerSecret).toHaveBeenCalledWith("refresh-2");
+  });
+
+  it("still returns the access token when storing the rotated refresh token fails", async () => {
+    vi.mocked(encryptSecret).mockReturnValue({ iv: "bmV3", ciphertext: "bmV3", tag: "bmV3" });
+    vi.mocked(updateConnectionSecret).mockRejectedValue(new Error("disk full"));
+    vi.mocked(postTokenEndpoint).mockResolvedValue({
+      ...tokenResponse("access-1"),
+      refresh_token: "refresh-2",
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+    });
+  });
+
+  it("reuses the cached token until 60 s before expiry", async () => {
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-1"));
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-2"));
+    await getAccessToken("U1", "google", deps);
+
+    vi.advanceTimersByTime((3600 - 61) * 1000);
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+    });
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1000);
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-2",
+    });
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends one refresh request for concurrent callers", async () => {
+    let resolve: (value: TokenResponse) => void = () => {};
+    vi.mocked(postTokenEndpoint).mockReturnValue(
+      new Promise<TokenResponse>((r) => {
+        resolve = r;
+      }),
+    );
+    const first = getAccessToken("U1", "google", deps);
+    const second = getAccessToken("U1", "google", deps);
+    resolve(tokenResponse("access-1"));
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { ok: true, token: "access-1" },
+      { ok: true, token: "access-1" },
+    ]);
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the connection expired on invalid_grant", async () => {
+    vi.mocked(postTokenEndpoint).mockRejectedValue(
+      new TokenEndpointError("refused", "invalid_grant", 400),
+    );
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(markConnectionExpired).toHaveBeenCalledWith("U1", "google");
+  });
+
+  it("rethrows other endpoint failures without expiring", async () => {
+    vi.mocked(postTokenEndpoint).mockRejectedValue(
+      new TokenEndpointError("down", "server_error", 503),
+    );
+    await expect(getAccessToken("U1", "google", deps)).rejects.toBeInstanceOf(TokenEndpointError);
+    expect(markConnectionExpired).not.toHaveBeenCalled();
+  });
+
+  it("marks the connection expired when the refresh token does not decrypt", async () => {
+    vi.mocked(decryptSecret).mockImplementation(() => {
+      throw new Error("Unsupported state or unable to authenticate data");
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(markConnectionExpired).toHaveBeenCalledWith("U1", "google");
+    expect(postTokenEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("returns expired without marking the grant when the secrets key is missing", async () => {
+    vi.mocked(readSecretsKey).mockReturnValue(null);
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(markConnectionExpired).not.toHaveBeenCalled();
+    expect(postTokenEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("returns no_grant without a connection", async () => {
+    vi.mocked(getConnection).mockResolvedValue(null);
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "no_grant",
+    });
+  });
+
+  it("returns expired for an already expired grant without a request", async () => {
+    vi.mocked(getConnection).mockResolvedValue(grant({ status: "expired" }));
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(postTokenEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("refreshes again after forgetAccessToken", async () => {
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-1"));
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-2"));
+    await getAccessToken("U1", "google", deps);
+    forgetAccessToken("U1", "google");
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-2",
+    });
+  });
+});
