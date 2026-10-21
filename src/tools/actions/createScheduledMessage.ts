@@ -5,7 +5,11 @@ import { CronExpressionParser } from "cron-parser";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { resolveChannelId } from "../../slack/channelResolver.js";
-import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";
+import {
+  ACCESS_DENIED_MESSAGE,
+  accessRequestFrom,
+  checkConversationAccess,
+} from "../../slack/requesterAccess.js";
 import { createJob, MAX_JITTER_MINUTES, type CronJob } from "../../cronJobs.js";
 import { isValidTimezone } from "../../timezone.js";
 import { logger } from "../../logger.js";
@@ -251,7 +255,7 @@ export function createCreateScheduledMessageTool(
       }
 
       const access = await checkConversationAccess(
-        { client: ctx.slackClient, userId: ctx.userId, role: ctx.role, session: ctx.session },
+        accessRequestFrom({ ...ctx, slackClient: ctx.slackClient }),
         channelId,
       );
       if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);

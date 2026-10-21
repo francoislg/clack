@@ -215,6 +215,27 @@ describe("buildQuerySetup pre-attached topics", () => {
   });
 });
 
+describe("buildQuerySetup run-as identity", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stubBuildQueryContext();
+  });
+
+  it("forwards noRequester and pluginActor into the query context", async () => {
+    await buildQuerySetup(
+      makeSession(),
+      { role: "member", noRequester: true, pluginActor: "trivia" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true, pluginActor: "trivia" }),
+    );
+  });
+});
+
 /** A run whose SDK stream never yields, so the run stays registered for the assertion. */
 function makePendingRun(): ClackSessionRun {
   const driver = createRunHandle({ push: () => {}, closeInput: () => {} });

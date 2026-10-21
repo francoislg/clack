@@ -71,6 +71,19 @@ describe("ClackSdk", () => {
     return createTestClackSdk(pluginName, dataDir, deps);
   }
 
+  describe("secrets", () => {
+    it("get reads the key from the plugin's own secrets", () => {
+      const readPluginSecret = vi.fn<NonNullable<ClackSdkDeps["readPluginSecret"]>>();
+      readPluginSecret.mockReturnValue("v");
+      const { sdk } = makeSdk("charts", { readPluginSecret });
+
+      const result = sdk.secrets.get("K");
+
+      expect(readPluginSecret).toHaveBeenCalledWith("charts", "K");
+      expect(result).toBe("v");
+    });
+  });
+
   describe("files", () => {
     it("create writes through createFile in the plugin's downloads folder", async () => {
       const createFile = vi.fn<NonNullable<ClackSdkDeps["createFile"]>>();
@@ -822,6 +835,7 @@ describe("ClackSdk", () => {
       assert.equal(calls[0].channel, "C1");
       assert.equal(calls[0].threadTs, "5.5");
       assert.equal(calls[0].userId, "U1");
+      assert.equal(calls[0].pluginName, "trivia");
       assert.equal(calls[0].additionalSystemPrompt, "ctx");
       assert.equal(calls[0].attentionLevel, "high");
     });
@@ -1028,6 +1042,40 @@ describe("ClackSdk", () => {
       );
     });
 
+    it("persists a spec's role on create", async () => {
+      const { sdk } = makeReconcileSdk("trivia");
+
+      await sdk.reconcileCronJobs("trivia", [{ ...validSpec, role: "dev" }]);
+
+      expect(createJob).toHaveBeenCalledWith(expect.objectContaining({ role: "dev" }));
+    });
+
+    it("clears the role with null when a re-declared spec drops it", async () => {
+      const { sdk } = makeReconcileSdk("trivia");
+      findByPluginOwner.mockResolvedValue([
+        pluginJob({ id: "job-6", specKey: "ops:question", role: "dev" }),
+      ]);
+
+      await sdk.reconcileCronJobs("trivia", [validSpec]);
+
+      expect(updateJob).toHaveBeenCalledWith("job-6", expect.objectContaining({ role: null }));
+    });
+
+    it("skips a spec with a role above dev without dropping siblings", async () => {
+      const { sdk } = makeReconcileSdk("trivia");
+
+      await sdk.reconcileCronJobs("trivia", [
+        // @ts-expect-error — testing runtime guard
+        { ...validSpec, specKey: "bad", role: "admin" },
+        { ...validSpec, specKey: "good", role: "member" },
+      ]);
+
+      expect(createJob).toHaveBeenCalledTimes(1);
+      expect(createJob).toHaveBeenCalledWith(
+        expect.objectContaining({ specKey: "good", role: "member" }),
+      );
+    });
+
     it("re-declaring an existing spec updates in place instead of recreating", async () => {
       const { sdk } = makeReconcileSdk("trivia");
       findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-5", specKey: "ops:question" })]);
@@ -1052,6 +1100,40 @@ describe("ClackSdk", () => {
         () => sdk.reconcileCronJobs("", [validSpec]),
         /ownerKey must be a non-empty string/,
       );
+    });
+
+    it("rejects an ownerKey belonging to another plugin without touching the store", async () => {
+      const { sdk } = makeReconcileSdk("casual-talk");
+
+      await assert.rejects(
+        () => sdk.reconcileCronJobs("trivia", []),
+        /ownerKey "trivia" is not owned by plugin "casual-talk"/,
+      );
+
+      expect(findByPluginOwner).not.toHaveBeenCalled();
+      expect(createJob).not.toHaveBeenCalled();
+      expect(updateJob).not.toHaveBeenCalled();
+      expect(deleteJob).not.toHaveBeenCalled();
+    });
+
+    it("accepts a <pluginName>:<sub-key> ownerKey and persists it as the plugin field", async () => {
+      const { sdk } = makeReconcileSdk("trivia");
+
+      await sdk.reconcileCronJobs("trivia:daily", [validSpec]);
+
+      expect(findByPluginOwner).toHaveBeenCalledWith("trivia:daily");
+      expect(createJob).toHaveBeenCalledWith(expect.objectContaining({ plugin: "trivia:daily" }));
+    });
+
+    it("rejects an ownerKey that shares the plugin name prefix without a colon", async () => {
+      const { sdk } = makeReconcileSdk("trivia");
+
+      await assert.rejects(
+        () => sdk.reconcileCronJobs("trivia-extra", []),
+        /ownerKey "trivia-extra" is not owned by plugin "trivia"/,
+      );
+
+      expect(findByPluginOwner).not.toHaveBeenCalled();
     });
 
     it("throws on non-array specs", async () => {

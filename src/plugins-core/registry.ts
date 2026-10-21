@@ -1,4 +1,4 @@
-import { resolve, dirname, basename, extname } from "node:path";
+import { resolve, dirname, basename, extname, relative } from "node:path";
 import { createRequire } from "node:module";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { logger } from "../logger.js";
@@ -17,6 +17,14 @@ import { geminiImagePlugin } from "../plugins/gemini-image/index.js";
 import { idlerPlugin } from "../plugins/idler/index.js";
 import { geolocationPlugin } from "../plugins/geolocation/index.js";
 import { setLoadedPlugins } from "./state.js";
+import {
+  resolveLocalPluginFolder,
+  scanLocalPluginFolder,
+  type LocalPluginViolation,
+} from "./localPluginScan.js";
+import { defaultOwnerNoticeDeps, type OwnerNoticeDeps } from "../slack/ownerDm.js";
+import { errorMessage } from "../errors.js";
+import { isPlainPluginName } from "../secureDir.js";
 import {
   registerAction as registerPluginAction,
   registerView as registerPluginView,
@@ -81,6 +89,137 @@ function loadLocalPluginModule(entry: string): { name: string; pluginFn: ClackPl
   return { name, pluginFn: typeof candidate === "function" ? candidate : undefined };
 }
 
+const REFUSED_PLUGIN_NOTICE_KEYS = {
+  titleKey: "plugins.refused.dm_title",
+  entryKey: "plugins.refused.dm_entry",
+  footerKey: "plugins.refused.dm_footer",
+} as const;
+
+const DUPLICATE_PLUGIN_NOTICE_KEYS = {
+  titleKey: "plugins.duplicate.dm_title",
+  entryKey: "plugins.duplicate.dm_entry",
+  footerKey: "plugins.duplicate.dm_footer",
+} as const;
+
+const BAD_NAME_PLUGIN_NOTICE_KEYS = {
+  titleKey: "plugins.bad_name.dm_title",
+  entryKey: "plugins.bad_name.dm_entry",
+  footerKey: "plugins.bad_name.dm_footer",
+} as const;
+
+/** Why a plugin was refused. */
+type PluginRefusal =
+  | { kind: "scan"; folder: string; violations: [LocalPluginViolation, ...LocalPluginViolation[]] }
+  | { kind: "duplicate"; existing: string; refused: string }
+  | { kind: "name"; refused: string };
+
+/** Log a refused plugin and queue an owner notice about it. Never throws. */
+function reportRefusedPlugin(name: string, refusal: PluginRefusal, deps: OwnerNoticeDeps): void {
+  if (refusal.kind === "name") {
+    logger.error(
+      `Plugin name "${name}" is not a plain folder name (letters, digits, "_" and "-") — refusing ${refusal.refused}`,
+    );
+    deps.queueOwnerNotice(
+      BAD_NAME_PLUGIN_NOTICE_KEYS,
+      { plugin: name, refused: refusal.refused },
+      `${name}:${refusal.refused}`,
+    );
+  } else if (refusal.kind === "scan") {
+    for (const v of refusal.violations) {
+      logger.error(`Plugin "${name}" refused: ${v.file}:${v.line} ${v.rule} ${v.detail}`);
+    }
+    const [first] = refusal.violations;
+    deps.queueOwnerNotice(
+      REFUSED_PLUGIN_NOTICE_KEYS,
+      {
+        plugin: name,
+        file: relative(refusal.folder, first.file),
+        line: first.line,
+        rule: first.rule,
+      },
+      name,
+    );
+  } else {
+    logger.error(
+      `Duplicate plugin name "${name}": already loaded from ${refusal.existing} — refusing ${refusal.refused}`,
+    );
+    deps.queueOwnerNotice(
+      DUPLICATE_PLUGIN_NOTICE_KEYS,
+      { plugin: name, existing: refusal.existing, refused: refusal.refused },
+      `${name}:${refusal.refused}`,
+    );
+  }
+  deps.flushOwnerNotices().catch((error: unknown) => {
+    logger.warn(`Failed to notify the owner about refused plugins: ${errorMessage(error)}`);
+  });
+}
+
+/** Scan a local plugin's folder. Returns the scan refusal, or undefined when clean. */
+function scanLocalPlugin(absPath: string): PluginRefusal | undefined {
+  const folder = resolveLocalPluginFolder(absPath);
+  const [first, ...rest] = scanLocalPluginFolder(folder);
+  if (first === undefined) return undefined;
+  return { kind: "scan", folder, violations: [first, ...rest] };
+}
+
+/**
+ * Whether crons are enabled for this load. True when no config is loaded (fixture/test
+ * paths); production calls loadConfig() before loadPlugins() at boot.
+ */
+function resolveCronsEnabled(): boolean {
+  try {
+    return getConfig().cron?.enabled !== false;
+  } catch {
+    return true;
+  }
+}
+
+interface ResolvedPlugin {
+  name: string;
+  pluginFn: ClackPlugin;
+}
+
+/** Claims a plugin name for a source; false when another source already holds it. */
+type ClaimName = (name: string, source: string) => boolean;
+
+function loadPathEntryPlugin(
+  entry: string,
+  claimName: ClaimName,
+  deps: OwnerNoticeDeps,
+): ResolvedPlugin | undefined {
+  const absPath = resolve(process.cwd(), entry);
+  const localName = deriveLocalPluginName(absPath);
+  const source = `local module "${absPath}"`;
+  if (!isPlainPluginName(localName)) {
+    reportRefusedPlugin(localName, { kind: "name", refused: source }, deps);
+    return undefined;
+  }
+  if (!claimName(localName, source)) return undefined;
+  const refusal = scanLocalPlugin(absPath);
+  if (refusal) {
+    reportRefusedPlugin(localName, refusal, deps);
+    return undefined;
+  }
+  const { name, pluginFn } = loadLocalPluginModule(entry);
+  if (!pluginFn) {
+    logger.warn(
+      `Local plugin "${entry}" did not export a \`plugin\` (or default) function — skipping`,
+    );
+    return undefined;
+  }
+  return { name, pluginFn };
+}
+
+function loadBuiltinPlugin(entry: string, claimName: ClaimName): ResolvedPlugin | undefined {
+  const pluginFn = BUILTIN_PLUGINS[entry];
+  if (!pluginFn) {
+    logger.warn(`Unknown plugin "${entry}" — skipping (not found in built-in registry)`);
+    return undefined;
+  }
+  if (!claimName(entry, `built-in plugin "${entry}"`)) return undefined;
+  return { name: entry, pluginFn };
+}
+
 // ============================================================================
 // Plugin Loading
 // ============================================================================
@@ -115,22 +254,24 @@ export async function loadPlugins(
   pluginNames: string[],
   sdkDeps?: Partial<ClackSdkDeps>,
   dataDir: string = resolve(getDataDir(), "plugins"),
+  ownerNoticeDeps: OwnerNoticeDeps = defaultOwnerNoticeDeps,
 ): Promise<LoadedPlugins> {
   const results: PluginLoadResult[] = [];
-  // Resolve runtime capabilities once per load. Defaults to crons: true so tests that
-  // never load a config still see the historical behavior; production reads `cron.enabled`
-  // (default true) from the loaded config.
-  let cronsEnabled = true;
-  try {
-    cronsEnabled = getConfig().cron?.enabled !== false;
-  } catch {
-    // Config not loaded — fall through with the default. Production calls loadConfig()
-    // before loadPlugins() at boot, so this branch only fires in fixture/test paths.
-  }
   const mergedDeps: ClackSdkDeps = {
     ...defaultClackSdkDeps,
-    capabilities: { crons: cronsEnabled },
+    capabilities: { crons: resolveCronsEnabled() },
     ...sdkDeps,
+  };
+
+  const loadedSources = new Map<string, string>();
+  const claimName: ClaimName = (name, source) => {
+    const existing = loadedSources.get(name);
+    if (existing !== undefined) {
+      reportRefusedPlugin(name, { kind: "duplicate", existing, refused: source }, ownerNoticeDeps);
+      return false;
+    }
+    loadedSources.set(name, source);
+    return true;
   };
 
   for (const entry of pluginNames) {
@@ -142,27 +283,11 @@ export async function loadPlugins(
         continue;
       }
 
-      let name: string;
-      let pluginFn: ClackPlugin | undefined;
-
-      if (isPathEntry(entry)) {
-        const loaded = loadLocalPluginModule(entry);
-        name = loaded.name;
-        pluginFn = loaded.pluginFn;
-        if (!pluginFn) {
-          logger.warn(
-            `Local plugin "${entry}" did not export a \`plugin\` (or default) function — skipping`,
-          );
-          continue;
-        }
-      } else {
-        name = entry;
-        pluginFn = BUILTIN_PLUGINS[entry];
-        if (!pluginFn) {
-          logger.warn(`Unknown plugin "${entry}" — skipping (not found in built-in registry)`);
-          continue;
-        }
-      }
+      const resolved = isPathEntry(entry)
+        ? loadPathEntryPlugin(entry, claimName, ownerNoticeDeps)
+        : loadBuiltinPlugin(entry, claimName);
+      if (!resolved) continue;
+      const { name, pluginFn } = resolved;
 
       const { sdk, harvest } = createClackSdk(name, dataDir, mergedDeps);
       await pluginFn(sdk);

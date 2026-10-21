@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { textResult, errorResult } from "../../plugins-sdk/sdk.js";
+import { textResult, errorResult, type ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 import { searchGiphy, GiphyError } from "./giphy.js";
 
 export interface FindGifDeps {
@@ -8,16 +8,19 @@ export interface FindGifDeps {
   getApiKey: () => string | undefined;
 }
 
-export const defaultFindGifDeps: FindGifDeps = {
-  searchGiphy,
-  getApiKey: () => process.env.GIPHY_API_KEY,
-};
+/** Production deps; the key comes from the plugin's secrets file (`<secure>/plugins/giphy/.env`). */
+export function defaultFindGifDeps(getSecret: ClackSdkSecrets["get"]): FindGifDeps {
+  return {
+    searchGiphy,
+    getApiKey: () => getSecret("GIPHY_API_KEY"),
+  };
+}
 
 const MEDIA_TYPE = z.enum(["gifs", "stickers"]);
 const RATING = z.enum(["g", "pg", "pg-13", "r", "y"]);
 const SORT = z.enum(["relevant", "recent"]);
 
-export function createFindGifTool(deps: FindGifDeps = defaultFindGifDeps) {
+export function createFindGifTool(deps: FindGifDeps) {
   return tool(
     "find_gif",
     "Search Giphy for a GIF or sticker matching the query. Returns an array of { url, previewUrl, title }. Each call uses a random offset, so repeated calls with the same query won't return the same result. Include the `url` as the `image_url` of a Block Kit `image` block in your submit_response payload — see the Giphy usage instructions for the exact shape. Defaults are SFW: rating=g, type=gifs, sort=relevant, lang=en.",
@@ -49,7 +52,7 @@ export function createFindGifTool(deps: FindGifDeps = defaultFindGifDeps) {
       const apiKey = deps.getApiKey();
       if (!apiKey) {
         return errorResult(
-          "GIPHY_API_KEY is not set. An admin needs to add it to the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) — see the README for setup steps.",
+          "GIPHY_API_KEY is not set. An admin needs to add it to the plugin's secrets file (`<secure>/plugins/giphy/.env`) — see the README for setup steps.",
         );
       }
 

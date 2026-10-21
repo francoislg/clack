@@ -101,6 +101,10 @@ export interface ClaudeResponse {
 
 export interface AskClaudeOptions {
   role?: UserRole;
+  /** True when the run has no requester (plugin and system turns), whatever its role. */
+  noRequester?: boolean;
+  /** Plugin the run acts as. Its own tools are assembled whatever the role. */
+  pluginActor?: string;
   changesWorkflowEnabled?: boolean;
   /** When true, hints Claude to propose a change with auto-execute */
   workMode?: boolean;
@@ -301,6 +305,8 @@ export async function buildQuerySetup(
     // Per-turn requester userId, or session creator when turn has no requester (e.g. scheduled).
     userId: options?.requester?.userId ?? session.userId,
     role: options?.role ?? "member",
+    noRequester: options?.noRequester,
+    pluginActor: options?.pluginActor,
     session,
     config,
     changesWorkflowEnabled: options?.changesWorkflowEnabled ?? false,

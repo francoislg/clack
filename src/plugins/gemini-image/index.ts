@@ -24,7 +24,12 @@ export const geminiImagePlugin: ClackPlugin = async (sdk: ClackSdk) => {
 
   sdk.registerTool(
     "member",
-    createGenerateImageTool(defaultGenerateImageDeps(() => sdk.getSlackClient())),
+    createGenerateImageTool(
+      defaultGenerateImageDeps(
+        () => sdk.getSlackClient(),
+        (key) => sdk.secrets.get(key),
+      ),
+    ),
     sdk.t("label.generate_image"),
   );
 };

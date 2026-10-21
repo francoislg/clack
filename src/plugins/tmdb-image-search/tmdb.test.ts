@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   loadTmdbReadToken,
@@ -11,6 +11,7 @@ import {
   fetchImageBytes,
   type TmdbDeps,
 } from "./tmdb.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 interface MockResponseSpec {
   status?: number;
@@ -59,11 +60,16 @@ const fastDeps = (fetchImpl: typeof fetch): TmdbDeps => ({
 
 describe("loadTmdbReadToken", () => {
   it("returns the token when present", () => {
-    assert.equal(loadTmdbReadToken({ TMDB_READ_TOKEN: "tok" }), "tok");
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>().mockReturnValue("tok");
+    assert.equal(loadTmdbReadToken(getSecret), "tok");
+    expect(getSecret).toHaveBeenCalledWith("TMDB_READ_TOKEN");
   });
   it("returns null when absent or blank", () => {
-    assert.equal(loadTmdbReadToken({}), null);
-    assert.equal(loadTmdbReadToken({ TMDB_READ_TOKEN: "   " }), null);
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>();
+    assert.equal(loadTmdbReadToken(getSecret), null);
+    getSecret.mockReturnValue("   ");
+    assert.equal(loadTmdbReadToken(getSecret), null);
+    expect(getSecret).toHaveBeenCalledWith("TMDB_READ_TOKEN");
   });
 });
 

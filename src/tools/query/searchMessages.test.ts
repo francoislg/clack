@@ -20,7 +20,9 @@ beforeEach(() => {
   vi.mocked(checkConversationAccess).mockResolvedValue({ allowed: true });
 });
 
-function makeCtx(opts: { actionToken?: string; hasSlackClient?: boolean } = {}): QueryToolContext {
+function makeCtx(
+  opts: { actionToken?: string; hasSlackClient?: boolean; noRequester?: boolean } = {},
+): QueryToolContext {
   const ctx: QueryToolContext = Object.assign(Object.create(null), {
     mode: "query",
     userId: "U1",
@@ -41,6 +43,7 @@ function makeCtx(opts: { actionToken?: string; hasSlackClient?: boolean } = {}):
     cronUserSchedules: false,
     slackClient: opts.hasSlackClient === false ? undefined : {},
     actionToken: opts.actionToken,
+    ...(opts.noRequester && { noRequester: true }),
   });
   return ctx;
 }
@@ -230,6 +233,24 @@ describe("search_messages — requester access", () => {
     assert.equal(req.userId, "U1");
     assert.equal(req.role, "member");
     assert.equal(req.session, ctx.session);
+  });
+
+  it("checks access as a run with no requester when the context has none", async () => {
+    const { deps } = makeDeps(async () => ({
+      ok: true,
+      results: { messages: [inChannel("CA", "a1")] },
+    }));
+    const toolDef = createSearchMessagesTool(
+      makeCtx({ actionToken: "AT-1", noRequester: true }),
+      deps,
+    );
+
+    await toolDef.handler({ query: "x" }, { sessionId: "s1" });
+
+    expect(checkConversationAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "CA",
+    );
   });
 
   it("drops a result that carries no channel id", async () => {

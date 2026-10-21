@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { errorMessage } from "../../errors.js";
-import { checkConversationAccess } from "../../slack/requesterAccess.js";
+import { accessRequestFrom, checkConversationAccess } from "../../slack/requesterAccess.js";
 
 type SlackClient = NonNullable<QueryToolContext["slackClient"]>;
 
@@ -160,10 +160,7 @@ export function createSearchMessagesTool(
       ];
       const verdicts = await Promise.all(
         channelIds.map((channelId) =>
-          checkConversationAccess(
-            { client, userId: ctx.userId, role: ctx.role, session: ctx.session },
-            channelId,
-          ),
+          checkConversationAccess(accessRequestFrom({ ...ctx, slackClient: client }), channelId),
         ),
       );
       const allowedChannels = new Set(channelIds.filter((_, i) => verdicts[i]?.allowed));

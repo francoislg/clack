@@ -218,6 +218,13 @@ async function buildRunRefs(
   return registry;
 }
 
+/** A plugin turn never has a requester, whatever `noRequester` says. */
+function runHasNoRequester(
+  params: Pick<ProcessMessageParams, "noRequester" | "pluginActor">,
+): boolean {
+  return params.noRequester === true || params.pluginActor !== undefined;
+}
+
 /**
  * Resolve a message queued onto a live run into that run's registry, as current-message refs,
  * and return the text to push: the message plus a `[referenced: …]` tag naming what it
@@ -237,6 +244,7 @@ async function registerQueuedRefs(
       slackClient: params.client,
       userId: params.userId,
       role,
+      noRequester: runHasNoRequester(params),
       session: live.session,
     }),
     readerGatesOf(config),
@@ -344,12 +352,17 @@ export interface ProcessMessageParams {
   /** autoRespond rule name — propagated onto the trigger when a rule matched. */
   autoRespondRuleName?: string;
   /**
-   * Explicit role override that bypasses `getRole(userId)`. Used by the cron
-   * scheduler for plugin-managed jobs so they run as `"system"` instead of
-   * resolving the synthetic actor userId through `getRole` (which would return
-   * the default "member" tier and silently filter out plugin tools).
+   * Explicit role override that bypasses `getRole(userId)`. Set by the cron scheduler
+   * (a plugin-managed job runs at its spec's `role`, a core system job as `"system"`) and
+   * by `startThreadConversation` (`"member"`), whose synthetic actor ids have no role.
    */
   roleOverride?: UserRole;
+  /** True when the run has no requester (plugin and system turns): requester-access checks
+   *  treat it as such whatever its role. */
+  noRequester?: boolean;
+  /** Name of the plugin the turn runs as. The plugin's own tools are assembled whatever the
+   *  role, and the turn carries no requester identity. */
+  pluginActor?: string;
   /**
    * Effective "now" for time-sensitive tools. Threaded onto the Claude session/tool context
    * so tools (e.g. `process_reveal_answers`) can read it instead of relying on the
@@ -430,6 +443,10 @@ interface ProcessingContext {
   readonly autoRespondRuleName?: string;
   /** Explicit role override (system jobs run as "system"; see ProcessMessageParams). */
   readonly roleOverride?: UserRole;
+  /** No-requester run — see ProcessMessageParams.noRequester. */
+  readonly noRequester?: boolean;
+  /** Plugin the turn runs as — see ProcessMessageParams.pluginActor. */
+  readonly pluginActor?: string;
   /** Topic names pre-attached for the session — see ProcessMessageParams.preAttachedTopics. */
   readonly preAttachedTopics?: string[];
   /** Access grants seeded onto a NEW session — see ProcessMessageParams.accessGranted. */
@@ -644,9 +661,15 @@ async function setupSession(
     triggerType: ctx.triggerType,
   });
 
-  const requester: RequesterIdentity | undefined = isScheduled
-    ? undefined
-    : { userId, username: userInfo?.username, displayName: userInfo?.displayName, githubUsername };
+  const requester: RequesterIdentity | undefined =
+    isScheduled || ctx.pluginActor
+      ? undefined
+      : {
+          userId,
+          username: userInfo?.username,
+          displayName: userInfo?.displayName,
+          githubUsername,
+        };
 
   return { session, requester };
 }
@@ -995,6 +1018,9 @@ export async function processMessage(
       reactionEmoji: params.reactionEmoji,
       autoRespondRuleName: params.autoRespondRuleName,
       roleOverride: params.roleOverride,
+      // A plugin actor never has a requester.
+      noRequester: runHasNoRequester(params),
+      pluginActor: params.pluginActor,
       preAttachedTopics: params.preAttachedTopics,
       accessGranted: params.accessGranted,
       resumeSessionId: params.resumeSessionId,
@@ -1049,6 +1075,7 @@ export async function processMessage(
         slackClient: client,
         userId,
         role: claudeOptions.role ?? "member",
+        noRequester: ctx.noRequester,
         session,
       }),
       readerGatesOf(config),
@@ -1072,6 +1099,8 @@ export async function processMessage(
         submitResponseMode: ctx.submitResponseMode,
         asOf: ctx.asOf,
         pluginManagedJob: ctx.pluginManagedJob,
+        ...(ctx.noRequester && { noRequester: true }),
+        ...(ctx.pluginActor && { pluginActor: ctx.pluginActor }),
         preAttachedTopics: mergeBuiltinTopics(triggerType, ctx.preAttachedTopics),
         // Releases the per-thread lock the instant this run claims its active-runs slot.
         onRegistered: release,
@@ -1090,11 +1119,15 @@ export async function processMessage(
 
 /**
  * Backs `sdk.startThreadConversation`. Starts a streamed, session-creating Claude
- * turn in a thread through the normal `processMessage` pipeline — full query
- * toolset, common chat streamer (no `silentThinking`), and an engaged `attentionLevel`
- * so the thread auto-follows. `messageTs` is the thread anchor since there is no
- * distinct triggering message. Bound into `ClackSdkDeps.startThreadConversation`
- * at the `loadAndInstallPlugins` call sites.
+ * turn in a thread through the normal `processMessage` pipeline, common chat streamer
+ * (no `silentThinking`), and an engaged `attentionLevel` so the thread auto-follows.
+ * `messageTs` is the thread anchor since there is no distinct triggering message.
+ *
+ * The turn runs as the calling plugin (`plugin:<name>`): member tool tier plus the
+ * plugin's own tools, and no requester. `params.userId` is the audience, named in the
+ * system prompt so Claude addresses them; their own later replies in the thread run
+ * as their own turns. Bound into `ClackSdkDeps.startThreadConversation` at the
+ * `loadAndInstallPlugins` call sites.
  */
 export async function startThreadConversation(
   params: {
@@ -1102,16 +1135,20 @@ export async function startThreadConversation(
     channel: string;
     threadTs: string;
     userId: string;
+    pluginName: string;
     prompt: string;
     additionalSystemPrompt?: string;
     attentionLevel?: SettableAttentionLevel;
   },
   deps: CoreDeps = defaultCoreDeps,
 ): Promise<void> {
+  const audienceLine = `This conversation is with <@${params.userId}>; address them directly.`;
   await processMessage(
     {
       client: params.client,
-      userId: params.userId,
+      userId: `plugin:${params.pluginName}`,
+      roleOverride: "member",
+      pluginActor: params.pluginName,
       channelId: params.channel,
       messageTs: params.threadTs,
       messageText: params.prompt,
@@ -1120,9 +1157,10 @@ export async function startThreadConversation(
       // Show progress eagerly: it borrows `triggerType: "autoRespond"` while the user who clicked
       // the plugin button is waiting.
       deferProgress: false,
-      ...(params.additionalSystemPrompt !== undefined
-        ? { additionalSystemPrompt: params.additionalSystemPrompt }
-        : {}),
+      additionalSystemPrompt:
+        params.additionalSystemPrompt !== undefined
+          ? `${audienceLine}\n\n${params.additionalSystemPrompt}`
+          : audienceLine,
       ...(params.attentionLevel !== undefined ? { attentionLevel: params.attentionLevel } : {}),
     },
     deps,

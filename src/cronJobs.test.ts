@@ -17,6 +17,7 @@ import {
   clearCronJobsCache,
   findByPluginOwner,
   getJobByIdFromCache,
+  pluginOfOwnerKey,
 } from "./cronJobs.js";
 import { writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -1387,6 +1388,82 @@ describe("cronJobs", () => {
     });
   });
 
+  describe("role", () => {
+    it("persists role and round-trips through disk", async () => {
+      const job = await createJob({
+        name: "Dev tier",
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "p",
+        createdBy: "U456",
+        timezone: "UTC",
+        role: "dev",
+      });
+      assert.equal(job.role, "dev");
+
+      clearCronJobsCache();
+      const loaded = await getJob(job.id);
+      assert.ok(loaded);
+      assert.equal(loaded.role, "dev");
+    });
+
+    it("update sets a new role value", async () => {
+      const job = await createJob({
+        name: "Dev tier",
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "p",
+        createdBy: "U456",
+        timezone: "UTC",
+        role: "dev",
+      });
+      const updated = await updateJob(job.id, { role: "member" });
+      assert.ok(updated);
+      assert.equal(updated.role, "member");
+    });
+
+    it("update clears role when passed null", async () => {
+      const job = await createJob({
+        name: "Dev tier",
+        cronExpression: "0 9 * * *",
+        channel: "C123",
+        prompt: "p",
+        createdBy: "U456",
+        timezone: "UTC",
+        role: "dev",
+      });
+      const updated = await updateJob(job.id, { role: null });
+      assert.ok(updated);
+      assert.equal(updated.role, undefined);
+    });
+
+    it("loads an on-disk job with an out-of-range role as role undefined", async () => {
+      const onDisk = {
+        jobs: [
+          {
+            id: "ownerrole01",
+            cronExpression: "0 9 * * *",
+            channel: "C1",
+            prompt: "p",
+            createdBy: "U1",
+            createdAt: new Date().toISOString(),
+            enabled: true,
+            timezone: "UTC",
+            role: "owner",
+          },
+        ],
+      };
+      await writeFile(
+        join(tempDir, "data", "state", "cron-jobs.json"),
+        JSON.stringify(onDisk, null, 2),
+      );
+      clearCronJobsCache();
+      const loaded = await getJob("ownerrole01");
+      assert.ok(loaded);
+      assert.equal(loaded.role, undefined);
+    });
+  });
+
   describe("editableByAnyone", () => {
     it("persists editableByAnyone when created with true", async () => {
       const job = await createJob({
@@ -1517,5 +1594,19 @@ describe("cronJobs", () => {
       assert.equal(updated.editableByAnyone, true);
       assert.equal(updated.prompt, "new prompt");
     });
+  });
+});
+
+describe("pluginOfOwnerKey", () => {
+  it("returns a colon-less owner key whole", () => {
+    assert.equal(pluginOfOwnerKey("trivia"), "trivia");
+  });
+
+  it("returns the part before the first colon", () => {
+    assert.equal(pluginOfOwnerKey("trivia:daily:extra"), "trivia");
+  });
+
+  it("keeps a hyphenated prefix distinct from its stem", () => {
+    assert.equal(pluginOfOwnerKey("trivia-extra:daily"), "trivia-extra");
   });
 });

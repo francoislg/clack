@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { generateImage, GeminiError, type GenAiLike } from "./gemini.js";
+import { generateImage, GeminiError, loadGeminiApiKey, type GenAiLike } from "./gemini.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 type GenAiResponse = Awaited<ReturnType<GenAiLike["models"]["generateContent"]>>;
 
@@ -78,5 +79,13 @@ describe("generateImage (gemini boundary)", () => {
     await expect(
       generateImage({ prompt: "p", model: "m", apiKey: "k", clientFactory: () => client }),
     ).rejects.toThrow(/network down/);
+  });
+});
+
+describe("loadGeminiApiKey", () => {
+  it("reads GEMINI_API_KEY through the secret getter", () => {
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>().mockReturnValue("key");
+    expect(loadGeminiApiKey(getSecret)).toBe("key");
+    expect(getSecret).toHaveBeenCalledWith("GEMINI_API_KEY");
   });
 });

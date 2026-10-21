@@ -6,7 +6,11 @@ import { errorMessage } from "./errors.js";
 import { logger } from "./logger.js";
 import { canonicalizeSync, isWithinOrEqual } from "./pathContainment.js";
 import { getSecureDirSync } from "./secureDir.js";
-import { flushOwnerNotices, queueOwnerNotice } from "./slack/ownerDm.js";
+import {
+  defaultOwnerNoticeDeps,
+  flushOwnerNotices,
+  type OwnerNoticeDeps,
+} from "./slack/ownerDm.js";
 
 /** The parts of a stdio MCP server that can name a path. */
 export interface StdioServerSpec {
@@ -186,17 +190,6 @@ const REFUSED_NOTICE_KEYS = {
   footerKey: "mcp.refused.dm_footer",
 } as const;
 
-/** What reporting a refused server needs: the shared owner-notice queue. */
-export interface RefusalNoticeDeps {
-  queueOwnerNotice: typeof queueOwnerNotice;
-  flushOwnerNotices: () => Promise<void>;
-}
-
-export const defaultRefusalNoticeDeps: RefusalNoticeDeps = {
-  queueOwnerNotice: (keys, item, id) => queueOwnerNotice(keys, item, id),
-  flushOwnerNotices: () => flushOwnerNotices(),
-};
-
 /**
  * Log a refused MCP server as an error and queue an owner DM about it; the DM goes out once
  * Slack is up. Never throws.
@@ -204,7 +197,7 @@ export const defaultRefusalNoticeDeps: RefusalNoticeDeps = {
 export function reportRefusedMcpServer(
   name: string,
   reason: string,
-  deps: RefusalNoticeDeps = defaultRefusalNoticeDeps,
+  deps: OwnerNoticeDeps = defaultOwnerNoticeDeps,
 ): void {
   logger.error(`MCP server '${name}' refused and left out of the registry: ${reason}`);
   deps.queueOwnerNotice(REFUSED_NOTICE_KEYS, { server: name, reason }, name);

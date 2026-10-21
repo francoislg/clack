@@ -207,6 +207,15 @@ describe("requesterAccess: conversations", () => {
       );
     });
 
+    it("treats a member-tier run flagged noRequester as a run with no requester", async () => {
+      const req = request({ role: "member", noRequester: true, userId: "plugin:trivia" });
+
+      expect(await checkConversationAccess(req, PUBLIC)).toEqual({ allowed: true });
+      expect(await checkConversationAccess(req, PRIVATE)).toEqual(NO_REQUESTER);
+      expect(client.users.info).not.toHaveBeenCalled();
+      expect(client.conversations.members).not.toHaveBeenCalled();
+    });
+
     it("allows a run with no requester a private channel and a group DM the bot is in", async () => {
       const req = request({ role: "system" });
 

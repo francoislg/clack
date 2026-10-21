@@ -10,6 +10,8 @@ import {
   updateJob,
   deleteJob,
   MAX_JITTER_MINUTES,
+  PLUGIN_JOB_ROLES,
+  pluginOfOwnerKey,
   type CronJob,
 } from "../../cronJobs.js";
 import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
@@ -56,6 +58,9 @@ function validateCronJobSpec(spec: CronJobSpec): string | null {
   ) {
     return `attentionLevel "${spec.attentionLevel}" is invalid (expected ${SETTABLE_ATTENTION_LEVELS.join(" | ")})`;
   }
+  if (spec.role !== undefined && !PLUGIN_JOB_ROLES.includes(spec.role)) {
+    return `role "${String(spec.role)}" is invalid (expected ${PLUGIN_JOB_ROLES.join(" | ")})`;
+  }
   if (spec.jitterMinutes !== undefined) {
     if (
       !Number.isInteger(spec.jitterMinutes) ||
@@ -99,6 +104,11 @@ export function createCronSurface(
     async reconcileCronJobs(ownerKey: string, specs: CronJobSpec[]): Promise<void> {
       if (typeof ownerKey !== "string" || ownerKey.length === 0) {
         throw new Error("reconcileCronJobs: ownerKey must be a non-empty string");
+      }
+      if (pluginOfOwnerKey(ownerKey) !== pluginName) {
+        throw new Error(
+          `reconcileCronJobs: ownerKey "${ownerKey}" is not owned by plugin "${pluginName}" (expected "${pluginName}" or "${pluginName}:<sub-key>")`,
+        );
       }
       if (!Array.isArray(specs)) {
         throw new Error("reconcileCronJobs: specs must be an array");
@@ -159,6 +169,8 @@ export function createCronSurface(
             // updateJob treats `null` as "clear" — a spec dropping attentionLevel reverts the
             // job to the default-medium behavior.
             attentionLevel: spec.attentionLevel ?? null,
+            // A spec dropping `role` reverts the job to the member tier.
+            role: spec.role ?? null,
             // updateJob treats `null` as "clear" — a spec dropping jitterMinutes reverts the
             // job to firing on the canonical slot.
             jitterMinutes: spec.jitterMinutes ?? null,
@@ -191,6 +203,7 @@ export function createCronSurface(
               ? { attachedTopics: spec.attachedTopics }
               : {}),
             ...(spec.attentionLevel ? { attentionLevel: spec.attentionLevel } : {}),
+            ...(spec.role ? { role: spec.role } : {}),
             ...(spec.jitterMinutes ? { jitterMinutes: spec.jitterMinutes } : {}),
           });
         }

@@ -5,7 +5,11 @@ import { CronExpressionParser } from "cron-parser";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { resolveChannelId } from "../../slack/channelResolver.js";
-import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";
+import {
+  ACCESS_DENIED_MESSAGE,
+  accessRequestFrom,
+  checkConversationAccess,
+} from "../../slack/requesterAccess.js";
 import { getJob, updateJob, MAX_JITTER_MINUTES } from "../../cronJobs.js";
 import { humanReadableSchedule } from "../../cronFormatter.js";
 import { isValidTimezone } from "../../timezone.js";
@@ -268,12 +272,11 @@ export function createUpdateScheduledMessageTool(
         // A re-bind stores the grant on the job, so it must come from the editor's own access,
         // never from grants recorded on the calling session.
         const access = await checkConversationAccess(
-          {
-            client: ctx.slackClient,
-            userId: ctx.userId,
-            role: ctx.role,
-            ...(!rebind && { session: ctx.session }),
-          },
+          accessRequestFrom({
+            ...ctx,
+            slackClient: ctx.slackClient,
+            session: rebind ? undefined : ctx.session,
+          }),
           accessCheckChannel,
         );
         if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);

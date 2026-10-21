@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getAuthDir,
+  getPluginSecretsDir,
   getSecretsDir,
   getSecureDir,
   initSecureDir,
+  isPlainPluginName,
   resolveSecureDir,
   type SecureDirDeps,
 } from "./secureDir.js";
@@ -93,6 +95,39 @@ describe("getAuthDir / getSecretsDir", () => {
   it("creates <secure>/secrets with 0700", async () => {
     await expect(getSecretsDir(deps)).resolves.toBe(`${SECURE}/secrets`);
     expect(fs.mkdir).toHaveBeenCalledWith(`${SECURE}/secrets`, { recursive: true, mode: 0o700 });
+  });
+});
+
+describe("getPluginSecretsDir", () => {
+  beforeEach(() => {
+    programFs(fs, { files: new Map(), dirs: new Set(["/app", "/app/data"]), links: new Map() });
+  });
+
+  it("creates <secure>/plugins/<name> with 0700", async () => {
+    await expect(getPluginSecretsDir("google", deps)).resolves.toBe(`${SECURE}/plugins/google`);
+    expect(fs.mkdir).toHaveBeenCalledWith(`${SECURE}/plugins/google`, {
+      recursive: true,
+      mode: 0o700,
+    });
+  });
+
+  it.each(["", ".", "..", "../auth", "a/b", "a\\b", "-x"])(
+    "refuses the non-plain name %j without creating anything",
+    async (name) => {
+      await expect(getPluginSecretsDir(name, deps)).rejects.toThrow(/Invalid plugin name/);
+      expect(fs.mkdir).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("isPlainPluginName", () => {
+  it("accepts letters, digits, underscore and dash", () => {
+    expect(isPlainPluginName("casual-talk")).toBe(true);
+    expect(isPlainPluginName("Trivia_2")).toBe(true);
+  });
+
+  it.each(["", ".", "..", "a.b", "a/b", "a\\b", "_x"])("rejects %j", (name) => {
+    expect(isPlainPluginName(name)).toBe(false);
   });
 });
 

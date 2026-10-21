@@ -22,7 +22,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve, relative, dirname } from "node:path";
+import { join, resolve, relative, dirname, basename } from "node:path";
+import { checkPluginSource, extractSpecifiers } from "./pluginSourceCheck.js";
 
 const SRC_DIR = resolve(import.meta.dirname, "..");
 const PLUGINS_DIR = join(SRC_DIR, "plugins");
@@ -44,16 +45,8 @@ function* walkTsFiles(dir: string): Generator<string> {
   }
 }
 
-/** Static imports, export-from, and dynamic import()/require() specifiers. */
-const SPECIFIER_RE = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']([^"']+)["']/g;
-
 function importSpecifiers(file: string): string[] {
-  const source = readFileSync(file, "utf8");
-  const specs: string[] = [];
-  for (const match of source.matchAll(SPECIFIER_RE)) {
-    specs.push(match[1]);
-  }
-  return specs;
+  return extractSpecifiers(readFileSync(file, "utf8")).map((s) => s.specifier);
 }
 
 interface Violation {
@@ -129,6 +122,17 @@ describe("plugin boundary (src/plugins/CLAUDE.md hard rules)", () => {
     expect(violations, `plugin-boundary violations:\n${formatViolations(violations)}`).toEqual([]);
   });
 
+  it("plugin production files use only allowlisted builtins and no banned identifiers", () => {
+    const violations: string[] = [];
+    for (const file of walkTsFiles(PLUGINS_DIR)) {
+      if (file.endsWith(".test.ts") || basename(file).startsWith("testHelpers")) continue;
+      for (const v of checkPluginSource(readFileSync(file, "utf8"))) {
+        violations.push(`${relative(SRC_DIR, file)}:${v.line} ${v.rule} ${v.detail}`);
+      }
+    }
+    expect(violations, `plugin source violations:\n${violations.join("\n")}`).toEqual([]);
+  });
+
   it("plugins-sdk leaf modules import nothing from src/", () => {
     const violations: Violation[] = [];
     for (const name of SDK_LEAF_FILES) {
@@ -183,7 +187,7 @@ describe("boundary classification (negative cases — the guard actually catches
       "../../../../plugins-sdk/sdk.js",
       "../../../../plugins-sdk/toolResults.js",
       "zod",
-      "node:fs",
+      "node:path",
     ]);
     expect(violations).toEqual([]);
   });

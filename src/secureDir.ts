@@ -49,6 +49,19 @@ export function isMissing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 
+/** The file's bytes, or `null` when it does not exist; any other read error is thrown. */
+export async function readIfExists(
+  fs: { readFile(path: string): Promise<Buffer> },
+  path: string,
+): Promise<Buffer | null> {
+  try {
+    return await fs.readFile(path);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
 /**
  * Resolves `CLACK_SECURE_DIR` (default `<cwd>/secure`), creates it `0700` when missing and returns
  * its canonical path. Throws when it equals, lies inside, or contains the data directory.
@@ -97,6 +110,19 @@ export function getAuthDir(deps?: SecureDirDeps): Promise<string> {
 /** `<secure>/secrets`, created `0700`. */
 export function getSecretsDir(deps?: SecureDirDeps): Promise<string> {
   return ensureSubdir("secrets", deps);
+}
+
+/** A plugin name usable as one path segment: letters, digits, `_` and `-`, not starting with `_`/`-`. */
+export function isPlainPluginName(name: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(name);
+}
+
+/** `<secure>/plugins/<name>`, created `0700`. Throws on a name that is not a plain path segment. */
+export function getPluginSecretsDir(name: string, deps?: SecureDirDeps): Promise<string> {
+  if (!isPlainPluginName(name)) {
+    return Promise.reject(new Error(`Invalid plugin name for a secrets directory: ${name}`));
+  }
+  return ensureSubdir(join("plugins", name), deps);
 }
 
 let initializedSecureDir: string | undefined;

@@ -12,6 +12,22 @@ import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "./sessio
 // Types
 // ============================================================================
 
+/** Every tool tier a plugin-managed job may fire at — the one list schemas and validators
+ *  enumerate. */
+export const PLUGIN_JOB_ROLES = ["member", "dev"] as const;
+
+/** Tool tier of a plugin-managed job's fires. */
+export type PluginJobRole = (typeof PLUGIN_JOB_ROLES)[number];
+
+/**
+ * The plugin name an owner key belongs to: the part before the first `:` (`"trivia:daily"` →
+ * `"trivia"`), or the whole key when it has no `:`.
+ */
+export function pluginOfOwnerKey(ownerKey: string): string {
+  const colon = ownerKey.indexOf(":");
+  return colon === -1 ? ownerKey : ownerKey.slice(0, colon);
+}
+
 /**
  * Structured calendar-date skip. When a `CronJob` carries any entries matching today's date
  * (in the job's `timezone`), the scheduler skips the run deterministically — no Claude session
@@ -165,6 +181,11 @@ export interface CronJob {
    */
   attentionLevel?: SettableAttentionLevel;
   /**
+   * Tool tier of a plugin-managed job's fires. Absent → `"member"`. Plugins set it via
+   * `CronJobSpec.role`.
+   */
+  role?: PluginJobRole;
+  /**
    * Maximum minutes the effective fire may be delayed past the canonical cron slot. When set
    * (a positive integer), the scheduler shifts the 60-second match window forward by a
    * deterministic per-occurrence offset in `[0, jitterMinutes)` minutes so the cadence reads
@@ -291,6 +312,7 @@ const cronJobZod = z.object({
   attachedTopics: z.array(z.string()).optional(),
   accessGranted: z.array(z.string()).optional(),
   attentionLevel: z.enum(SETTABLE_ATTENTION_LEVELS).optional(),
+  role: z.enum(PLUGIN_JOB_ROLES).optional().catch(undefined),
   jitterMinutes: z.number().optional(),
   editableByAnyone: z.boolean().optional(),
   runs: z.array(cronRunZod).optional(),
@@ -520,6 +542,8 @@ export interface CreateCronJobParams {
   accessGranted?: string[];
   /** Attention level for the session this job creates. See `CronJob.attentionLevel`. */
   attentionLevel?: SettableAttentionLevel;
+  /** Tool tier of a plugin-managed job's fires. See `CronJob.role`. */
+  role?: PluginJobRole;
   /** Forward match-window jitter in minutes. See `CronJob.jitterMinutes`. */
   jitterMinutes?: number;
   /** When true, any user may edit/disable/run the job. See `CronJob.editableByAnyone`. */
@@ -592,6 +616,7 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
       ? { accessGranted: params.accessGranted }
       : {}),
     ...(params.attentionLevel ? { attentionLevel: params.attentionLevel } : {}),
+    ...(params.role ? { role: params.role } : {}),
     ...(params.jitterMinutes && params.jitterMinutes > 0
       ? { jitterMinutes: params.jitterMinutes }
       : {}),
@@ -665,6 +690,8 @@ export interface UpdateCronJobParams {
   accessGranted?: string[];
   /** Pass a level to set; `null` to clear; undefined leaves the field unchanged. */
   attentionLevel?: SettableAttentionLevel | null;
+  /** Pass a tier to set; `null` to clear; undefined leaves the field unchanged. */
+  role?: PluginJobRole | null;
   /** Pass minutes to set; `null` or `0` to clear; undefined leaves the field unchanged. */
   jitterMinutes?: number | null;
   /** Pass `true` to set; `false` or `null` to clear; undefined leaves the field unchanged. */
@@ -723,6 +750,9 @@ export async function updateJob(
   }
   if (params.attentionLevel !== undefined) {
     job.attentionLevel = params.attentionLevel === null ? undefined : params.attentionLevel;
+  }
+  if (params.role !== undefined) {
+    job.role = params.role === null ? undefined : params.role;
   }
   if (params.jitterMinutes !== undefined) {
     assertValidJitter(params.jitterMinutes);

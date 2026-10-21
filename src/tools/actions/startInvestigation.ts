@@ -8,7 +8,11 @@ import { getOwnerUserId, sendOwnerDm } from "../../slack/ownerDm.js";
 import { t } from "../../i18n/t.js";
 import { setAttentionLevel } from "../../sessions.js";
 import { logger } from "../../logger.js";
-import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";
+import {
+  ACCESS_DENIED_MESSAGE,
+  accessRequestFrom,
+  checkConversationAccess,
+} from "../../slack/requesterAccess.js";
 
 export function createStartInvestigationTool(ctx: QueryToolContext) {
   return tool(
@@ -47,7 +51,7 @@ export function createStartInvestigationTool(ctx: QueryToolContext) {
 
       // An investigation reads the origin thread on the requester's behalf.
       const access = await checkConversationAccess(
-        { client, userId: ctx.userId, role: ctx.role, session: ctx.session },
+        accessRequestFrom({ ...ctx, slackClient: client }),
         originChannel,
       );
       if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);

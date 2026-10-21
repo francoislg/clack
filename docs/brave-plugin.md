@@ -31,13 +31,13 @@ The plugin sends it as the `X-Subscription-Token` header on every request.
 
 ### 1. Set the API key
 
-Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
+Add to the plugin's own secrets file, `<secure>/plugins/brave-image-search/.env` (`<secure>` is the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 BRAVE_API_KEY=your_brave_subscription_token
 ```
 
-(The plugin reads `process.env.BRAVE_API_KEY` — the same `secure/auth/.env` convention as the other media plugins. No `config.json` key field.)
+(The plugin reads the key with `sdk.secrets.get("BRAVE_API_KEY")`. An existing `BRAVE_API_KEY` in `<secure>/auth/.env` is moved there automatically at startup. No `config.json` key field.)
 
 ### 2. Enable the plugin
 
@@ -59,9 +59,9 @@ Plugin "brave-image-search" loaded: 0 instructions, 1 tools
 
 ## Notes
 
-- **No key set?** The plugin still loads, but every `find_image` call returns `{ kind: "keyMissing" }` pointing the admin at `secure/auth/.env`. Trivia's visual subflow silently falls through to another image-search tool (or to a text-medium question) — no errors, no broken cards. Add the key later and restart.
+- **No key set?** The plugin still loads, but every `find_image` call returns `{ kind: "keyMissing" }` pointing the admin at `<secure>/plugins/brave-image-search/.env`. Trivia's visual subflow silently falls through to another image-search tool (or to a text-medium question) — no errors, no broken cards. Add the key later and restart.
 - **Rate limits / quota**: on `429` the plugin retries once (jittered ~1s backoff) then returns `{ kind: "rateLimit" }`; trivia moves on. Track remaining monthly quota on Brave's dashboard. If you consistently hit the cap, upgrade Brave's plan or lower the `promptMedium.image` weight.
-- **Rotation**: revoke/regenerate the token in the Brave dashboard, update `secure/auth/.env`, restart.
+- **Rotation**: revoke/regenerate the token in the Brave dashboard, update `<secure>/plugins/brave-image-search/.env`, restart.
 - **Self-hosting concerns**: the only data sent to Brave is the query string. No Slack content, user IDs, or thread context leaks. The selected image is downloaded once (to return it inline for Claude) and is not persisted.
 
 ## References

@@ -10,6 +10,7 @@ import {
 } from "./gemini.js";
 import { getModelMap, resolveModel, type ModelMap } from "./models.js";
 import { downloadImageAsBase64, type FetchedImage } from "./slackImage.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 const MAX_PROMPT_LENGTH = 2000;
 
@@ -95,9 +96,10 @@ export function defaultGenerateImageSlackDeps(
 
 export function defaultGenerateImageDeps(
   getSlackClient: () => App["client"] | null,
+  getSecret: ClackSdkSecrets["get"],
 ): GenerateImageDeps {
   return {
-    getApiKey: loadGeminiApiKey,
+    getApiKey: () => loadGeminiApiKey(getSecret),
     getModelMap,
     generateImage: defaultGenerateImage,
     downloadImage: downloadImageAsBase64,
@@ -123,7 +125,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps) {
     const apiKey = deps.getApiKey();
     if (!apiKey) {
       return plainErrorResult(
-        "GEMINI_API_KEY is not set. An admin needs to add it to the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) before image generation works.",
+        "GEMINI_API_KEY is not set. An admin needs to add it to the plugin's secrets file (`<secure>/plugins/gemini-image/.env`) before image generation works.",
       );
     }
 

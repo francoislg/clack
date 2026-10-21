@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { textResult, errorResult } from "../../plugins-sdk/sdk.js";
+import { textResult, errorResult, type ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 import { searchTenor, TenorError } from "./tenor.js";
 
 export interface FindGifDeps {
@@ -8,12 +8,15 @@ export interface FindGifDeps {
   getApiKey: () => string | undefined;
 }
 
-export const defaultFindGifDeps: FindGifDeps = {
-  searchTenor,
-  getApiKey: () => process.env.GIF_TENOR_API_KEY,
-};
+/** Production deps; the key comes from the plugin's secrets file (`<secure>/plugins/tenor-gif/.env`). */
+export function defaultFindGifDeps(getSecret: ClackSdkSecrets["get"]): FindGifDeps {
+  return {
+    searchTenor,
+    getApiKey: () => getSecret("GIF_TENOR_API_KEY"),
+  };
+}
 
-export function createFindGifTool(deps: FindGifDeps = defaultFindGifDeps) {
+export function createFindGifTool(deps: FindGifDeps) {
   return tool(
     "find_gif",
     "Search Tenor for a SFW GIF matching the query. Returns an array of { url, previewUrl, title }. Include the `url` as the `image_url` of a Block Kit `image` block in your submit_response payload — see the GIF usage instructions for the exact shape.",
@@ -33,7 +36,7 @@ export function createFindGifTool(deps: FindGifDeps = defaultFindGifDeps) {
       const apiKey = deps.getApiKey();
       if (!apiKey) {
         return errorResult(
-          "GIF_TENOR_API_KEY is not set. An admin needs to add it to the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) — see the README for setup steps.",
+          "GIF_TENOR_API_KEY is not set. An admin needs to add it to the plugin's secrets file (`<secure>/plugins/tenor-gif/.env`) — see the README for setup steps.",
         );
       }
 

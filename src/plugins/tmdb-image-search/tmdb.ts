@@ -2,6 +2,8 @@
 // data-mode image results. Stateless: every call is a fresh HTTPS round-trip. No cache.
 // All failures are returned as structured `SourceError` values — this module never throws.
 
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
+
 const USER_AGENT = "Clack-Trivia-Image-Search/1.0";
 
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
@@ -86,14 +88,12 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Resolve the TMDB v4 read access token from the environment (loaded at boot from the credentials
- * .env, `<CLACK_SECURE_DIR>/auth/.env`, the same convention as the other media plugins). Returns `null` when unset so the tool
- * can surface `keyMissing`. Injectable for tests.
+ * Resolve the TMDB v4 read access token through `getSecret` (the plugin's secrets file,
+ * `<secure>/plugins/tmdb-image-search/.env`). Returns `null` when unset so the tool can surface
+ * `keyMissing`.
  */
-export function loadTmdbReadToken(
-  env: { [key: string]: string | undefined } = process.env,
-): string | null {
-  const token = env.TMDB_READ_TOKEN?.trim();
+export function loadTmdbReadToken(getSecret: ClackSdkSecrets["get"]): string | null {
+  const token = getSecret("TMDB_READ_TOKEN")?.trim();
   return token ? token : null;
 }
 

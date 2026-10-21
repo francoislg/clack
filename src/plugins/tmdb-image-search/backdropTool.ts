@@ -6,7 +6,6 @@ import {
   fetchImageBytes,
   pickBestBackdrop,
   cdnUrl,
-  loadTmdbReadToken,
   BACKDROP_SIZE,
   type SourceError,
   type TmdbDeps,
@@ -16,7 +15,7 @@ import {
 export const IMAGES_FETCH_BUDGET = 3;
 
 export const KEY_MISSING_MESSAGE =
-  "TMDB read token not configured. Set TMDB_READ_TOKEN in the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) " +
+  "TMDB read token not configured. Set TMDB_READ_TOKEN in the plugin's secrets file (`<secure>/plugins/tmdb-image-search/.env`) " +
   "(v4 read access token from themoviedb.org → Settings → API) and restart.";
 
 /** The fields the backdrop flow reads off a movie or TV search result. */
@@ -26,7 +25,7 @@ export interface BackdropCandidate {
 }
 
 export interface BackdropToolDeps<T extends BackdropCandidate> {
-  loadToken: typeof loadTmdbReadToken;
+  loadToken: () => string | null;
   search: (
     query: string,
     token: string,

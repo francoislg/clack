@@ -17,7 +17,7 @@ For canonical subjects (flags, world leaders, landmarks, paintings, currencies, 
 ## Install
 
 1. Sign up at <https://search.brave.com/api> for a free API key (~2000 queries/month, ~1 req/sec).
-2. Add `BRAVE_API_KEY=<your-key>` to the credentials `.env` (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`) (same convention as the other media plugins).
+2. Add `BRAVE_API_KEY=<your-key>` to the plugin's secrets file, `<secure>/plugins/brave-image-search/.env`.
 3. Add `"brave-image-search"` to the `plugins` array in `data/config.json` and restart.
 
 The plugin **loads even without a key** — every `find_image` call then returns `keyMissing`, and trivia silently falls through to another image-search tool (or to a text-medium question). Add the key later and restart; no other change needed.

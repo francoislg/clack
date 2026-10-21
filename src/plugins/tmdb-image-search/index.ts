@@ -1,7 +1,7 @@
 import type { ClackSdk, ClackPlugin } from "../../plugins-sdk/sdk.js";
-import { createFindMovieTool } from "./findMovie.js";
-import { createFindTvTool } from "./findTv.js";
-import { createFindPersonTool } from "./findPerson.js";
+import { createFindMovieTool, defaultFindMovieDeps } from "./findMovie.js";
+import { createFindTvTool, defaultFindTvDeps } from "./findTv.js";
+import { createFindPersonTool, defaultFindPersonDeps } from "./findPerson.js";
 
 export const tmdbImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary({
@@ -23,7 +23,20 @@ export const tmdbImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // an `attach_integration` step. Trivia discovers them by each tool's DESCRIPTION, not its name.
   // Loads even when TMDB_READ_TOKEN is unset — the tools then return `keyMissing` on every call
   // so trivia's visual subflow silently moves on.
-  sdk.registerTool("member", createFindMovieTool(), sdk.t("label.find_movie"));
-  sdk.registerTool("member", createFindTvTool(), sdk.t("label.find_tv"));
-  sdk.registerTool("member", createFindPersonTool(), sdk.t("label.find_person"));
+  const getSecret = (key: string) => sdk.secrets.get(key);
+  sdk.registerTool(
+    "member",
+    createFindMovieTool(defaultFindMovieDeps(getSecret)),
+    sdk.t("label.find_movie"),
+  );
+  sdk.registerTool(
+    "member",
+    createFindTvTool(defaultFindTvDeps(getSecret)),
+    sdk.t("label.find_tv"),
+  );
+  sdk.registerTool(
+    "member",
+    createFindPersonTool(defaultFindPersonDeps(getSecret)),
+    sdk.t("label.find_person"),
+  );
 };

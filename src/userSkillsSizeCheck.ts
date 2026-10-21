@@ -7,7 +7,7 @@
 import type { Config } from "./config.js";
 import { errorMessage } from "./errors.js";
 import { logger } from "./logger.js";
-import { queueOwnerNotice } from "./slack/ownerDm.js";
+import { defaultOwnerNoticeDeps, type OwnerNoticeDeps } from "./slack/ownerDm.js";
 import { formatNumber } from "./i18n/t.js";
 import {
   discoverUserSkills,
@@ -16,15 +16,14 @@ import {
   validateBody,
 } from "./userSkills.js";
 
-export interface UserSkillSizeCheckDeps {
+export interface UserSkillSizeCheckDeps extends Pick<OwnerNoticeDeps, "queueOwnerNotice"> {
   discoverUserSkills: typeof discoverUserSkills;
-  queueOwnerNotice: typeof queueOwnerNotice;
   logger: { warn(message: string): void };
 }
 
 export const defaultUserSkillSizeCheckDeps: UserSkillSizeCheckDeps = {
   discoverUserSkills: () => discoverUserSkills(),
-  queueOwnerNotice: (keys, item, id) => queueOwnerNotice(keys, item, id),
+  queueOwnerNotice: (keys, item, id) => defaultOwnerNoticeDeps.queueOwnerNotice(keys, item, id),
   logger,
 };
 

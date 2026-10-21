@@ -22,10 +22,17 @@ import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.j
  *     registerRetryHandler(app, deps);
  *     const [constraints, listener] = app.action.mock.calls[0];
  *
- * The app never connects — no receiver is started and no token is used.
+ * The app never connects — no receiver is started, and token verification is off so Bolt
+ * never calls `auth.test` with the fake token.
  */
 export function createSlackAppMock() {
-  return vi.mockObject(new App({ token: "xoxb-test", signingSecret: "test-signing-secret" }));
+  return vi.mockObject(
+    new App({
+      token: "xoxb-test",
+      signingSecret: "test-signing-secret",
+      tokenVerificationEnabled: false,
+    }),
+  );
 }
 
 export type MockSlackApp = ReturnType<typeof createSlackAppMock>;

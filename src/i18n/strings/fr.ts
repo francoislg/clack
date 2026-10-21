@@ -500,6 +500,22 @@ export const fr: Partial<Record<StringKey, string>> = {
   "mcp.refused.dm_entry": "• Serveur `{server}` : {reason}",
   "mcp.refused.dm_footer":
     "Un serveur refusé est exclu du registre et ne peut pas être attaché. Faites pointer sa commande, ses arguments et son environnement vers des chemins hors des répertoires des identifiants, de configuration de Claude et des dépôts, puis enregistrez de nouveau `mcp.json`.",
+  "plugins.refused.dm_title":
+    ":rotating_light: {count} plugin(s) local(aux) ont été refusés parce que leur code enfreint les règles des plugins",
+  "plugins.refused.dm_entry": "• Plugin `{plugin}` : `{file}` ligne {line} ({rule})",
+  "plugins.refused.dm_footer":
+    "Un plugin refusé n'est pas chargé. Corrigez le code signalé (ou retirez le plugin de `plugins` dans `config.json`), puis redémarrez.",
+  "plugins.duplicate.dm_title":
+    ":rotating_light: {count} plugin(s) ont été refusés parce qu'un autre plugin utilise déjà leur nom",
+  "plugins.duplicate.dm_entry":
+    "• Plugin `{plugin}` : déjà chargé depuis {existing}, {refused} refusé",
+  "plugins.duplicate.dm_footer":
+    "Un plugin refusé n'est pas chargé. Renommez l'un des plugins (ou retirez-en un de `plugins` dans `config.json`), puis redémarrez.",
+  "plugins.bad_name.dm_title":
+    ":rotating_light: {count} plugin(s) local(aux) ont été refusés parce que le nom de leur dossier n'est pas un nom simple",
+  "plugins.bad_name.dm_entry": "• Plugin `{plugin}` : {refused} refusé",
+  "plugins.bad_name.dm_footer":
+    "Un plugin refusé n'est pas chargé. Renommez son dossier en n'utilisant que des lettres, des chiffres, `_` et `-`, puis redémarrez.",
 
   // ─── État en quarantaine — panneau de l'onglet Accueil ─────────────
   "home.state_quarantine.header": "État en quarantaine",

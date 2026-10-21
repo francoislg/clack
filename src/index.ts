@@ -52,6 +52,7 @@ import { runBaselineSmoke } from "./startupBaselineSmoke.js";
 import { startStatusServer } from "./statusServer.js";
 import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credentialRelocation.js";
 import { getAuthDirSync, initSecureDir } from "./secureDir.js";
+import { relocatePluginSecrets } from "./pluginSecretsRelocation.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
 
 // Move credentials out of the legacy credentials folder under data/ and resolve the credentials
@@ -60,6 +61,7 @@ try {
   await relocateLegacyCredentials();
   await warnMissingCredentialPaths();
   await initSecureDir();
+  await relocatePluginSecrets();
 } catch (error) {
   logger.error("Failed to prepare the credentials directory:", error);
   process.exit(1);

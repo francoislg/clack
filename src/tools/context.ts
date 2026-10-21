@@ -11,6 +11,10 @@ import type { ChangeKind } from "../changes/types.js";
 export interface BuildQueryContextParams {
   userId: string;
   role: UserRole;
+  /** See {@link QueryToolContext.noRequester}. */
+  noRequester?: boolean;
+  /** See {@link QueryToolContext.pluginActor}. */
+  pluginActor?: string;
   session: SessionContext;
   config: Config;
   changesWorkflowEnabled: boolean;

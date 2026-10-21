@@ -3,6 +3,7 @@ import {
   canonicalize,
   canonicalizeSync,
   isPathInside,
+  isPathInsideSync,
   isWithinOrEqual,
   pathsOverlap,
   type ContainmentDeps,
@@ -52,6 +53,17 @@ describe("isPathInside", () => {
     );
     expect(await isPathInside("/private/var/x/a", "/var/x", { realpath })).toBe(true);
     expect(realpath).toHaveBeenCalledWith("/var/x");
+  });
+});
+
+describe("isPathInsideSync", () => {
+  it("compares the canonicalized paths", () => {
+    const realpathSync = vi.fn<SyncContainmentDeps["realpathSync"]>((p) =>
+      p.startsWith("/var/x") ? `/private${p}` : p,
+    );
+    expect(isPathInsideSync("/private/var/x/a", "/var/x", { realpathSync })).toBe(true);
+    expect(isPathInsideSync("/x/secure-backup", "/x/secure", { realpathSync })).toBe(false);
+    expect(realpathSync).toHaveBeenCalledWith("/var/x");
   });
 });
 

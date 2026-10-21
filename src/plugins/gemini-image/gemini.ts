@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 /** A generated image as raw bytes. Gemini returns no URL — only inline base64. */
 export interface GeminiImageResult {
@@ -20,8 +21,9 @@ export class GeminiError extends Error {
   }
 }
 
-export function loadGeminiApiKey(): string | undefined {
-  return process.env.GEMINI_API_KEY;
+/** The Gemini API key from the plugin's secrets file (`<secure>/plugins/gemini-image/.env`). */
+export function loadGeminiApiKey(getSecret: ClackSdkSecrets["get"]): string | undefined {
+  return getSecret("GEMINI_API_KEY");
 }
 
 /**

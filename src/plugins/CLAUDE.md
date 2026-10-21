@@ -9,7 +9,7 @@ These rules apply to every file under `src/plugins/<name>/**` (e.g. `src/plugins
 1. **Files inside its own plugin directory.**
 2. **The SDK surface**: top-level files of `src/plugins-sdk/` — usually just the façade `"../../plugins-sdk/sdk.js"` (types like `ClackSdk`, `ClackPlugin`, `CronJobSpec`, `SlackBlocks`, AND the pure helpers: `textResult`, `errorResult`, `zodErrorToResult`, `validateBlocks`, `postStructuredMessage`, the image-search contract, …). The façade is import-time light (types + pure modules only; the implementation lives in `plugins-sdk/internal/`), so value-importing it from anywhere in a plugin is safe. The sibling leaf modules (`toolResults.js`, `zodResult.js`, `imageSearchResult.js`) are also importable directly, but `plugins-sdk/internal/**` is NEVER importable from a plugin.
 3. **Third-party packages**: `zod`, `@anthropic-ai/claude-agent-sdk`, `cron-parser`, etc. — anything from `node_modules`.
-4. **Node built-ins**: `node:fs`, `node:path`, etc. — but prefer the SDK's `readFile`/`writeFile`/`watchFile` for plugin-data I/O so paths stay scoped.
+4. **Node built-ins**: only `node:path`, `node:url`, `node:crypto`, `node:net`, `node:events`, `node:util`, `node:buffer` and `node:assert` (with or without the `node:` prefix, subpaths included). Never `fs`, `process`, `os`, `child_process`, `vm` or any other built-in — plugin-data I/O goes through the SDK's `readFile`/`writeFile`/`watchFile`. Type-only imports (`import type …`) and test files (`*.test.ts`, `testHelpers*.ts`) are exempt.
 5. **Test files only** (`*.test.ts`): additionally `"../../plugins-sdk/testHelpers.js"` — `parseToolResult`, `toolResultText`, `createClackSdk`, `createTestClackSdk` (`createClackSdk` with inert default deps — pass only the deps a test varies), `emptyClackQuery`, `createMemorySurface`.
 
 Nothing else. Not `src/config.ts`, not `src/logger.ts`, not `src/slack/...`, not `src/tools/...`, not another plugin's directory, not `src/plugins-core/...` (the plugin loader), and not `plugins-sdk/internal/**`. `*.integration.test.ts` files are exempt (their purpose is testing the plugin↔core seam).
@@ -20,17 +20,21 @@ The façade's export block in `plugins-sdk/sdk.ts` is the **single sanctioned ex
 
 ## 2. Use the SDK as the entry point
 
-The SDK (`src/plugins/sdk.ts`) is the contract between the bot and the plugin. Everything the plugin does — registering tools, instructions, cron jobs, reading/writing files, logging, querying Slack — flows through the `ClackSdk` interface.
+The SDK (`src/plugins-sdk/sdk.ts`) is the contract between the bot and the plugin. Everything the plugin does — registering tools, instructions, cron jobs, reading/writing files, logging, querying Slack — flows through the `ClackSdk` interface.
 
 Specifically:
 
 - File I/O under `data/plugins/<name>/`: use `sdk.readFile(path)` / `sdk.writeFile(path, content)` / `sdk.watchFile(path, cb)`. Never `node:fs` with absolute paths into `data/`.
 - Logging: `sdk.logger.{debug,info,warn,error}`. Never `console.log` for production output, never import `../../logger.js`.
 - Cron jobs: `sdk.reconcileCronJobs(...)` with `CronJobSpec[]`. Never write to `data/state/cron-jobs.json` directly. `CronJobSpec.channel` is OPTIONAL — omit it to declare a channelless job that decides its delivery destination at fire time. Channelless runs get the `optional-post-to` `submit_response` schema: deliver via a `deliver_to` array (each entry names an explicit `channel`) OR terminate with `skip_response: true`. Providing neither is a hard error — `deliver_to` is the only legitimate delivery.
-- Slack: `sdk.dmOwner(...)` (DM the deployment owner), `sdk.dmUser(userId, text, opts?)` (DM any user — plugin-trusted, fail-soft), `sdk.getSlackClient(...)` (for advanced cases). Never import from `src/slack/...`.
+- Slack: `sdk.dmOwner(...)` (DM the deployment owner), `sdk.dmUser(userId, text, opts?)` (DM any user — plugin-trusted, fail-soft), `sdk.sendMessage(...)` (post a top-level message or a threaded reply — fail-soft, returns a `Result`), `sdk.engageThread(...)` (let replies in a thread the plugin posted to reach the auto-respond path), `sdk.getSlackClient()` (the raw client, `null` until Slack connects — for richer needs like `chat.update`, `views.open`, `files.uploadV2`; call it inside a handler, never at module top level). Never import from `src/slack/...`.
 - Personal preferences: `sdk.registerPreferences({ schema, fields, title? })` declares per-user toggle fields rendered into the Home Tab settings modal (field labels and the optional `title` section header resolve through the plugin's own `sdk.t` dictionary; a label with no translation renders literally, e.g. a per-item name); `sdk.preferences.get(userId, schema)` reads back the user's slice. This is a USER-owned choice store — read-only for the plugin — distinct from `sdk.users.data(schema)`, which is the plugin's own read/write extension namespace.
 
 If the SDK is missing a capability you need, **expand the SDK** rather than reaching past it. Adding a new SDK method is a deliberate API decision; bypassing the SDK silently breaks the contract for every other plugin.
+
+## Secrets and the environment
+
+Plugin code never references `process`, `global`, `globalThis`, `eval` or `Function`. `import()` and `require()` take exactly one string literal, with no URL scheme (`node:` aside). Credentials come from `sdk.secrets.get(key)`, which reads the plugin's own secrets file, `<secure>/plugins/<plugin>/.env` — never from the process environment.
 
 ## 3. Define your own types
 
@@ -89,6 +93,8 @@ Without these rules, plugins become entangled with the core: the core can't chan
 
 ## Enforcement
 
-The one-surface rule is enforced statically by `src/plugins-core/pluginBoundary.guard.test.ts`, which resolves every import specifier under `src/plugins/<name>/**` and fails the suite on any violation — and the pre-commit hook runs the full suite, so a violation is uncommittable. The guard has NO per-file exception mechanism: when a plugin needs a capability the SDK lacks, grow the SDK surface (a module export in `plugins-sdk/sdk.ts` if pure, a `ClackSdk` instance member wired through `plugins-sdk/internal/factory.ts` if stateful) — never work around the guard.
+The one-surface rule is enforced statically by `src/plugins-core/pluginBoundary.guard.test.ts`, which resolves every import specifier under `src/plugins/<name>/**` and fails the suite on any violation. It scans the filesystem, so `vitest related` in the pre-commit hook doesn't run it: `npm run check` and CI do. The guard has NO per-file exception mechanism: when a plugin needs a capability the SDK lacks, grow the SDK surface (a module export in `plugins-sdk/sdk.ts` if pure, a `ClackSdk` instance member wired through `plugins-sdk/internal/factory.ts` if stateful) — never work around the guard.
+
+The same guard test also runs every production file under `src/plugins/**` (all `.ts` files except `*.test.ts` and `testHelpers*.ts`) through `src/plugins-core/pluginSourceCheck.ts`, which enforces the built-in allowlist (rule 1, item 4) and the "Secrets and the environment" rules. Local plugins under `data/plugins/` are scanned with the same rules when they load — every file in the plugin folder, plus a check that no relative import leaves that folder — and a plugin with any violation is refused and the owner is DMed.
 
 The same guard enforces the layer layout: `src/plugins/` contains ONLY plugin directories; `src/plugins-sdk/` top-level is the plugin-facing surface, with the implementation in `plugins-sdk/internal/` (bridge code — may import bot core) and the pure leaf modules (`toolResults.ts`, `zodResult.ts`, `imageSearchResult.ts`) importing only npm packages and node builtins so they can never form an import cycle; `src/plugins-core/` holds the core-facing plugin loader (`registry.ts`, `state.ts`) that plugins never touch.

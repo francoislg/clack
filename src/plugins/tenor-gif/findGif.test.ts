@@ -1,9 +1,10 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
-import { createFindGifTool } from "./findGif.js";
+import { createFindGifTool, defaultFindGifDeps } from "./findGif.js";
 import { parseToolResult } from "../../plugins-sdk/testHelpers.js";
 import { TenorError, type SearchTenorParams } from "./tenor.js";
 import type { GifResult } from "./types.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 const SESSION = { sessionId: "test" };
 
@@ -17,7 +18,7 @@ describe("find_gif tool", () => {
     assert.equal(result.isError, true);
     const parsed = parseToolResult(result);
     assert.ok(parsed.error.includes("GIF_TENOR_API_KEY"));
-    assert.ok(parsed.error.includes("<CLACK_SECURE_DIR>/auth/.env"));
+    assert.ok(parsed.error.includes("<secure>/plugins/tenor-gif/.env"));
   });
 
   it("returns an array of gif results on success", async () => {
@@ -84,5 +85,13 @@ describe("find_gif tool", () => {
     assert.equal(result.isError, true);
     const parsed = parseToolResult(result);
     assert.ok(parsed.error.includes("network down"));
+  });
+});
+
+describe("defaultFindGifDeps", () => {
+  it("reads GIF_TENOR_API_KEY through the secret getter", () => {
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>().mockReturnValue("k");
+    assert.equal(defaultFindGifDeps(getSecret).getApiKey(), "k");
+    expect(getSecret).toHaveBeenCalledWith("GIF_TENOR_API_KEY");
   });
 });

@@ -1,5 +1,5 @@
 import type { ClackSdk, ClackPlugin } from "../../plugins-sdk/sdk.js";
-import { createFindImageTool } from "./findImage.js";
+import { createFindImageTool, defaultFindImageDeps } from "./findImage.js";
 
 export const braveImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary({
@@ -12,5 +12,9 @@ export const braveImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // and is available to trivia's scheduled-run prompt without an `attach_integration` step.
   // Trivia discovers it by the tool's DESCRIPTION, not its name. Loads even when BRAVE_API_KEY is
   // unset — the tool then returns `keyMissing` on every call so trivia's visual subflow silently moves on.
-  sdk.registerTool("member", createFindImageTool(), sdk.t("label.find_image"));
+  sdk.registerTool(
+    "member",
+    createFindImageTool(defaultFindImageDeps((key) => sdk.secrets.get(key))),
+    sdk.t("label.find_image"),
+  );
 };

@@ -1,10 +1,11 @@
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createTestClackSdk } from "../../plugins-sdk/testHelpers.js";
 import { tmdbImageSearchPlugin } from "./index.js";
-import { createFindMovieTool } from "./findMovie.js";
-import { createFindTvTool } from "./findTv.js";
-import { createFindPersonTool } from "./findPerson.js";
+import { createFindMovieTool, defaultFindMovieDeps } from "./findMovie.js";
+import { createFindTvTool, defaultFindTvDeps } from "./findTv.js";
+import { createFindPersonTool, defaultFindPersonDeps } from "./findPerson.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 describe("tmdb-image-search plugin load", () => {
   // The plugin never reads TMDB_READ_TOKEN at load time — tools resolve it per call — so
@@ -34,8 +35,15 @@ describe("tmdb-image-search plugin load", () => {
 
   // Trivia routes by DESCRIPTION, not tool name — the category fit must be stated there.
   it("tool descriptions state their category fit", () => {
-    assert.match(createFindMovieTool().description, /Movies category/);
-    assert.match(createFindTvTool().description, /TV Series category/);
-    assert.match(createFindPersonTool().description, /Actors category/);
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>();
+    assert.match(
+      createFindMovieTool(defaultFindMovieDeps(getSecret)).description,
+      /Movies category/,
+    );
+    assert.match(createFindTvTool(defaultFindTvDeps(getSecret)).description, /TV Series category/);
+    assert.match(
+      createFindPersonTool(defaultFindPersonDeps(getSecret)).description,
+      /Actors category/,
+    );
   });
 });

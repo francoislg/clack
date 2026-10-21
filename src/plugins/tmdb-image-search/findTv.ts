@@ -6,6 +6,7 @@ import {
   fetchImageBytes,
   type TmdbTvResult,
 } from "./tmdb.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 const DESCRIPTION =
   "TMDB TV image search. Best for the TV Series category (incl. animated series — anime and " +
@@ -15,14 +16,16 @@ const DESCRIPTION =
 
 export type FindTvDeps = BackdropToolDeps<TmdbTvResult>;
 
-export const defaultFindTvDeps: FindTvDeps = {
-  loadToken: loadTmdbReadToken,
-  search: searchTv,
-  fetchTextlessBackdrops,
-  fetchImageBytes,
-};
+export function defaultFindTvDeps(getSecret: ClackSdkSecrets["get"]): FindTvDeps {
+  return {
+    loadToken: () => loadTmdbReadToken(getSecret),
+    search: searchTv,
+    fetchTextlessBackdrops,
+    fetchImageBytes,
+  };
+}
 
-export function createFindTvTool(deps: FindTvDeps = defaultFindTvDeps) {
+export function createFindTvTool(deps: FindTvDeps) {
   return createBackdropTool<TmdbTvResult>(
     {
       toolName: "find_tv",

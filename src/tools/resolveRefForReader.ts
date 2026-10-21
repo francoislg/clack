@@ -24,7 +24,7 @@ type AllowedFileAccess = Extract<FileAccess, { allowed: true }>;
 
 export type ReaderContext = Pick<
   QueryToolContext,
-  "slackClient" | "userId" | "role" | "session" | "config" | "availableRefs"
+  "slackClient" | "userId" | "role" | "noRequester" | "session" | "config" | "availableRefs"
 >;
 
 export interface ReaderRefOptions {

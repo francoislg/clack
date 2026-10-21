@@ -26,6 +26,7 @@ function createMockDeps() {
   const mockRelocateLegacyCredentials = vi.fn<LifecycleDeps["relocateLegacyCredentials"]>(
     async () => {},
   );
+  const mockRelocatePluginSecrets = vi.fn<LifecycleDeps["relocatePluginSecrets"]>(async () => {});
   const mockWarnMissingCredentialPaths = vi.fn<LifecycleDeps["warnMissingCredentialPaths"]>(
     async () => {},
   );
@@ -80,6 +81,7 @@ function createMockDeps() {
     mockGetConfig,
     mockDotenvConfig,
     mockRelocateLegacyCredentials,
+    mockRelocatePluginSecrets,
     mockWarnMissingCredentialPaths,
     mockGetAuthDirSync,
     mockRegisterCredentialSecrets,
@@ -123,6 +125,7 @@ function createMockDeps() {
   const deps: LifecycleDeps = {
     dotenvConfig: mockDotenvConfig,
     relocateLegacyCredentials: mockRelocateLegacyCredentials,
+    relocatePluginSecrets: mockRelocatePluginSecrets,
     warnMissingCredentialPaths: mockWarnMissingCredentialPaths,
     getAuthDirSync: mockGetAuthDirSync,
     registerCredentialSecrets: mockRegisterCredentialSecrets,
@@ -201,6 +204,17 @@ describe("restartAll", () => {
     const warnOrder = mocks.mockWarnMissingCredentialPaths.mock.invocationCallOrder[0];
     assert.ok(mocks.mockRelocateLegacyCredentials.mock.invocationCallOrder[0] < warnOrder);
     assert.ok(warnOrder < mocks.mockDotenvConfig.mock.invocationCallOrder[0]);
+  });
+
+  it("relocates plugin secrets after the legacy relocation, before warning about missing paths", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockRelocatePluginSecrets.mock.calls.length, 1);
+    const pluginOrder = mocks.mockRelocatePluginSecrets.mock.invocationCallOrder[0];
+    assert.ok(mocks.mockRelocateLegacyCredentials.mock.invocationCallOrder[0] < pluginOrder);
+    assert.ok(pluginOrder < mocks.mockWarnMissingCredentialPaths.mock.invocationCallOrder[0]);
   });
 
   it("registers the credential secrets after reloading the .env", async () => {

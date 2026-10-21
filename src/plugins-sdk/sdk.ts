@@ -44,6 +44,7 @@ import type {
   updateJob,
   deleteJob,
   CronJob,
+  PluginJobRole,
   SkipDate,
 } from "../cronJobs.js";
 import type { registerDelayedBootHandler, computeMissedRuns } from "../cronCatchUp.js";
@@ -56,6 +57,7 @@ import type {
 export type { SettableAttentionLevel, AttentionLevel, ThreadEngagementOrigin };
 import type { clackQuery as defaultClackQuery } from "../claude/query.js";
 import type { createFile, reservePath } from "../managedFiles/files.js";
+import type { readPluginSecret } from "../pluginSecrets.js";
 
 // ============================================================================
 // Types
@@ -259,6 +261,8 @@ export interface CronJobSpec {
    * See the `plugin-topic-instructions` capability.
    */
   attachedTopics?: string[];
+  /** Tool tier for core and other plugins' tools when the job fires; default "member". The plugin's own tools are always available and admin tools never are. */
+  role?: PluginJobRole;
   /**
    * Attention level seeded onto the session this job's fire creates — governs how eagerly
    * Clack follows up on replies in the resulting thread. One of `always | high | medium | low`
@@ -425,6 +429,11 @@ export interface ClackSdkMemory {
   remember(input: RememberInput): Promise<MemoryEntry>;
   data<T>(schema: z.ZodType<T>): ClackSdkMemoryData<T>;
   onBeforeExpire(fn: BeforeExpireHook): void;
+}
+
+export interface ClackSdkSecrets {
+  /** The value of `key` in this plugin's own secrets file (`<secure>/plugins/<name>/.env`), or undefined. */
+  get(key: string): string | undefined;
 }
 
 /** Transient output files a plugin produces (charts, exports, media). They live in Clack's managed downloads folder, are tagged when created, and are deleted by the retention sweep — never keep state here. */
@@ -643,6 +652,8 @@ export interface ClackSdk {
   memory: ClackSdkMemory;
   /** Transient output files (charts, exports, media) in the managed downloads folder. See {@link ClackSdkFiles}. */
   files: ClackSdkFiles;
+  /** This plugin's own secrets. See {@link ClackSdkSecrets}. */
+  secrets: ClackSdkSecrets;
   /**
    * Per-user preferences surfaced in the Home Tab settings modal. Read this plugin's slice.
    */
@@ -842,17 +853,21 @@ export interface ClackSdkDeps {
   createFile: typeof createFile;
   /** Backs `sdk.files.reservePath`. */
   reservePath: typeof reservePath;
+  /** Backs `sdk.secrets.get`. Optional; defaults to the real `readPluginSecret`. */
+  readPluginSecret?: typeof readPluginSecret;
   /**
    * Backs `sdk.startThreadConversation`. Bound at the `loadAndInstallPlugins` call
    * sites to a closure over core's `processMessage` (which isn't reachable at SDK
    * module-eval time without an import cycle). Absent → `startThreadConversation`
-   * is a logged no-op, mirroring `requestSoftRestart`.
+   * is a logged no-op, mirroring `requestSoftRestart`. `pluginName` is the calling
+   * plugin, which the turn runs as; `userId` is the audience.
    */
   startThreadConversation?: (params: {
     client: App["client"];
     channel: string;
     threadTs: string;
     userId: string;
+    pluginName: string;
     prompt: string;
     additionalSystemPrompt?: string;
     attentionLevel?: SettableAttentionLevel;

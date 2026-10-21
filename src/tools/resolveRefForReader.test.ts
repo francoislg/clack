@@ -181,6 +181,20 @@ describe("resolveRefForReader", () => {
     });
   });
 
+  it("passes noRequester through to the access check", async () => {
+    ctx = { ...ctx, noRequester: true };
+    allow(LIST_FACTS);
+
+    await resolveRefForReader(ctx, "F0456ABC", ["list"], {
+      alwaysCheckAccess: false,
+    });
+
+    expect(checkFileAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "F0456ABC",
+    );
+  });
+
   it("refuses an unregistered file the requester cannot see and registers nothing", async () => {
     vi.mocked(checkFileAccess).mockResolvedValue({ allowed: false, reason: "no_evidence" });
 

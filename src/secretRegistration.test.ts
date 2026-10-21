@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import { existsSync, readdirSync, readFileSync, type Dirent, type PathLike } from "node:fs";
-import { registerCredentialSecrets } from "./secretRegistration.js";
+import { registerCredentialSecrets, type CredentialSecretsDeps } from "./secretRegistration.js";
 import { registerPemOrJsonFile, registerSecret } from "./secretRedaction.js";
 import { stub } from "./testStubs.js";
 import { logger } from "./logger.js";
@@ -10,7 +10,10 @@ vi.mock("./secretRedaction.js", () => ({
   registerSecret: vi.fn(),
   registerPemOrJsonFile: vi.fn(),
 }));
-vi.mock("./secureDir.js", () => ({ getAuthDirSync: () => "/unused" }));
+vi.mock("./secureDir.js", () => ({
+  getAuthDirSync: () => "/unused",
+  getSecureDirSync: () => "/unused",
+}));
 vi.mock("./logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -18,13 +21,14 @@ vi.mock("./logger.js", () => ({
 const readdirWithTypes: (path: PathLike, options: { withFileTypes: true }) => Dirent[] =
   readdirSync;
 
-type DirTree = Record<string, Record<string, "file" | "dir">>;
+type DirTree = Record<string, Record<string, "file" | "dir" | "link">>;
 
-function dirent(name: string, kind: "file" | "dir"): Dirent {
+function dirent(name: string, kind: "file" | "dir" | "link"): Dirent {
   return stub<Dirent>({
     name,
     isDirectory: () => kind === "dir",
     isFile: () => kind === "file",
+    isSymbolicLink: () => kind === "link",
   });
 }
 
@@ -40,13 +44,21 @@ function withAuthDir(tree: DirTree, files: Record<string, string>): void {
   });
 }
 
-const deps = { getAuthDirSync: () => "/secure/auth" };
-
 describe("registerCredentialSecrets", () => {
+  let deps: CredentialSecretsDeps;
+  let realpath: Mock<CredentialSecretsDeps["realpathSync"]>;
+
   beforeEach(() => {
     vi.mocked(registerSecret).mockReset();
     vi.mocked(registerPemOrJsonFile).mockReset();
     vi.mocked(logger.warn).mockClear();
+    vi.mocked(readdirWithTypes).mockClear();
+    realpath = vi.fn<CredentialSecretsDeps["realpathSync"]>((path) => path);
+    deps = {
+      getAuthDirSync: () => "/secure/auth",
+      getSecureDirSync: () => "/secure",
+      realpathSync: realpath,
+    };
   });
 
   it("registers every .env value and every other file under the auth dir", () => {
@@ -132,7 +144,9 @@ describe("registerCredentialSecrets", () => {
   });
 
   it("logs instead of throwing when the auth dir cannot be resolved", () => {
+    withAuthDir({}, {});
     const failing = {
+      ...deps,
       getAuthDirSync: () => {
         throw new Error("initSecureDir() must run");
       },
@@ -141,5 +155,62 @@ describe("registerCredentialSecrets", () => {
     expect(() => registerCredentialSecrets(failing)).not.toThrow();
 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("initSecureDir() must run"));
+  });
+
+  it("registers every value of each plugin's .env", () => {
+    withAuthDir(
+      {
+        "/secure/plugins": { giphy: "dir", tenor: "dir", "README.md": "file" },
+        "/secure/plugins/giphy": { ".env": "file" },
+        "/secure/plugins/tenor": { ".env": "file" },
+      },
+      {
+        "/secure/plugins/giphy/.env": "GIPHY_KEY=giphysecret1\n",
+        "/secure/plugins/tenor/.env": "TENOR_KEY=tenorsecret2\nTENOR_ID=tenorclient3\n",
+      },
+    );
+
+    registerCredentialSecrets(deps);
+
+    expect(vi.mocked(registerSecret).mock.calls).toEqual([
+      ["giphysecret1"],
+      ["tenorsecret2"],
+      ["tenorclient3"],
+    ]);
+  });
+
+  it("registers nothing and does not throw when the plugins folder is missing", () => {
+    withAuthDir({}, {});
+
+    expect(() => registerCredentialSecrets(deps)).not.toThrow();
+
+    expect(registerSecret).not.toHaveBeenCalled();
+    expect(readdirWithTypes).not.toHaveBeenCalledWith("/secure/plugins", expect.anything());
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("skips a symlinked plugin folder that resolves outside the plugins folder", () => {
+    withAuthDir(
+      {
+        "/secure/plugins": { giphy: "dir", escape: "link" },
+        "/secure/plugins/giphy": { ".env": "file" },
+        "/elsewhere": { ".env": "file" },
+      },
+      {
+        "/secure/plugins/giphy/.env": "GIPHY_KEY=giphysecret1\n",
+        "/elsewhere/.env": "LEAKED=outsidesecret9\n",
+      },
+    );
+    realpath.mockImplementation((path) =>
+      path === "/secure/plugins/escape" ? "/elsewhere" : path,
+    );
+
+    registerCredentialSecrets(deps);
+
+    expect(vi.mocked(registerSecret).mock.calls).toEqual([["giphysecret1"]]);
+    expect(realpath).toHaveBeenCalledWith("/secure/plugins/escape");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("/secure/plugins/escape resolves outside"),
+    );
   });
 });

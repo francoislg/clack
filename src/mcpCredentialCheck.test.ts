@@ -6,8 +6,8 @@ import {
   reportRefusedMcpServer,
   type CredentialCheckDeps,
   type ProtectedRoot,
-  type RefusalNoticeDeps,
 } from "./mcpCredentialCheck.js";
+import type { OwnerNoticeDeps } from "./slack/ownerDm.js";
 import { logger } from "./logger.js";
 
 vi.mock(import("./secureDir.js"), async (importOriginal) => ({
@@ -219,14 +219,14 @@ describe("checkStdioServerSafely", () => {
 
 describe("reportRefusedMcpServer", () => {
   let notice: {
-    queueOwnerNotice: ReturnType<typeof vi.fn<RefusalNoticeDeps["queueOwnerNotice"]>>;
-    flushOwnerNotices: ReturnType<typeof vi.fn<RefusalNoticeDeps["flushOwnerNotices"]>>;
+    queueOwnerNotice: ReturnType<typeof vi.fn<OwnerNoticeDeps["queueOwnerNotice"]>>;
+    flushOwnerNotices: ReturnType<typeof vi.fn<OwnerNoticeDeps["flushOwnerNotices"]>>;
   };
 
   beforeEach(() => {
     notice = {
-      queueOwnerNotice: vi.fn<RefusalNoticeDeps["queueOwnerNotice"]>(),
-      flushOwnerNotices: vi.fn<RefusalNoticeDeps["flushOwnerNotices"]>(async () => undefined),
+      queueOwnerNotice: vi.fn<OwnerNoticeDeps["queueOwnerNotice"]>(),
+      flushOwnerNotices: vi.fn<OwnerNoticeDeps["flushOwnerNotices"]>(async () => undefined),
     };
     vi.spyOn(logger, "error").mockImplementation(() => undefined);
   });

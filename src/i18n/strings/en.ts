@@ -483,6 +483,21 @@ export const en = {
   "mcp.refused.dm_entry": "• `{server}`: {reason}",
   "mcp.refused.dm_footer":
     "A refused server is left out of the registry and cannot be attached. Point its command, args and env at paths outside the credentials, Claude config and repositories directories, then save `mcp.json` again.",
+  "plugins.refused.dm_title":
+    ":rotating_light: {count} local plugin(s) were refused because their source breaks the plugin rules",
+  "plugins.refused.dm_entry": "• `{plugin}`: `{file}` line {line} ({rule})",
+  "plugins.refused.dm_footer":
+    "A refused plugin is not loaded. Fix the flagged code (or remove the plugin from `plugins` in `config.json`), then restart.",
+  "plugins.duplicate.dm_title":
+    ":rotating_light: {count} plugin(s) were refused because another plugin already uses their name",
+  "plugins.duplicate.dm_entry": "• `{plugin}`: already loaded from {existing}, refused {refused}",
+  "plugins.duplicate.dm_footer":
+    "A refused plugin is not loaded. Rename one of the plugins (or remove one from `plugins` in `config.json`), then restart.",
+  "plugins.bad_name.dm_title":
+    ":rotating_light: {count} local plugin(s) were refused because their folder name is not a plain name",
+  "plugins.bad_name.dm_entry": "• `{plugin}`: refused {refused}",
+  "plugins.bad_name.dm_footer":
+    "A refused plugin is not loaded. Rename its folder to letters, digits, `_` and `-` only, then restart.",
 
   // ─── Quarantined state Home Tab panel ──────────────────────────────
   "home.state_quarantine.header": "Quarantined state",

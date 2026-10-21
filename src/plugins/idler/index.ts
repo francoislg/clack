@@ -144,6 +144,8 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         name: "Idler deep sync",
         submitResponseMode: "skipped",
         attachedTopics: [TOPIC],
+        // Quick-fetch lists open PRs via find_pull_requests, whose repo visibility is dev-tier.
+        role: "dev",
       });
     }
 
@@ -156,6 +158,8 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         name: "Idler discovery sync",
         submitResponseMode: "skipped",
         attachedTopics: [TOPIC],
+        // Discovery inspects the idler's own PRs, whose repo visibility is dev-tier.
+        role: "dev",
       });
     }
 
@@ -182,6 +186,8 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
       submitResponseMode: "optional",
       silent: config.reporting.tickUpdates === "none",
       attachedTopics: [TOPIC],
+      // The work fire implements units via propose_change, a dev-tier tool.
+      role: "dev",
     });
 
     if (config.reporting.summary) {

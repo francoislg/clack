@@ -651,6 +651,46 @@ describe("buildClackTools — auto-respond rule tools admin gate", () => {
   });
 });
 
+describe("buildClackTools — plugin actor tier", () => {
+  function noop(name: string) {
+    return tool(name, name, { msg: z.string() }, async () => ({
+      content: [{ type: "text" as const, text: "ok" }],
+    }));
+  }
+
+  beforeEach(() => {
+    const trivia = stubPlugin("trivia", [noop("admin_only")]);
+    trivia.tools = trivia.tools.map((t) => ({ ...t, minRole: "admin" }));
+    const other = stubPlugin("idler", [noop("dev_only")]);
+    other.tools = other.tools.map((t) => ({ ...t, minRole: "dev" }));
+    setLoadedPlugins({ results: [trivia, other] });
+  });
+
+  afterEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+
+  it("assembles the acting plugin's own tools whatever their minRole, and nothing above member else", () => {
+    const result = buildClackTools(makeQueryCtx({ role: "member", pluginActor: "trivia" }));
+
+    expect(result.toolNames).toContain("mcp__trivia__admin_only");
+    expect(result.toolNames).not.toContain("mcp__idler__dev_only");
+    expect(result.toolNames).not.toContain("admin_set_env");
+    expect(result.toolNames).not.toContain("propose_config_update");
+  });
+
+  it("assembles another plugin's dev tools and propose_change at the dev tier", () => {
+    const result = buildClackTools(
+      makeQueryCtx({ role: "dev", pluginActor: "trivia", changesWorkflowEnabled: true }),
+    );
+
+    expect(result.toolNames).toContain("mcp__trivia__admin_only");
+    expect(result.toolNames).toContain("mcp__idler__dev_only");
+    expect(result.toolNames).toContain("propose_change");
+    expect(result.toolNames).not.toContain("admin_set_env");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Trigger-type gating
 // ---------------------------------------------------------------------------

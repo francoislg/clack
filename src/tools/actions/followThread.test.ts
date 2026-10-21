@@ -129,6 +129,17 @@ describe("follow_thread tool", () => {
     );
   });
 
+  it("checks the requested channel as a run with no requester when the context has none", async () => {
+    await createFollowThreadTool(makeCtx({ noRequester: true })).handler(ARGS, {
+      sessionId: "sess-inv",
+    });
+
+    expect(vi.mocked(checkConversationAccess)).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "C_TARGET",
+    );
+  });
+
   it("follows the thread when the requester has access", async () => {
     const result = await createFollowThreadTool(ctx).handler(ARGS, { sessionId: "sess-inv" });
 

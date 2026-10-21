@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { imageAndTextResult, sourceErrorResult, validateQuery } from "../../plugins-sdk/sdk.js";
+import {
+  imageAndTextResult,
+  sourceErrorResult,
+  validateQuery,
+  type ClackSdkSecrets,
+} from "../../plugins-sdk/sdk.js";
 import {
   loadBraveApiKey,
   searchImages,
@@ -19,17 +24,19 @@ const DESCRIPTION =
   "staircase scene', 'Pikachu character art').";
 
 export interface FindImageDeps {
-  loadApiKey: typeof loadBraveApiKey;
+  loadApiKey: () => string | null;
   searchImages: typeof searchImages;
   fetchImageBytes: typeof fetchImageBytes;
   braveDeps?: BraveDeps;
 }
 
-export const defaultFindImageDeps: FindImageDeps = {
-  loadApiKey: loadBraveApiKey,
-  searchImages,
-  fetchImageBytes,
-};
+export function defaultFindImageDeps(getSecret: ClackSdkSecrets["get"]): FindImageDeps {
+  return {
+    loadApiKey: () => loadBraveApiKey(getSecret),
+    searchImages,
+    fetchImageBytes,
+  };
+}
 
 function subjectIdFromUrl(imageUrl: string): string {
   const hash = createHash("sha256").update(imageUrl).digest("hex");
@@ -46,7 +53,7 @@ function attributionFromSource(source: string | undefined): string {
   }
 }
 
-export function createFindImageTool(deps: FindImageDeps = defaultFindImageDeps) {
+export function createFindImageTool(deps: FindImageDeps) {
   return tool(
     "find_image",
     DESCRIPTION,
@@ -57,7 +64,7 @@ export function createFindImageTool(deps: FindImageDeps = defaultFindImageDeps) 
         return sourceErrorResult({
           kind: "keyMissing",
           message:
-            "Brave Search API key not configured — set BRAVE_API_KEY in the credentials .env (`<CLACK_SECURE_DIR>/auth/.env`, default `./secure/auth/.env`)",
+            "Brave Search API key not configured — set BRAVE_API_KEY in the plugin's secrets file (`<secure>/plugins/brave-image-search/.env`)",
         });
       }
 

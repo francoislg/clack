@@ -454,6 +454,20 @@ describe("update_scheduled_message tool — skipConditions", () => {
     assert.equal(calls[0][1], "C789");
   });
 
+  it("checks a new channel as a run with no requester when the context has none", async () => {
+    const job = await seedGrantedJob();
+    const tool = createUpdateScheduledMessageTool(
+      buildCtx({ slackClient: createSlackClientMock(), noRequester: true }),
+    );
+
+    await callHandler(tool, { id: job.id, channel: "C789" });
+
+    expect(checkConversationAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "C789",
+    );
+  });
+
   it("skips the access check and keeps accessGranted when the channel is not changed", async () => {
     const job = await seedGrantedJob();
     const tool = createUpdateScheduledMessageTool(

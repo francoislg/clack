@@ -9,6 +9,7 @@ import {
   getAuthDir,
   githubCredentialsZod,
   isMissing,
+  readIfExists,
   resolveSecureDir,
   type SecureDirDeps,
   type SecureDirFs,
@@ -16,15 +17,6 @@ import {
 
 const POINTER_MODE = 0o644;
 const POINTER_FILE = "MOVED.txt";
-
-async function readIfExists(fs: SecureDirFs, path: string): Promise<Buffer | null> {
-  try {
-    return await fs.readFile(path);
-  } catch (error) {
-    if (isMissing(error)) return null;
-    throw error;
-  }
-}
 
 async function fileExists(fs: SecureDirFs, path: string): Promise<boolean> {
   try {

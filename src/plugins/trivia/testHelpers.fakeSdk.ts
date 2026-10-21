@@ -9,6 +9,7 @@ import type {
   ClackSdkMemory,
   ClackSdkFiles,
   ClackSdkPreferences,
+  ClackSdkSecrets,
   ClackUser,
   PluginLogger,
   RegisteredMcpServer,
@@ -371,6 +372,7 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
         async (name) => `/test-downloads/plugin:test/${name}`,
       ),
     },
+    secrets: { get: vi.fn<ClackSdkSecrets["get"]>(() => undefined) },
     preferences: createFakeSdkPreferences(preferencesStore),
     registerPreferences: vi.fn<ClackSdk["registerPreferences"]>(
       overrides.registerPreferences ?? (() => {}),

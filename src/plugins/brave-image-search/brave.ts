@@ -2,6 +2,8 @@
 // data-mode image results. Stateless: every call is a fresh HTTPS round-trip. No cache.
 // All failures are returned as structured `SourceError` values — this module never throws.
 
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
+
 /** Wikimedia-style etiquette: descriptive User-Agent on every outbound request. */
 const USER_AGENT = "Clack-Trivia-Image-Search/1.0";
 
@@ -49,14 +51,12 @@ function isError(result: { ok: true } | SourceError): result is SourceError {
 }
 
 /**
- * Resolve the Brave API key from the environment (loaded at boot from the credentials .env,
- * `<CLACK_SECURE_DIR>/auth/.env`, the same convention as the other media plugins). Returns `null` when unset so the tool can surface
- * `keyMissing`. Injectable for tests.
+ * Resolve the Brave API key through `getSecret` (the plugin's secrets file,
+ * `<secure>/plugins/brave-image-search/.env`). Returns `null` when unset so the tool can surface
+ * `keyMissing`.
  */
-export function loadBraveApiKey(
-  env: { [key: string]: string | undefined } = process.env,
-): string | null {
-  const key = env.BRAVE_API_KEY?.trim();
+export function loadBraveApiKey(getSecret: ClackSdkSecrets["get"]): string | null {
+  const key = getSecret("BRAVE_API_KEY")?.trim();
   return key ? key : null;
 }
 

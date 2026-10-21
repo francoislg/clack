@@ -25,8 +25,10 @@ export interface AccessRequest {
   client: App["client"];
   /** QueryToolContext.userId */
   userId: string;
-  /** QueryToolContext.role — "system" means the run has no requester */
+  /** QueryToolContext.role — the run's tool tier. "system" also means the run has no requester. */
   role: UserRole;
+  /** True when the run has no requester (plugin turns), whatever its role. */
+  noRequester?: boolean;
   /** Session whose grants are consulted and extended. Absent → no session grants. */
   session?: SessionContext;
 }
@@ -36,9 +38,16 @@ export function accessRequestFrom(ctx: {
   slackClient: App["client"];
   userId: string;
   role: UserRole;
+  noRequester?: boolean;
   session?: SessionContext;
 }): AccessRequest {
-  return { client: ctx.slackClient, userId: ctx.userId, role: ctx.role, session: ctx.session };
+  return {
+    client: ctx.slackClient,
+    userId: ctx.userId,
+    role: ctx.role,
+    noRequester: ctx.noRequester,
+    session: ctx.session,
+  };
 }
 
 export type AccessDenialReason =
@@ -167,7 +176,7 @@ function deny(reason: AccessDenialReason): { allowed: false; reason: AccessDenia
 }
 
 function hasRequester(req: AccessRequest): boolean {
-  return req.role !== "system";
+  return req.noRequester !== true && req.role !== "system";
 }
 
 function isSessionGranted(req: AccessRequest, targetId: string): boolean {

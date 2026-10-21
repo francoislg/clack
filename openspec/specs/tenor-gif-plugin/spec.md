@@ -51,15 +51,15 @@ The plugin SHALL return different GIFs across repeated calls with the same query
 - **THEN** the two calls are likely to return different GIFs (the request uses Tenor's randomization, e.g. `random=true`)
 
 ### Requirement: API key via environment
-The plugin SHALL read its Tenor API key from the `GIF_TENOR_API_KEY` environment variable and the non-secret `client_key` identifier MUST be set to `clack`.
+The plugin SHALL read its Tenor API key `GIF_TENOR_API_KEY` with `sdk.secrets.get`, from `<secure>/plugins/tenor-gif/.env`, and the non-secret `client_key` identifier MUST be set to `clack`.
 
 #### Scenario: Key present
-- **WHEN** `GIF_TENOR_API_KEY` is set in `<secure>/auth/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below) and the bot starts
+- **WHEN** `GIF_TENOR_API_KEY` is set in `<secure>/plugins/tenor-gif/.env` in the credentials directory (`CLACK_SECURE_DIR`, `<secure>` below) and the bot starts
 - **THEN** the plugin uses that key on every Tenor request and includes `client_key=clack`
 
 #### Scenario: Key missing
 - **WHEN** `GIF_TENOR_API_KEY` is unset and Claude calls `find_gif`
-- **THEN** the plugin loads normally but the tool call returns an error result explaining the missing key and pointing to the setup location (`<secure>/auth/.env`)
+- **THEN** the plugin loads normally but the tool call returns an error result explaining the missing key and pointing to the setup location (`<secure>/plugins/tenor-gif/.env`)
 
 ### Requirement: Baseline usage instructions
 The plugin SHALL inject baseline instructions into the `user` role config (via the plugin SDK's `addInstruction`) that tell Claude when and how to use `find_gif`.

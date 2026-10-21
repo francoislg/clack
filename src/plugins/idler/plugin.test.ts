@@ -208,7 +208,14 @@ describe("idler plugin reconcile", () => {
     assert.equal(light.channel, undefined, "light sync is channelless");
     assert.deepEqual(light.attachedTopics, ["idler"]);
 
-    assert.ok(byKey(store, "work"), "work spec present");
+    const work = byKey(store, "work");
+    assert.ok(work, "work spec present");
+    assert.equal(work.role, "dev", "work spec runs at the dev tier for propose_change");
+    assert.equal(deep.role, "dev", "deep sync runs at the dev tier for find_pull_requests");
+    assert.equal(byKey(store, "sync-discovery")?.role, "dev", "discovery inspects own PRs");
+    for (const key of ["sync-light", "summary"]) {
+      assert.equal(byKey(store, key)?.role, undefined, `${key} spec leaves role unset`);
+    }
     assert.ok(byKey(store, "summary"), "summary spec present");
     assert.equal(store.createCalls.length, 5);
   });
@@ -240,6 +247,7 @@ describe("idler plugin reconcile", () => {
     const deep = byKey(store, "sync");
     assert.ok(deep, "deep sync spec present");
     assert.equal(deep.cronExpression, "45 8 * * 1,2,3,4,5");
+    assert.equal(deep.role, "dev", "fallback deep spec also runs at the dev tier");
     assert.ok(
       deep.prompt.includes("External discovery") && deep.prompt.includes("Sourcing instructions"),
       "fallback deep spec carries the combined prompt incl. fetch instructions",

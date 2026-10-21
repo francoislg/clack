@@ -161,6 +161,10 @@ export interface QueryToolContext {
   userId: string;
   /** Resolved user role */
   role: UserRole;
+  /** True when the run has no requester (plugin and system turns), whatever its role. */
+  noRequester?: boolean;
+  /** Plugin the run acts as. Its own tools are assembled whatever the role. */
+  pluginActor?: string;
   /** Current Q&A session */
   session: SessionContext;
   /** Full app configuration */

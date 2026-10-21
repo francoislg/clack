@@ -198,6 +198,17 @@ export async function flushOwnerNotices(
   );
 }
 
+/** The shared owner-notice queue, injected into every boot check that reports to the owner. */
+export interface OwnerNoticeDeps {
+  queueOwnerNotice: typeof queueOwnerNotice;
+  flushOwnerNotices: () => Promise<void>;
+}
+
+export const defaultOwnerNoticeDeps: OwnerNoticeDeps = {
+  queueOwnerNotice: (keys, item, id) => queueOwnerNotice(keys, item, id),
+  flushOwnerNotices: () => flushOwnerNotices(),
+};
+
 /** Drop every queued notice. For testing. */
 export function resetOwnerNoticesForTesting(): void {
   queuedNotices.clear();

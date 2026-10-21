@@ -6,6 +6,7 @@ import {
   fetchImageBytes,
   type TmdbMovieResult,
 } from "./tmdb.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 const DESCRIPTION =
   "TMDB movie image search. Best for the Movies category. Returns a textless scene still " +
@@ -15,14 +16,16 @@ const DESCRIPTION =
 
 export type FindMovieDeps = BackdropToolDeps<TmdbMovieResult>;
 
-export const defaultFindMovieDeps: FindMovieDeps = {
-  loadToken: loadTmdbReadToken,
-  search: searchMovies,
-  fetchTextlessBackdrops,
-  fetchImageBytes,
-};
+export function defaultFindMovieDeps(getSecret: ClackSdkSecrets["get"]): FindMovieDeps {
+  return {
+    loadToken: () => loadTmdbReadToken(getSecret),
+    search: searchMovies,
+    fetchTextlessBackdrops,
+    fetchImageBytes,
+  };
+}
 
-export function createFindMovieTool(deps: FindMovieDeps = defaultFindMovieDeps) {
+export function createFindMovieTool(deps: FindMovieDeps) {
   return createBackdropTool<TmdbMovieResult>(
     {
       toolName: "find_movie",

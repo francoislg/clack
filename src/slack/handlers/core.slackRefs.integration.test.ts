@@ -112,7 +112,7 @@ describe("processMessage + resolveSlackRefs — a canvas id whose attachment arr
 
     expect(checkFileAccess).toHaveBeenCalledTimes(1);
     expect(checkFileAccess).toHaveBeenCalledWith(
-      { client, userId: "U001", role: "dev", session },
+      { client, userId: "U001", role: "dev", noRequester: false, session },
       "F09SBU6D3FV",
     );
     const call = vi.mocked(deps.executeAndDeliver).mock.calls[0]![0];

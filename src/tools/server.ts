@@ -644,8 +644,9 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   for (const plugin of pluginResults) {
     const byServerKey = new Map<string | undefined, SdkMcpToolDefinition<AnyZodRawShape>[]>();
     const fullNamesByServerKey = new Map<string | undefined, string[]>();
+    const isOwnPlugin = plugin.name === ctx.pluginActor;
     for (const registered of plugin.tools) {
-      if (!meetsMinimumRole(ctx.role, registered.minRole)) continue;
+      if (!isOwnPlugin && !meetsMinimumRole(ctx.role, registered.minRole)) continue;
       const serverKey = registered.serverKey;
       const serverMcpName = serverKey === undefined ? plugin.name : `${plugin.name}_${serverKey}`;
       const collected: SdkMcpToolDefinition<AnyZodRawShape>[] = [];

@@ -1,5 +1,5 @@
 import type { ClackSdk, ClackPlugin } from "../../plugins-sdk/sdk.js";
-import { createFindGifTool } from "./findGif.js";
+import { createFindGifTool, defaultFindGifDeps } from "./findGif.js";
 import { TENOR_GIF_USAGE_INSTRUCTION } from "./usageInstruction.js";
 
 export const tenorGifPlugin: ClackPlugin = async (sdk: ClackSdk) => {
@@ -9,5 +9,9 @@ export const tenorGifPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   });
   sdk.addInstruction("user", "usage", TENOR_GIF_USAGE_INSTRUCTION);
 
-  sdk.registerTool("member", createFindGifTool(), sdk.t("label.find_gif"));
+  sdk.registerTool(
+    "member",
+    createFindGifTool(defaultFindGifDeps((key) => sdk.secrets.get(key))),
+    sdk.t("label.find_gif"),
+  );
 };

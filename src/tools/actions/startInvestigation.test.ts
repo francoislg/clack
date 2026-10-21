@@ -130,6 +130,24 @@ describe("start_investigation tool", () => {
     );
   });
 
+  it("checks the origin channel as a run with no requester when the context has none", async () => {
+    vi.mocked(bootstrapInvestigation).mockResolvedValue({ status: "duplicate" });
+
+    await createStartInvestigationTool(makeCtx({ noRequester: true })).handler(
+      {
+        surface: "channel",
+        thread_ref: { channel: "C_OTHER", thread_ts: "2.2" },
+        subject: undefined,
+      },
+      { sessionId: "sess-current" },
+    );
+
+    expect(vi.mocked(checkConversationAccess)).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "C_OTHER",
+    );
+  });
+
   it("disengages the current thread on ok with no thread_ref", async () => {
     const ctx = makeCtx();
     vi.mocked(bootstrapInvestigation).mockResolvedValue({

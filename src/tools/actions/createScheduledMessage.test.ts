@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -572,6 +572,17 @@ describe("createScheduledMessage tool", () => {
     assert.equal(calls[0][0].role, "member");
     assert.equal(calls[0][0].session, ctx.session);
     assert.equal(calls[0][1], "C456");
+  });
+
+  it("checks access as a run with no requester when the context has none", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx({ noRequester: true }), makeDeps());
+
+    await callHandler(tool, { channel: "#engineering", prompt: "Summarize PRs" });
+
+    expect(checkConversationAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ noRequester: true }),
+      "C456",
+    );
   });
 
   it("creates a job with editable_by_anyone: true", async () => {

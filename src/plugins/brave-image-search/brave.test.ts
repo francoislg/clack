@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   loadBraveApiKey,
@@ -8,6 +8,7 @@ import {
   type BraveDeps,
   type BraveImageResult,
 } from "./brave.js";
+import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 
 interface MockResponseSpec {
   status?: number;
@@ -51,11 +52,16 @@ function result(url: string, source?: string, title?: string): BraveImageResult 
 
 describe("loadBraveApiKey", () => {
   it("returns the key when present", () => {
-    assert.equal(loadBraveApiKey({ BRAVE_API_KEY: "abc" }), "abc");
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>().mockReturnValue("abc");
+    assert.equal(loadBraveApiKey(getSecret), "abc");
+    expect(getSecret).toHaveBeenCalledWith("BRAVE_API_KEY");
   });
   it("returns null when absent or blank", () => {
-    assert.equal(loadBraveApiKey({}), null);
-    assert.equal(loadBraveApiKey({ BRAVE_API_KEY: "   " }), null);
+    const getSecret = vi.fn<ClackSdkSecrets["get"]>();
+    assert.equal(loadBraveApiKey(getSecret), null);
+    getSecret.mockReturnValue("   ");
+    assert.equal(loadBraveApiKey(getSecret), null);
+    expect(getSecret).toHaveBeenCalledWith("BRAVE_API_KEY");
   });
 });
 

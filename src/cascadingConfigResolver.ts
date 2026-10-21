@@ -4,7 +4,7 @@ import { getConfigurationDir, getDefaultConfigurationDir } from "./config.js";
 import type { UserRole } from "./roles.js";
 import { canEditConfig, canRequestChanges, meetsMinimumRole } from "./permissions.js";
 import { logger } from "./logger.js";
-import { canonicalizeSync, isWithinOrEqual } from "./pathContainment.js";
+import { isPathInsideSync, isWithinOrEqual } from "./pathContainment.js";
 
 /** Known role directory names in cascade order (lowest to highest) */
 export const ALL_ROLE_DIRS = ["user", "dev", "admin", "owner"] as const;
@@ -434,7 +434,7 @@ function readContainedFile(root: string, segments: string[]): string | null {
   };
   if (filePath === rootPath || !isWithinOrEqual(filePath, rootPath)) return refuse();
   if (!existsSync(filePath)) return null;
-  if (!isWithinOrEqual(canonicalizeSync(filePath), canonicalizeSync(rootPath))) return refuse();
+  if (!isPathInsideSync(filePath, rootPath)) return refuse();
   return readFileSync(filePath, "utf-8");
 }
 

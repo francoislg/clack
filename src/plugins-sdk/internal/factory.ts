@@ -31,7 +31,9 @@ import { registerThreadSession } from "../../sessions.js";
 import { clackQuery as defaultClackQuery } from "../../claude/query.js";
 import { getConfig } from "../../config.js";
 import { createFile, reservePath } from "../../managedFiles/files.js";
+import { isPathInside, isPathInsideSync } from "../../pathContainment.js";
 import { pluginOwner } from "../../managedFiles/roots.js";
+import { readPluginSecret } from "../../pluginSecrets.js";
 import type { Lang } from "../../i18n/languages.js";
 import type { App } from "@slack/bolt";
 import type {
@@ -61,6 +63,24 @@ function validateRelativePath(path: string): void {
   const normalized = normalize(path);
   if (normalized.startsWith("..")) {
     throw new Error(`Path traversal is not allowed: ${path}`);
+  }
+}
+
+/**
+ * Refuses a target whose symlink-resolved location (through its nearest existing ancestor) leaves
+ * the plugin's data folder. A plugin folder that does not exist yet resolves through its own
+ * nearest existing ancestor, so nothing below it can be outside.
+ */
+async function assertInsidePluginFolder(pluginDir: string, path: string): Promise<void> {
+  if (!(await isPathInside(join(pluginDir, path), pluginDir))) {
+    throw new Error(`Path escapes the plugin data folder: ${path}`);
+  }
+}
+
+/** Synchronous `assertInsidePluginFolder`, for `watchFile`. */
+function assertInsidePluginFolderSync(pluginDir: string, path: string): void {
+  if (!isPathInsideSync(join(pluginDir, path), pluginDir)) {
+    throw new Error(`Path escapes the plugin data folder: ${path}`);
   }
 }
 
@@ -268,6 +288,7 @@ export function createClackSdk(
 
     async readFile(path: string): Promise<string | null> {
       validateRelativePath(path);
+      await assertInsidePluginFolder(pluginDataDir, path);
       const fullPath = join(pluginDataDir, path);
       try {
         return await readFile(fullPath, "utf-8");
@@ -278,6 +299,7 @@ export function createClackSdk(
 
     async readFileBuffer(path: string): Promise<Buffer | null> {
       validateRelativePath(path);
+      await assertInsidePluginFolder(pluginDataDir, path);
       const fullPath = join(pluginDataDir, path);
       try {
         return await readFile(fullPath);
@@ -288,6 +310,7 @@ export function createClackSdk(
 
     async writeFile(path: string, content: string): Promise<void> {
       validateRelativePath(path);
+      await assertInsidePluginFolder(pluginDataDir, path);
       const fullPath = join(pluginDataDir, path);
       const parentDir = join(fullPath, "..");
       if (!existsSync(parentDir)) {
@@ -311,6 +334,7 @@ export function createClackSdk(
 
     watchFile(path: string, callback: () => void): FSWatcher {
       validateRelativePath(path);
+      assertInsidePluginFolderSync(pluginDataDir, path);
       const fullPath = join(pluginDataDir, path);
       const debounced = debounce(callback, WATCH_DEBOUNCE_MS);
       let watcher: FSWatcher;
@@ -367,6 +391,10 @@ export function createClackSdk(
           owner: pluginOwner(pluginName),
           name,
         }),
+    },
+
+    secrets: {
+      get: (key) => (deps.readPluginSecret ?? readPluginSecret)(pluginName, key),
     },
 
     preferences: createPreferencesSurface({}, pluginName, (message) => logger.warn(message)),

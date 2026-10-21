@@ -2,6 +2,7 @@ import { describe, it, vi, afterEach, beforeEach, expect, type Mock } from "vite
 import assert from "node:assert/strict";
 import { WebClient } from "@slack/web-api";
 import {
+  executeDynamicJob,
   executeJob,
   matchesCron,
   matchesSkipDate,
@@ -1110,6 +1111,7 @@ describe("cronScheduler", () => {
         expect.objectContaining({
           userId: "system:auth-monitor",
           roleOverride: "system",
+          noRequester: true,
           accessGranted: ["C456", "C_STORED"],
         }),
       );
@@ -1119,6 +1121,7 @@ describe("cronScheduler", () => {
       const pluginJob = job({
         createdBy: null,
         systemActor: "plugin:trivia",
+        plugin: "trivia",
         pluginManaged: true,
       });
 
@@ -1128,7 +1131,8 @@ describe("cronScheduler", () => {
       expect(processMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: "plugin:trivia",
-          roleOverride: "system",
+          roleOverride: "member",
+          pluginActor: "trivia",
           accessGranted: ["C456", "C_STORED"],
         }),
       );
@@ -1159,6 +1163,81 @@ describe("cronScheduler", () => {
       expect(processMessage).toHaveBeenCalledWith(
         expect.objectContaining({ userId: "U_OTHER", accessGranted: undefined }),
       );
+    });
+  });
+
+  describe("executeDynamicJob (run-as tier)", () => {
+    let client: MockSlackClient;
+    let deps: CronSchedulerDeps;
+    let processMessage: ReturnType<typeof vi.fn<CronSchedulerDeps["processMessage"]>>;
+
+    function job(overrides: Partial<CronJob> = {}): CronJob {
+      return {
+        id: "job-tier",
+        cronExpression: "0 9 * * *",
+        prompt: "Do the thing",
+        createdBy: null,
+        createdAt: new Date().toISOString(),
+        enabled: true,
+        timezone: "UTC",
+        ...overrides,
+      };
+    }
+
+    beforeEach(() => {
+      client = createSlackClientMock();
+      processMessage = vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+        success: true,
+        answer: "",
+      }));
+      deps = {
+        processMessage,
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+      };
+    });
+
+    it("runs a plugin-managed job as its plugin at the member tier by default", async () => {
+      await executeDynamicJob(
+        job({ systemActor: "plugin:trivia", plugin: "trivia:daily", pluginManaged: true }),
+        client,
+        deps,
+      );
+
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roleOverride: "member",
+          pluginActor: "trivia",
+        }),
+      );
+    });
+
+    it("runs a plugin-managed job at the role its spec declares", async () => {
+      await executeDynamicJob(
+        job({
+          systemActor: "plugin:trivia",
+          plugin: "trivia:daily",
+          pluginManaged: true,
+          role: "dev",
+        }),
+        client,
+        deps,
+      );
+
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ roleOverride: "dev", pluginActor: "trivia" }),
+      );
+    });
+
+    it("runs a non-plugin system job as system with no requester and no plugin actor", async () => {
+      await executeDynamicJob(job({ systemActor: "system:memory-review" }), client, deps);
+
+      const params = processMessage.mock.calls[0]![0];
+      expect(params).toMatchObject({ roleOverride: "system", noRequester: true });
+      expect(params.pluginActor).toBeUndefined();
     });
   });
 });

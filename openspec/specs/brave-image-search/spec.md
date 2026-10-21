@@ -104,13 +104,11 @@ When no result in the top 10 has a renderable extension, the plugin SHALL return
 
 ### Requirement: keyMissing returned when API key is unset
 
-The plugin SHALL load successfully even when no Brave API key is configured. The `find_image` tool call SHALL return `{ kind: "keyMissing", message: "<descriptive message identifying the missing config path>" }` on every invocation until a key is added.
-
-The plugin SHALL NOT throw, fail to load, or log errors when the key is unset — `keyMissing` is the documented signal that lets trivia's visual research subflow silently move on.
+The plugin SHALL read `BRAVE_API_KEY` with `sdk.secrets.get`, from `<secure>/plugins/brave-image-search/.env`, and SHALL load even when it is unset. Until a key is added, `find_image` SHALL return `{ kind: "keyMissing", message }`, the message naming the missing config path, and SHALL NOT throw or log errors: `keyMissing` is the signal that lets trivia's visual research subflow move on.
 
 #### Scenario: No key — keyMissing returned
 
-- **GIVEN** `BRAVE_API_KEY` is absent from the environment (`data/auth/.env`)
+- **GIVEN** `BRAVE_API_KEY` is absent from `<secure>/plugins/brave-image-search/.env`
 - **WHEN** the tool is called
 - **THEN** the tool returns `{ kind: "keyMissing", message: "<descriptive>" }` without making any HTTP requests
 

@@ -29,11 +29,13 @@ The key is initially a **beta key** with a per-IP rate limit. For production you
 
 ### Step 2: Set the API key
 
-Add to `secure/auth/.env` (the credentials directory, `CLACK_SECURE_DIR`):
+Add to the plugin's own secrets file, `<secure>/plugins/giphy/.env` (`<secure>` is the credentials directory, `CLACK_SECURE_DIR`):
 
 ```env
 GIPHY_API_KEY=your_giphy_api_key
 ```
+
+(The plugin reads the key with `sdk.secrets.get("GIPHY_API_KEY")`. An existing `GIPHY_API_KEY` in `<secure>/auth/.env` is moved there automatically at startup. No `config.json` key field.)
 
 ## Configuration
 
@@ -57,8 +59,8 @@ Plugin "giphy" loaded: 1 instructions, 1 tools
 
 ## Notes
 
-- **No key set?** The plugin still loads, but every `find_gif` call returns a friendly error pointing the admin at `secure/auth/.env`. Everything else keeps working.
-- **Rotation**: revoke the key from the GIPHY dashboard, create a new one, update `secure/auth/.env`, restart.
+- **No key set?** The plugin still loads, but every `find_gif` call returns a friendly error pointing the admin at `<secure>/plugins/giphy/.env`. Everything else keeps working.
+- **Rotation**: revoke the key from the GIPHY dashboard, create a new one, update `<secure>/plugins/giphy/.env`, restart.
 - **Rate limits**: beta keys have stricter per-IP limits than production keys. If you hit a limit, the SDK throws a `FetchError` (re-exported as `GiphyError`) with the HTTP status — the tool surfaces that to Claude.
 - **Self-hosting concerns**: the only data sent to GIPHY is the query string. No Slack content, user IDs, or thread context leaks.
 

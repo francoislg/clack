@@ -6,7 +6,11 @@ import { updateSession } from "../../sessions.js";
 import { getInvestigationsChannel, addFollowedThread } from "../../investigations/state.js";
 import type { FollowedThread } from "../../investigations/types.js";
 import { requireInvestigationSession } from "../investigationSession.js";
-import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";
+import {
+  ACCESS_DENIED_MESSAGE,
+  accessRequestFrom,
+  checkConversationAccess,
+} from "../../slack/requesterAccess.js";
 import { isBotInConversation } from "../../slack/botMembership.js";
 import { NOT_IN_CHANNEL_MESSAGE } from "../../investigations/notInChannel.js";
 
@@ -33,7 +37,7 @@ export function createFollowThreadTool(ctx: QueryToolContext) {
       }
       // Following a thread makes Clack read it on the requester's behalf.
       const access = await checkConversationAccess(
-        { client: ctx.slackClient, userId: ctx.userId, role: ctx.role, session: ctx.session },
+        accessRequestFrom({ ...ctx, slackClient: ctx.slackClient }),
         args.channel,
       );
       if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);

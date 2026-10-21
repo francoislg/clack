@@ -1,15 +1,22 @@
-import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
+import { join, relative } from "node:path";
 import { parse as parseDotenv } from "dotenv";
 import { logger } from "./logger.js";
-import { getAuthDirSync } from "./secureDir.js";
+import { isContainedRelative } from "./pathContainment.js";
+import { getAuthDirSync, getSecureDirSync } from "./secureDir.js";
 import { registerPemOrJsonFile, registerSecret } from "./secretRedaction.js";
 
 export interface CredentialSecretsDeps {
   getAuthDirSync: () => string;
+  getSecureDirSync: () => string;
+  realpathSync: (path: string) => string;
 }
 
-const defaultDeps: CredentialSecretsDeps = { getAuthDirSync };
+const defaultDeps: CredentialSecretsDeps = {
+  getAuthDirSync,
+  getSecureDirSync,
+  realpathSync: (path) => realpathSync(path),
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -53,20 +60,56 @@ function registerFilesUnder(dir: string, envPath: string): void {
   }
 }
 
+function registerAuthDir(deps: CredentialSecretsDeps): void {
+  const authDir = deps.getAuthDirSync();
+  if (!existsSync(authDir)) return;
+  const envPath = join(authDir, ".env");
+  registerEnvFile(envPath);
+  registerFilesUnder(authDir, envPath);
+}
+
 /**
- * Registers every credential value in the auth directory with the redaction
- * registry: each value of the `.env`, and the full content of every other
- * file. Registering is additive — values removed from disk stay registered.
+ * Registers each value of the `.env` in every direct subfolder of
+ * `<secure>/plugins`, skipping a subfolder that resolves outside it.
+ */
+function registerPluginEnvFiles(deps: CredentialSecretsDeps): void {
+  const pluginsDir = join(deps.getSecureDirSync(), "plugins");
+  if (!existsSync(pluginsDir)) return;
+  const realPluginsDir = deps.realpathSync(pluginsDir);
+  for (const entry of listDir(pluginsDir)) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    const pluginDir = join(pluginsDir, entry.name);
+    let realPluginDir: string;
+    try {
+      realPluginDir = deps.realpathSync(pluginDir);
+    } catch (error) {
+      logger.warn(`Could not resolve ${pluginDir} for redaction; skipped: ${errorMessage(error)}`);
+      continue;
+    }
+    if (!isContainedRelative(relative(realPluginsDir, realPluginDir))) {
+      logger.warn(`Plugin folder ${pluginDir} resolves outside ${pluginsDir}; skipped`);
+      continue;
+    }
+    registerEnvFile(join(realPluginDir, ".env"));
+  }
+}
+
+/**
+ * Registers every credential value under the secure directory with the
+ * redaction registry: each value of the auth `.env`, the full content of every
+ * other auth file, and each value of every `<secure>/plugins/<name>/.env`.
+ * Registering is additive — values removed from disk stay registered.
  * Never throws: anything unreadable is logged as a warning and skipped.
  */
 export function registerCredentialSecrets(deps: CredentialSecretsDeps = defaultDeps): void {
   try {
-    const authDir = deps.getAuthDirSync();
-    if (!existsSync(authDir)) return;
-    const envPath = join(authDir, ".env");
-    registerEnvFile(envPath);
-    registerFilesUnder(authDir, envPath);
+    registerAuthDir(deps);
   } catch (error) {
     logger.warn(`Could not register credential secrets for redaction: ${errorMessage(error)}`);
+  }
+  try {
+    registerPluginEnvFiles(deps);
+  } catch (error) {
+    logger.warn(`Could not register plugin secrets for redaction: ${errorMessage(error)}`);
   }
 }

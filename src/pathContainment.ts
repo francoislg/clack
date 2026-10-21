@@ -99,6 +99,15 @@ export async function isPathInside(
   return isWithinOrEqual(c, r);
 }
 
+/** Synchronous `isPathInside`. */
+export function isPathInsideSync(
+  candidate: string,
+  root: string,
+  deps: SyncContainmentDeps = defaultSyncContainmentDeps,
+): boolean {
+  return isWithinOrEqual(canonicalizeSync(candidate, deps), canonicalizeSync(root, deps));
+}
+
 /** Either path is the other or lies below it. */
 export async function pathsOverlap(
   a: string,

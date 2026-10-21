@@ -217,6 +217,7 @@ export function createMessagingSurface(
         channel: opts.channel,
         threadTs: opts.threadTs,
         userId: opts.userId,
+        pluginName,
         prompt: opts.prompt,
         ...(opts.additionalSystemPrompt !== undefined
           ? { additionalSystemPrompt: opts.additionalSystemPrompt }

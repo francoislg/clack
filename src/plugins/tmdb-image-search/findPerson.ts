@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { imageAndTextResult, sourceErrorResult, validateQuery } from "../../plugins-sdk/sdk.js";
+import {
+  imageAndTextResult,
+  sourceErrorResult,
+  validateQuery,
+  type ClackSdkSecrets,
+} from "../../plugins-sdk/sdk.js";
 import { KEY_MISSING_MESSAGE } from "./backdropTool.js";
 import {
   loadTmdbReadToken,
@@ -20,19 +25,21 @@ const DESCRIPTION =
   "metadata. Pass the person's full name as `query`.";
 
 export interface FindPersonDeps {
-  loadToken: typeof loadTmdbReadToken;
+  loadToken: () => string | null;
   search: typeof searchPerson;
   fetchImageBytes: typeof fetchImageBytes;
   tmdbDeps?: TmdbDeps;
 }
 
-export const defaultFindPersonDeps: FindPersonDeps = {
-  loadToken: loadTmdbReadToken,
-  search: searchPerson,
-  fetchImageBytes,
-};
+export function defaultFindPersonDeps(getSecret: ClackSdkSecrets["get"]): FindPersonDeps {
+  return {
+    loadToken: () => loadTmdbReadToken(getSecret),
+    search: searchPerson,
+    fetchImageBytes,
+  };
+}
 
-export function createFindPersonTool(deps: FindPersonDeps = defaultFindPersonDeps) {
+export function createFindPersonTool(deps: FindPersonDeps) {
   return tool(
     "find_person",
     DESCRIPTION,

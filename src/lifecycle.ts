@@ -43,6 +43,7 @@ import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { unregisterByPluginName as unregisterPluginInteractivity } from "./slack/pluginActionRegistry.js";
 import { relocateLegacyCredentials, warnMissingCredentialPaths } from "./credentialRelocation.js";
 import { getAuthDirSync } from "./secureDir.js";
+import { relocatePluginSecrets } from "./pluginSecretsRelocation.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
@@ -54,6 +55,7 @@ import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 export interface LifecycleDeps {
   dotenvConfig: typeof dotenvConfig;
   relocateLegacyCredentials: typeof relocateLegacyCredentials;
+  relocatePluginSecrets: typeof relocatePluginSecrets;
   warnMissingCredentialPaths: typeof warnMissingCredentialPaths;
   getAuthDirSync: typeof getAuthDirSync;
   registerCredentialSecrets: typeof registerCredentialSecrets;
@@ -103,6 +105,7 @@ export interface LifecycleDeps {
 export const defaultLifecycleDeps: LifecycleDeps = {
   dotenvConfig,
   relocateLegacyCredentials,
+  relocatePluginSecrets,
   warnMissingCredentialPaths,
   getAuthDirSync,
   registerCredentialSecrets,
@@ -307,6 +310,7 @@ export async function restartAll(
     // Step 1: Move credentials dropped into the legacy credentials folder under data/
     // since boot, then reload env vars
     await deps.relocateLegacyCredentials();
+    await deps.relocatePluginSecrets();
     await deps.warnMissingCredentialPaths();
     const envPath = join(deps.getAuthDirSync(), ".env");
     deps.dotenvConfig({ path: envPath, override: true });

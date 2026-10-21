@@ -1206,7 +1206,7 @@ describe("processMessage — Slack reference registry", () => {
     );
 
     const gates = { listsMode: "read", canvasesMode: "write" };
-    const req = { client, userId: "U001", role: "dev", session };
+    const req = { client, userId: "U001", role: "dev", noRequester: false, session };
     expect(mockResolveSlackRefs.mock.calls).toEqual([
       [
         req,
@@ -1294,7 +1294,7 @@ describe("processMessage — Slack reference registry", () => {
     assert.equal(result.skipped, true);
     expect(mockGetRole).toHaveBeenCalledWith("U001");
     expect(mockResolveSlackRefs).toHaveBeenCalledWith(
-      { client, userId: "U001", role: "dev", session: liveSession },
+      { client, userId: "U001", role: "dev", noRequester: false, session: liveSession },
       {
         text: "and this one?",
         files: [image],
@@ -1385,6 +1385,7 @@ describe("processMessage — deferProgress", () => {
         channel: "C001",
         threadTs: "1700000000.000001",
         userId: "U001",
+        pluginName: "casual-talk",
         prompt: "hi",
       },
       makeDeps(),
@@ -1396,6 +1397,125 @@ describe("processMessage — deferProgress", () => {
         sessionInfo: expect.objectContaining({ triggerType: "autoRespond" }),
       }),
     );
+  });
+});
+
+describe("startThreadConversation — plugin actor", () => {
+  const THREAD = "1700000000.000001";
+  const AUDIENCE_LINE = "This conversation is with <@U001>; address them directly.";
+
+  beforeEach(() => {
+    resetAllMocks();
+  });
+
+  afterEach(() => {
+    resetShutdown();
+  });
+
+  it("runs the turn as the plugin at the member tier with no requester", async () => {
+    await startThreadConversation(
+      {
+        client: makeClient(),
+        channel: "C001",
+        threadTs: THREAD,
+        userId: "U001",
+        pluginName: "casual-talk",
+        prompt: "hi",
+        additionalSystemPrompt: "Be playful.",
+      },
+      makeDeps(),
+    );
+
+    expect(mockGetClaudeOptions).toHaveBeenCalledWith("plugin:casual-talk", "autoRespond", {
+      channelId: "C001",
+      roleOverride: "member",
+    });
+    expect(mockGetRole).not.toHaveBeenCalled();
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "plugin:casual-talk",
+        additionalSystemPrompt: `${AUDIENCE_LINE}\n\nBe playful.`,
+      }),
+    );
+    const { claudeOptions, sessionInfo } = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(sessionInfo.userId).toBe("plugin:casual-talk");
+    expect(claudeOptions.noRequester).toBe(true);
+    expect(claudeOptions.pluginActor).toBe("casual-talk");
+    expect(claudeOptions.requester).toBeUndefined();
+  });
+
+  it("gives a plugin actor no requester even when noRequester is not passed", async () => {
+    await processMessage(
+      makeParams({
+        triggerType: "autoRespond",
+        userId: "plugin:casual-talk",
+        roleOverride: "member",
+        pluginActor: "casual-talk",
+      }),
+      makeDeps(),
+    );
+
+    const [req] = mockResolveSlackRefs.mock.calls[0]!;
+    expect(req.noRequester).toBe(true);
+    const { claudeOptions } = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(claudeOptions.noRequester).toBe(true);
+    expect(claudeOptions.pluginActor).toBe("casual-talk");
+  });
+
+  it("uses the audience line alone when the caller supplies no system prompt", async () => {
+    await startThreadConversation(
+      {
+        client: makeClient(),
+        channel: "C001",
+        threadTs: THREAD,
+        userId: "U001",
+        pluginName: "casual-talk",
+        prompt: "hi",
+      },
+      makeDeps(),
+    );
+
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({ additionalSystemPrompt: AUDIENCE_LINE }),
+    );
+  });
+
+  it("leaves the user's own later thread reply as their own turn", async () => {
+    await startThreadConversation(
+      {
+        client: makeClient(),
+        channel: "C001",
+        threadTs: THREAD,
+        userId: "U001",
+        pluginName: "casual-talk",
+        prompt: "hi",
+      },
+      makeDeps(),
+    );
+    const pluginSession = makeSession({ userId: "plugin:casual-talk" });
+    mockFindSessionByThread.mockImplementation(async () => pluginSession);
+    mockGetSession.mockImplementation(async () => pluginSession);
+    mockExecuteAndDeliver.mockClear();
+    mockGetClaudeOptions.mockClear();
+
+    await processMessage(
+      makeParams({
+        triggerType: "threadReply",
+        threadTs: THREAD,
+        messageTs: "1700000000.000050",
+        messageText: "tell me more",
+      }),
+      makeDeps(),
+    );
+
+    expect(mockGetClaudeOptions).toHaveBeenCalledWith("U001", "threadReply", {
+      channelId: "C001",
+      roleOverride: undefined,
+    });
+    const { claudeOptions } = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(claudeOptions.requester?.userId).toBe("U001");
+    expect(claudeOptions.noRequester).toBeUndefined();
+    expect(claudeOptions.pluginActor).toBeUndefined();
   });
 });
 

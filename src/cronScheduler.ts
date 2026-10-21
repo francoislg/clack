@@ -6,6 +6,7 @@ import {
   updateJobRunStatus,
   deleteJob,
   getJobByIdFromCache,
+  pluginOfOwnerKey,
   type CronJob,
   type SkipDate,
 } from "./cronJobs.js";
@@ -460,6 +461,18 @@ export async function executeDynamicJob(
   // schema selector forces the "optional-post-to" shape (skip OR post_to, no primary).
   // Slack API call sites guard against the sentinel via `isChannellessChannelId`.
   const dispatchChannelId = job.channel ?? makeChannellessChannelId(job.id);
+  // A plugin-managed fire runs as its plugin: capped tool tier, the plugin's own tools, no
+  // requester. Other system actors run as "system"; a user actor resolves their own role.
+  const runAs: { roleOverride?: UserRole; noRequester?: boolean; pluginActor?: string } =
+    !override && job.pluginManaged === true
+      ? {
+          roleOverride: job.role ?? "member",
+          noRequester: true,
+          pluginActor: job.plugin === undefined ? undefined : pluginOfOwnerKey(job.plugin),
+        }
+      : actor.kind === "system"
+        ? { roleOverride: "system", noRequester: true }
+        : {};
   const response = await deps.processMessage({
     client,
     userId: effectiveUserId,
@@ -475,7 +488,7 @@ export async function executeDynamicJob(
     silent: job.silent,
     jobId: job.id,
     pluginManagedJob: job.pluginManaged === true,
-    roleOverride: actor.kind === "system" ? "system" : undefined,
+    ...runAs,
     asOf,
     preAttachedTopics: job.attachedTopics,
     accessGranted: override ? override.accessGranted : job.accessGranted,

@@ -15,7 +15,7 @@ import { loadMcpServers, resolveSessionPlaceholdersAll } from "../mcp.js";
 import { listStdioServerTools } from "../mcpStdioTools.js";
 import { scrub } from "../secretRedaction.js";
 import { getAuthDirSync, getSecureDirSync } from "../secureDir.js";
-import { flushOwnerNotices, queueOwnerNotice } from "../slack/ownerDm.js";
+import { defaultOwnerNoticeDeps, type OwnerNoticeDeps } from "../slack/ownerDm.js";
 import { buildMcpServerEnv } from "./agentEnv.js";
 import { createCredentialGuard } from "./credentialGuard.js";
 
@@ -25,7 +25,7 @@ export interface SandboxCheckLogger {
   error(message: string): void;
 }
 
-export interface SandboxCheckDeps {
+export interface SandboxCheckDeps extends OwnerNoticeDeps {
   createCredentialGuard: typeof createCredentialGuard;
   getSecureDirSync: () => string;
   getAuthDirSync: () => string;
@@ -37,8 +37,6 @@ export interface SandboxCheckDeps {
     server: { command: string; args?: string[] },
     env: Record<string, string>,
   ) => Promise<string[]>;
-  queueOwnerNotice: typeof queueOwnerNotice;
-  flushOwnerNotices: () => Promise<void>;
   logger: SandboxCheckLogger;
 }
 
@@ -51,8 +49,8 @@ export const defaultSandboxCheckDeps: SandboxCheckDeps = {
   ensureSystemDownloadsDir: () => ensureSystemDownloadsDir(),
   buildMcpServerEnv: (declared) => buildMcpServerEnv(declared),
   listStdioServerTools: (server, env) => listStdioServerTools(server, env),
-  queueOwnerNotice: (keys, item, id) => queueOwnerNotice(keys, item, id),
-  flushOwnerNotices: () => flushOwnerNotices(),
+  queueOwnerNotice: (keys, item, id) => defaultOwnerNoticeDeps.queueOwnerNotice(keys, item, id),
+  flushOwnerNotices: () => defaultOwnerNoticeDeps.flushOwnerNotices(),
   logger: defaultLogger,
 };
 
