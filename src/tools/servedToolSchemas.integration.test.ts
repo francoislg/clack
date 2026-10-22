@@ -13,7 +13,8 @@ import { SkillsManager } from "../claude/skillsManager.js";
 import type { Config } from "../config.js";
 import { validateConfig } from "../configZod.js";
 import { BUILTIN_PLUGINS, loadPlugins, type LoadedPlugins } from "../plugins-core/registry.js";
-import { setLoadedPlugins } from "../plugins-core/state.js";
+import { getLoadedPlugins, setLoadedPlugins } from "../plugins-core/state.js";
+import { everyConnectionFeatureAccess } from "./pluginConnectionGate.js";
 import type { ClackSdkDeps } from "../plugins-sdk/sdk.js";
 import type { SessionContext } from "../sessions.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
@@ -185,6 +186,7 @@ function buildEveryToolset(config: Config): void {
             preAttachedTopics: [],
             mcpManager: new McpServerManager({}, {}),
             skillsManager: new SkillsManager(new Map(), {}),
+            connectionAccess: everyConnectionFeatureAccess("U_TEST", getLoadedPlugins().results),
           }),
         );
       }
@@ -260,6 +262,11 @@ describe("served MCP tool schemas", () => {
     await writeFile(
       join(pluginsDir, "trivia", "config.json"),
       JSON.stringify({ seasons: { enabled: true, prompt: "A season of trivia." } }),
+    );
+    await mkdir(join(pluginsDir, "google"), { recursive: true });
+    await writeFile(
+      join(pluginsDir, "google", "config.json"),
+      JSON.stringify({ enabled: true, workspaceDomain: "example.com" }),
     );
     plugins = await loadPlugins(Object.keys(BUILTIN_PLUGINS), isolatedSdkDeps(), pluginsDir);
     setLoadedPlugins(plugins);

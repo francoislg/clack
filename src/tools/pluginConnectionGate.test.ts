@@ -7,6 +7,7 @@ import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import {
   connectionToolVerdict,
+  everyConnectionFeatureAccess,
   NO_CONNECTION_ACCESS,
   pluginToolTurnVerdict,
   resolveTurnConnections,
@@ -45,6 +46,26 @@ function plugin(name: string, tools: RegisteredTool[]): PluginLoadResult {
 const GATED = registeredTool({
   name: "search_docs",
   requiresConnection: { provider: "google", feature: "google:docs" },
+});
+
+describe("everyConnectionFeatureAccess", () => {
+  it("makes every feature a plugin tool requires usable, in a DM", () => {
+    const access = everyConnectionFeatureAccess("U1", [
+      plugin("google", [GATED, registeredTool({ name: "plain" })]),
+      plugin("acme", [
+        registeredTool({
+          name: "list_items",
+          requiresConnection: { provider: "acme", feature: "acme:items" },
+        }),
+      ]),
+    ]);
+
+    expect(access).toEqual({
+      requesterId: "U1",
+      conversation: "dm",
+      usableFeatures: new Set(["google:docs", "acme:items"]),
+    });
+  });
 });
 
 describe("resolveTurnConnections", () => {

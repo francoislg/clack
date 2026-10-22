@@ -656,7 +656,7 @@ function connectionButton(text: string, actionId: string, providerKey: string): 
  */
 export async function buildConnectedAccountsSection(userId: string): Promise<KnownBlock[]> {
   if (!hasProviders() || !connectionsEnabled()) return [];
-  const blocks: KnownBlock[] = [groupHeader(t("connections.home.title"))];
+  const rows: KnownBlock[] = [];
 
   for (const { spec } of listProviders()) {
     const provider = spec.label;
@@ -669,6 +669,7 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
     let text: string;
 
     if (!grant) {
+      if (features.length === 0) continue;
       text = t("connections.home.not_connected", { provider });
       buttons.push(
         connectionButton(
@@ -680,11 +681,17 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
     } else if (grant.status === "expired") {
       text = t("connections.home.expired", { provider, account: grant.account });
       buttons.push(
-        connectionButton(
-          t("connections.home.reconnect_button"),
-          ACTION_CONNECTIONS_RECONNECT,
-          spec.key,
-        ),
+        features.length === 0
+          ? connectionButton(
+              t("connections.home.disconnect_button"),
+              ACTION_CONNECTIONS_DISCONNECT,
+              spec.key,
+            )
+          : connectionButton(
+              t("connections.home.reconnect_button"),
+              ACTION_CONNECTIONS_RECONNECT,
+              spec.key,
+            ),
       );
     } else {
       const granted = features.filter((feature) => grant.features.includes(feature.id));
@@ -714,12 +721,12 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
       );
     }
 
-    blocks.push({ type: "section", text: { type: "mrkdwn", text } });
-    blocks.push({ type: "actions", elements: buttons });
+    rows.push({ type: "section", text: { type: "mrkdwn", text } });
+    rows.push({ type: "actions", elements: buttons });
   }
 
-  blocks.push({ type: "divider" });
-  return blocks;
+  if (rows.length === 0) return [];
+  return [groupHeader(t("connections.home.title")), ...rows, { type: "divider" }];
 }
 
 const WORKER_STATUS_EMOJI: Record<string, string> = {

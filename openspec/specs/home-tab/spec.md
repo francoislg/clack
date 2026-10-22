@@ -1102,6 +1102,10 @@ Every action SHALL act only on the acting user's (`body.user.id`) connection. La
 - **WHEN** users A and B are both connected and B clicks Disconnect
 - **THEN** only B's connection is removed and A's stays active
 
+#### Scenario: Provider with no feature
+- **WHEN** a provider's plugin registers it without any feature
+- **THEN** users without a connection see no row for it (and no section when no other row remains), an active connection keeps Disconnect, and an expired one shows Disconnect instead of Reconnect
+
 ### Requirement: Connect modal
 Connect, Reconnect and Add features SHALL open a modal with one checkbox per enabled feature of that provider (granted ones pre-checked), a consent link built for the acting user, and an input for the redirected URL.
 

@@ -80,6 +80,14 @@ function requiredFeatureIds(plugins: readonly PluginLoadResult[]): Set<string> {
   return ids;
 }
 
+/** A DM turn whose requester can use every connection feature the plugins' tools require. */
+export function everyConnectionFeatureAccess(
+  requesterId: string,
+  plugins: readonly PluginLoadResult[],
+): TurnConnectionAccess {
+  return { requesterId, conversation: "dm", usableFeatures: requiredFeatureIds(plugins) };
+}
+
 /** Resolve the turn's requester, conversation kind and usable connection features. */
 export async function resolveTurnConnections(
   input: TurnConnectionInput,

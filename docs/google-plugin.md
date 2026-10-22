@@ -1,0 +1,60 @@
+# Google plugin
+
+The bundled `google` plugin lets each user connect their own Google account so Clack can search and read the Google Docs that user can open, in a direct message with Clack. Core runs the OAuth flow, stores the credential and makes the API calls; the plugin never holds a token (see [Per-user connections for plugins](plugin-connections.md)).
+
+## Google Cloud setup
+
+1. Create or pick a Google Cloud project (`<project>`).
+2. Enable the Google Drive API.
+3. Configure the OAuth consent screen as **Internal**. An internal app needs no Google verification for the restricted `drive.readonly` scope.
+4. Add the scopes `openid`, `email` and `https://www.googleapis.com/auth/drive.readonly`.
+5. Create an OAuth client of type **Desktop app**. A Desktop app client accepts the `http://127.0.0.1` loopback redirect Clack uses.
+
+## Workspace admin
+
+If the organization restricts third-party apps, allow the OAuth client by its client id in the Admin console, under API controls / third-party app access.
+
+## Secrets
+
+Create `<secure>/plugins/google/.env` with file mode `0600`:
+
+```
+GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_OAUTH_CLIENT_SECRET=
+```
+
+`CLACK_SECRETS_KEY` must also be set in `<secure>/auth/.env` (see [plugin-connections.md](plugin-connections.md#prerequisites)).
+
+## Plugin config
+
+Add `"google"` to `plugins` in `data/config.json`. On first load the plugin seeds `data/plugins/google/config.json`:
+
+```json
+{ "enabled": false, "workspaceDomain": "", "features": { "docs": true } }
+```
+
+Set `enabled` to `true` and `workspaceDomain` to your Workspace domain, for example `"example.com"`. Saving the file soft-restarts the plugins.
+
+- An empty `workspaceDomain`, or a file that can't load, keeps the plugin off and shows the error under Status > Plugins in the Home Tab.
+- An invalid file is ignored, the loaded config keeps running, and the owner gets a DM.
+- Accounts outside the domain, or with an unverified email, are refused.
+
+## Using it
+
+A user opens the Home Tab → Connected accounts → Connect Google, approves "Google Docs (read)", and pastes back the `http://127.0.0.1/…` URL the browser lands on.
+
+Then, in a DM with Clack:
+
+- `search_docs` finds Docs by text (up to 20 results).
+- `read_doc` reads a Doc by link or id as Markdown, truncated at 100,000 characters.
+- A Docs link pasted in the message is opened automatically.
+
+Elsewhere, Clack says the feature works in a direct message. Results are not stored in sessions or transcripts. Disconnect, in the same Home Tab section, revokes the token at Google.
+
+## Troubleshooting
+
+- "redirect_uri_mismatch": the OAuth client isn't a Desktop app.
+- "access blocked" or an admin policy error: allow the client in the Admin console (see [Workspace admin](#workspace-admin)).
+- "not found or you don't have access": the user can't open that Doc.
+- "too large for Google to export": Google's export limit; the Doc can't be read through Clack.
+- Only Google Docs are supported, not Sheets, Slides or PDFs.

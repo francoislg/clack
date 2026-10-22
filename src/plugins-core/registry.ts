@@ -16,6 +16,7 @@ import { tmdbImageSearchPlugin } from "../plugins/tmdb-image-search/index.js";
 import { geminiImagePlugin } from "../plugins/gemini-image/index.js";
 import { idlerPlugin } from "../plugins/idler/index.js";
 import { geolocationPlugin } from "../plugins/geolocation/index.js";
+import { googlePlugin } from "../plugins/google/index.js";
 import { setLoadedPlugins } from "./state.js";
 import {
   resolveLocalPluginFolder,
@@ -46,6 +47,7 @@ export const BUILTIN_PLUGINS: { [key: string]: ClackPlugin } = {
   "gemini-image": geminiImagePlugin,
   idler: idlerPlugin,
   geolocation: geolocationPlugin,
+  google: googlePlugin,
 };
 
 // ============================================================================

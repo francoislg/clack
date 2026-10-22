@@ -1,0 +1,271 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestClackSdk, NoopFileWatcher } from "../../plugins-sdk/testHelpers.js";
+import { GOOGLE_DOC_URL_PATTERN } from "./docs/readDoc.js";
+import { googlePlugin } from "./index.js";
+import { buildGoogleProvider } from "./provider.js";
+
+function configText(config: unknown): string {
+  return JSON.stringify(config);
+}
+
+const ENABLED = { enabled: true, workspaceDomain: "example.com", features: { docs: true } };
+
+function setup(raw: string) {
+  const { sdk, harvest } = createTestClackSdk("google", "/tmp/google-plugin-test");
+  const spies = {
+    readFileOrSeed: vi.spyOn(sdk, "readFileOrSeed").mockResolvedValue(raw),
+    readFile: vi.spyOn(sdk, "readFile"),
+    dmOwner: vi.spyOn(sdk, "dmOwner").mockResolvedValue({ ok: true }),
+    requestSoftRestart: vi.spyOn(sdk, "requestSoftRestart").mockReturnValue(undefined),
+    watchFile: vi.spyOn(sdk, "watchFile").mockReturnValue(new NoopFileWatcher()),
+    warn: vi.spyOn(sdk.logger, "warn").mockReturnValue(undefined),
+    error: vi.spyOn(sdk, "error").mockReturnValue(undefined),
+    registerConnectionProvider: vi
+      .spyOn(sdk, "registerConnectionProvider")
+      .mockReturnValue({ ok: true }),
+    registerConnectionFeature: vi
+      .spyOn(sdk, "registerConnectionFeature")
+      .mockReturnValue({ ok: true }),
+    registerRefKind: vi.spyOn(sdk, "registerRefKind").mockReturnValue({ ok: true }),
+  };
+  return { sdk, harvest, spies };
+}
+
+type Setup = ReturnType<typeof setup>;
+
+function expectNothingRegistered({ harvest, spies }: Setup): void {
+  expect(spies.registerConnectionProvider).not.toHaveBeenCalled();
+  expect(spies.registerConnectionFeature).not.toHaveBeenCalled();
+  expect(spies.registerRefKind).not.toHaveBeenCalled();
+  expect(harvest().tools).toEqual([]);
+}
+
+function watchCallback(spies: Setup["spies"]): () => void {
+  return spies.watchFile.mock.calls[0][1];
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
+
+describe("google plugin load", () => {
+  let ctx: Setup;
+
+  describe("disabled config", () => {
+    beforeEach(() => {
+      ctx = setup(configText({ enabled: false }));
+    });
+
+    it("registers nothing but still watches config.json", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expectNothingRegistered(ctx);
+      expect(ctx.spies.watchFile).toHaveBeenCalledWith("config.json", expect.any(Function));
+    });
+  });
+
+  describe("enabled with an empty domain", () => {
+    beforeEach(() => {
+      ctx = setup(configText({ enabled: true, workspaceDomain: "" }));
+    });
+
+    it("records the error without a DM and registers nothing", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin is enabled but `workspaceDomain` is empty in data/plugins/google/config.json, so it stays off.",
+      );
+      expect(ctx.spies.dmOwner).not.toHaveBeenCalled();
+      expectNothingRegistered(ctx);
+    });
+  });
+
+  describe("enabled with docs on", () => {
+    beforeEach(() => {
+      ctx = setup(configText(ENABLED));
+    });
+
+    it("registers the provider, feature, tools and ref kind", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionProvider).toHaveBeenCalledWith(
+        buildGoogleProvider("example.com"),
+      );
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(
+        expect.objectContaining({ label: "Google Docs (read)" }),
+      );
+      const result = ctx.harvest();
+      expect(result.tools.map((tool) => tool.name)).toEqual(["search_docs", "read_doc"]);
+      for (const tool of result.tools) {
+        expect(tool.requiresConnection).toEqual({ provider: "google", feature: "google:docs" });
+      }
+      expect(result.toolMappings.get("search_docs")).toBe("Searching Google Docs for {query}");
+      expect(ctx.spies.registerRefKind).toHaveBeenCalledWith({
+        key: "google_doc",
+        pattern: GOOGLE_DOC_URL_PATTERN,
+        reader: "read_doc",
+        mustOpen: true,
+      });
+    });
+  });
+
+  describe("refused registrations", () => {
+    beforeEach(() => {
+      ctx = setup(configText(ENABLED));
+    });
+
+    it("records the error and registers nothing further when the provider is refused", async () => {
+      ctx.spies.registerConnectionProvider.mockReturnValue({ ok: false, error: "bad provider" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Google connection provider: bad provider",
+      );
+      expect(ctx.spies.registerConnectionFeature).not.toHaveBeenCalled();
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+
+    it("records the error and registers no tools when the feature is refused", async () => {
+      ctx.spies.registerConnectionFeature.mockReturnValue({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Google Docs connection feature: bad feature",
+      );
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+
+    it("records the error and keeps the tools when the ref kind is refused", async () => {
+      ctx.spies.registerRefKind.mockReturnValue({ ok: false, error: "bad kind" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Google Docs link reference: bad kind",
+      );
+      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual(["search_docs", "read_doc"]);
+    });
+  });
+
+  describe("enabled with docs off", () => {
+    beforeEach(() => {
+      ctx = setup(configText({ ...ENABLED, features: { docs: false } }));
+    });
+
+    it("registers only the provider", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionProvider).toHaveBeenCalledTimes(1);
+      expect(ctx.spies.registerConnectionFeature).not.toHaveBeenCalled();
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+  });
+
+  describe("invalid config at load", () => {
+    beforeEach(() => {
+      ctx = setup("{ not json");
+    });
+
+    it("records the localized error without a DM and registers nothing", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledTimes(1);
+      const [message] = ctx.spies.error.mock.calls[0];
+      expect(message).toContain(
+        "The google plugin could not load data/plugins/google/config.json and stays off: ",
+      );
+      expect(message).toContain("JSON");
+      expect(ctx.spies.dmOwner).not.toHaveBeenCalled();
+      expectNothingRegistered(ctx);
+    });
+  });
+});
+
+describe("google plugin config watch", () => {
+  let ctx: Setup;
+
+  async function fireWatch(nextRaw: string): Promise<void> {
+    ctx.spies.readFile.mockResolvedValue(nextRaw);
+    watchCallback(ctx.spies)();
+    await vi.waitFor(() => expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json"));
+    await flush();
+  }
+
+  describe("after a valid load", () => {
+    beforeEach(async () => {
+      ctx = setup(configText(ENABLED));
+      await googlePlugin(ctx.sdk);
+    });
+
+    it("requests a soft restart when the file changes", async () => {
+      await fireWatch(configText({ ...ENABLED, workspaceDomain: "other.com" }));
+
+      expect(ctx.spies.requestSoftRestart).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing when the file is unchanged", async () => {
+      await fireWatch(configText(ENABLED));
+
+      expect(ctx.spies.requestSoftRestart).not.toHaveBeenCalled();
+    });
+
+    it("DMs the owner and keeps running when the file is invalid", async () => {
+      await fireWatch("{ not json");
+
+      expect(ctx.spies.requestSoftRestart).not.toHaveBeenCalled();
+      expect(ctx.spies.dmOwner).toHaveBeenCalledWith(expect.stringContaining("invalid"));
+      expect(ctx.spies.warn).not.toHaveBeenCalledWith(expect.stringContaining("could not DM"));
+    });
+
+    it("logs a warning when the owner DM fails", async () => {
+      ctx.spies.dmOwner.mockResolvedValue({ ok: false, error: "Slack client is not connected" });
+
+      await fireWatch("{ not json");
+
+      expect(ctx.spies.warn).toHaveBeenCalledWith(expect.stringContaining("could not DM"));
+    });
+
+    it("records the localized error when the reload throws", async () => {
+      ctx.spies.readFile.mockRejectedValue(new Error("disk gone"));
+
+      watchCallback(ctx.spies)();
+      await vi.waitFor(() =>
+        expect(ctx.spies.error).toHaveBeenCalledWith(
+          "The google plugin could not reload data/plugins/google/config.json: disk gone",
+        ),
+      );
+    });
+
+    it("warns and keeps the loaded config when the file reads as null", async () => {
+      ctx.spies.readFile.mockResolvedValue(null);
+
+      watchCallback(ctx.spies)();
+      await vi.waitFor(() => expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json"));
+      await flush();
+
+      expect(ctx.spies.warn).toHaveBeenCalledWith(
+        "google plugin: config.json is missing or unreadable after a change; keeping the loaded config",
+      );
+      expect(ctx.spies.requestSoftRestart).not.toHaveBeenCalled();
+      expect(ctx.spies.dmOwner).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("after a failed load", () => {
+    beforeEach(async () => {
+      ctx = setup("{ not json");
+      await googlePlugin(ctx.sdk);
+    });
+
+    it("requests a soft restart once the file is valid", async () => {
+      await fireWatch(configText(ENABLED));
+
+      expect(ctx.spies.requestSoftRestart).toHaveBeenCalledTimes(1);
+    });
+  });
+});

@@ -2733,6 +2733,63 @@ describe("buildConnectedAccountsSection", () => {
     assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_RECONNECT, "google"]]);
   });
 
+  it("is empty when the only provider has no features and no grant", async () => {
+    connectionMocks.listFeatures.mockReturnValue([]);
+
+    assert.deepEqual(await buildConnectedAccountsSection("U001"), []);
+  });
+
+  it("shows Disconnect without Add features for a featureless provider with an active grant", async () => {
+    connectionMocks.listFeatures.mockReturnValue([]);
+    connectionMocks.getConnection.mockResolvedValue(grant({ features: [] }));
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.ok(
+      getSectionTexts(blocks)
+        .join("\n")
+        .includes(t("connections.home.active", { provider: "Google", account: "me@example.com" })),
+    );
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+  });
+
+  it("shows Disconnect instead of Reconnect for a featureless provider with an expired grant", async () => {
+    connectionMocks.listFeatures.mockReturnValue([]);
+    connectionMocks.getConnection.mockResolvedValue(grant({ status: "expired", features: [] }));
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.ok(
+      getSectionTexts(blocks).includes(
+        t("connections.home.expired", { provider: "Google", account: "me@example.com" }),
+      ),
+    );
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+  });
+
+  it("skips a featureless unconnected provider and keeps the others", async () => {
+    const other: RegisteredProvider = {
+      ownerPlugin: "other",
+      spec: { ...provider.spec, key: "other", label: "Other" },
+    };
+    connectionMocks.listProviders.mockReturnValue([other, provider]);
+    connectionMocks.listFeatures.mockImplementation((key: string) =>
+      key === "google" ? features : [],
+    );
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.deepEqual(
+      blocks.map((b) => b.type),
+      ["header", "section", "actions", "divider"],
+    );
+    assert.deepEqual(getHeaderTexts(blocks), [t("connections.home.title")]);
+    assert.deepEqual(getSectionTexts(blocks), [
+      t("connections.home.not_connected", { provider: "Google" }),
+    ]);
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_CONNECT, "google"]]);
+  });
+
   it("is empty when no provider is registered", async () => {
     connectionMocks.hasProviders.mockReturnValue(false);
 

@@ -6,10 +6,11 @@ import { McpServerManager } from "../claude/mcpServerManager.js";
 import type { Config } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
-import { getLoadedPluginIntegrations } from "../plugins-core/state.js";
+import { getLoadedPluginIntegrations, getLoadedPlugins } from "../plugins-core/state.js";
 import type { SessionContext } from "../sessions.js";
 import { notifyOwnerBatch } from "../slack/ownerDm.js";
 import { buildQueryContext } from "./context.js";
+import { everyConnectionFeatureAccess } from "./pluginConnectionGate.js";
 import { buildClackTools } from "./server.js";
 
 export interface ToolServer {
@@ -41,7 +42,8 @@ function checkSession(): SessionContext {
 /**
  * Every tool server an owner query session can reach under `config`: the ones it starts with
  * (core `clack`, each plugin's default server, autoloaded on-demand servers) plus every
- * on-demand plugin server, which only an `attach_integration` call ever lists.
+ * on-demand plugin server, which only an `attach_integration` call ever lists. Connection-gated
+ * tools are included, as in a DM where every connection feature is usable.
  */
 export function collectToolServers(
   config: Config,
@@ -58,6 +60,10 @@ export function collectToolServers(
       cronUserSchedules: config.cron?.userSchedules ?? false,
       slackClient,
       mcpManager,
+      connectionAccess: everyConnectionFeatureAccess(
+        "served-tools-check",
+        getLoadedPlugins().results,
+      ),
     }),
   );
 

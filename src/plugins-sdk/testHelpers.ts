@@ -1,6 +1,8 @@
 export { createClackSdk } from "./internal/factory.js";
 export { createMemorySurface } from "./internal/memory.js";
 
+import { EventEmitter } from "node:events";
+import type { FSWatcher } from "node:fs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createClackSdk } from "./internal/factory.js";
 
@@ -28,6 +30,17 @@ export function toolResultText(result: ToolResult): string {
 /** Parse the first content block as JSON. */
 export function parseToolResult(result: ToolResult): any {
   return JSON.parse(toolResultText(result));
+}
+
+/** An `FSWatcher` that does nothing, for stubbing `sdk.watchFile`. */
+export class NoopFileWatcher extends EventEmitter implements FSWatcher {
+  close(): void {}
+  ref(): this {
+    return this;
+  }
+  unref(): this {
+    return this;
+  }
 }
 
 /** A `clackQuery` dep that yields no SDK messages. */
