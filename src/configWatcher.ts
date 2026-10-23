@@ -14,20 +14,20 @@ import { clearUserSkillBodyCache } from "./userSkillsBodyCache.js";
 import { logger } from "./logger.js";
 import { getAuthDirSync } from "./secureDir.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
+import { debounce, type Debounced } from "./debounce.js";
 
 const DEBOUNCE_MS = 500;
 
-function debounce(fn: () => void, ms: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(fn, ms);
-  };
-}
-
-function watchFile(path: string, handler: () => void, label: string): FSWatcher | undefined {
+function watchFile(
+  path: string,
+  handler: () => void,
+  label: string,
+  triggers: Debounced[],
+): FSWatcher | undefined {
   if (!existsSync(path)) return undefined;
-  const watcher = watch(path, debounce(handler, DEBOUNCE_MS));
+  const trigger = debounce(handler, DEBOUNCE_MS);
+  triggers.push(trigger);
+  const watcher = watch(path, trigger);
   watcher.on("error", (err) => logger.warn(`${label} watcher error:`, err));
   return watcher;
 }
@@ -40,15 +40,15 @@ function watchTreeRecursively(
   root: string,
   handler: (changedDir: string) => void,
   label: string,
+  triggers: Debounced[],
 ): FSWatcher[] {
   const watchers: FSWatcher[] = [];
   if (!existsSync(root)) mkdirSync(root, { recursive: true });
 
   const walk = (dir: string): void => {
-    const w = watch(
-      dir,
-      debounce(() => handler(dir), DEBOUNCE_MS),
-    );
+    const trigger = debounce(() => handler(dir), DEBOUNCE_MS);
+    triggers.push(trigger);
+    const w = watch(dir, trigger);
     w.on("error", (err) => logger.warn(`${label} watcher error for ${dir}:`, err));
     watchers.push(w);
 
@@ -96,7 +96,7 @@ export interface ConfigWatcherOptions {
 
 /**
  * Watch config files for changes and invalidate caches.
- * Returns a stop function that closes all watchers.
+ * Returns a stop function that closes all watchers and drops pending changes.
  */
 export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void {
   const mcpPath = join(process.cwd(), "data", "mcp.json");
@@ -106,6 +106,7 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
   const userConfigDir = getConfigurationDir();
 
   const watchers: FSWatcher[] = [];
+  const triggers: Debounced[] = [];
   const watched: string[] = [];
 
   const mcpWatcher = watchFile(
@@ -117,6 +118,7 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
       reinstallPinned("mcp.json change");
     },
     "MCP config",
+    triggers,
   );
   if (mcpWatcher) {
     watchers.push(mcpWatcher);
@@ -131,6 +133,7 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
         opts.onConfigJsonChange?.();
       },
       "config.json",
+      triggers,
     );
     if (configJsonWatcher) {
       watchers.push(configJsonWatcher);
@@ -151,6 +154,7 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
       reinstallPinned(".env change");
     },
     "Env file",
+    triggers,
   );
   if (envWatcher) {
     watchers.push(envWatcher);
@@ -167,9 +171,13 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
     resetToolMappingCache();
   };
 
-  watchers.push(...watchTreeRecursively(defaultConfigDir, onConfigurationChange, "Default config"));
+  watchers.push(
+    ...watchTreeRecursively(defaultConfigDir, onConfigurationChange, "Default config", triggers),
+  );
   watched.push("default_configuration/");
-  watchers.push(...watchTreeRecursively(userConfigDir, onConfigurationChange, "User config"));
+  watchers.push(
+    ...watchTreeRecursively(userConfigDir, onConfigurationChange, "User config", triggers),
+  );
   watched.push("configuration/");
 
   // User-created skills — watch the tree so external edits to SKILL.md or .meta.json
@@ -191,7 +199,9 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
       logger.info(`User-skills directory changed (${rel}) — body cache invalidated`);
       clearUserSkillBodyCache();
     };
-    watchers.push(...watchTreeRecursively(userSkillsDir, onUserSkillsChange, "User skills"));
+    watchers.push(
+      ...watchTreeRecursively(userSkillsDir, onUserSkillsChange, "User skills", triggers),
+    );
     watched.push("user-skills/");
   }
 
@@ -200,5 +210,7 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
   return function stop() {
     for (const watcher of watchers) watcher.close();
     watchers.length = 0;
+    for (const trigger of triggers) trigger.cancel();
+    triggers.length = 0;
   };
 }

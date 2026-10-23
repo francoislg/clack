@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { z } from "zod";
 import {
   tool,
@@ -1708,6 +1708,24 @@ describe("ClackSdk", () => {
       assert.equal(result.watchers?.length, 2, "both watchers recorded for reload-time teardown");
       w1.close();
       w2.close();
+    });
+
+    it("drops a pending change when the watcher is closed", async () => {
+      vi.useFakeTimers();
+      try {
+        const dataDir = mkdtempSync(join(tmpdir(), "clack-sdk-test-"));
+        mkdirSync(join(dataDir, "test-plugin"));
+        const { sdk } = createTestClackSdk("test-plugin", dataDir);
+        const callback = vi.fn();
+        const watcher = sdk.watchFile("future-file.json", callback);
+        watcher.emit("change", "rename", "future-file.json");
+        watcher.close();
+        await new Promise<void>((resolve) => watcher.once("close", () => resolve()));
+        vi.advanceTimersByTime(1000);
+        expect(callback).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

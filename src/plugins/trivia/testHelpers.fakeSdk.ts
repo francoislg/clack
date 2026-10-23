@@ -15,6 +15,21 @@ import type {
   PluginLogger,
   RegisteredMcpServer,
 } from "../../plugins-sdk/sdk.js";
+import {
+  textResult,
+  errorResult,
+  MAX_TOOL_OUTPUT_CHARS,
+  zodErrorToResult,
+  imageAndTextResult,
+  sourceErrorResult,
+  validateQuery,
+  MAX_QUERY_LENGTH,
+  BlockSchema,
+  ALLOWED_BLOCK_TYPES,
+  validateBlocks,
+  postStructuredMessage,
+  notificationText,
+} from "../../plugins-sdk/sdk.js";
 import type { TriviaConfig } from "./core/configTypes.js";
 import {
   _resetTriviaConfigBridge,
@@ -30,7 +45,8 @@ type AnyFn = (...args: Array<never>) => unknown;
 /**
  * Every function-valued `ClackSdk` collaborator member — the complement of the
  * renderers (`t`, `actionId`, `viewCallbackId`, which have exactly one faithful
- * rendering and stay plain functions) and the data members (`capabilities`).
+ * rendering and stay plain functions), the façade's pure helpers (`textResult`,
+ * `validateBlocks`, …, assigned the real façade values) and the data members (`capabilities`).
  * `registerTool` and `registerMcpServer` are collaborators too but carry generic /
  * widened-return signatures, so they get dedicated entries on {@link FakeSdk}.
  */
@@ -128,9 +144,10 @@ export type FakeSdkPreferences = ClackSdkPreferences;
  * widened forms (`registerMcpServer` returning {@link FakeMcpServer}); `ClackSdk`
  * membership keeps the fake assignable wherever production types are expected.
  *
- * The renderers (`t`, `actionId`, `viewCallbackId`) are deliberately absent from
- * the mock block: `sdk.t.mockReturnValue(...)` is a compile error, which is how
- * the "never override a renderer" rule is enforced.
+ * The renderers (`t`, `actionId`, `viewCallbackId`) and the façade's pure helpers
+ * (`textResult`, `validateBlocks`, …, assigned the real façade values) are
+ * deliberately absent from the mock block: `sdk.t.mockReturnValue(...)` is a
+ * compile error, which is how the "never override a renderer" rule is enforced.
  */
 export type FakeSdk = {
   registerTool: Mock<RegisterToolFn>;
@@ -378,6 +395,19 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     // test can assert that a value actually reached the string.
     t: (key: string, vars?: Record<string, string | number>) =>
       vars === undefined ? key : `${key}:${Object.values(vars).join(":")}`,
+    textResult,
+    errorResult,
+    MAX_TOOL_OUTPUT_CHARS,
+    zodErrorToResult,
+    imageAndTextResult,
+    sourceErrorResult,
+    validateQuery,
+    MAX_QUERY_LENGTH,
+    BlockSchema,
+    ALLOWED_BLOCK_TYPES,
+    validateBlocks,
+    postStructuredMessage,
+    notificationText,
     users: createFakeSdkUsers(identities, userStore),
     memory: createFakeSdkMemory(memoryStore),
     files: {

@@ -1,4 +1,4 @@
-import { join } from "path";
+import { join, resolve } from "path";
 import { config as dotenvConfig } from "dotenv";
 
 import { loadConfig, getConfig, getCronCatchUpDelayMinutes } from "./config.js";
@@ -16,6 +16,7 @@ import { ensureWorktreeDirectories } from "./worktrees.js";
 import { startCompletionMonitor, stopCompletionMonitor } from "./changes/monitor.js";
 import { validateInstructionFiles } from "./instructions.js";
 import { startConfigWatcher } from "./configWatcher.js";
+import { startPluginEntryWatcher } from "./pluginEntryWatcher.js";
 import { startCronScheduler, stopCronScheduler, executeJob } from "./cronScheduler.js";
 import { startStateBackupScheduler, stopStateBackupScheduler } from "./stateBackup.js";
 import {
@@ -35,7 +36,8 @@ import { clearPreferencesCache } from "./userPreferences.js";
 import { clearAutoRespondCache } from "./autoRespond.js";
 import { clearCronJobsCache } from "./cronJobs.js";
 import { clearUserSkillBodyCache } from "./userSkillsBodyCache.js";
-import { loadAndInstallPlugins } from "./plugins-core/registry.js";
+import { loadAndInstallPlugins, isPathEntry } from "./plugins-core/registry.js";
+import { localPluginEntryFile } from "./plugins-core/localPluginModule.js";
 import { startThreadConversation } from "./slack/handlers/core.js";
 import { getLoadedPlugins } from "./plugins-core/state.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
@@ -80,6 +82,7 @@ export interface LifecycleDeps {
   stopCompletionMonitor: typeof stopCompletionMonitor;
   validateInstructionFiles: typeof validateInstructionFiles;
   startConfigWatcher: typeof startConfigWatcher;
+  startPluginEntryWatcher: typeof startPluginEntryWatcher;
   startCronScheduler: typeof startCronScheduler;
   stopCronScheduler: typeof stopCronScheduler;
   startStateBackupScheduler: typeof startStateBackupScheduler;
@@ -133,6 +136,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   stopCompletionMonitor,
   validateInstructionFiles,
   startConfigWatcher,
+  startPluginEntryWatcher,
   startCronScheduler,
   stopCronScheduler,
   startStateBackupScheduler,
@@ -166,6 +170,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
 // ---------------------------------------------------------------------------
 
 let stopConfigWatcherFn: (() => void) | undefined;
+let stopPluginEntryWatcherFn: (() => void) | undefined;
 let restartInProgress = false;
 
 // ---------------------------------------------------------------------------
@@ -207,6 +212,16 @@ function startSchedulers(deps: LifecycleDeps = defaultLifecycleDeps): void {
     });
   }
 
+  // Runs regardless of `watchMcpConfig`, whenever local plugin entries are configured.
+  const pluginEntries = (config.plugins ?? [])
+    .filter(isPathEntry)
+    .map((entry) => localPluginEntryFile(resolve(process.cwd(), entry)));
+  if (pluginEntries.length > 0) {
+    stopPluginEntryWatcherFn = deps.startPluginEntryWatcher(pluginEntries, (entry) =>
+      requestSoftRestart(`local plugin entry changed: ${entry}`, deps),
+    );
+  }
+
   deps.startCompletionMonitor();
 
   // Cron tick loop runs whenever `cron.enabled` isn't explicitly false (default-true).
@@ -230,6 +245,8 @@ function startSchedulers(deps: LifecycleDeps = defaultLifecycleDeps): void {
 function stopSchedulers(deps: LifecycleDeps = defaultLifecycleDeps): void {
   stopConfigWatcherFn?.();
   stopConfigWatcherFn = undefined;
+  stopPluginEntryWatcherFn?.();
+  stopPluginEntryWatcherFn = undefined;
   deps.cancelDelayedBootDispatch();
   deps.stopCronScheduler();
   deps.stopStateBackupScheduler();

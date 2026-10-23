@@ -32,6 +32,7 @@ import {
 } from "./remoteCommands.js";
 import { formatPullPlan, formatPushPlan, localStamp } from "./report.js";
 import { pullArchive, pushArchive, runSsh, vmTargetFromEnv, type VmTarget } from "./vm.js";
+import { errorMessage } from "../../src/errors.js";
 
 const HELP = `gce-sync — sync ./data between this clone and the VM.
 
@@ -50,10 +51,6 @@ whose VM copy is unchanged since the last sync, and never deletes.
 
 pull replaces local files the VM changed, backs up local copies that had their own
 edits, keeps local-only changes, and never deletes.`;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function usageError(message: string): void {
   console.error(message);

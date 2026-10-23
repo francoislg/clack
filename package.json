@@ -6,6 +6,11 @@
   "author": "",
   "type": "module",
   "main": "dist/index.js",
+  "exports": {
+    "./plugin-sdk": {
+      "types": "./dist/plugins-sdk/sdk.d.ts"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
@@ -15,15 +20,16 @@
     "test:related": "LOG_LEVEL=silent vitest related --run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:scripts": "tsc -p tsconfig.scripts.json --noEmit",
-    "check": "npm run typecheck && npm run typecheck:scripts && npm run lint && npm run format:check && npm test",
+    "typecheck:external-plugin": "tsc -p tsconfig.build.json --emitDeclarationOnly && tsc -p fixtures/external-plugin/tsconfig.json",
+    "check": "npm run typecheck && npm run typecheck:scripts && npm run typecheck:external-plugin && npm run lint && npm run format:check && npm test",
     "ask": "npx tsx scripts/askClaude.ts",
     "manifest": "npx tsx scripts/generate-manifest.ts",
     "docker-setup": "bash scripts/docker-setup.sh",
     "deploy:gce": "bash scripts/gce-deploy.sh",
-    "lint": "oxlint --deny-warnings src/ scripts/ vitest.config.ts",
-    "lint:fix": "oxlint --fix --deny-warnings src/ scripts/ vitest.config.ts",
-    "format": "oxfmt src/ scripts/ vitest.config.ts",
-    "format:check": "oxfmt --check src/ scripts/ vitest.config.ts"
+    "lint": "oxlint --deny-warnings src/ scripts/ fixtures/ vitest.config.ts",
+    "lint:fix": "oxlint --fix --deny-warnings src/ scripts/ fixtures/ vitest.config.ts",
+    "format": "oxfmt src/ scripts/ fixtures/ vitest.config.ts",
+    "format:check": "oxfmt --check src/ scripts/ fixtures/ vitest.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.280",

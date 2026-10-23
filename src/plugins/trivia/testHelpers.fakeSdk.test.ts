@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
 import type { ClackSdk } from "../../plugins-sdk/sdk.js";
+import * as facade from "../../plugins-sdk/sdk.js";
 import { createFakeSdk, primeTriviaConfig } from "./testHelpers.fakeSdk.js";
 import { createSdkDataLayer } from "./core/dataLayer.js";
 import { _resetTriviaConfigBridge } from "./core/configBridge.js";
@@ -114,6 +115,11 @@ describe("createFakeSdk — contract", () => {
     const schema = z.object({ note: z.string().optional() });
     await sdk.memory.data(schema).merge("m1", { note: "hi" });
     expect(await sdk.memory.data(schema).get("m1")).toEqual({ note: "hi" });
+  });
+
+  it.each(Object.keys(facade))("sdk.%s is the real façade export", (key) => {
+    const { sdk } = createFakeSdk();
+    expect(Reflect.get(sdk, key)).toBe(Reflect.get(facade, key));
   });
 });
 

@@ -1,5 +1,4 @@
 import { resolve, dirname, basename, extname, relative } from "node:path";
-import { createRequire } from "node:module";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { logger } from "../logger.js";
 import { getConfig, getDataDir } from "../config.js";
@@ -23,6 +22,7 @@ import {
   scanLocalPluginFolder,
   type LocalPluginViolation,
 } from "./localPluginScan.js";
+import { importLocalPlugin } from "./localPluginModule.js";
 import { defaultOwnerNoticeDeps, type OwnerNoticeDeps } from "../slack/ownerDm.js";
 import { errorMessage } from "../errors.js";
 import { isPlainPluginName } from "../secureDir.js";
@@ -55,23 +55,14 @@ export const BUILTIN_PLUGINS: { [key: string]: ClackPlugin } = {
 // ============================================================================
 
 /**
- * Expected shape of an external plugin module's exports. The plugin function
- * may be exported as either a named `plugin` export or as the module's default.
- */
-interface LocalPluginModule {
-  plugin?: ClackPlugin;
-  default?: ClackPlugin;
-}
-
-/**
  * A `plugins` config entry is either a built-in plugin name (e.g. `"giphy"`)
  * or a path to a local plugin module (e.g. `"data/plugins/my-gifs/index.js"`).
- * Path entries are detected by a `/` or a JS-family extension and loaded via
- * `createRequire` — Node 22+ supports requiring synchronous ESM, so the local
- * plugin can be a plain `.js` file. The plugin's namespace name is derived from
- * the parent directory.
+ * Path entries are detected by a `/` or a JS-family extension and loaded through
+ * a dynamic `import()` versioned by the entry file's content, so the local plugin
+ * can be a plain ESM `.js` file. The plugin's namespace name is derived from the
+ * parent directory.
  */
-function isPathEntry(entry: string): boolean {
+export function isPathEntry(entry: string): boolean {
   return entry.includes("/") || /\.(m|c)?js$/.test(entry);
 }
 
@@ -81,14 +72,12 @@ function deriveLocalPluginName(absPath: string): string {
   return basename(absPath, extname(absPath));
 }
 
-const requireFromCwd = createRequire(resolve(process.cwd(), "package.json"));
-
-function loadLocalPluginModule(entry: string): { name: string; pluginFn: ClackPlugin | undefined } {
+async function loadLocalPluginModule(
+  entry: string,
+): Promise<{ name: string; pluginFn: ClackPlugin | undefined }> {
   const absPath = resolve(process.cwd(), entry);
-  const mod: LocalPluginModule = requireFromCwd(absPath);
-  const name = deriveLocalPluginName(absPath);
-  const candidate = mod.plugin ?? mod.default;
-  return { name, pluginFn: typeof candidate === "function" ? candidate : undefined };
+  const pluginFn = await importLocalPlugin(absPath);
+  return { name: deriveLocalPluginName(absPath), pluginFn };
 }
 
 const REFUSED_PLUGIN_NOTICE_KEYS = {
@@ -184,11 +173,11 @@ interface ResolvedPlugin {
 /** Claims a plugin name for a source; false when another source already holds it. */
 type ClaimName = (name: string, source: string) => boolean;
 
-function loadPathEntryPlugin(
+async function loadPathEntryPlugin(
   entry: string,
   claimName: ClaimName,
   deps: OwnerNoticeDeps,
-): ResolvedPlugin | undefined {
+): Promise<ResolvedPlugin | undefined> {
   const absPath = resolve(process.cwd(), entry);
   const localName = deriveLocalPluginName(absPath);
   const source = `local module "${absPath}"`;
@@ -202,7 +191,7 @@ function loadPathEntryPlugin(
     reportRefusedPlugin(localName, refusal, deps);
     return undefined;
   }
-  const { name, pluginFn } = loadLocalPluginModule(entry);
+  const { name, pluginFn } = await loadLocalPluginModule(entry);
   if (!pluginFn) {
     logger.warn(
       `Local plugin "${entry}" did not export a \`plugin\` (or default) function — skipping`,
@@ -286,7 +275,7 @@ export async function loadPlugins(
       }
 
       const resolved = isPathEntry(entry)
-        ? loadPathEntryPlugin(entry, claimName, ownerNoticeDeps)
+        ? await loadPathEntryPlugin(entry, claimName, ownerNoticeDeps)
         : loadBuiltinPlugin(entry, claimName);
       if (!resolved) continue;
       const { name, pluginFn } = resolved;

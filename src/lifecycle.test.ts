@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
-import { restartAll } from "./lifecycle.js";
+import { resolve } from "node:path";
+import { restartAll, startAll, stopAll } from "./lifecycle.js";
 import type { LifecycleDeps } from "./lifecycle.js";
 import type { Config } from "./config.js";
 import type { LoadedPlugins } from "./plugins-core/registry.js";
@@ -48,6 +49,10 @@ function createMockDeps() {
   const mockStopCompletionMonitor = vi.fn<LifecycleDeps["stopCompletionMonitor"]>();
   const mockValidateInstructionFiles = vi.fn<LifecycleDeps["validateInstructionFiles"]>();
   const mockStartConfigWatcher = vi.fn<LifecycleDeps["startConfigWatcher"]>(() => vi.fn());
+  const mockStopPluginEntryWatcher = vi.fn<() => void>();
+  const mockStartPluginEntryWatcher = vi.fn<LifecycleDeps["startPluginEntryWatcher"]>(
+    () => mockStopPluginEntryWatcher,
+  );
   const mockStartCronScheduler = vi.fn<LifecycleDeps["startCronScheduler"]>();
   const mockStopCronScheduler = vi.fn<LifecycleDeps["stopCronScheduler"]>();
   const mockResetMcpCache = vi.fn<LifecycleDeps["resetMcpCache"]>();
@@ -108,6 +113,8 @@ function createMockDeps() {
     mockStopCompletionMonitor,
     mockValidateInstructionFiles,
     mockStartConfigWatcher,
+    mockStartPluginEntryWatcher,
+    mockStopPluginEntryWatcher,
     mockStartCronScheduler,
     mockStopCronScheduler,
     mockResetMcpCache,
@@ -156,6 +163,7 @@ function createMockDeps() {
     stopCompletionMonitor: mockStopCompletionMonitor,
     validateInstructionFiles: mockValidateInstructionFiles,
     startConfigWatcher: mockStartConfigWatcher,
+    startPluginEntryWatcher: mockStartPluginEntryWatcher,
     startCronScheduler: mockStartCronScheduler,
     stopCronScheduler: mockStopCronScheduler,
     startStateBackupScheduler: () => {},
@@ -584,5 +592,95 @@ describe("restartAll", () => {
     assert.ok(result.warnings.some((w) => w.includes("clone failed")));
     // Schedulers should still have been restarted
     assert.equal(mocks.mockStartSyncScheduler.mock.calls.length, 1);
+  });
+});
+
+describe("plugin entry watcher", () => {
+  const configWithPlugins = (plugins?: string[]) => () =>
+    stub<Config>({
+      repositories: [{ name: "test-repo" }],
+      changesWorkflow: { enabled: false },
+      claudeCode: { watchMcpConfig: false },
+      cron: { enabled: false },
+      plugins,
+    });
+
+  function depsWithPlugins(plugins?: string[]) {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockLoadConfig.mockImplementation(configWithPlugins(plugins));
+    mocks.mockGetConfig.mockImplementation(configWithPlugins(plugins));
+    return { deps, mocks };
+  }
+
+  it("watches the local plugin entry files even when watchMcpConfig is off", () => {
+    const { deps, mocks } = depsWithPlugins(["trivia", "data/plugins/acme-notes/index.js"]);
+
+    startAll(deps);
+    stopAll(deps);
+
+    expect(mocks.mockStartPluginEntryWatcher).toHaveBeenCalledTimes(1);
+    expect(mocks.mockStartPluginEntryWatcher.mock.calls[0]?.[0]).toEqual([
+      resolve(process.cwd(), "data/plugins/acme-notes/index.js"),
+    ]);
+  });
+
+  it("watches a directory entry's index.js", () => {
+    const { deps, mocks } = depsWithPlugins(["data/plugins/acme-notes"]);
+
+    startAll(deps);
+    stopAll(deps);
+
+    expect(mocks.mockStartPluginEntryWatcher.mock.calls[0]?.[0]).toEqual([
+      resolve(process.cwd(), "data/plugins/acme-notes", "index.js"),
+    ]);
+  });
+
+  it("does not start when only built-in plugins are configured", () => {
+    const { deps, mocks } = depsWithPlugins(["trivia", "giphy"]);
+
+    startAll(deps);
+    stopAll(deps);
+
+    expect(mocks.mockStartPluginEntryWatcher).not.toHaveBeenCalled();
+  });
+
+  it("does not start when no plugins are configured", () => {
+    const { deps, mocks } = depsWithPlugins(undefined);
+
+    startAll(deps);
+    stopAll(deps);
+
+    expect(mocks.mockStartPluginEntryWatcher).not.toHaveBeenCalled();
+  });
+
+  it("requests a soft restart when an entry changes", async () => {
+    const { deps, mocks } = depsWithPlugins(["data/plugins/acme-notes/index.js"]);
+    const restartDone = new Promise<void>((markRestartDone) => {
+      mocks.mockFlushOwnerNotices.mockImplementation(async () => markRestartDone());
+    });
+
+    startAll(deps);
+    const onChange = mocks.mockStartPluginEntryWatcher.mock.calls[0]?.[1];
+    assert.ok(onChange);
+    onChange("/abs/data/plugins/acme-notes/index.js");
+    await restartDone;
+    stopAll(deps);
+
+    expect(mocks.mockLoadConfig).toHaveBeenCalledTimes(1);
+    expect(mocks.mockStopPluginEntryWatcher).toHaveBeenCalled();
+  });
+
+  it("stops the watcher on soft restart and on stop", async () => {
+    const { deps, mocks } = depsWithPlugins(["data/plugins/acme-notes/index.js"]);
+
+    startAll(deps);
+    await restartAll(deps);
+
+    expect(mocks.mockStopPluginEntryWatcher).toHaveBeenCalledTimes(1);
+    expect(mocks.mockStartPluginEntryWatcher).toHaveBeenCalledTimes(2);
+
+    stopAll(deps);
+
+    expect(mocks.mockStopPluginEntryWatcher).toHaveBeenCalledTimes(2);
   });
 });

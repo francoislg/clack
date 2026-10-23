@@ -67,6 +67,17 @@ import type {
 } from "../connections/registry.js";
 import type { ConnectionsFetchInit, ConnectionsFetchResult } from "../connections/fetch.js";
 import type { PluginRefKindSpec, RegisterRefKindResult } from "../slack/pluginRefKinds.js";
+import type { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "./toolResults.js";
+import type { zodErrorToResult } from "./zodResult.js";
+import type {
+  imageAndTextResult,
+  sourceErrorResult,
+  validateQuery,
+  MAX_QUERY_LENGTH,
+} from "./imageSearchResult.js";
+import type { BlockSchema, ALLOWED_BLOCK_TYPES } from "../slack/blockSchema.js";
+import type { validateBlocks } from "../slack/blockValidate.js";
+import type { postStructuredMessage, notificationText } from "../slack/messagePoster.js";
 
 // ============================================================================
 // Types
@@ -820,6 +831,23 @@ export interface ClackSdk {
    * warn through `sdk.logger`.
    */
   t(key: string, vars?: PluginVars): string;
+  /**
+   * The façade's pure helpers, also on the injected SDK so a plugin outside
+   * the repo needs no runtime import of Clack.
+   */
+  textResult: typeof textResult;
+  errorResult: typeof errorResult;
+  MAX_TOOL_OUTPUT_CHARS: typeof MAX_TOOL_OUTPUT_CHARS;
+  zodErrorToResult: typeof zodErrorToResult;
+  imageAndTextResult: typeof imageAndTextResult;
+  sourceErrorResult: typeof sourceErrorResult;
+  validateQuery: typeof validateQuery;
+  MAX_QUERY_LENGTH: typeof MAX_QUERY_LENGTH;
+  BlockSchema: typeof BlockSchema;
+  ALLOWED_BLOCK_TYPES: typeof ALLOWED_BLOCK_TYPES;
+  validateBlocks: typeof validateBlocks;
+  postStructuredMessage: typeof postStructuredMessage;
+  notificationText: typeof notificationText;
 }
 
 export type ClackPlugin = (sdk: ClackSdk) => Promise<void>;

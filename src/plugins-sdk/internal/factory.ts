@@ -34,6 +34,7 @@ import { createFile, reservePath } from "../../managedFiles/files.js";
 import { isPathInside, isPathInsideSync } from "../../pathContainment.js";
 import { pluginOwner } from "../../managedFiles/roots.js";
 import { readPluginSecret } from "../../pluginSecrets.js";
+import { debounce } from "../../debounce.js";
 import {
   featureId,
   registerConnectionFeature,
@@ -41,6 +42,17 @@ import {
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
+import { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "../toolResults.js";
+import { zodErrorToResult } from "../zodResult.js";
+import {
+  imageAndTextResult,
+  sourceErrorResult,
+  validateQuery,
+  MAX_QUERY_LENGTH,
+} from "../imageSearchResult.js";
+import { BlockSchema, ALLOWED_BLOCK_TYPES } from "../../slack/blockSchema.js";
+import { validateBlocks } from "../../slack/blockValidate.js";
+import { postStructuredMessage, notificationText } from "../../slack/messagePoster.js";
 import type { Lang } from "../../i18n/languages.js";
 import type { App } from "@slack/bolt";
 import type {
@@ -110,14 +122,6 @@ export const defaultClackSdkDeps: ClackSdkDeps = {
 };
 
 const WATCH_DEBOUNCE_MS = 500;
-
-function debounce(fn: () => void, ms: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(fn, ms);
-  };
-}
 
 export function createClackSdk(
   pluginName: string,
@@ -398,6 +402,7 @@ export function createClackSdk(
       watcher.on("error", (err) => {
         logger.warn(`[plugin:${pluginName}] watchFile("${path}") watcher error:`, err);
       });
+      watcher.on("close", () => debounced.cancel());
       watchers.push(watcher);
       return watcher;
     },
@@ -540,6 +545,20 @@ export function createClackSdk(
     t(key: string, vars?: PluginVars): string {
       return translate(key, vars);
     },
+
+    textResult,
+    errorResult,
+    MAX_TOOL_OUTPUT_CHARS,
+    zodErrorToResult,
+    imageAndTextResult,
+    sourceErrorResult,
+    validateQuery,
+    MAX_QUERY_LENGTH,
+    BlockSchema,
+    ALLOWED_BLOCK_TYPES,
+    validateBlocks,
+    postStructuredMessage,
+    notificationText,
   };
 
   return {

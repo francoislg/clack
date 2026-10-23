@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { loadPlugins, synthesizeErrorResult } from "./registry.js";
+import { isPathEntry, loadPlugins, synthesizeErrorResult } from "./registry.js";
 import type { OwnerNoticeDeps } from "../slack/ownerDm.js";
 import { createClackSdk } from "../plugins-sdk/internal/factory.js";
 import type { ClackPlugin, ClackSdk, PluginLoadResult } from "../plugins-sdk/sdk.js";
@@ -9,10 +9,9 @@ import { triviaPlugin } from "../plugins/trivia/index.js";
 import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
 import { resolveLocalPluginFolder, scanLocalPluginFolder } from "./localPluginScan.js";
+import { importLocalPlugin } from "./localPluginModule.js";
 
-const { requireMock } = vi.hoisted(() => ({ requireMock: vi.fn() }));
-
-vi.mock("node:module", () => ({ createRequire: () => requireMock }));
+vi.mock("./localPluginModule.js", () => ({ importLocalPlugin: vi.fn() }));
 vi.mock("../config.js", () => ({ getConfig: vi.fn(), getDataDir: vi.fn() }));
 vi.mock("../plugins-sdk/internal/factory.js", () => ({
   createClackSdk: vi.fn(),
@@ -38,6 +37,19 @@ vi.mock("./localPluginScan.js", () => ({
   scanLocalPluginFolder: vi.fn(),
 }));
 vi.mock("../slack/ownerDm.js", () => ({ defaultOwnerNoticeDeps: {} }));
+
+describe("isPathEntry", () => {
+  it.each(["data/plugins/acme/index.js", "my-plugin.js", "my-plugin.mjs", "my-plugin.cjs"])(
+    "treats %s as a path entry",
+    (entry) => {
+      expect(isPathEntry(entry)).toBe(true);
+    },
+  );
+
+  it("treats a bare name as a built-in", () => {
+    expect(isPathEntry("trivia")).toBe(false);
+  });
+});
 
 describe("synthesizeErrorResult", () => {
   it("captures an Error's message", () => {
@@ -88,12 +100,12 @@ describe("loadPlugins duplicate names", () => {
       flushOwnerNotices: vi.fn<OwnerNoticeDeps["flushOwnerNotices"]>().mockResolvedValue(undefined),
     };
     vi.mocked(triviaPlugin).mockClear();
-    requireMock.mockClear();
+    vi.mocked(importLocalPlugin).mockClear();
     vi.mocked(createClackSdk).mockImplementation((name) => ({
       sdk: stub<ClackSdk>({}),
       harvest: () => stub<PluginLoadResult>({ name, instructions: [], tools: [] }),
     }));
-    requireMock.mockReturnValue({ plugin: localPlugin });
+    vi.mocked(importLocalPlugin).mockResolvedValue(localPlugin);
     vi.mocked(resolveLocalPluginFolder).mockImplementation((absPath) => resolve(absPath, ".."));
     vi.mocked(scanLocalPluginFolder).mockReturnValue([]);
   });
@@ -109,7 +121,7 @@ describe("loadPlugins duplicate names", () => {
       ["trivia"],
     );
     assert.equal(vi.mocked(triviaPlugin).mock.calls.length, 1);
-    assert.equal(requireMock.mock.calls.length, 0);
+    assert.equal(vi.mocked(importLocalPlugin).mock.calls.length, 0);
     assert.equal(localPlugin.mock.calls.length, 0);
     assert.equal(errorSpy.mock.calls.length, 1);
     const message = String(errorSpy.mock.calls[0]?.[0]);
@@ -156,7 +168,7 @@ describe("loadPlugins duplicate names", () => {
       ["trivia"],
     );
     expect(scanLocalPluginFolder).toHaveBeenCalledWith(folder);
-    assert.equal(requireMock.mock.calls.length, 0);
+    assert.equal(vi.mocked(importLocalPlugin).mock.calls.length, 0);
     assert.equal(localPlugin.mock.calls.length, 0);
     assert.equal(errorSpy.mock.calls.length, 1);
     expect(noticeDeps.queueOwnerNotice).toHaveBeenCalledWith(
@@ -184,7 +196,7 @@ describe("loadPlugins duplicate names", () => {
     expect(scanLocalPluginFolder).not.toHaveBeenCalledWith(
       resolve(process.cwd(), "data/plugins/weather.v2"),
     );
-    assert.equal(requireMock.mock.calls.length, 0);
+    assert.equal(vi.mocked(importLocalPlugin).mock.calls.length, 0);
     expect(noticeDeps.queueOwnerNotice).toHaveBeenCalledWith(
       {
         titleKey: "plugins.bad_name.dm_title",
