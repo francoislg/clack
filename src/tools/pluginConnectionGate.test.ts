@@ -50,7 +50,7 @@ function plugin(name: string, tools: RegisteredTool[]): PluginLoadResult {
 }
 
 const GATED = registeredTool({
-  name: "search_docs",
+  name: "search_drive",
   requiresConnection: { provider: "google", feature: "google:docs" },
 });
 
@@ -723,7 +723,7 @@ describe("turnPluginToolNames", () => {
       },
       deps,
     );
-    expect(names).toEqual(new Set(["ping", "search_docs"]));
+    expect(names).toEqual(new Set(["ping", "search_drive"]));
   });
 
   it("drops a gated tool whose feature isn't usable and adds attached on-demand tools", () => {
@@ -831,7 +831,7 @@ describe("pluginToolTurnVerdict", () => {
 
   it("leaves out a tool whose declared provider isn't its feature's provider", () => {
     const mismatched = registeredTool({
-      name: "search_docs",
+      name: "search_drive",
       requiresConnection: { provider: "acme", feature: "google:docs" },
     });
     expect(pluginToolTurnVerdict(google(), mismatched, input(), DM_ACCESS, deps)).toEqual({

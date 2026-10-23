@@ -8,6 +8,8 @@ export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.reado
 
 export const GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document";
 
+export const GOOGLE_SHORTCUT_MIME_TYPE = "application/vnd.google-apps.shortcut";
+
 export const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 
 /** The Google Docs API documents endpoint. */

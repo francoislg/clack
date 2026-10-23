@@ -269,7 +269,7 @@ describe("private conversations — two requesters in one channel thread", () =>
       fork: true,
     });
     expect(turn.toolNames).toContain("mcp__google__read_doc");
-    expect(turn.toolNames).toContain("mcp__google__search_docs");
+    expect(turn.toolNames).toContain("mcp__google__search_drive");
 
     const server = turn.googleServer;
     if (!server) throw new Error("google server missing");
@@ -311,7 +311,7 @@ describe("private conversations — two requesters in one channel thread", () =>
 
     expect(turn.toolNames).toContain("mcp__google__connect_google_docs");
     expect(turn.toolNames).toContain("mcp__google__read_doc");
-    expect(turn.toolNames).not.toContain("mcp__google__search_docs");
+    expect(turn.toolNames).not.toContain("mcp__google__search_drive");
 
     const server = turn.googleServer;
     if (!server) throw new Error("google server missing");
@@ -323,7 +323,7 @@ describe("private conversations — two requesters in one channel thread", () =>
         `In this turn only these resources can be read: ${DOC_1}.`,
       );
       expect(listedReadDoc?.description).not.toContain(DOC_2);
-      expect(listed.tools.map((t) => t.name)).not.toContain("search_docs");
+      expect(listed.tools.map((t) => t.name)).not.toContain("search_drive");
     } finally {
       await client.close();
     }

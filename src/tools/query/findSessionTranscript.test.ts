@@ -591,14 +591,14 @@ describe("connectionGatedToolNames", () => {
         name: "google",
         tools: [
           tool({ name: "read_doc", requiresConnection }),
-          tool({ name: "search_docs", serverKey: "admin", requiresConnection }),
+          tool({ name: "search_drive", serverKey: "admin", requiresConnection }),
           tool({ name: "status" }),
         ],
       }),
     ];
 
     expect(connectionGatedToolNames(plugins)).toEqual(
-      new Set(["mcp__google__read_doc", "mcp__google_admin__search_docs"]),
+      new Set(["mcp__google__read_doc", "mcp__google_admin__search_drive"]),
     );
   });
 });

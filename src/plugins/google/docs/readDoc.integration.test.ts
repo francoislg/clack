@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { parseToolResult } from "../../../plugins-sdk/testHelpers.js";
-import { DOCS_DOCUMENTS_URL, DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE } from "../constants.js";
+import {
+  DOCS_DOCUMENTS_URL,
+  DRIVE_FILES_URL,
+  GOOGLE_DOC_MIME_TYPE,
+  GOOGLE_SHORTCUT_MIME_TYPE,
+} from "../constants.js";
 import { DOCS_API_DISABLED_MESSAGE } from "./docsApi.js";
 import { renderTabs } from "./docsMarkdown.js";
 import type { DocsTab, StructuralElement } from "./docsSchema.js";
@@ -11,6 +16,7 @@ import { readArgs } from "./testHelpers.readArgs.js";
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1HandbookDocId_abc";
+const SHORTCUT_ID = "1HandbookShortcut_xyz";
 const FAQ_TAB_ID = "t.faq";
 
 function response(body: string, status = 200) {
@@ -110,12 +116,22 @@ describe("read_doc (integration)", () => {
   beforeEach(() => {
     docsResponse = response(JSON.stringify({ documentId: DOC_ID, tabs: TABS }));
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>(async (_ctx, _provider, url) => {
-      if (url.startsWith(DRIVE_FILES_URL)) {
+      if (url.startsWith(`${DRIVE_FILES_URL}/${SHORTCUT_ID}?`)) {
+        return response(
+          JSON.stringify({
+            id: SHORTCUT_ID,
+            name: "Handbook shortcut",
+            mimeType: GOOGLE_SHORTCUT_MIME_TYPE,
+            shortcutDetails: { targetId: DOC_ID, targetMimeType: GOOGLE_DOC_MIME_TYPE },
+          }),
+        );
+      }
+      if (url.startsWith(`${DRIVE_FILES_URL}/${DOC_ID}?`)) {
         return response(
           JSON.stringify({ id: DOC_ID, name: "Handbook", mimeType: GOOGLE_DOC_MIME_TYPE }),
         );
       }
-      if (url.startsWith(DOCS_DOCUMENTS_URL)) return docsResponse;
+      if (url.startsWith(`${DOCS_DOCUMENTS_URL}/${DOC_ID}?`)) return docsResponse;
       return response("", 404);
     });
     tool = createReadDocTool({ connections: { fetch } });
@@ -178,6 +194,16 @@ describe("read_doc (integration)", () => {
         CTX,
       ),
     );
+    expect(parsed.part).toEqual({ tab: "Guide / FAQ" });
+    expect(parsed.markdown).toBe("## Questions\n\nAsk the team.");
+  });
+
+  it("reads a Doc through a shortcut to it", async () => {
+    const parsed = parseToolResult(
+      await tool.handler(readArgs({ doc: SHORTCUT_ID, tab: "Guide / FAQ" }), CTX),
+    );
+    expect(parsed.id).toBe(SHORTCUT_ID);
+    expect(parsed.name).toBe("Handbook shortcut");
     expect(parsed.part).toEqual({ tab: "Guide / FAQ" });
     expect(parsed.markdown).toBe("## Questions\n\nAsk the team.");
   });

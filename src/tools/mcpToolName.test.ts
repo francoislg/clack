@@ -3,7 +3,9 @@ import { pluginMcpToolName } from "./mcpToolName.js";
 
 describe("pluginMcpToolName", () => {
   it("names a tool on the plugin's default server", () => {
-    expect(pluginMcpToolName("google", undefined, "search_docs")).toBe("mcp__google__search_docs");
+    expect(pluginMcpToolName("google", undefined, "search_drive")).toBe(
+      "mcp__google__search_drive",
+    );
   });
 
   it("names a tool on an on-demand server", () => {

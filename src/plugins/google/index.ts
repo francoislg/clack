@@ -2,7 +2,7 @@ import type { ClackPlugin, ClackSdk } from "../../plugins-sdk/sdk.js";
 import { CONFIG_PATH, loadConfig, parseConfig, sameConfig, type GoogleConfig } from "./config.js";
 import { DOCS_FEATURE_KEY, GOOGLE_PROVIDER_KEY } from "./constants.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./docs/readDoc.js";
-import { createSearchDocsTool } from "./docs/searchDocs.js";
+import { createSearchDriveTool } from "./docs/searchDrive.js";
 import { GOOGLE_DICTIONARY } from "./i18n.js";
 import { buildDocsFeature, buildGoogleProvider } from "./provider.js";
 
@@ -33,7 +33,7 @@ export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
     return;
   }
   const requires = { connection: { provider: GOOGLE_PROVIDER_KEY, feature: DOCS_FEATURE_KEY } };
-  sdk.registerTool("member", createSearchDocsTool(sdk), sdk.t("label.search_docs"), { requires });
+  sdk.registerTool("member", createSearchDriveTool(sdk), sdk.t("label.search_drive"), { requires });
   sdk.registerTool("member", createReadDocTool(sdk), sdk.t("label.read_doc"), {
     requires: {
       connection: {

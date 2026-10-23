@@ -351,7 +351,7 @@ describe("ClackSdk", () => {
 
     it("records the required connection with the plugin's full feature id", () => {
       const { sdk, harvest } = makeSdk("google");
-      sdk.registerTool("member", docsTool("search_docs"), "Searching docs", {
+      sdk.registerTool("member", docsTool("search_drive"), "Searching docs", {
         requires: { connection: { provider: "google", feature: "docs" } },
       });
       const handle = sdk.registerMcpServer("admin", { description: "admin" });
@@ -359,8 +359,8 @@ describe("ClackSdk", () => {
         requires: { connection: { provider: "google", feature: "audit" } },
       });
 
-      const [searchDocs, auditDocs] = harvest().tools;
-      expect(searchDocs?.requiresConnection).toEqual({
+      const [searchDrive, auditDocs] = harvest().tools;
+      expect(searchDrive?.requiresConnection).toEqual({
         provider: "google",
         feature: "google:docs",
       });

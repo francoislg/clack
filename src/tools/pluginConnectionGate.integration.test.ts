@@ -18,7 +18,7 @@ const GOOGLE = stub<PluginLoadResult>({
   mcpServers: [],
   tools: [
     {
-      name: "search_docs",
+      name: "search_drive",
       minRole: "member",
       requiresConnection: { provider: "google", feature: "google:docs" },
       pushTo: () => {},

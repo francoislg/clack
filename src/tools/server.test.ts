@@ -768,32 +768,32 @@ describe("buildClackTools — connection-gated plugin tools", () => {
 
   it("registers a gated tool whose feature is usable, with its result redacted by default", () => {
     vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
-    setLoadedPlugins({ results: [googlePlugin([{ name: "search_docs" }])] });
+    setLoadedPlugins({ results: [googlePlugin([{ name: "search_drive" }])] });
 
     const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
 
     expect(pluginToolTurnVerdict).toHaveBeenCalledWith(
       expect.objectContaining({ name: "google" }),
-      expect.objectContaining({ name: "search_docs", requiresConnection: DOCS }),
+      expect.objectContaining({ name: "search_drive", requiresConnection: DOCS }),
       expect.objectContaining({ attachedIntegrations: [], preAttachedTopics: [] }),
       DM_ACCESS,
     );
-    expect(result.toolNames).toContain("mcp__google__search_docs");
-    expect(result.toolRedactions.get("mcp__google__search_docs")).toEqual({ result: true });
+    expect(result.toolNames).toContain("mcp__google__search_drive");
+    expect(result.toolRedactions.get("mcp__google__search_drive")).toEqual({ result: true });
     expect(result.toolRedactions.has("mcp__google__ping")).toBe(false);
     expect(result.connectionNotes).toEqual([]);
-    expect(result.connectionToolNames).toEqual(new Set(["mcp__google__search_docs"]));
+    expect(result.connectionToolNames).toEqual(new Set(["mcp__google__search_drive"]));
   });
 
   it("keeps a gated tool's explicit result: false and its declared args", () => {
     vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
     setLoadedPlugins({
-      results: [googlePlugin([{ name: "search_docs", redact: { args: ["q"], result: false } }])],
+      results: [googlePlugin([{ name: "search_drive", redact: { args: ["q"], result: false } }])],
     });
 
     const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
 
-    expect(result.toolRedactions.get("mcp__google__search_docs")).toEqual({
+    expect(result.toolRedactions.get("mcp__google__search_drive")).toEqual({
       args: ["q"],
       result: false,
     });
@@ -806,7 +806,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
         : { kind: "register" },
     );
     setLoadedPlugins({
-      results: [googlePlugin([{ name: "search_docs" }, { name: "read_doc" }])],
+      results: [googlePlugin([{ name: "search_drive" }, { name: "read_doc" }])],
     });
 
     const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
@@ -827,14 +827,14 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       note: "Google Docs (Google) is available only in a direct message with Clack.",
     });
     setLoadedPlugins({
-      results: [googlePlugin([{ name: "search_docs" }, { name: "read_doc" }])],
+      results: [googlePlugin([{ name: "search_drive" }, { name: "read_doc" }])],
     });
 
     const result = buildClackTools(
       makeQueryCtx({ connectionAccess: { ...DM_ACCESS, conversation: "channel" } }),
     );
 
-    expect(result.toolNames).not.toContain("mcp__google__search_docs");
+    expect(result.toolNames).not.toContain("mcp__google__search_drive");
     expect(result.toolNames).not.toContain("mcp__google__read_doc");
     expect(result.connectionNotes).toEqual([
       "Google Docs (Google) is available only in a direct message with Clack.",
@@ -844,7 +844,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
   it("hands each plugin handler a turn context that is live only during the call", async () => {
     vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
     const seen: unknown[] = [];
-    const searchDocs = tool("search_docs", "search", { q: z.string() }, async (_args, extra) => {
+    const searchDrive = tool("search_drive", "search", { q: z.string() }, async (_args, extra) => {
       seen.push(extra);
       expect(lookupCallContext(extra)).toEqual({
         requesterId: "U1",
@@ -854,12 +854,12 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       });
       return { content: [{ type: "text" as const, text: "ok" }] };
     });
-    const plugin = stubPlugin("google", [searchDocs]);
+    const plugin = stubPlugin("google", [searchDrive]);
     plugin.tools = plugin.tools.map((t) => ({ ...t, requiresConnection: DOCS }));
     setLoadedPlugins({ results: [plugin] });
 
     buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
-    const wrapped = defaultServerTools("google").find((t) => t.name === "search_docs");
+    const wrapped = defaultServerTools("google").find((t) => t.name === "search_drive");
     assert.ok(wrapped);
     await wrapped.handler({ q: "x" }, { sdkExtra: true });
 
@@ -896,7 +896,7 @@ describe("buildClackTools — shareable connection tools", () => {
     resourceId: (value: string) => (value.startsWith("doc") ? value : null),
   };
   const READ_DOC = { provider: "google", feature: "google:docs", shareInThread: SHARE };
-  const SEARCH_DOCS = { provider: "google", feature: "google:docs" };
+  const SEARCH_DRIVE = { provider: "google", feature: "google:docs" };
   const SHARED_NOTE = "Google Docs (Google): only the listed resources can be re-read here.";
 
   function accessWith(overrides: Partial<TurnConnectionAccess>): TurnConnectionAccess {
@@ -917,13 +917,13 @@ describe("buildClackTools — shareable connection tools", () => {
 
   function googlePlugin(): PluginLoadResult {
     const readDoc = tool("read_doc", "Read a doc.", { doc: z.string() }, handler);
-    const searchDocs = tool("search_docs", "Search docs.", { q: z.string() }, async () => ({
+    const searchDrive = tool("search_drive", "Search docs.", { q: z.string() }, async () => ({
       content: [{ type: "text" as const, text: "results" }],
     }));
-    const plugin = stubPlugin("google", [readDoc, searchDocs]);
+    const plugin = stubPlugin("google", [readDoc, searchDrive]);
     plugin.tools = plugin.tools.map((registered) => ({
       ...registered,
-      requiresConnection: registered.name === "read_doc" ? READ_DOC : SEARCH_DOCS,
+      requiresConnection: registered.name === "read_doc" ? READ_DOC : SEARCH_DRIVE,
     }));
     return plugin;
   }
@@ -1095,7 +1095,7 @@ describe("buildClackTools — shareable connection tools", () => {
       );
 
       expect(result.toolNames).toContain("mcp__google__read_doc");
-      expect(result.toolNames).not.toContain("mcp__google__search_docs");
+      expect(result.toolNames).not.toContain("mcp__google__search_drive");
       expect(result.toolRedactions.get("mcp__google__read_doc")).toEqual({ result: true });
       expect(result.connectionNotes).toEqual([SHARED_NOTE]);
       const readDoc = serverTool("read_doc");
@@ -1180,7 +1180,7 @@ describe("buildClackTools — shareable connection tools", () => {
       );
 
       const googleNames = result.toolNames.filter((name) => name.startsWith("mcp__google__"));
-      // search_docs has no shareInThread, so it gets no shared-mode registration.
+      // search_drive has no shareInThread, so it gets no shared-mode registration.
       expect(googleNames).toEqual(["mcp__google__connect_google_docs", "mcp__google__read_doc"]);
     });
 

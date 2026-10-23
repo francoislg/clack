@@ -95,13 +95,15 @@ describe("google plugin load", () => {
         expect.objectContaining({ label: "Google Docs (read)" }),
       );
       const result = ctx.harvest();
-      expect(result.tools.map((tool) => tool.name)).toEqual(["search_docs", "read_doc"]);
+      expect(result.tools.map((tool) => tool.name)).toEqual(["search_drive", "read_doc"]);
       for (const tool of result.tools) {
         expect(tool.requiresConnection).toEqual(
           expect.objectContaining({ provider: "google", feature: "google:docs" }),
         );
       }
-      expect(result.toolMappings.get("search_docs")).toBe("Searching Google Docs for {query}");
+      expect(result.toolMappings.get("search_drive")).toBe(
+        "Searching Google Drive for {query|files}",
+      );
       expect(ctx.spies.registerRefKind).toHaveBeenCalledWith({
         key: "google_doc",
         pattern: GOOGLE_DOC_URL_PATTERN,
@@ -110,18 +112,18 @@ describe("google plugin load", () => {
       });
     });
 
-    it("lets read_doc share in the thread by Doc id, and search_docs not", async () => {
+    it("lets read_doc share in the thread by Doc id, and search_drive not", async () => {
       await googlePlugin(ctx.sdk);
 
       const tools = ctx.harvest().tools;
       const readDoc = tools.find((tool) => tool.name === "read_doc");
-      const searchDocs = tools.find((tool) => tool.name === "search_docs");
+      const searchDrive = tools.find((tool) => tool.name === "search_drive");
       const shareInThread = readDoc?.requiresConnection?.shareInThread;
       expect(shareInThread?.resourceArg).toBe("doc");
       expect(
         shareInThread?.resourceId("https://docs.google.com/document/d/abcDEF123_-xyz/edit"),
       ).toBe("abcDEF123_-xyz");
-      expect(searchDocs?.requiresConnection?.shareInThread).toBeUndefined();
+      expect(searchDrive?.requiresConnection?.shareInThread).toBeUndefined();
     });
   });
 
@@ -163,7 +165,7 @@ describe("google plugin load", () => {
       expect(ctx.spies.error).toHaveBeenCalledWith(
         "The google plugin could not register its Google Docs link reference: bad kind",
       );
-      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual(["search_docs", "read_doc"]);
+      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual(["search_drive", "read_doc"]);
     });
   });
 

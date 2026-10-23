@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
-import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE } from "../constants.js";
+import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
+import { describeMimeType } from "./driveFileTypes.js";
 import { fetchGoogle, parseGoogleJson, type GoogleResult } from "./drive.js";
 import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
@@ -17,6 +18,9 @@ const metadataZod = z.object({
   id: z.string().optional(),
   name: z.string().optional(),
   mimeType: z.string().optional(),
+  shortcutDetails: z
+    .object({ targetId: z.string().optional(), targetMimeType: z.string().optional() })
+    .optional(),
 });
 
 /** Extract a Drive file id from a Docs link or a bare id; null when neither. */
@@ -27,25 +31,39 @@ export function parseDocId(doc: string): string | null {
   return BARE_ID_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-/** Fetch a file's metadata and confirm it is a Google Doc. */
+/** Fetch a file's metadata and resolve the Google Doc to read: the file itself, or a shortcut's target. */
 async function fetchDocMetadata(
   sdk: Pick<ClackSdk, "connections">,
   ctx: unknown,
-  fileUrl: string,
-): Promise<GoogleResult<{ name: string | undefined }>> {
+  id: string,
+): Promise<GoogleResult<{ name: string | undefined; docId: string }>> {
   const fetched = await fetchGoogle(
     sdk,
     ctx,
-    `${fileUrl}?fields=id,name,mimeType&supportsAllDrives=true`,
+    `${DRIVE_FILES_URL}/${encodeURIComponent(id)}?fields=id,name,mimeType,shortcutDetails(targetId,targetMimeType)&supportsAllDrives=true`,
     { hideMissing: true },
   );
   if (!fetched.ok) return fetched;
   const parsed = parseGoogleJson(fetched.value, metadataZod);
   if (!parsed.ok) return parsed;
-  if (parsed.value.mimeType !== GOOGLE_DOC_MIME_TYPE) {
-    return { ok: false, error: "Only Google Docs are supported; this file is not a Google Doc." };
+  const { name, mimeType, shortcutDetails } = parsed.value;
+  const targetId = shortcutDetails?.targetId;
+  if (mimeType === GOOGLE_SHORTCUT_MIME_TYPE && targetId === undefined) {
+    return {
+      ok: false,
+      error: "Only Google Docs are supported; this shortcut's target is not available.",
+    };
   }
-  return { ok: true, value: { name: parsed.value.name } };
+  const isShortcut = mimeType === GOOGLE_SHORTCUT_MIME_TYPE && targetId !== undefined;
+  const effectiveMimeType = isShortcut ? shortcutDetails?.targetMimeType : mimeType;
+  if (effectiveMimeType !== GOOGLE_DOC_MIME_TYPE) {
+    const subject = isShortcut ? "this shortcut points to" : "this file is";
+    return {
+      ok: false,
+      error: `Only Google Docs are supported; ${subject} ${describeMimeType(effectiveMimeType)}.`,
+    };
+  }
+  return { ok: true, value: { name, docId: isShortcut ? targetId : id } };
 }
 
 type ToolResult = ReturnType<typeof textResult>;
@@ -68,9 +86,9 @@ async function loadDoc(
   ctx: unknown,
   id: string,
 ): Promise<GoogleResult<{ name: string | undefined; tabs: RenderedTab[] }>> {
-  const meta = await fetchDocMetadata(sdk, ctx, `${DRIVE_FILES_URL}/${encodeURIComponent(id)}`);
+  const meta = await fetchDocMetadata(sdk, ctx, id);
   if (!meta.ok) return meta;
-  const fetched = await fetchDocumentTabs(sdk, ctx, id);
+  const fetched = await fetchDocumentTabs(sdk, ctx, meta.value.docId);
   if (!fetched.ok) return fetched;
   return { ok: true, value: { name: meta.value.name, tabs: renderTabs(fetched.value) } };
 }

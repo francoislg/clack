@@ -176,7 +176,7 @@ A plugin SHALL be able to declare a connection-gated tool shareable in a thread,
 - **THEN** nothing is recorded
 
 #### Scenario: Non-shareable tool
-- **WHEN** a granted user's turn runs `search_docs`
+- **WHEN** a granted user's turn runs `search_drive`
 - **THEN** nothing is recorded
 
 #### Scenario: Read through another grantor
@@ -196,7 +196,7 @@ A call of a shareable tool whose parsed resource id has a grant on the session w
 
 #### Scenario: Search stays private
 - **WHEN** a turn in that thread has no usable grant of its own
-- **THEN** `search_docs` is not registered in any mode
+- **THEN** `search_drive` is not registered in any mode
 
 #### Scenario: Granted user reads a shared Doc
 - **WHEN** a user with their own grant calls their full `read_doc` for a Doc another user's grant covers in the thread

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { parseToolResult } from "../../../plugins-sdk/testHelpers.js";
-import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE } from "../constants.js";
+import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
 import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
 import type { DocsTab } from "./docsSchema.js";
@@ -22,7 +22,9 @@ vi.mock("./docParts.js", async (importOriginal) => ({
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1AbC-def_GHIjklmnop";
-const META_URL = `${DRIVE_FILES_URL}/${DOC_ID}?fields=id,name,mimeType&supportsAllDrives=true`;
+const META_URL = `${DRIVE_FILES_URL}/${DOC_ID}?fields=id,name,mimeType,shortcutDetails(targetId,targetMimeType)&supportsAllDrives=true`;
+const SHEET_MIME_TYPE = "application/vnd.google-apps.spreadsheet";
+const TARGET_ID = "1TargetDoc_qrstuvwxyz";
 const DOC_LINK = `https://docs.google.com/document/d/${DOC_ID}/edit?tab=t.link`;
 
 function jsonResponse(body: unknown, status = 200) {
@@ -125,7 +127,63 @@ describe("read_doc", () => {
     const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
     expect(result.isError).toBe(true);
     expect(parseToolResult(result)).toEqual({
-      error: "Only Google Docs are supported; this file is not a Google Doc.",
+      error: "Only Google Docs are supported; this file is a PDF.",
+    });
+    expect(fetchDocumentTabs).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Google Sheet, naming it", async () => {
+    fetch.mockResolvedValueOnce(jsonResponse({ ...DOC_META, mimeType: SHEET_MIME_TYPE }));
+    const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
+    expect(result.isError).toBe(true);
+    expect(parseToolResult(result)).toEqual({
+      error: "Only Google Docs are supported; this file is a Google Sheet.",
+    });
+    expect(fetchDocumentTabs).not.toHaveBeenCalled();
+  });
+
+  it("reads the target Doc of a shortcut", async () => {
+    fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...DOC_META,
+        mimeType: GOOGLE_SHORTCUT_MIME_TYPE,
+        shortcutDetails: { targetId: TARGET_ID, targetMimeType: GOOGLE_DOC_MIME_TYPE },
+      }),
+    );
+    vi.mocked(renderWholeDoc).mockReturnValueOnce("# Whole doc");
+    const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
+    expect(fetch).toHaveBeenCalledWith(CTX, "google", META_URL);
+    expect(fetchDocumentTabs).toHaveBeenCalledWith({ connections: { fetch } }, CTX, TARGET_ID);
+    expect(result.isError).toBeFalsy();
+    expect(parseToolResult(result)).toEqual({
+      id: DOC_ID,
+      name: "Roadmap",
+      markdown: "# Whole doc",
+    });
+  });
+
+  it("refuses a shortcut to a Google Sheet, naming its target", async () => {
+    fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...DOC_META,
+        mimeType: GOOGLE_SHORTCUT_MIME_TYPE,
+        shortcutDetails: { targetId: TARGET_ID, targetMimeType: SHEET_MIME_TYPE },
+      }),
+    );
+    const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
+    expect(result.isError).toBe(true);
+    expect(parseToolResult(result)).toEqual({
+      error: "Only Google Docs are supported; this shortcut points to a Google Sheet.",
+    });
+    expect(fetchDocumentTabs).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shortcut whose target is not available", async () => {
+    fetch.mockResolvedValueOnce(jsonResponse({ ...DOC_META, mimeType: GOOGLE_SHORTCUT_MIME_TYPE }));
+    const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
+    expect(result.isError).toBe(true);
+    expect(parseToolResult(result)).toEqual({
+      error: "Only Google Docs are supported; this shortcut's target is not available.",
     });
     expect(fetchDocumentTabs).not.toHaveBeenCalled();
   });

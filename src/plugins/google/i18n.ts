@@ -1,7 +1,7 @@
 export const GOOGLE_DICTIONARY = {
   en: {
     "feature.docs": "Google Docs (read)",
-    "label.search_docs": "Searching Google Docs for {query}",
+    "label.search_drive": "Searching Google Drive for {query|files}",
     "label.read_doc": "Reading Google Doc {doc}",
     "owner.empty_domain":
       "The google plugin is enabled but `workspaceDomain` is empty in data/plugins/google/config.json, so it stays off.",
@@ -18,7 +18,7 @@ export const GOOGLE_DICTIONARY = {
   },
   fr: {
     "feature.docs": "Google Docs (lecture)",
-    "label.search_docs": "Recherche dans Google Docs : {query}",
+    "label.search_drive": "Recherche dans Google Drive : {query|fichiers}",
     "label.read_doc": "Lecture du document Google {doc}",
     "owner.empty_domain":
       "Le plugin google est activé, mais `workspaceDomain` est vide dans data/plugins/google/config.json : il reste désactivé.",
