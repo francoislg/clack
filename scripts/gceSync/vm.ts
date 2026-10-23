@@ -84,11 +84,13 @@ export async function runSsh(target: VmTarget, command: string, input?: string):
 }
 
 /**
- * Pipes `producer`'s stdout into `consumer`'s stdin and waits for both. A consumer that exits
- * first kills the producer, which would otherwise block forever on a pipe nobody drains. The
- * failure reported is the consumer's when it ended the transfer, ssh's otherwise.
+ * Pipes `producer`'s stdout into `consumer`'s stdin and waits for both. A consumer that fails
+ * while the producer runs kills it, since it would otherwise block forever on a pipe nobody
+ * drains; a consumer that succeeds first (tar stops at the end-of-archive marker) lets the
+ * producer close on its own. The failure reported is the consumer's when it ended the transfer,
+ * ssh's otherwise.
  */
-async function runTransfer(
+export async function runTransfer(
   producer: ChildProcess,
   consumer: ChildProcess,
   ssh: ChildProcess,
@@ -96,8 +98,8 @@ async function runTransfer(
   consumer.stdin?.on("error", () => {});
   if (producer.stdout && consumer.stdin) producer.stdout.pipe(consumer.stdin);
   let consumerEndedFirst = false;
-  consumer.once("close", () => {
-    if (producer.exitCode === null && producer.signalCode === null) {
+  consumer.once("close", (code) => {
+    if (code !== 0 && producer.exitCode === null && producer.signalCode === null) {
       consumerEndedFirst = true;
       producer.kill();
     }
