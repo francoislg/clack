@@ -12,6 +12,7 @@ import {
   type ConnectionStatus,
   type ConversationKind,
 } from "../connections/gate.js";
+import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import { getFeature, getProvider, type RegisteredFeature } from "../connections/registry.js";
 import { connectionsEnabled } from "../connections/secretsKey.js";
 import { getConnection, type ConnectionGrant } from "../connections/store.js";
@@ -144,6 +145,7 @@ export interface TurnConnectionDeps {
   getConnection: typeof getConnection;
   getFeature: typeof getFeature;
   connectionsEnabled: () => boolean;
+  connectionServerFeatureIds: () => Set<string>;
 }
 
 const defaultTurnConnectionDeps: TurnConnectionDeps = {
@@ -151,6 +153,7 @@ const defaultTurnConnectionDeps: TurnConnectionDeps = {
   getConnection,
   getFeature,
   connectionsEnabled: () => connectionsEnabled(),
+  connectionServerFeatureIds: () => connectionServerFeatureIds(),
 };
 
 function hasRequester(input: TurnConnectionInput): boolean {
@@ -173,9 +176,12 @@ async function resolveConversation(
   return info ? conversationKind(info) : "channel";
 }
 
-/** Every feature id a loaded plugin tool requires. */
-function requiredFeatureIds(plugins: readonly PluginLoadResult[]): Set<string> {
-  const ids = new Set<string>();
+/** Every feature id a loaded plugin tool or a connection-bound MCP server requires. */
+function requiredFeatureIds(
+  plugins: readonly PluginLoadResult[],
+  deps: Pick<TurnConnectionDeps, "connectionServerFeatureIds">,
+): Set<string> {
+  const ids = new Set(deps.connectionServerFeatureIds());
   for (const plugin of plugins) {
     for (const tool of plugin.tools) {
       if (tool.requiresConnection) ids.add(tool.requiresConnection.feature);
@@ -185,18 +191,19 @@ function requiredFeatureIds(plugins: readonly PluginLoadResult[]): Set<string> {
 }
 
 /**
- * An addressed turn whose requester can use every connection feature the plugins' tools
- * require, with no shared resources.
+ * An addressed turn whose requester can use every connection feature the plugins' tools and
+ * the connection-bound MCP servers require, with no shared resources.
  */
 export function everyConnectionFeatureAccess(
   requesterId: string,
   plugins: readonly PluginLoadResult[],
+  deps: Pick<TurnConnectionDeps, "connectionServerFeatureIds"> = defaultTurnConnectionDeps,
 ): TurnConnectionAccess {
   return {
     requesterId,
     conversation: "dm",
     addressed: true,
-    usableFeatures: requiredFeatureIds(plugins),
+    usableFeatures: requiredFeatureIds(plugins, deps),
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
@@ -306,7 +313,7 @@ export async function resolveTurnConnections(
   const requesterId = input.userId;
   const conversation = await resolveConversation(input, deps);
   const addressed = input.addressed;
-  const featureIds = requiredFeatureIds(plugins);
+  const featureIds = requiredFeatureIds(plugins, deps);
   if (featureIds.size === 0 || !deps.connectionsEnabled()) {
     return {
       requesterId,

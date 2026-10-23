@@ -9,11 +9,20 @@ import {
   buildRoleChain,
   resolveTopicFiles as defaultResolveTopicFiles,
 } from "../../cascadingConfigResolver.js";
-import { recordMcpAttach as defaultRecordMcpAttach } from "../../sessions.js";
+import {
+  addPrivateAttachedServer as defaultAddPrivateAttachedServer,
+  recordMcpAttach as defaultRecordMcpAttach,
+} from "../../sessions.js";
 import type { McpAttachHistoryEntry } from "../../sessions.js";
 import type { AttachResult, McpServerManager } from "../../claude/mcpServerManager.js";
 import { logger } from "../../logger.js";
 import { buildVirtualDefaults as defaultBuildVirtualDefaults } from "../../instructions.js";
+import {
+  connectionServerConfig as defaultConnectionServerConfig,
+  isConnectionServer as defaultIsConnectionServer,
+  resolveConnectionServer as defaultResolveConnectionServer,
+} from "../../connections/mcpServers.js";
+import { getProvider as defaultGetProvider } from "../../connections/registry.js";
 
 /**
  * Append a single entry to the session's `mcpAttachHistory` and persist. Swallows errors
@@ -36,6 +45,11 @@ export interface AttachIntegrationDeps {
   resolveTopicFiles: typeof defaultResolveTopicFiles;
   recordMcpAttach: typeof defaultRecordMcpAttach;
   buildVirtualDefaults: typeof defaultBuildVirtualDefaults;
+  isConnectionServer: typeof defaultIsConnectionServer;
+  resolveConnectionServer: typeof defaultResolveConnectionServer;
+  connectionServerConfig: typeof defaultConnectionServerConfig;
+  addPrivateAttachedServer: typeof defaultAddPrivateAttachedServer;
+  getProvider: typeof defaultGetProvider;
 }
 
 export const defaultAttachIntegrationDeps: AttachIntegrationDeps = {
@@ -43,6 +57,11 @@ export const defaultAttachIntegrationDeps: AttachIntegrationDeps = {
   resolveTopicFiles: defaultResolveTopicFiles,
   recordMcpAttach: defaultRecordMcpAttach,
   buildVirtualDefaults: defaultBuildVirtualDefaults,
+  isConnectionServer: defaultIsConnectionServer,
+  resolveConnectionServer: defaultResolveConnectionServer,
+  connectionServerConfig: defaultConnectionServerConfig,
+  addPrivateAttachedServer: defaultAddPrivateAttachedServer,
+  getProvider: defaultGetProvider,
 };
 
 const TOOLS_NOTE = [
@@ -137,6 +156,7 @@ function createAttachRun(
   };
 
   return {
+    ctx,
     deps,
     manager,
     name,
@@ -263,6 +283,54 @@ async function handleUnregistered(run: AttachRun): Promise<ToolResult> {
 }
 
 /**
+ * A connection-bound server acts with the requester's own access token, so it attaches only
+ * for a requester whose connection makes its feature usable this turn. The token goes into the
+ * config at attach time only, and the attach is recorded on the requester's private
+ * conversation, never on the session's `attachedIntegrations`, so no other turn replays it.
+ */
+async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
+  const { ctx, deps, manager, name } = run;
+  const sessionId = ctx.session.sessionId;
+  const server = deps.resolveConnectionServer(name);
+  if (!server)
+    return run.reportAttachFailure("it is not available (its configuration is invalid).", false);
+
+  const requesterId = ctx.connectionAccess?.requesterId ?? null;
+  if (!requesterId || !ctx.connectionAccess?.usableFeatures.has(server.feature)) {
+    const provider = deps.getProvider(server.provider)?.spec.label ?? server.provider;
+    logger.info(`mcp.attach sessionId=${sessionId} name=${name} outcome=connection_unavailable`);
+    return errorResult(
+      `Failed to attach ${name}: it is available only when the person who connected ${provider} asks Clack directly, with a usable ${provider} connection. ${RETRY_WILL_NOT_HELP}`,
+    );
+  }
+
+  const result = await manager.attachConnectionServer(name, () =>
+    deps.connectionServerConfig(server, requesterId),
+  );
+  if (!result.ok) return run.reportAttachFailure(result.error, result.retryable);
+  if (result.alreadyLive) {
+    return run.reportNoop(
+      `Integration already attached: ${name}. No additional action taken.`,
+      "duplicate",
+    );
+  }
+
+  logger.info(`mcp.attach sessionId=${sessionId} name=${name} outcome=ok connection=true`);
+  manager.recordTopicAttached(name);
+  await appendAttachHistory(sessionId, deps.recordMcpAttach, {
+    name,
+    outcome: "ok",
+    timestamp: Date.now(),
+  });
+  try {
+    await deps.addPrivateAttachedServer(sessionId, requesterId, name);
+  } catch (error) {
+    logger.warn(`Failed to record private attach of '${name}': ${errorMessage(error)}`);
+  }
+  return plainTextResult(run.attachedText(true, run.resolveInstructions()));
+}
+
+/**
  * Dynamic MCP attach tool. Claude calls `attach_integration({ name })` when a
  * question matches one of the non-always-on integrations listed in the catalog
  * (see `src/claude/integrationsCatalog.ts`). Liveness is the manager's call:
@@ -305,6 +373,8 @@ export function createAttachIntegrationTool(
         );
       }
       const run = createAttachRun(ctx, deps, manager, name);
+
+      if (deps.isConnectionServer(name)) return handleConnectionServer(run);
 
       // Checked BEFORE the registry lookup: pre-attached names (e.g. plugin topics from
       // a cron spec) need not exist in the integrations registry.

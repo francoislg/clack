@@ -20,10 +20,11 @@ import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from ".
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { join } from "node:path";
 import { getDownloadsDir, type Config, type McpServerRegistry } from "../config.js";
-import { resolveEffectiveRegistry } from "../mcp.js";
+import { resolveEffectiveRegistry, type ConnectionMcpServer } from "../mcp.js";
 import { getLoadedPluginIntegrations } from "../plugins-core/state.js";
 import { logger } from "../logger.js";
 import type { SessionContext } from "../sessions.js";
+import type { ConnectionServerConfig } from "../connections/mcpServers.js";
 
 vi.mock("../mcp.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../mcp.js")>()),
@@ -770,6 +771,350 @@ describe("McpServerManager", () => {
     });
   });
 
+  describe("attachConnectionServer", () => {
+    const TOKEN = "tok-secret-123";
+    const NEW_TOKEN = "tok-secret-456";
+    const NOW = 1_800_000_000_000;
+    const EXPIRES_IN = 600_000;
+
+    function tokenConfig(token: string): McpServerConfig {
+      return {
+        type: "http",
+        url: "https://mcp.example.com/mcp",
+        headers: { Authorization: `Bearer ${token}` },
+      };
+    }
+
+    const connected = (name: string): McpServerStatus => ({ name, status: "connected" });
+
+    let warn: MockInstance<typeof logger.warn>;
+    let info: MockInstance<typeof logger.info>;
+    let error: MockInstance<typeof logger.error>;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      info = vi.spyOn(logger, "info").mockImplementation(() => {});
+      error = vi.spyOn(logger, "error").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function loggedNothingContaining(secret: string): void {
+      for (const spy of [warn, info, error]) {
+        for (const call of spy.mock.calls) {
+          for (const arg of call) {
+            assert.ok(!JSON.stringify(arg ?? null).includes(secret), "a log line holds the token");
+          }
+        }
+      }
+    }
+
+    it("sends the token config and refreshes it one minute before expiry", async () => {
+      const setMcpServers = okSetMcpServers();
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig
+        .mockResolvedValueOnce({
+          ok: true,
+          config: tokenConfig(TOKEN),
+          expiresAt: NOW + EXPIRES_IN,
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          config: tokenConfig(NEW_TOKEN),
+          expiresAt: NOW + 2 * EXPIRES_IN,
+        });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers, status);
+
+      const result = await manager.attachConnectionServer("gmail", getConfig);
+
+      assert.deepEqual(result, { ok: true, alreadyLive: false });
+      expect(setMcpServers).toHaveBeenCalledWith({
+        clack: BASELINE_CLACK,
+        gmail: tokenConfig(TOKEN),
+      });
+      assert.equal(vi.getTimerCount(), 1);
+
+      await vi.advanceTimersByTimeAsync(EXPIRES_IN - 60_000 - 1);
+      expect(getConfig).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(getConfig).toHaveBeenCalledTimes(2);
+      expect(setMcpServers).toHaveBeenLastCalledWith({
+        clack: BASELINE_CLACK,
+        gmail: tokenConfig(NEW_TOKEN),
+      });
+      assert.equal(vi.getTimerCount(), 1);
+      manager.dispose();
+    });
+
+    it("keeps the current config when the refresh fails and logs without the token", async () => {
+      const setMcpServers = okSetMcpServers();
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig
+        .mockResolvedValueOnce({
+          ok: true,
+          config: tokenConfig(TOKEN),
+          expiresAt: NOW + EXPIRES_IN,
+        })
+        .mockResolvedValueOnce({ ok: false, error: "expired" });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers, status);
+
+      await manager.attachConnectionServer("gmail", getConfig);
+      await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+
+      expect(getConfig).toHaveBeenCalledTimes(2);
+      expect(setMcpServers).toHaveBeenCalledTimes(1);
+      assert.equal(vi.getTimerCount(), 0);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'gmail'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("expired"));
+      loggedNothingContaining(TOKEN);
+    });
+
+    it("a second attach of a live server sends the new token and re-arms from its expiry", async () => {
+      const setMcpServers = okSetMcpServers();
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const first = vi.fn<() => Promise<ConnectionServerConfig>>();
+      first.mockResolvedValue({
+        ok: true,
+        config: tokenConfig(TOKEN),
+        expiresAt: NOW + EXPIRES_IN,
+      });
+      const second = vi.fn<() => Promise<ConnectionServerConfig>>();
+      second
+        .mockResolvedValueOnce({
+          ok: true,
+          config: tokenConfig(NEW_TOKEN),
+          expiresAt: NOW + 2 * EXPIRES_IN,
+        })
+        .mockResolvedValue({
+          ok: true,
+          config: tokenConfig(NEW_TOKEN),
+          expiresAt: NOW + 10 * EXPIRES_IN,
+        });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers, status);
+
+      await manager.attachConnectionServer("gmail", first);
+      const result = await manager.attachConnectionServer("gmail", second);
+
+      assert.deepEqual(result, { ok: true, alreadyLive: true });
+      expect(setMcpServers).toHaveBeenLastCalledWith({
+        clack: BASELINE_CLACK,
+        gmail: tokenConfig(NEW_TOKEN),
+      });
+      assert.equal(vi.getTimerCount(), 1);
+
+      await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+      expect(second).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+      expect(second).toHaveBeenCalledTimes(2);
+      expect(first).toHaveBeenCalledTimes(1);
+      manager.dispose();
+    });
+
+    it("waits 30 s before refreshing again when the refresh returns a near-expired token", async () => {
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig.mockResolvedValue({
+        ok: true,
+        config: tokenConfig(TOKEN),
+        expiresAt: NOW + EXPIRES_IN,
+      });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(okSetMcpServers(), status);
+
+      await manager.attachConnectionServer("gmail", getConfig);
+      await vi.advanceTimersByTimeAsync(EXPIRES_IN - 60_000);
+      expect(getConfig).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(getConfig).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(getConfig).toHaveBeenCalledTimes(3);
+      manager.dispose();
+    });
+
+    it("dispose before the timer stops the refresh", async () => {
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig.mockResolvedValue({
+        ok: true,
+        config: tokenConfig(TOKEN),
+        expiresAt: NOW + EXPIRES_IN,
+      });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(okSetMcpServers(), status);
+
+      await manager.attachConnectionServer("gmail", getConfig);
+      manager.dispose();
+      await vi.advanceTimersByTimeAsync(2 * EXPIRES_IN);
+
+      expect(getConfig).toHaveBeenCalledTimes(1);
+      assert.equal(vi.getTimerCount(), 0);
+    });
+
+    describe("a refresh whose send fails retries after 30 s", () => {
+      const failures: [string, (fn: Mock<SetMcpServersFn>) => void][] = [
+        [
+          "when setMcpServers rejects",
+          (fn) => {
+            fn.mockRejectedValueOnce(new Error("transport closed"));
+          },
+        ],
+        [
+          "when setMcpServers reports an error for the server",
+          (fn) => {
+            fn.mockResolvedValueOnce({ added: [], removed: [], errors: { gmail: "401" } });
+          },
+        ],
+      ];
+
+      it.each(failures)("%s", async (_label, failSend) => {
+        const setMcpServers = okSetMcpServers();
+        const status = vi.fn<McpServerStatusFn>();
+        status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+        const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+        getConfig
+          .mockResolvedValueOnce({
+            ok: true,
+            config: tokenConfig(TOKEN),
+            expiresAt: NOW + EXPIRES_IN,
+          })
+          .mockResolvedValue({
+            ok: true,
+            config: tokenConfig(NEW_TOKEN),
+            expiresAt: NOW + 10 * EXPIRES_IN,
+          });
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.bind(setMcpServers, status);
+
+        await manager.attachConnectionServer("gmail", getConfig);
+        failSend(setMcpServers);
+        await vi.advanceTimersByTimeAsync(EXPIRES_IN - 60_000);
+        expect(getConfig).toHaveBeenCalledTimes(2);
+
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(getConfig).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(getConfig).toHaveBeenCalledTimes(3);
+        loggedNothingContaining(NEW_TOKEN);
+        manager.dispose();
+      });
+    });
+
+    it("after dispose returns an error without building a config or sending", async () => {
+      const setMcpServers = okSetMcpServers();
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(
+        setMcpServers,
+        vi.fn<McpServerStatusFn>(async () => []),
+      );
+      manager.dispose();
+
+      const result = await manager.attachConnectionServer("gmail", getConfig);
+
+      assert.deepEqual(result, { ok: false, error: "the run has ended", retryable: false });
+      expect(getConfig).not.toHaveBeenCalled();
+      expect(setMcpServers).not.toHaveBeenCalled();
+    });
+
+    it("dispose while the config is being built sends nothing afterward", async () => {
+      const setMcpServers = okSetMcpServers();
+      let resolve: (value: ConnectionServerConfig) => void = () => {};
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          }),
+      );
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(
+        setMcpServers,
+        vi.fn<McpServerStatusFn>(async () => []),
+      );
+
+      const pending = manager.attachConnectionServer("gmail", getConfig);
+      manager.dispose();
+      resolve({ ok: true, config: tokenConfig(TOKEN), expiresAt: NOW + EXPIRES_IN });
+      const result = await pending;
+
+      assert.deepEqual(result, { ok: false, error: "the run has ended", retryable: false });
+      expect(setMcpServers).not.toHaveBeenCalled();
+      assert.equal(vi.getTimerCount(), 0);
+    });
+
+    it("returns a retryable error and sends nothing when the first config can't be built", async () => {
+      const setMcpServers = okSetMcpServers();
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig.mockResolvedValue({ ok: false, error: "not_connected" });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(
+        setMcpServers,
+        vi.fn<McpServerStatusFn>(async () => []),
+      );
+
+      const result = await manager.attachConnectionServer("gmail", getConfig);
+
+      assert.deepEqual(result, { ok: false, error: "not_connected", retryable: true });
+      expect(setMcpServers).not.toHaveBeenCalled();
+      assert.equal(vi.getTimerCount(), 0);
+    });
+
+    it("a failed attach logs nothing holding the token and arms no refresh", async () => {
+      const setMcpServers = vi.fn<SetMcpServersFn>(async () => ({
+        added: [],
+        removed: [],
+        errors: { gmail: "401 Unauthorized", other: "boom" },
+      }));
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig.mockResolvedValue({
+        ok: true,
+        config: tokenConfig(TOKEN),
+        expiresAt: NOW + EXPIRES_IN,
+      });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers);
+
+      const result = await manager.attachConnectionServer("gmail", getConfig);
+
+      assert.equal(result.ok, false);
+      assert.equal(vi.getTimerCount(), 0);
+      loggedNothingContaining(TOKEN);
+    });
+
+    it("succeeds when the server reports connected after the send", async () => {
+      // A transport's non-fatal SSE GET error leaves the server `connected`.
+      const status = vi.fn<McpServerStatusFn>();
+      status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+      const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+      getConfig.mockResolvedValue({
+        ok: true,
+        config: tokenConfig(TOKEN),
+        expiresAt: NOW + EXPIRES_IN,
+      });
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(okSetMcpServers(), status);
+
+      const result = await manager.attachConnectionServer("gmail", getConfig);
+
+      assert.deepEqual(result, { ok: true, alreadyLive: false });
+      assert.deepEqual(manager.attachedNames(), ["gmail"]);
+      manager.dispose();
+    });
+  });
+
   describe("registry queries", () => {
     it("knowsServer reflects registry entries", () => {
       const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
@@ -821,6 +1166,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
         name === "metabase" || name === "sentry" ? stdioCfg(name) : undefined,
       ),
       ensureSessionDownloadsDir: vi.fn(async (id: string) => `/downloads/${id}`),
+      getConnectionServer: vi.fn(() => undefined),
       ...overrides,
     };
   }
@@ -981,6 +1327,126 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       github: { ...stdioCfg("github"), env: { OUT: expected } },
     });
     assert.ok(warn.mock.calls.some((c) => String(c[0]).includes("ENOSPC")));
+  });
+
+  describe("connection-bound servers", () => {
+    const gmailEntry = (): ConnectionMcpServer => ({
+      feature: "google:gmail",
+      config: {
+        type: "http",
+        url: "https://gmail.example.com/mcp",
+        headers: { Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}" },
+      },
+      redactResults: true,
+    });
+
+    const connectionDeps = (entry: ConnectionMcpServer = gmailEntry()): McpSessionSetupDeps =>
+      makeDeps({
+        getConnectionServer: vi.fn((name: string) => (name === "gmail" ? entry : undefined)),
+        loadMcpServer: vi.fn(async () => undefined),
+      });
+
+    describe.each([
+      {
+        label: "alwaysLoad on a connection-bound server",
+        alwaysLoad: true,
+        topics: [],
+        text: "alwaysLoad is ignored",
+      },
+      {
+        label: "a pre-attached topic naming a connection-bound server",
+        alwaysLoad: false,
+        topics: ["gmail"],
+        text: "not pre-loaded",
+      },
+    ])("warns once per mcp.json load about $label", ({ alwaysLoad, topics, text }) => {
+      beforeEach(() => {
+        vi.mocked(resolveEffectiveRegistry).mockReturnValue({
+          registry: { ...REGISTRY, gmail: { alwaysLoad, description: "Gmail" } },
+          unmapped: [],
+        });
+      });
+
+      const countWarnings = (warn: MockInstance<typeof logger.warn>): number =>
+        warn.mock.calls.filter((c) => String(c[0]).includes(text)).length;
+
+      it("warns once across turns with the same loaded entry", async () => {
+        const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+        const deps = connectionDeps();
+
+        await prepareMcpSession(makeSetupSession(), config, topics, deps);
+        await prepareMcpSession(makeSetupSession(), config, topics, deps);
+
+        assert.equal(countWarnings(warn), 1);
+      });
+
+      it("warns again for the entry of a new load", async () => {
+        const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+        await prepareMcpSession(makeSetupSession(), config, topics, connectionDeps());
+        await prepareMcpSession(makeSetupSession(), config, topics, connectionDeps());
+
+        assert.equal(countWarnings(warn), 2);
+      });
+    });
+
+    it("warns that alwaysLoad is ignored and keeps the server out of the session start", async () => {
+      vi.mocked(resolveEffectiveRegistry).mockReturnValue({
+        registry: { ...REGISTRY, gmail: { alwaysLoad: true, description: "Gmail" } },
+        unmapped: [],
+      });
+      const deps = connectionDeps();
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const setup = await prepareMcpSession(makeSetupSession(), config, [], deps);
+      const result = completeSessionStart(setup, { clack: BASELINE_CLACK });
+
+      expect(deps.getConnectionServer).toHaveBeenCalledWith("gmail");
+      const warnings = warn.mock.calls.map((c) => String(c[0]));
+      assert.equal(warnings.filter((w) => w.includes("'gmail'")).length, 1);
+      assert.ok(warnings.some((w) => w.includes("alwaysLoad is ignored")));
+      assert.ok(!("gmail" in setup.alwaysOnExternals));
+      assert.ok(!("gmail" in setup.preAttached));
+      assert.ok(!("gmail" in result));
+    });
+
+    it("warns that a pre-attached connection-bound server is not pre-loaded", async () => {
+      vi.mocked(resolveEffectiveRegistry).mockReturnValue({
+        registry: { ...REGISTRY, gmail: { alwaysLoad: false, description: "Gmail" } },
+        unmapped: [],
+      });
+      const deps = connectionDeps();
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const setup = await prepareMcpSession(makeSetupSession(), config, ["gmail"], deps);
+      const result = completeSessionStart(setup, { clack: BASELINE_CLACK });
+
+      const warnings = warn.mock.calls.map((c) => String(c[0]));
+      assert.equal(warnings.filter((w) => w.includes("'gmail'")).length, 1);
+      assert.ok(warnings.some((w) => w.includes("not pre-loaded")));
+      expect(deps.loadMcpServer).not.toHaveBeenCalledWith("gmail");
+      assert.ok(!("gmail" in setup.alwaysOnExternals));
+      assert.ok(!("gmail" in setup.preAttached));
+      assert.ok(!("gmail" in result));
+    });
+
+    it("keeps a persisted connection-bound attachment without loading it", async () => {
+      vi.mocked(resolveEffectiveRegistry).mockReturnValue({
+        registry: { ...REGISTRY, gmail: { alwaysLoad: false, description: "Gmail" } },
+        unmapped: [],
+      });
+      const deps = connectionDeps();
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const setup = await prepareMcpSession(
+        makeSetupSession({ attachedIntegrations: ["gone", "gmail"] }),
+        config,
+        [],
+        deps,
+      );
+
+      expect(deps.loadMcpServer).not.toHaveBeenCalledWith("gmail");
+      assert.ok(!("gmail" in setup.resumedAttached));
+      expect(deps.updateSession).toHaveBeenCalledWith("s1", { attachedIntegrations: ["gmail"] });
+      assert.ok(!warn.mock.calls.some((c) => String(c[0]).includes("'gmail'")));
+    });
   });
 
   it("gives the manager the session downloads dir for later attaches", async () => {

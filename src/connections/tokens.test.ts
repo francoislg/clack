@@ -37,6 +37,7 @@ vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
 
 const KEY = Buffer.alloc(32, 1);
 const START = new Date("2026-10-21T12:00:00.000Z");
+const HOUR_MS = 3600 * 1000;
 
 function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
   return {
@@ -80,6 +81,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-1",
+      expiresAt: START.getTime() + HOUR_MS,
     });
     const [provider, params, passedDeps] = vi.mocked(postTokenEndpoint).mock.calls[0] ?? [];
     expect(provider).toBe("google");
@@ -105,6 +107,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-1",
+      expiresAt: START.getTime() + HOUR_MS,
     });
     expect(encryptSecret).toHaveBeenCalledWith("refresh-2", KEY, "U1|google");
     expect(updateConnectionSecret).toHaveBeenCalledWith("U1", "google", sealed);
@@ -121,6 +124,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-1",
+      expiresAt: START.getTime() + HOUR_MS,
     });
   });
 
@@ -133,6 +137,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-1",
+      expiresAt: START.getTime() + HOUR_MS,
     });
     expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
 
@@ -140,6 +145,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-2",
+      expiresAt: START.getTime() + (3600 - 60) * 1000 + HOUR_MS,
     });
     expect(postTokenEndpoint).toHaveBeenCalledTimes(2);
   });
@@ -155,8 +161,8 @@ describe("getAccessToken", () => {
     const second = getAccessToken("U1", "google", deps);
     resolve(tokenResponse("access-1"));
     await expect(Promise.all([first, second])).resolves.toEqual([
-      { ok: true, token: "access-1" },
-      { ok: true, token: "access-1" },
+      { ok: true, token: "access-1", expiresAt: START.getTime() + HOUR_MS },
+      { ok: true, token: "access-1", expiresAt: START.getTime() + HOUR_MS },
     ]);
     expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
   });
@@ -208,6 +214,7 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-2",
+      expiresAt: START.getTime() + 2 * HOUR_MS,
     });
     expect(refreshTokensSent()).toEqual(["refresh-1", "refresh-2"]);
   });
@@ -325,6 +332,30 @@ describe("getAccessToken", () => {
     await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
       ok: true,
       token: "access-2",
+      expiresAt: START.getTime() + HOUR_MS,
     });
+  });
+
+  it("returns expiresAt as now + expires_in after a refresh", async () => {
+    vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse("access-1", 1800));
+    const result = await getAccessToken("U1", "google", deps);
+    expect(result).toEqual({
+      ok: true,
+      token: "access-1",
+      expiresAt: START.getTime() + 1800 * 1000,
+    });
+  });
+
+  it("returns the cached token's expiresAt on a cache hit", async () => {
+    vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse("access-1", 1800));
+    await getAccessToken("U1", "google", deps);
+
+    vi.advanceTimersByTime(600 * 1000);
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+      expiresAt: START.getTime() + 1800 * 1000,
+    });
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
   });
 });

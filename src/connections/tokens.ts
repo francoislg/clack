@@ -26,7 +26,7 @@ const REFRESH_MARGIN_MS = 60_000;
 const DEFAULT_EXPIRES_IN_SECONDS = 3600;
 
 export type AccessTokenResult =
-  | { ok: true; token: string }
+  | { ok: true; token: string; expiresAt: number }
   | { ok: false; reason: "no_grant" | "expired" };
 
 interface CachedToken {
@@ -91,14 +91,12 @@ async function refresh(
   }
   registerSecret(response.access_token);
   const expiresIn = response.expires_in ?? DEFAULT_EXPIRES_IN_SECONDS;
-  cache.set(cacheKey, {
-    token: response.access_token,
-    expiresAt: now + expiresIn * 1000,
-  });
+  const expiresAt = now + expiresIn * 1000;
+  cache.set(cacheKey, { token: response.access_token, expiresAt });
   if (response.refresh_token) {
     await persistRotatedRefreshToken(userId, providerKey, response.refresh_token, key);
   }
-  return { ok: true, token: response.access_token };
+  return { ok: true, token: response.access_token, expiresAt };
 }
 
 async function persistRotatedRefreshToken(
@@ -136,7 +134,7 @@ export async function getAccessToken(
   const key = connectionKey(userId, providerKey);
   const cached = cache.get(key);
   if (cached && now < cached.expiresAt - REFRESH_MARGIN_MS)
-    return { ok: true, token: cached.token };
+    return { ok: true, token: cached.token, expiresAt: cached.expiresAt };
 
   const running = inflight.get(key);
   if (running) return running;

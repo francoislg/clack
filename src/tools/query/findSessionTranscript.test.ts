@@ -406,6 +406,43 @@ describe("fetchSessionTranscript", () => {
         ]);
       });
 
+      it("shows a connection-bound MCP server's call in full to its requester only", async () => {
+        const mcpCall = {
+          tool: "mcp__acme__get_issue",
+          args: { issue: "ACME-1" },
+          result: { content: "[redacted]" },
+          timestamp: 1080,
+          connection: true as const,
+        };
+        const file = makeSessionFile({
+          messages: [
+            {
+              role: "assistant",
+              ts: 1100,
+              text: "A1",
+              toolCalls: [mcpCall],
+              requesterId: "U002",
+            },
+          ],
+        });
+        const readCalls = async (caller: string) => {
+          const deps = makeDeps({ "sess-1": file }, { C001: false }, new Set());
+          const result = await fetchSessionTranscript(
+            makeCtx(caller),
+            { sessionId: "sess-1", offset: 0, limit: 20 },
+            deps,
+          );
+          if ("error" in result) return assert.fail(result.error);
+          const msg = result.messages[0];
+          if (msg?.role !== "assistant") return assert.fail("expected an assistant turn");
+          return msg.toolCalls;
+        };
+        expect(await readCalls("U002")).toEqual([mcpCall]);
+        expect(await readCalls("U001")).toEqual([
+          { tool: "mcp__acme__get_issue", timestamp: 1080 },
+        ]);
+      });
+
       it("shows a turn's connection record only to that turn's requester", async () => {
         const connections = {
           addressed: true,

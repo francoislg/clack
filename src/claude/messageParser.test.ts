@@ -827,6 +827,66 @@ describe("ClaudeMessageParser", () => {
     });
   });
 
+  describe("connection-bound MCP server calls", () => {
+    async function recordCalls(
+      servers: ReadonlyMap<string, { redactResults: boolean }>,
+      toolNames: string[],
+    ) {
+      const parser = new ClaudeMessageParser(undefined, new Map(), new Set(), servers);
+      await parser.process(
+        assistantMsg(
+          toolNames.map((name, i) => ({ type: "tool_use", id: `tu_${i}`, name, input: {} })),
+        ),
+      );
+      const parsed = await parser.process(
+        userMsg(
+          toolNames.map((_, i) => ({
+            type: "tool_result",
+            tool_use_id: `tu_${i}`,
+            content: "issue body",
+          })),
+        ),
+      );
+      return parsed.completedToolCalls;
+    }
+
+    it("tags a call to the server's tool and records its result as [redacted]", async () => {
+      const [call] = await recordCalls(new Map([["acme", { redactResults: true }]]), [
+        "mcp__acme__get_issue",
+      ]);
+
+      assert.equal(call.connection, true);
+      assert.deepEqual(call.result, { content: "[redacted]" });
+    });
+
+    it("tags the call but keeps the result when the server opts out of redaction", async () => {
+      const [call] = await recordCalls(new Map([["acme", { redactResults: false }]]), [
+        "mcp__acme__get_issue",
+      ]);
+
+      assert.equal(call.connection, true);
+      assert.deepEqual(call.result, { content: "issue body" });
+    });
+
+    it("leaves a server whose name only starts with a mapped server's name untouched", async () => {
+      const [call] = await recordCalls(new Map([["acme", { redactResults: true }]]), [
+        "mcp__acmex__get_issue",
+      ]);
+
+      assert.equal("connection" in call, false);
+      assert.deepEqual(call.result, { content: "issue body" });
+    });
+
+    it("leaves calls to servers not in the map untouched", async () => {
+      const [call] = await recordCalls(new Map([["acme", { redactResults: true }]]), [
+        "mcp__other__get_issue",
+      ]);
+
+      assert.equal("connection" in call, false);
+      assert.deepEqual(call.result, { content: "issue body" });
+    });
+  });
+
   describe("redaction", () => {
     const SECRET = "tok_parserTestSecret_0123456789abcdef";
 

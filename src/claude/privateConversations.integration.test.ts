@@ -243,6 +243,7 @@ describe("private conversations — two requesters in one channel thread", () =>
     vi.mocked(getAccessToken).mockImplementation(async (userId) => ({
       ok: true,
       token: `token-${userId}`,
+      expiresAt: 1_800_000_000_000,
     }));
   });
 

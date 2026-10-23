@@ -1,0 +1,134 @@
+## Purpose
+
+MCP servers bound to a user connection: a remote server declared in `data/mcp.json` without credentials that acts with the requester's own access token, reachable only in that requester's addressed turns.
+
+## ADDED Requirements
+
+### Requirement: Connection-bound server declaration
+A remote (`http` or `sse`) `data/mcp.json` entry MAY declare `connection: "<plugin>:<feature>"`. Its headers MAY reference `${CLACK_CONNECTION_TOKEN}`, which env substitution SHALL leave literal. A malformed `connection` value or `connection` on a stdio entry SHALL fail the `mcp.json` load. The `${CLACK_CONNECTION_TOKEN}` placeholder SHALL be refused in an entry without `connection`.
+
+#### Scenario: Declared server
+- **WHEN** `mcp.json` declares `acme` as `{ "type": "http", "url": "https://mcp.acme.example/mcp", "connection": "acme-plugin:workspace", "headers": { "Authorization": "Bearer ${CLACK_CONNECTION_TOKEN}" } }`
+- **THEN** the load succeeds and the header keeps the placeholder
+
+#### Scenario: Placeholder without a connection
+- **WHEN** an entry without `connection` references `${CLACK_CONNECTION_TOKEN}`
+- **THEN** the `mcp.json` load fails naming the entry
+
+#### Scenario: Connection on a stdio entry
+- **WHEN** a stdio entry declares `connection`
+- **THEN** the `mcp.json` load fails naming the entry
+
+#### Scenario: Malformed connection value
+- **WHEN** a remote entry declares `connection: "workspace"` (no `<plugin>:` prefix)
+- **THEN** the `mcp.json` load fails naming the entry
+
+### Requirement: Connection-bound server target
+A connection-bound server SHALL be usable only when its feature is registered and its URL is https with a host in the feature's provider `apiHosts`. Otherwise it SHALL be unavailable in every turn, and the reason SHALL be logged once per load.
+
+#### Scenario: Host outside the provider's apiHosts
+- **WHEN** the entry's URL host is not in the provider's `apiHosts`
+- **THEN** the server is never attachable and a warning names the entry and host
+
+#### Scenario: Feature not registered
+- **WHEN** no plugin registers the entry's feature
+- **THEN** the server is never attachable and a warning names the entry and feature
+
+#### Scenario: Non-https URL
+- **WHEN** a connection-bound entry declares an `http://` URL
+- **THEN** the server is never attachable and a warning names the entry
+
+### Requirement: Availability limited to the requester's addressed turns
+A connection-bound server SHALL be listed in the integrations catalog and attachable only in an addressed turn whose requester's grant makes its feature usable. In any other turn it SHALL be neither listed nor attachable, and `attach_integration` on it SHALL return an error naming why.
+
+#### Scenario: Granted requester asks Clack
+- **WHEN** a user whose grant makes `acme-plugin:workspace` usable mentions Clack
+- **THEN** the catalog lists `acme` and `attach_integration("acme")` attaches it
+
+#### Scenario: Another user in the same thread
+- **WHEN** a user without that grant mentions Clack in the thread where the granted user attached `acme`
+- **THEN** `acme` is not listed, not attached, and `attach_integration("acme")` is refused
+
+#### Scenario: Unaddressed turn of the granted user
+- **WHEN** an auto-respond rule answers a message of the granted user that did not address Clack
+- **THEN** `acme` is not listed and not attached
+
+#### Scenario: Addressed turn without a usable grant
+- **WHEN** a user whose grant for the feature is expired mentions Clack
+- **THEN** `acme` is not listed and the feature's connect stub is registered
+
+#### Scenario: Scheduled run
+- **WHEN** a scheduled job created by the granted user fires
+- **THEN** `acme` is not listed and not attached
+
+### Requirement: Token injected at attach time only
+Attaching a connection-bound server SHALL replace `${CLACK_CONNECTION_TOKEN}` with a fresh access token from the requester's grant and attach it through the session's dynamic server set. A connection-bound server SHALL never be part of the session-start server set, nor be always-on or pre-attached.
+
+#### Scenario: Attach sends the requester's token
+- **WHEN** `attach_integration("acme")` runs in the granted user's turn
+- **THEN** the dynamic server set holds `acme` with `Authorization: Bearer <that user's access token>`
+
+#### Scenario: Registry entry marked always-on
+- **WHEN** the registry declares `acme` with `alwaysLoad: true`
+- **THEN** `acme` is still absent from the session-start server set and a warning is logged
+
+#### Scenario: Named as a pre-attached topic
+- **WHEN** a scheduled job's `attachedTopics` names `acme`
+- **THEN** `acme` is absent from the session-start server set and a warning is logged
+
+#### Scenario: Token unavailable
+- **WHEN** the access token cannot be obtained (refresh fails)
+- **THEN** the attach fails with an error and no server is added
+
+### Requirement: Per-requester attachment
+A successful attach SHALL be recorded on the requester's private conversation entry for the thread, never on the session's attached integrations. At the start of each later addressed turn of that requester with a usable grant, the server SHALL be re-attached with a fresh token. It SHALL NOT be attached in any other turn.
+
+#### Scenario: Requester's next turn
+- **WHEN** the granted user replies to Clack in the thread after attaching `acme`
+- **THEN** `acme` is attached for that turn with a fresh token, without a new `attach_integration` call
+
+#### Scenario: Session attachments stay clean
+- **WHEN** the granted user attaches `acme`
+- **THEN** the session's attached integrations do not list `acme`
+
+#### Scenario: Grant expired since the attach
+- **WHEN** the granted user's grant expired after they attached `acme` and they mention Clack again
+- **THEN** `acme` is not attached and the connect stub is registered
+
+#### Scenario: Second granted user in the same thread
+- **WHEN** user A attached `acme`, and user B, with their own usable grant for the feature, mentions Clack in the same thread
+- **THEN** B's turn does not attach `acme` until B attaches it, and B's attach carries B's own token, never A's
+
+### Requirement: Token kept fresh during a turn
+While a turn runs with a connection-bound server attached, core SHALL re-attach it with a refreshed token before the current token's expiry, and stop doing so when the turn ends.
+
+#### Scenario: Turn outlives the token
+- **WHEN** a turn is still running one minute before the attached token expires
+- **THEN** the server is re-attached with a new token and later calls use it
+
+#### Scenario: Refresh fails mid-turn
+- **WHEN** the in-turn refresh fails
+- **THEN** the server keeps its current token, the failure is logged, and the turn continues
+
+#### Scenario: Turn ends before the refresh
+- **WHEN** the turn ends before the refresh is due
+- **THEN** no re-attach or token refresh happens afterward
+
+### Requirement: Privacy of connection-bound server calls
+Calls to a connection-bound server's tools SHALL be recorded with `connection: true` and their results as `[redacted]` unless the entry declares `redactResults: false`. Its access tokens SHALL be registered for redaction, and server status configs SHALL never be logged.
+
+#### Scenario: Session file after a call
+- **WHEN** Claude calls `mcp__acme__get_issue` and the session is persisted
+- **THEN** the stored call has `connection: true` and its result is `[redacted]`
+
+#### Scenario: Entry opts out of redaction
+- **WHEN** the `mcp.json` entry declares `redactResults: false` and Claude calls one of its tools
+- **THEN** the stored call has `connection: true` and its result is kept
+
+#### Scenario: Transcript read by another user
+- **WHEN** another user asks for the session transcript
+- **THEN** the `mcp__acme__*` calls show only their tool name and timestamp
+
+#### Scenario: Token in logs
+- **WHEN** an attach fails and its error is logged
+- **THEN** the log line holds no access token

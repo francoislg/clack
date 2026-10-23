@@ -159,8 +159,11 @@ import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
 import { createLoadSkillTool as createWorkerLoadSkillTool } from "./worker/loadSkill.js";
 import { isChannellessChannelId } from "../channelless.js";
 import { withCallContext, type CallContextEntry } from "../connections/callContext.js";
+import { connectionServerFeatureIds } from "../connections/mcpServers.js";
+import { getFeature } from "../connections/registry.js";
 import { errorResult, textResult } from "./helpers.js";
 import {
+  connectionToolVerdict,
   NO_CONNECTION_ACCESS,
   pluginServerLoadedAtStart,
   pluginToolTurnVerdict,
@@ -784,6 +787,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const connectionNotes = new Set<string>();
   const access = ctx.connectionAccess ?? NO_CONNECTION_ACCESS;
   const pluginResults = getLoadedPlugins().results;
+  const serverFeatureIds = connectionServerFeatureIds();
   const turnInput: PluginToolTurnInput = {
     role: ctx.role,
     ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
@@ -877,6 +881,17 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         connectionNotes.add(verdict.note);
       }
       if (verdict.sharedIds) pushRegisteredTool(registered, verdict.sharedIds);
+    }
+    // Connection-bound MCP servers acting with this plugin's features: the server itself is
+    // attached separately, so only the connect stub or prompt note lands here.
+    for (const featureId of serverFeatureIds) {
+      if (getFeature(featureId)?.ownerPlugin !== plugin.name) continue;
+      const verdict = connectionToolVerdict(featureId, access);
+      if (verdict.kind === "stub") {
+        pushConnectStub(verdict.stubName, verdict.message);
+      } else if (verdict.kind === "absent" && verdict.note) {
+        connectionNotes.add(verdict.note);
+      }
     }
 
     const defaultTools = byServerKey.get(undefined) ?? [];

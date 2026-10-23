@@ -54,6 +54,7 @@ const privateConversationZod: z.ZodType<PrivateConversation> = z.object({
   userId: z.string(),
   sdkSessionId: z.string().optional(),
   lastSeenThreadTs: z.string().optional(),
+  attachedServers: z.array(z.string()).optional().catch(undefined),
 });
 
 /** Keeps the well-formed private-conversation entries; undefined when none survive. */
@@ -1123,19 +1124,56 @@ export function updatePrivateConversation(
   userId: string,
   update: { sdkSessionId?: string | null; lastSeenThreadTs?: string },
 ): Promise<SessionContext | null> {
+  return withPrivateConversationEntry(sessionId, userId, (existing) => {
+    const { sdkSessionId: currentSdkSessionId, ...rest } = existing;
+    const sdkSessionId =
+      update.sdkSessionId === undefined ? currentSdkSessionId : (update.sdkSessionId ?? undefined);
+    const entry: PrivateConversation =
+      sdkSessionId === undefined ? rest : { ...rest, sdkSessionId };
+    if (update.lastSeenThreadTs !== undefined) entry.lastSeenThreadTs = update.lastSeenThreadTs;
+    return entry;
+  });
+}
+
+/**
+ * Read-modify-write of one requester's private conversation entry (`{ userId }` when absent)
+ * inside the session lock. `mutate` returns the entry to write, or null to leave the session
+ * unchanged. Returns null if the session no longer exists (evicted).
+ */
+function withPrivateConversationEntry(
+  sessionId: string,
+  userId: string,
+  mutate: (entry: PrivateConversation) => PrivateConversation | null,
+): Promise<SessionContext | null> {
   return withSessionLock(sessionId, async () => {
     const session = await getSession(sessionId);
     if (!session) return null;
     const existing = session.privateConversations?.find((c) => c.userId === userId) ?? {
       userId,
     };
-    const entry: PrivateConversation = { ...existing };
-    if (update.sdkSessionId === null) delete entry.sdkSessionId;
-    else if (update.sdkSessionId !== undefined) entry.sdkSessionId = update.sdkSessionId;
-    if (update.lastSeenThreadTs !== undefined) entry.lastSeenThreadTs = update.lastSeenThreadTs;
+    const entry = mutate(existing);
+    if (entry === null) return session;
     return updateSessionUnlocked(sessionId, {
       privateConversations: withPrivateConversation(session.privateConversations, entry),
     });
+  });
+}
+
+/**
+ * Add `name` to one requester's private conversation `attachedServers` (deduped), starting the
+ * entry as `{ userId }` when absent. Other users' entries and the session's
+ * `attachedIntegrations` are never touched. Read-modify-write inside the session lock. Returns
+ * null if the session no longer exists (evicted).
+ */
+export function addPrivateAttachedServer(
+  sessionId: string,
+  userId: string,
+  name: string,
+): Promise<SessionContext | null> {
+  return withPrivateConversationEntry(sessionId, userId, (existing) => {
+    const current = existing.attachedServers ?? [];
+    if (current.includes(name)) return null;
+    return { ...existing, attachedServers: [...current, name] };
   });
 }
 

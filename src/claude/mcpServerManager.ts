@@ -4,7 +4,10 @@ import { getDownloadsDir, type Config, type McpServerRegistry } from "../config.
 import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from "../tools/types.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
+import type { ConnectionServerConfig } from "../connections/mcpServers.js";
 import {
+  getConnectionMcpServers,
+  type ConnectionMcpServer,
   getConfiguredMcpServerNames as defaultGetConfiguredMcpServerNames,
   loadAlwaysOnMcpServers as defaultLoadAlwaysOnMcpServers,
   loadMcpServer as defaultLoadMcpServer,
@@ -21,6 +24,13 @@ import type { SessionContext } from "../sessions.js";
 const PENDING_SETTLE_INTERVAL_MS = 500;
 /** Re-reads before a still-`pending` server counts as a failed attach (about 5 s). */
 const PENDING_SETTLE_MAX_READS = 10;
+/**
+ * A connection-bound server's config is rebuilt this long before its token expires. Matches the
+ * token cache's refresh margin (`src/connections/tokens.ts`), so the rebuild gets a new token.
+ */
+const CONNECTION_REFRESH_LEAD_MS = 60_000;
+/** Shortest wait before a refresh, so a token source returning a near-expired token never spins. */
+const MIN_CONNECTION_REFRESH_DELAY_MS = 30_000;
 
 /** `alreadyLive` is true when the server was connected and no SDK action was needed. */
 export interface AttachSuccess {
@@ -41,6 +51,8 @@ export interface AttachFailure {
 }
 
 export type AttachResult = AttachSuccess | AttachFailure;
+
+const RUN_ENDED: AttachFailure = { ok: false, error: "the run has ended", retryable: false };
 
 type ServerStatus = McpServerStatus["status"];
 
@@ -110,7 +122,7 @@ export class McpServerManager {
    * payload snapshots `attached`, so overlapping attaches would drop each other's
    * server — every attach waits for the previous one to finish.
    */
-  private attachQueue: Promise<AttachResult | undefined> = Promise.resolve(undefined);
+  private attachQueue: Promise<void> = Promise.resolve();
   /**
    * Per-session map of integration name → SDK server config for plugin-self-declared
    * integrations (those with gated plugin tools but no `data/mcp.json` entry).
@@ -118,6 +130,10 @@ export class McpServerManager {
    * when `loadMcpServer` returns null so the same `attach()` path can be used.
    */
   private integrationServers: Record<string, McpServerConfig> = {};
+  /** One pending token refresh per connection-bound server. */
+  private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Set by `dispose()`; a refresh that fires afterwards does nothing. */
+  private disposed = false;
 
   constructor(
     /**
@@ -281,9 +297,35 @@ export class McpServerManager {
    * nothing. Attaches run one at a time per manager.
    */
   attach(name: string, rawConfig?: McpServerConfig): Promise<AttachResult> {
-    const run = this.attachQueue.then(() => this.attachNow(name, rawConfig));
-    this.attachQueue = run.catch(() => undefined);
+    return this.enqueue(() => this.attachNow(name, rawConfig));
+  }
+
+  /** Run `task` on the attach queue, after every earlier queued task settles. */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.attachQueue.then(task);
+    this.attachQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
+  }
+
+  /**
+   * Send the full server set with `name` set to `config`, logging other servers' errors.
+   * Returns the SDK's error for `name`, or the message of a thrown call.
+   */
+  private async callSetMcpServers(
+    fn: SetMcpServersFn,
+    name: string,
+    config: McpServerConfig,
+  ): Promise<{ thrown: false; sdkError?: string } | { thrown: true; error: string }> {
+    try {
+      const result = await fn({ ...this.sessionStart, ...this.attached, [name]: config });
+      logOtherServerErrors(name, result.errors);
+      return { thrown: false, sdkError: result.errors?.[name] };
+    } catch (error) {
+      return { thrown: true, error: errorMessage(error) };
+    }
   }
 
   private async attachNow(name: string, rawConfig?: McpServerConfig): Promise<AttachResult> {
@@ -373,14 +415,9 @@ export class McpServerManager {
       };
     }
 
-    let sdkError: string | undefined;
-    try {
-      const result = await fn({ ...this.sessionStart, ...this.attached, [name]: config });
-      sdkError = result.errors?.[name];
-      logOtherServerErrors(name, result.errors);
-    } catch (error) {
-      return { ok: false, error: errorMessage(error), retryable: true };
-    }
+    const sent = await this.callSetMcpServers(fn, name, config);
+    if (sent.thrown) return { ok: false, error: sent.error, retryable: true };
+    const sdkError = sent.sdkError;
 
     const after: StatusRead = statusReadable
       ? await this.settle(name, await this.readStatus(name))
@@ -391,6 +428,114 @@ export class McpServerManager {
   private record(name: string, config: McpServerConfig): void {
     if (name in this.sessionStart) return;
     this.attached[name] = config;
+  }
+
+  /**
+   * Attach a connection-bound server with a config `getConfig` builds from the requester's fresh
+   * token, then keep it fresh: re-attach with a new config one minute before the token expires.
+   */
+  async attachConnectionServer(
+    name: string,
+    getConfig: () => Promise<ConnectionServerConfig>,
+  ): Promise<AttachResult> {
+    if (this.disposed) return RUN_ENDED;
+    const built = await this.buildConnectionConfig(getConfig);
+    if (this.disposed) return RUN_ENDED;
+    if (!built.ok) return { ok: false, error: built.error, retryable: true };
+    const result = await this.attach(name, built.config);
+    if (!result.ok) return result;
+    // A live server keeps the config it was attached with; send it the new one so the
+    // live config and the refresh timer match.
+    let sent = true;
+    if (result.alreadyLive && !this.isInSessionStart(name)) {
+      sent = await this.queueRefreshedSend(name, this.resolveConfig(built.config));
+    }
+    this.armRefresh(name, getConfig, sent ? built.expiresAt : null);
+    return result;
+  }
+
+  /** Stop every pending token refresh; called when the run ends. */
+  dispose(): void {
+    this.disposed = true;
+    for (const timer of this.refreshTimers.values()) clearTimeout(timer);
+    this.refreshTimers.clear();
+  }
+
+  private async buildConnectionConfig(
+    getConfig: () => Promise<ConnectionServerConfig>,
+  ): Promise<ConnectionServerConfig> {
+    try {
+      return await getConfig();
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  private armRefresh(
+    name: string,
+    getConfig: () => Promise<ConnectionServerConfig>,
+    expiresAt: number | null,
+  ): void {
+    if (this.disposed) return;
+    const existing = this.refreshTimers.get(name);
+    if (existing) clearTimeout(existing);
+    // `null`: the last send failed, so retry soon instead of waiting for the token's expiry.
+    const delay =
+      expiresAt === null
+        ? MIN_CONNECTION_REFRESH_DELAY_MS
+        : Math.max(
+            MIN_CONNECTION_REFRESH_DELAY_MS,
+            expiresAt - CONNECTION_REFRESH_LEAD_MS - Date.now(),
+          );
+    const timer = setTimeout(() => {
+      this.refreshTimers.delete(name);
+      void this.refreshConnectionServer(name, getConfig);
+    }, delay);
+    this.refreshTimers.set(name, timer);
+  }
+
+  /** Rebuild `name`'s config from a fresh token and send the full server set with it. */
+  private async refreshConnectionServer(
+    name: string,
+    getConfig: () => Promise<ConnectionServerConfig>,
+  ): Promise<void> {
+    if (this.disposed) return;
+    const built = await this.buildConnectionConfig(getConfig);
+    if (this.disposed) return;
+    if (!built.ok) {
+      logger.warn(
+        `Token refresh for MCP server '${name}' failed; keeping its current config: ${built.error}`,
+      );
+      return;
+    }
+    const sent = await this.queueRefreshedSend(name, this.resolveConfig(built.config));
+    this.armRefresh(name, getConfig, sent ? built.expiresAt : null);
+  }
+
+  /** Run `sendRefreshed` on the attach queue so it never interleaves with an attach. */
+  private queueRefreshedSend(name: string, config: McpServerConfig): Promise<boolean> {
+    return this.enqueue(() => this.sendRefreshed(name, config));
+  }
+
+  /** True when `setMcpServers` took the refreshed config with no error for `name`. */
+  private async sendRefreshed(name: string, config: McpServerConfig): Promise<boolean> {
+    if (this.disposed) return false;
+    const fn = this.setMcpServersFn;
+    if (!fn) {
+      logger.warn(`setMcpServers not bound; cannot send the refreshed config of '${name}'`);
+      return false;
+    }
+    this.attached[name] = config;
+    const sent = await this.callSetMcpServers(fn, name, config);
+    if (sent.thrown) {
+      logger.warn(`Sending the refreshed config of MCP server '${name}' failed: ${sent.error}`);
+      return false;
+    }
+    if (sent.sdkError) {
+      logger.warn(`setMcpServers reported an error for refreshed '${name}': ${sent.sdkError}`);
+      return false;
+    }
+    return true;
   }
 }
 
@@ -404,6 +549,8 @@ export interface McpSessionSetupDeps {
   loadMcpServer: typeof defaultLoadMcpServer;
   updateSession: typeof defaultUpdateSession;
   ensureSessionDownloadsDir: (sessionId: string) => Promise<string>;
+  /** The loaded connection-bound entry `name`, the same object until mcp.json reloads. */
+  getConnectionServer: (name: string) => ConnectionMcpServer | undefined;
 }
 
 export const defaultMcpSessionSetupDeps: McpSessionSetupDeps = {
@@ -412,7 +559,22 @@ export const defaultMcpSessionSetupDeps: McpSessionSetupDeps = {
   loadMcpServer: defaultLoadMcpServer,
   updateSession: defaultUpdateSession,
   ensureSessionDownloadsDir: (id) => ensureOwnerFolder("downloads", id),
+  getConnectionServer: (name) => getConnectionMcpServers()[name],
 };
+
+const warnedAlwaysLoad = new WeakSet<ConnectionMcpServer>();
+const warnedPreAttached = new WeakSet<ConnectionMcpServer>();
+
+/** Warn once per loaded entry: `prepareMcpSession` runs every turn. */
+function warnOncePerLoad(
+  warned: WeakSet<ConnectionMcpServer>,
+  server: ConnectionMcpServer,
+  message: string,
+): void {
+  if (warned.has(server)) return;
+  warned.add(server);
+  logger.warn(message);
+}
 
 export interface McpSessionSetup {
   /** Manager owning the session's MCP-server lifecycle. */
@@ -469,6 +631,18 @@ export async function prepareMcpSession(
       `Could not create the session downloads folder ${downloadsDir}: ${errorMessage(error)}`,
     );
   }
+  // A connection-bound server attaches only on request, carrying the requester's token:
+  // `loadAlwaysOnMcpServers` never returns it, so an `alwaysLoad` entry naming one is ignored.
+  for (const [name, entry] of Object.entries(registry)) {
+    const server = entry.alwaysLoad ? deps.getConnectionServer(name) : undefined;
+    if (server) {
+      warnOncePerLoad(
+        warnedAlwaysLoad,
+        server,
+        `MCP server '${name}' is bound to a user connection and attaches only on request; alwaysLoad is ignored`,
+      );
+    }
+  }
   const alwaysOnExternals = resolveSessionPlaceholdersAll(
     (await deps.loadAlwaysOnMcpServers(registry)) ?? {},
     downloadsDir,
@@ -485,6 +659,11 @@ export async function prepareMcpSession(
   for (const name of persisted) {
     if (!(name in registry)) {
       stale.push(name);
+      continue;
+    }
+    // A connection-bound server is never pre-loaded: it re-attaches on request with a fresh token.
+    if (deps.getConnectionServer(name)) {
+      kept.push(name);
       continue;
     }
     try {
@@ -514,6 +693,15 @@ export async function prepareMcpSession(
   const preAttached: Record<string, McpServerConfig> = {};
   for (const name of preAttachedTopics) {
     if (!(name in registry) || name in alwaysOnExternals || name in resumedAttached) continue;
+    const server = deps.getConnectionServer(name);
+    if (server) {
+      warnOncePerLoad(
+        warnedPreAttached,
+        server,
+        `MCP server '${name}' named by a pre-attached topic is bound to a user connection and is not pre-loaded; it attaches only on request`,
+      );
+      continue;
+    }
     try {
       const cfg = await deps.loadMcpServer(name);
       if (cfg) preAttached[name] = resolveSessionPlaceholders(cfg, downloadsDir);

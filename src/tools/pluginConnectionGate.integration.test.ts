@@ -11,7 +11,8 @@ import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import { resolveTurnConnections, type TurnConnectionDeps } from "./pluginConnectionGate.js";
 
-// The real registry and gate decide; only the grant store and the channel lookup are stubbed.
+// The real registry and gate decide; only the grant store, the channel lookup and the
+// connection-bound MCP server list (none) are stubbed.
 
 const GOOGLE = stub<PluginLoadResult>({
   name: "google",
@@ -74,6 +75,7 @@ describe("resolveTurnConnections with the real registry and gate", () => {
       getConnection: vi.fn<TurnConnectionDeps["getConnection"]>(async () => stored),
       getFeature,
       connectionsEnabled: () => true,
+      connectionServerFeatureIds: () => new Set(),
     };
   });
 

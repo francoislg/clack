@@ -22,6 +22,7 @@ import {
   deleteSession,
   isReactionSession,
   updatePrivateConversation,
+  addPrivateAttachedServer,
 } from "./sessions.js";
 import type { SessionContext, SessionAssistantMessage } from "./sessions.js";
 import type { SessionUsage } from "./claude/usage.js";
@@ -1007,6 +1008,70 @@ describe("privateConversations persistence", () => {
       { userId: "U2", sdkSessionId: "sdk-u2" },
       { userId: "U1" },
     ]);
+  });
+
+  it("round-trips entries with and without attachedServers on cold load", async () => {
+    const id = "C722-7200-0003-UOWN-7200000000003";
+    const withServers = {
+      userId: "U1",
+      sdkSessionId: "sdk-1",
+      attachedServers: ["gmail", "drive"],
+    };
+    const without = { userId: "U2", sdkSessionId: "sdk-2" };
+    writeColdSession(id, [withServers, without]);
+    const loaded = await getSession(id);
+    assert.deepEqual(loaded?.privateConversations, [withServers, without]);
+  });
+
+  it("keeps an entry whose attachedServers is malformed, dropping only that field", async () => {
+    const id = "C723-7200-0004-UOWN-7200000000004";
+    writeColdSession(id, [{ userId: "U1", sdkSessionId: "sdk-1", attachedServers: [42] }]);
+    const loaded = await getSession(id);
+    assert.deepEqual(loaded?.privateConversations, [
+      { userId: "U1", sdkSessionId: "sdk-1", attachedServers: undefined },
+    ]);
+  });
+
+  describe("addPrivateAttachedServer", () => {
+    it("creates the entry when missing and adds the server", async () => {
+      const session = await newSession();
+      await addPrivateAttachedServer(session.sessionId, "U1", "gmail");
+      const loaded = await getSession(session.sessionId);
+      assert.deepEqual(loaded?.privateConversations, [
+        { userId: "U1", attachedServers: ["gmail"] },
+      ]);
+    });
+
+    it("appends to an existing entry, keeping its other fields, and dedupes", async () => {
+      const session = await newSession();
+      await updatePrivateConversation(session.sessionId, "U1", { sdkSessionId: "sdk-a" });
+      await addPrivateAttachedServer(session.sessionId, "U1", "gmail");
+      await addPrivateAttachedServer(session.sessionId, "U1", "drive");
+      await addPrivateAttachedServer(session.sessionId, "U1", "gmail");
+      const loaded = await getSession(session.sessionId);
+      assert.deepEqual(loaded?.privateConversations, [
+        { userId: "U1", sdkSessionId: "sdk-a", attachedServers: ["gmail", "drive"] },
+      ]);
+    });
+
+    it("leaves other users' entries and attachedIntegrations untouched", async () => {
+      const session = await newSession();
+      await updateSession(session.sessionId, {
+        attachedIntegrations: ["metabase"],
+        privateConversations: [{ userId: "U2", sdkSessionId: "sdk-u2", attachedServers: ["x"] }],
+      });
+      await addPrivateAttachedServer(session.sessionId, "U1", "gmail");
+      const loaded = await getSession(session.sessionId);
+      assert.deepEqual(loaded?.attachedIntegrations, ["metabase"]);
+      assert.deepEqual(loaded?.privateConversations, [
+        { userId: "U2", sdkSessionId: "sdk-u2", attachedServers: ["x"] },
+        { userId: "U1", attachedServers: ["gmail"] },
+      ]);
+    });
+
+    it("returns null for a missing session", async () => {
+      assert.equal(await addPrivateAttachedServer("C999-0-0-UX-0", "U1", "gmail"), null);
+    });
   });
 });
 

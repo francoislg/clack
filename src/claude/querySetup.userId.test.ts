@@ -71,6 +71,18 @@ vi.mock("../tools/server.js", () => ({
   })),
 }));
 
+vi.mock("../mcp.js", () => ({
+  getConnectionMcpServers: vi.fn(() => ({})),
+}));
+
+vi.mock("../connections/mcpServers.js", () => ({
+  registryForTurn: vi.fn((registry: unknown) => registry),
+}));
+
+vi.mock("./connectionServerTurn.js", () => ({
+  reattachConnectionServers: vi.fn(async () => {}),
+}));
+
 vi.mock("../tools/pluginConnectionGate.js", () => ({
   resolveTurnConnections: vi.fn(),
 }));

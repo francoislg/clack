@@ -55,16 +55,34 @@ const GATED = registeredTool({
 });
 
 describe("everyConnectionFeatureAccess", () => {
+  let featureDeps: {
+    connectionServerFeatureIds: ReturnType<
+      typeof vi.fn<TurnConnectionDeps["connectionServerFeatureIds"]>
+    >;
+  };
+
+  beforeEach(() => {
+    featureDeps = {
+      connectionServerFeatureIds: vi.fn<TurnConnectionDeps["connectionServerFeatureIds"]>(
+        () => new Set(),
+      ),
+    };
+  });
+
   it("makes every feature a plugin tool requires usable, addressed, with no shared resources", () => {
-    const access = everyConnectionFeatureAccess("U1", [
-      plugin("google", [GATED, registeredTool({ name: "plain" })]),
-      plugin("acme", [
-        registeredTool({
-          name: "list_items",
-          requiresConnection: { provider: "acme", feature: "acme:items" },
-        }),
-      ]),
-    ]);
+    const access = everyConnectionFeatureAccess(
+      "U1",
+      [
+        plugin("google", [GATED, registeredTool({ name: "plain" })]),
+        plugin("acme", [
+          registeredTool({
+            name: "list_items",
+            requiresConnection: { provider: "acme", feature: "acme:items" },
+          }),
+        ]),
+      ],
+      featureDeps,
+    );
 
     expect(access).toEqual({
       requesterId: "U1",
@@ -75,6 +93,15 @@ describe("everyConnectionFeatureAccess", () => {
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
     });
+  });
+
+  it("also makes every feature a connection-bound MCP server requires usable", () => {
+    featureDeps.connectionServerFeatureIds.mockReturnValue(new Set(["google:gmail"]));
+
+    const access = everyConnectionFeatureAccess("U1", [plugin("google", [GATED])], featureDeps);
+
+    expect(featureDeps.connectionServerFeatureIds).toHaveBeenCalled();
+    expect(access.usableFeatures).toEqual(new Set(["google:gmail", "google:docs"]));
   });
 });
 
@@ -93,6 +120,9 @@ describe("resolveTurnConnections", () => {
       getConnection: vi.fn<TurnConnectionDeps["getConnection"]>(async () => GRANT),
       getFeature: vi.fn<TurnConnectionDeps["getFeature"]>(() => FEATURE),
       connectionsEnabled: vi.fn<TurnConnectionDeps["connectionsEnabled"]>(() => true),
+      connectionServerFeatureIds: vi.fn<TurnConnectionDeps["connectionServerFeatureIds"]>(
+        () => new Set(),
+      ),
     };
     vi.mocked(connectionStatus).mockReset().mockReturnValue("usable");
   });
@@ -156,6 +186,23 @@ describe("resolveTurnConnections", () => {
       featureStatus: new Map([["google:docs", "usable"]]),
       unusableSharedResources: new Map(),
     });
+  });
+
+  it("resolves a feature named only by a connection-bound MCP server", async () => {
+    const gmail: RegisteredFeature = { ...FEATURE, id: "google:gmail", key: "gmail" };
+    deps.connectionServerFeatureIds.mockReturnValue(new Set(["google:gmail"]));
+    deps.getFeature.mockImplementation((id) => (id === "google:gmail" ? gmail : undefined));
+
+    const access = await resolveTurnConnections(
+      { ...input, slackClient: createSlackClientMock() },
+      [plugin("google", [registeredTool({ name: "plain" })])],
+      deps,
+    );
+
+    expect(deps.getFeature).toHaveBeenCalledWith("google:gmail");
+    expect(deps.getConnection).toHaveBeenCalledWith("U1", "google");
+    expect(access.featureStatus).toEqual(new Map([["google:gmail", "usable"]]));
+    expect(access.usableFeatures).toEqual(new Set(["google:gmail"]));
   });
 
   it("leaves usableFeatures empty for an unaddressed turn", async () => {

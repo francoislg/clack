@@ -8,6 +8,14 @@
         "Authorization": "Bearer ${LINEAR_API_TOKEN}"
       }
     },
+    "acme": {
+      "type": "http",
+      "url": "https://mcp.acme.example/mcp",
+      "connection": "acme-plugin:workspace",
+      "headers": {
+        "Authorization": "Bearer ${CLACK_CONNECTION_TOKEN}"
+      }
+    },
     "sentry": {
       "command": "npx",
       "args": ["-y", "@sentry/mcp-server"],

@@ -5,6 +5,7 @@
  */
 
 import { errorMessage } from "../errors.js";
+import { isApiHostUrl } from "./apiHosts.js";
 import { lookupCallContext } from "./callContext.js";
 import { isConnectionUsable } from "./gate.js";
 import { getFeature, getProvider } from "./registry.js";
@@ -36,18 +37,6 @@ function reconnectError(label: string): ConnectionsFetchResult {
   return refuse(
     `The user's ${label} account is not connected for this feature. They can connect or reconnect it from the Home Tab's Connected accounts section.`,
   );
-}
-
-function isAllowedUrl(url: string, apiHosts: readonly string[]): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:") return false;
-  const host = parsed.hostname.toLowerCase();
-  return apiHosts.some((allowed) => allowed.toLowerCase() === host);
 }
 
 export async function connectionsFetch(
@@ -88,7 +77,7 @@ export async function connectionsFetch(
     return reconnectError(label);
   }
 
-  if (!isAllowedUrl(url, provider.spec.apiHosts)) {
+  if (!isApiHostUrl(url, provider.spec.apiHosts)) {
     return refuse(
       `The URL must be https and its host one of: ${provider.spec.apiHosts.join(", ")}.`,
     );

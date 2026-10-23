@@ -31,12 +31,15 @@ import { scrub, scrubDeep } from "../secretRedaction.js";
 import { createReportStatusTool } from "./worker/reportStatus.js";
 import { withRedaction } from "./withRedaction.js";
 import {
+  connectionToolVerdict,
   NO_CONNECTION_ACCESS,
   pluginToolTurnVerdict,
   type TurnConnectionAccess,
   unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
 import { lookupCallContext } from "../connections/callContext.js";
+import { connectionServerFeatureIds } from "../connections/mcpServers.js";
+import { getFeature, type RegisteredFeature } from "../connections/registry.js";
 
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
@@ -48,8 +51,22 @@ vi.mock("./pluginConnectionGate.js", async (importOriginal) => {
   return {
     ...actual,
     pluginToolTurnVerdict: vi.fn(actual.pluginToolTurnVerdict),
+    connectionToolVerdict: vi.fn(actual.connectionToolVerdict),
     unusableSharedRefusal: vi.fn(actual.unusableSharedRefusal),
   };
+});
+vi.mock("../connections/mcpServers.js", () => ({
+  connectionServerFeatureIds: vi.fn(() => new Set<string>()),
+  isConnectionServer: vi.fn(() => false),
+  resolveConnectionServer: vi.fn(),
+  listConnectionServers: vi.fn(() => []),
+  attachableConnectionServers: vi.fn(() => []),
+  registryForTurn: vi.fn((registry: unknown) => registry),
+  connectionServerConfig: vi.fn(),
+}));
+vi.mock("../connections/registry.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../connections/registry.js")>();
+  return { ...actual, getFeature: vi.fn(actual.getFeature) };
 });
 vi.mock("../sessions.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../sessions.js")>();
@@ -61,6 +78,7 @@ vi.mock("./worker/reportStatus.js", async (importOriginal) => {
 });
 
 beforeEach(() => {
+  vi.mocked(connectionServerFeatureIds).mockReset().mockReturnValue(new Set());
   vi.mocked(scrub)
     .mockReset()
     .mockImplementation((text) => text);
@@ -887,6 +905,89 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       expect.anything(),
       NO_CONNECTION_ACCESS,
     );
+  });
+
+  describe("connection-bound MCP server features", () => {
+    const GMAIL: RegisteredFeature = {
+      id: "google:gmail",
+      provider: "google",
+      ownerPlugin: "google",
+      key: "gmail",
+      label: "Gmail",
+      scopes: ["gmail.readonly"],
+    };
+
+    beforeEach(() => {
+      vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+      vi.mocked(connectionServerFeatureIds).mockReturnValue(new Set(["google:gmail"]));
+      vi.mocked(getFeature)
+        .mockReset()
+        .mockImplementation((id) => (id === "google:gmail" ? GMAIL : undefined));
+      vi.mocked(connectionToolVerdict).mockReset();
+    });
+
+    it("puts the connect stub on the owning plugin's server when no plugin tool requires it", async () => {
+      vi.mocked(connectionToolVerdict).mockReturnValue({
+        kind: "stub",
+        stubName: "connect_google_gmail",
+        message: "connect Gmail from the Home Tab",
+      });
+      setLoadedPlugins({ results: [stubPlugin("google", [textTool("ping")])] });
+      const access = { ...DM_ACCESS, usableFeatures: new Set<string>() };
+
+      const result = buildClackTools(makeQueryCtx({ connectionAccess: access }));
+
+      expect(connectionToolVerdict).toHaveBeenCalledWith("google:gmail", access);
+      const googleNames = result.toolNames.filter((name) => name.startsWith("mcp__google__"));
+      expect(googleNames).toEqual(["mcp__google__ping", "mcp__google__connect_google_gmail"]);
+      const stubTool = defaultServerTools("google").find((t) => t.name === "connect_google_gmail");
+      assert.ok(stubTool);
+      const out = await stubTool.handler({}, {});
+      expect(out.content).toEqual([
+        { type: "text", text: JSON.stringify("connect Gmail from the Home Tab") },
+      ]);
+      expect(result.connectionNotes).toEqual([]);
+    });
+
+    it("adds the note and no stub for an unaddressed turn", () => {
+      vi.mocked(connectionToolVerdict).mockReturnValue({
+        kind: "absent",
+        note: "Gmail (Google) works when the person asks Clack directly.",
+      });
+      setLoadedPlugins({ results: [stubPlugin("google", [textTool("ping")])] });
+
+      const result = buildClackTools(
+        makeQueryCtx({
+          connectionAccess: { ...DM_ACCESS, addressed: false, usableFeatures: new Set() },
+        }),
+      );
+
+      expect(result.toolNames).not.toContain("mcp__google__connect_google_gmail");
+      expect(result.connectionNotes).toEqual([
+        "Gmail (Google) works when the person asks Clack directly.",
+      ]);
+    });
+
+    it("adds no stub and no note for a usable feature", () => {
+      vi.mocked(connectionToolVerdict).mockReturnValue({ kind: "register" });
+      setLoadedPlugins({ results: [stubPlugin("google", [textTool("ping")])] });
+
+      const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+
+      const googleNames = result.toolNames.filter((name) => name.startsWith("mcp__google__"));
+      expect(googleNames).toEqual(["mcp__google__ping"]);
+      expect(result.connectionNotes).toEqual([]);
+    });
+
+    it("skips a feature owned by another plugin", () => {
+      setLoadedPlugins({ results: [stubPlugin("acme", [textTool("ping")])] });
+
+      const result = buildClackTools(makeQueryCtx({ connectionAccess: DM_ACCESS }));
+
+      expect(getFeature).toHaveBeenCalledWith("google:gmail");
+      expect(connectionToolVerdict).not.toHaveBeenCalled();
+      expect(result.toolNames).not.toContain("mcp__acme__connect_google_gmail");
+    });
   });
 });
 

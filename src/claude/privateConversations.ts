@@ -8,6 +8,8 @@ export interface PrivateConversation {
   userId: string;
   sdkSessionId?: string;
   lastSeenThreadTs?: string;
+  /** Names of connection-bound MCP servers the owner attached in this thread. */
+  attachedServers?: string[];
 }
 
 /** The conversation fields of a session the selector reads. */

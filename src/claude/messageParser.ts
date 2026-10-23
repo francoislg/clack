@@ -193,21 +193,43 @@ export class ClaudeMessageParser {
   private pendingToolUses = new Map<string, PendingToolUse>();
   private toolRedactions: ReadonlyMap<string, ToolRedaction>;
   private connectionTools: ReadonlySet<string>;
+  private connectionServers: ReadonlyMap<string, { redactResults: boolean }>;
 
   /**
    * @param toolRedactions Declared redactions keyed by full tool name; applied to the
    *   recorded `completedToolCalls` and to the task-card `tool_start` args and `tool_end` error.
    * @param connectionTools Full names of the turn's connection-gated tools; their recorded
    *   calls carry `connection: true`.
+   * @param connectionServers Connection-bound external MCP servers keyed by server name; calls
+   *   to their `mcp__<server>__<tool>` tools carry `connection: true`, and their results are
+   *   recorded as `[redacted]` when the server's `redactResults` is true.
    */
   constructor(
     onEvent: ((event: StreamEvent) => void | Promise<void>) | undefined,
     toolRedactions: ReadonlyMap<string, ToolRedaction>,
     connectionTools: ReadonlySet<string> = new Set(),
+    connectionServers: ReadonlyMap<string, { redactResults: boolean }> = new Map(),
   ) {
     this.onEvent = onEvent;
     this.toolRedactions = toolRedactions;
     this.connectionTools = connectionTools;
+    this.connectionServers = connectionServers;
+  }
+
+  /** The connection-bound server whose `mcp__<server>__` prefix the tool name carries, if any. */
+  private connectionServerFor(toolName: string): { redactResults: boolean } | undefined {
+    if (!toolName.startsWith("mcp__")) return undefined;
+    const separator = toolName.indexOf("__", "mcp__".length);
+    if (separator === -1) return undefined;
+    return this.connectionServers.get(toolName.slice("mcp__".length, separator));
+  }
+
+  /** The tool's declared redaction, with its result redacted when its connection server says so. */
+  private redactionFor(toolName: string): ToolRedaction | undefined {
+    const declared = this.toolRedactions.get(toolName);
+    return this.connectionServerFor(toolName)?.redactResults
+      ? { ...declared, result: true }
+      : declared;
   }
 
   get lastAssistantText(): string {
@@ -323,7 +345,7 @@ export class ClaudeMessageParser {
   ): Promise<void> {
     const isError = block.is_error === true;
     const pending = this.pendingToolUses.get(block.tool_use_id);
-    const redaction = pending ? this.toolRedactions.get(pending.name) : undefined;
+    const redaction = pending ? this.redactionFor(pending.name) : undefined;
     if (pending) {
       this.pendingToolUses.delete(block.tool_use_id);
       const resultText = redactResult(redaction, () =>
@@ -334,7 +356,9 @@ export class ClaudeMessageParser {
         args: redactArgs(pending.args, redaction),
         result: isError ? { error: resultText } : { content: resultText },
         timestamp: pending.startedAt,
-        ...(this.connectionTools.has(pending.name) && { connection: true as const }),
+        ...((this.connectionTools.has(pending.name) || this.connectionServerFor(pending.name)) && {
+          connection: true as const,
+        }),
       });
     }
 

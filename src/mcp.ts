@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { execSync } from "child_process";
-import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  McpHttpServerConfig,
+  McpSSEServerConfig,
+  McpServerConfig,
+} from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import { getInstallationToken } from "./github.js";
 import { RESPONSE_RENDERING_TOPIC } from "./claude/builtinTopics.js";
 import { logger } from "./logger.js";
@@ -59,6 +64,39 @@ export interface McpRemoteConfig {
   type: "sse" | "http";
   url: string;
   headers?: Record<string, string>;
+  connection?: string;
+  redactResults?: boolean;
+}
+
+const remoteEntrySchema = z.object({
+  type: z.enum(["sse", "http"]),
+  url: z.string(),
+  headers: z.record(z.string(), z.string()).optional(),
+  connection: z
+    .string()
+    .regex(/^[a-z0-9-]+:[a-z0-9-]+$/, "connection must be `<plugin>:<feature>`")
+    .optional(),
+  redactResults: z.boolean().optional(),
+});
+
+function parseRemoteEntry(name: string, entry: unknown): z.infer<typeof remoteEntrySchema> {
+  const parsed = remoteEntrySchema.safeParse(entry);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("; ");
+    throw new Error(`MCP '${name}' is invalid: ${issues}`);
+  }
+  return parsed.data;
+}
+
+/** A remote mcp.json server that acts with the requester's own connection token. */
+export interface ConnectionMcpServer {
+  /** Feature id `<plugin>:<feature>`. */
+  feature: string;
+  /** Headers keep `${CLACK_CONNECTION_TOKEN}` literal. */
+  config: McpHttpServerConfig | McpSSEServerConfig;
+  redactResults: boolean;
 }
 
 export type McpServerEntry = StdioMcpEntry | McpRemoteConfig;
@@ -82,6 +120,8 @@ let cachedStaticServers: Record<string, McpServerConfig> | undefined;
 let staticConfigLoaded = false;
 // Names of mcp.json servers the credential guard refused on the last load.
 let refusedServers = new Set<string>();
+// Connection-bound remote servers; never part of cachedStaticServers.
+let cachedConnectionServers: Record<string, ConnectionMcpServer> = {};
 
 /**
  * Load and cache the static MCP server config from data/mcp.json.
@@ -94,8 +134,21 @@ function loadStaticMcpConfig(
     return cachedStaticServers;
   }
 
-  staticConfigLoaded = true;
+  // A validation error leaves the cache unloaded, so every later call re-reads the file and
+  // throws again until it is fixed.
+  try {
+    const servers = readStaticMcpConfig(deps);
+    staticConfigLoaded = true;
+    return servers;
+  } catch (error) {
+    cachedStaticServers = undefined;
+    cachedConnectionServers = {};
+    staticConfigLoaded = false;
+    throw error;
+  }
+}
 
+function readStaticMcpConfig(deps: McpDeps): Record<string, McpServerConfig> | undefined {
   if (!deps.existsSync(getMcpConfigPath())) {
     logger.debug("No MCP configuration found at data/mcp.json");
     return undefined;
@@ -121,14 +174,35 @@ function loadStaticMcpConfig(
   const guard = deps.credentialGuard ?? defaultMcpCredentialGuard;
   const result: Record<string, McpServerConfig> = {};
   const pinned: Record<string, PinnedEntry> = {};
+  const connectionServers: Record<string, ConnectionMcpServer> = {};
   for (const [name, server] of Object.entries(config.mcpServers)) {
     if (isRemoteEntry(server)) {
-      result[name] = {
-        type: server.type,
-        url: server.url,
-        headers: substituteEnvVars(server.headers),
+      const remote = parseRemoteEntry(name, server);
+      const usesToken = Object.values(remote.headers ?? {}).some((v) =>
+        v.includes(CONNECTION_TOKEN),
+      );
+      const fields = { url: remote.url, headers: substituteEnvVars(remote.headers) };
+      const remoteConfig: ConnectionMcpServer["config"] =
+        remote.type === "http" ? { type: "http", ...fields } : { type: "sse", ...fields };
+      if (remote.connection === undefined) {
+        if (usesToken) {
+          throw new Error(
+            `MCP '${name}' references \${${CONNECTION_TOKEN_PLACEHOLDER}} without a \`connection\``,
+          );
+        }
+        result[name] = remoteConfig;
+        continue;
+      }
+      connectionServers[name] = {
+        feature: remote.connection,
+        config: remoteConfig,
+        redactResults: remote.redactResults ?? true,
       };
       continue;
+    }
+
+    if ("connection" in server) {
+      throw new Error(`MCP '${name}' declares \`connection\` on a stdio server`);
     }
 
     const parsed = parseStdioEntry(name, server, substituteEnvVars);
@@ -148,8 +222,11 @@ function loadStaticMcpConfig(
   }
 
   cachedStaticServers = result;
+  cachedConnectionServers = connectionServers;
   recordPinnedEntries(pinned);
-  logger.debug(`Loaded MCP config: ${[...Object.keys(result), ...Object.keys(pinned)].join(", ")}`);
+  logger.debug(
+    `Loaded MCP config: ${[...Object.keys(result), ...Object.keys(pinned), ...Object.keys(connectionServers)].join(", ")}`,
+  );
   return result;
 }
 
@@ -242,6 +319,7 @@ export function getConfiguredMcpServerNames(deps: McpDeps = defaultMcpDeps): str
   const servers = loadStaticMcpConfig(deps);
   const names = new Set<string>(servers ? Object.keys(servers) : []);
   for (const name of pinnedNames()) names.add(name);
+  for (const name of Object.keys(cachedConnectionServers)) names.add(name);
   if (!names.has("github") && isGitHubAutoInjectable(deps)) names.add("github");
   return [...names];
 }
@@ -253,8 +331,30 @@ export function resetMcpCache(): void {
   cachedStaticServers = undefined;
   staticConfigLoaded = false;
   refusedServers = new Set<string>();
+  cachedConnectionServers = {};
   resetGithubCache();
   resetPinnedState();
+}
+
+/** The connection-bound remote servers declared in `data/mcp.json`. */
+export function getConnectionMcpServers(
+  deps: McpDeps = defaultMcpDeps,
+): Readonly<Record<string, ConnectionMcpServer>> {
+  loadStaticMcpConfig(deps);
+  return cachedConnectionServers;
+}
+
+/** A copy of `config` with `${CLACK_CONNECTION_TOKEN}` in header values replaced by `token`. */
+export function withConnectionToken(
+  config: ConnectionMcpServer["config"],
+  token: string,
+): McpServerConfig {
+  if (!config.headers) return { ...config };
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(config.headers)) {
+    headers[key] = value.split(CONNECTION_TOKEN).join(token);
+  }
+  return { ...config, headers };
 }
 
 /**
@@ -395,6 +495,15 @@ export const SESSION_DOWNLOADS_PLACEHOLDER = "CLACK_SESSION_DOWNLOADS_DIR";
 
 const SESSION_DOWNLOADS_TOKEN = `\${${SESSION_DOWNLOADS_PLACEHOLDER}}`;
 
+/**
+ * Placeholder name for the requester's access token. `${CLACK_CONNECTION_TOKEN}` in a
+ * connection-bound server's `headers` survives parsing literally and is resolved per turn
+ * by `withConnectionToken`.
+ */
+export const CONNECTION_TOKEN_PLACEHOLDER = "CLACK_CONNECTION_TOKEN";
+
+const CONNECTION_TOKEN = `\${${CONNECTION_TOKEN_PLACEHOLDER}}`;
+
 function replaceSessionPlaceholders(
   values: Record<string, string> | undefined,
   downloadsDir: string,
@@ -452,6 +561,8 @@ function substituteEnvVars(env?: Record<string, string>): Record<string, string>
     result[key] = value.replace(/\$\{(\w+)\}/g, (match, varName) => {
       // Session-scoped placeholder: resolved per session by resolveSessionPlaceholders.
       if (varName === SESSION_DOWNLOADS_PLACEHOLDER) return match;
+      // Per-turn placeholder: resolved by withConnectionToken.
+      if (varName === CONNECTION_TOKEN_PLACEHOLDER) return match;
       const envValue = process.env[varName];
       if (!envValue) {
         logger.warn(`Environment variable ${varName} is not set (used in MCP config)`);

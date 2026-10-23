@@ -14,6 +14,9 @@ import {
   resolveEffectiveRegistry,
   resolveSessionPlaceholders,
   resolveSessionPlaceholdersAll,
+  getConnectionMcpServers,
+  withConnectionToken,
+  type ConnectionMcpServer,
   DEFAULT_RESPONSE_RENDERING_REGISTRY_ENTRY,
   DEFAULT_GITHUB_REGISTRY_ENTRY,
   UNMAPPED_REGISTRY_DESCRIPTION,
@@ -1066,5 +1069,145 @@ describe("credential guard on mcp.json load", () => {
     await loadMcpServer("anything", makeDeps());
 
     expect(mockGuardFlush).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Connection-bound servers
+// ---------------------------------------------------------------------------
+
+describe("connection-bound servers", () => {
+  beforeEach(resetMocks);
+
+  function loadMcpJson(mcpServers: Record<string, unknown>): McpDeps {
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => JSON.stringify({ mcpServers }));
+    return makeDeps();
+  }
+
+  const ACME = {
+    type: "http",
+    url: "https://mcp.acme.example/mcp",
+    connection: "acme-plugin:workspace",
+    headers: { Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}" },
+  };
+
+  it("loads a declared server with the header placeholder kept literal", () => {
+    const deps = loadMcpJson({ acme: ACME });
+
+    expect(getConnectionMcpServers(deps)).toEqual({
+      acme: {
+        feature: "acme-plugin:workspace",
+        config: {
+          type: "http",
+          url: "https://mcp.acme.example/mcp",
+          headers: { Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}" },
+        },
+        redactResults: true,
+      },
+    });
+  });
+
+  it("honors an explicit redactResults: false", () => {
+    const deps = loadMcpJson({ acme: { ...ACME, redactResults: false } });
+
+    expect(getConnectionMcpServers(deps).acme?.redactResults).toBe(false);
+  });
+
+  it("keeps the server out of every static loader, even when the registry says alwaysLoad", async () => {
+    const deps = loadMcpJson({ acme: ACME, plain: { type: "http", url: "https://x" } });
+
+    expect(Object.keys((await loadMcpServers(deps)) ?? {})).toEqual(["plain"]);
+    expect(await loadMcpServer("acme", deps)).toBeUndefined();
+    const alwaysOn = await loadAlwaysOnMcpServers(
+      { acme: { alwaysLoad: true, description: "Acme" } },
+      deps,
+    );
+    expect(alwaysOn).toBeUndefined();
+  });
+
+  it("lists the server in the configured names", () => {
+    const deps = loadMcpJson({ acme: ACME });
+
+    expect(getConfiguredMcpServerNames(deps)).toContain("acme");
+  });
+
+  it("clears the connection-bound cache on reset", () => {
+    getConnectionMcpServers(loadMcpJson({ acme: ACME }));
+
+    resetMcpCache();
+    setExistingPaths([]);
+
+    expect(getConnectionMcpServers(makeDeps())).toEqual({});
+  });
+
+  it("refuses the placeholder in an entry without connection, naming it", () => {
+    const deps = loadMcpJson({
+      plain: {
+        type: "sse",
+        url: "https://x",
+        headers: { Authorization: "${CLACK_CONNECTION_TOKEN}" },
+      },
+    });
+
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'plain'/);
+  });
+
+  it("refuses connection on a stdio entry, naming it", () => {
+    const deps = loadMcpJson({ local: { command: "my-mcp", connection: "acme-plugin:workspace" } });
+
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'local'/);
+  });
+
+  it("refuses a malformed connection value, naming the entry", () => {
+    const deps = loadMcpJson({ acme: { ...ACME, connection: "workspace" } });
+
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'acme'/);
+  });
+
+  it("keeps throwing on an invalid file until it is fixed, then loads it", () => {
+    const deps = loadMcpJson({ local: { command: "my-mcp", connection: "acme-plugin:workspace" } });
+
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'local'/);
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'local'/);
+
+    mockReadFileSync.mockImplementation(() => stdioMcpJson());
+
+    expect(getConfiguredMcpServerNames(deps)).toContain("myserver");
+  });
+
+  it("leaves a plain remote entry unchanged", async () => {
+    const deps = loadMcpJson({
+      plain: { type: "sse", url: "https://x", headers: { Authorization: "Bearer abc" } },
+    });
+
+    expect(await loadMcpServer("plain", deps)).toEqual({
+      type: "sse",
+      url: "https://x",
+      headers: { Authorization: "Bearer abc" },
+    });
+    expect(getConnectionMcpServers(deps)).toEqual({});
+  });
+});
+
+describe("withConnectionToken", () => {
+  it("replaces the placeholder in header values without mutating the input", () => {
+    const config: ConnectionMcpServer["config"] = {
+      type: "http",
+      url: "https://mcp.acme.example/mcp",
+      headers: { Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}", "X-Static": "keep" },
+    };
+
+    const resolved = withConnectionToken(config, "tok-123");
+
+    expect(resolved).toEqual({
+      type: "http",
+      url: "https://mcp.acme.example/mcp",
+      headers: { Authorization: "Bearer tok-123", "X-Static": "keep" },
+    });
+    expect(config.headers).toEqual({
+      Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}",
+      "X-Static": "keep",
+    });
   });
 });

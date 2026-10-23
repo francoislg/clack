@@ -116,6 +116,35 @@ const readDocTool = tool("read_doc", "…", { id: z.string() }, async (args, ctx
 
 Core refuses the request when the context is no longer live (the call returned), the grant isn't usable, the URL isn't https on one of the provider's `apiHosts`, or the request sets its own `authorization` header. Otherwise it attaches the access token of the call's grant (the requester's, or the grantor's for a shared resource), refreshing it when needed. It doesn't follow redirects, and it returns the status, the body and the response headers minus `authorization`, `set-cookie` and `www-authenticate`.
 
+## Connection-bound MCP servers
+
+A remote MCP server that authorizes each user with their own token can be declared in `data/mcp.json` with no credential. Core attaches it with the requester's access token for one feature:
+
+```json
+{
+  "mcpServers": {
+    "acme": {
+      "type": "http",
+      "url": "https://mcp.acme.example/mcp",
+      "connection": "acme-plugin:workspace",
+      "headers": { "Authorization": "Bearer ${CLACK_CONNECTION_TOKEN}" }
+    }
+  }
+}
+```
+
+and its registry entry in `data/config.json`:
+
+```json
+"mcpServers": { "acme": { "alwaysLoad": false, "description": "Acme workspace: issues and projects" } }
+```
+
+- `connection` is the feature id, `<plugin>:<feature key>`, where `<plugin>` is the name of the plugin that registers the feature. The URL must be https on one of the provider's `apiHosts`; otherwise the server is never attachable and a warning names it.
+- `${CLACK_CONNECTION_TOKEN}` is allowed only in an entry with `connection`. Core replaces it with the requester's fresh access token each time it attaches the server, and only through the session's dynamic server set, never the command line.
+- The server is listed in the integrations catalog and attachable through `attach_integration` only in an addressed turn whose requester's grant makes the feature usable. Other turns never get it; an addressed turn without a usable grant gets the feature's connect stub. `alwaysLoad: true` and pre-attached topics are ignored for it, with a warning.
+- An attach is recorded on the requester's private conversation in the thread and redone with a fresh token at the start of each of their later addressed turns. During a turn, core re-attaches it one minute before the token expires.
+- Its tool calls are recorded with `connection: true` and their results as `[redacted]`, unless the entry sets `"redactResults": false`. Transcripts show them to the requester only.
+
 ## Link references
 
 `sdk.registerRefKind({ key, pattern, reader, mustOpen })` makes Clack recognize the service's URLs in messages:

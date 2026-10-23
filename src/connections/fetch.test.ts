@@ -101,7 +101,11 @@ describe("connectionsFetch", () => {
     vi.mocked(getProvider).mockReturnValue(PROVIDER);
     vi.mocked(getFeature).mockReturnValue(FEATURE);
     vi.mocked(getConnection).mockResolvedValue(grant());
-    vi.mocked(getAccessToken).mockResolvedValue({ ok: true, token: TOKEN });
+    vi.mocked(getAccessToken).mockResolvedValue({
+      ok: true,
+      token: TOKEN,
+      expiresAt: 1_800_000_000_000,
+    });
   });
 
   async function run(

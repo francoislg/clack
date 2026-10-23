@@ -7,6 +7,7 @@ import {
   attachRunRefs,
 } from "../slack/activeRuns.js";
 import { getConfig, getRepositoriesDir } from "../config.js";
+import { getConnectionMcpServers } from "../mcp.js";
 import {
   ClaudeMessageParser,
   detectPlatformError,
@@ -30,6 +31,8 @@ import type { UserRole } from "../roles.js";
 import type { SessionContext, AttentionLevel, DeliveryMode } from "../sessions.js";
 import { updateSession, addSessionUsage, updatePrivateConversation } from "../sessions.js";
 import { selectConversation, type ConversationChoice } from "./privateConversations.js";
+import { reattachConnectionServers } from "./connectionServerTurn.js";
+import { registryForTurn } from "../connections/mcpServers.js";
 import { recordUsageLimit } from "../usageLimits.js";
 import type {
   SubmitResponsePayload,
@@ -246,6 +249,8 @@ export interface QuerySetup {
   mcpServers: Record<string, McpServerConfig>;
   mcpManager: McpServerManager;
   connectionAccess: TurnConnectionAccess;
+  /** Result redaction for each connection-bound MCP server, by server name. */
+  connectionServerRedaction: ReadonlyMap<string, { redactResults: boolean }>;
   /** The Claude conversation this turn runs in (see `selectConversation`). */
   conversation: ConversationChoice;
   /** The prompt with full thread context, for a resume that falls back to a fresh session. Set only when resuming. */
@@ -361,7 +366,7 @@ export async function buildQuerySetup(
   const buildUserPrompt = (conversationResume: { resumeId?: string; lastSeenThreadTs?: string }) =>
     buildPrompt(session, {
       ...options,
-      mcpRegistry: mcpSetup.registry,
+      mcpRegistry: registryForTurn(mcpSetup.registry, connectionAccess.usableFeatures),
       connectionNotes: clackTools.connectionNotes,
       conversationResume,
       ...(omitSkillCatalogs
@@ -390,6 +395,13 @@ export async function buildQuerySetup(
     clackTools.mcpServers as Record<string, McpServerConfig>,
   );
 
+  const connectionServerRedaction = new Map(
+    Object.entries(getConnectionMcpServers()).map(([name, s]) => [
+      name,
+      { redactResults: s.redactResults },
+    ]),
+  );
+
   return {
     reposDir,
     systemPrompt,
@@ -399,6 +411,7 @@ export async function buildQuerySetup(
     mcpServers,
     mcpManager: mcpSetup.manager,
     connectionAccess,
+    connectionServerRedaction,
     conversation,
     ...(fallbackPrompt !== undefined && { fallbackPrompt }),
   };
@@ -601,6 +614,7 @@ export async function askClaude(
     mcpServers,
     mcpManager,
     connectionAccess,
+    connectionServerRedaction,
     conversation,
     fallbackPrompt,
   } = await buildQuerySetup(
@@ -650,6 +664,7 @@ export async function askClaude(
       );
     },
     onTerminal: () => {
+      mcpManager.dispose();
       if (registeredHandle) {
         unregisterActiveRun(registeredHandle);
       }
@@ -666,6 +681,14 @@ export async function askClaude(
         query.mcpServerStatus.bind(query),
         query.reconnectMcpServer.bind(query),
       );
+      reattachConnectionServers({
+        session,
+        conversation,
+        access: connectionAccess,
+        manager: mcpManager,
+      }).catch((err) => {
+        logger.warn(`Failed to re-attach connection MCP servers: ${errorMessage(err)}`);
+      });
     },
     options: {
       cwd: reposDir,
@@ -740,6 +763,7 @@ export async function askClaude(
       options?.onEvent,
       clackTools.toolRedactions,
       clackTools.connectionToolNames,
+      connectionServerRedaction,
     );
     try {
       let answer = "";

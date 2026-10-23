@@ -319,7 +319,7 @@ When `mcpServerStatus()` throws or is not bound, the status is unknown and the `
 
 ### Requirement: Integrations Catalog in System Prompt
 
-The system SHALL inject a compact catalog of available integrations into the system prompt on every query-mode turn. The catalog SHALL include each non-always-on registry entry with its `description`. The internal `clack` server SHALL NOT appear in the catalog.
+The system SHALL inject a compact catalog of available integrations into the system prompt on every query-mode turn. The catalog SHALL include each non-always-on registry entry with its `description`, except a connection-bound server the turn cannot attach (see `connection-mcp-servers`). The internal `clack` server SHALL NOT appear in the catalog.
 
 #### Scenario: Catalog includes non-always-on entries with descriptions
 
@@ -335,9 +335,20 @@ The system SHALL inject a compact catalog of available integrations into the sys
 - **WHEN** the system prompt is built
 - **THEN** the integrations catalog section is omitted entirely
 
+#### Scenario: Connection-bound server hidden from a turn that cannot attach it
+
+- **GIVEN** `acme` is a connection-bound server and the turn's requester has no usable grant for its feature
+- **WHEN** the system prompt is built
+- **THEN** `acme` is not listed in the catalog
+
+#### Scenario: Connection-bound server with an invalid target
+- **GIVEN** `acme`'s URL host is outside its provider's `apiHosts` and the turn's requester has a usable grant for its feature
+- **WHEN** the system prompt is built
+- **THEN** `acme` is not listed in the catalog
+
 ### Requirement: Persistence of Attached Integrations Across Resume
 
-The system SHALL persist the set of attached integrations on the Clack session and re-attach them at the start of each resumed SDK session.
+The system SHALL persist the set of attached integrations on the Clack session and re-attach them at the start of each resumed SDK session. Connection-bound servers SHALL NOT be persisted on the session; they follow the per-requester attachment rule of `connection-mcp-servers`.
 
 #### Scenario: Resume re-attaches previously attached integrations
 
@@ -353,6 +364,12 @@ The system SHALL persist the set of attached integrations on the Clack session a
 - **WHEN** the session resumes
 - **THEN** `removed-server` is logged as dropped and removed from `session.attachedIntegrations`
 - **AND** the session continues normally with the remaining valid attachments
+
+#### Scenario: Connection-bound attach not persisted on the session
+
+- **GIVEN** a granted user's turn called `attach_integration("acme")` for connection-bound `acme`
+- **WHEN** the session is persisted
+- **THEN** `session.attachedIntegrations` does not contain `"acme"`
 
 ### Requirement: Startup Baseline Token Smoke Test
 

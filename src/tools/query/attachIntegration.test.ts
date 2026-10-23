@@ -6,6 +6,8 @@ import type { QueryToolContext } from "../types.js";
 import type { McpServerRegistry, RepositoryConfig } from "../../config.js";
 import type { SessionContext } from "../../sessions.js";
 import { McpServerManager, type AttachResult } from "../../claude/mcpServerManager.js";
+import type { ConnectionServer } from "../../connections/mcpServers.js";
+import { NO_CONNECTION_ACCESS } from "../pluginConnectionGate.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -51,6 +53,11 @@ type LoadMcpServerFn = AttachIntegrationDeps["loadMcpServer"];
 type ResolveTopicFilesFn = AttachIntegrationDeps["resolveTopicFiles"];
 type RecordMcpAttachFn = AttachIntegrationDeps["recordMcpAttach"];
 type BuildVirtualDefaultsFn = AttachIntegrationDeps["buildVirtualDefaults"];
+type IsConnectionServerFn = AttachIntegrationDeps["isConnectionServer"];
+type ResolveConnectionServerFn = AttachIntegrationDeps["resolveConnectionServer"];
+type ConnectionServerConfigFn = AttachIntegrationDeps["connectionServerConfig"];
+type AddPrivateAttachedServerFn = AttachIntegrationDeps["addPrivateAttachedServer"];
+type GetProviderFn = AttachIntegrationDeps["getProvider"];
 
 interface Setup {
   /** Registry state of the name: unknown, known but never handed to the SDK, or registered. */
@@ -60,6 +67,7 @@ interface Setup {
   preAttached?: string[];
   session?: SessionContext;
   deps?: Partial<AttachIntegrationDeps>;
+  connectionAccess?: QueryToolContext["connectionAccess"];
 }
 
 /**
@@ -88,6 +96,11 @@ function setup(opts: Setup) {
     resolveTopicFiles,
     recordMcpAttach,
     buildVirtualDefaults,
+    isConnectionServer: vi.fn<IsConnectionServerFn>(() => false),
+    resolveConnectionServer: vi.fn<ResolveConnectionServerFn>(() => undefined),
+    connectionServerConfig: vi.fn<ConnectionServerConfigFn>(),
+    addPrivateAttachedServer: vi.fn<AddPrivateAttachedServerFn>(async () => null),
+    getProvider: vi.fn<GetProviderFn>(() => undefined),
     ...opts.deps,
   };
 
@@ -101,6 +114,7 @@ function setup(opts: Setup) {
     cronUserSchedules: false,
     mcpManager: manager,
     ...(opts.preAttached && { preAttachedTopics: opts.preAttached }),
+    ...(opts.connectionAccess && { connectionAccess: opts.connectionAccess }),
   };
 
   const run = async (name: string) => {
@@ -481,6 +495,146 @@ describe("attach_integration tool", () => {
       expect(t.manager.attach).not.toHaveBeenCalled();
       expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
       expect(t.lastRecord().entry.outcome).toBe("failed");
+    });
+  });
+
+  describe("connection-bound servers", () => {
+    const DOCS_SERVER: ConnectionServer = {
+      name: "gdocs",
+      feature: "google:docs",
+      provider: "google",
+      server: {
+        feature: "google:docs",
+        config: {
+          type: "http",
+          url: "https://docs.googleapis.com/mcp",
+          headers: { Authorization: "Bearer ${CLACK_CONNECTION_TOKEN}" },
+        },
+        redactResults: true,
+      },
+    };
+    const TOKEN_CFG: McpServerConfig = {
+      type: "http",
+      url: "https://docs.googleapis.com/mcp",
+      headers: { Authorization: "Bearer tok" },
+    };
+    const USABLE: QueryToolContext["connectionAccess"] = {
+      ...NO_CONNECTION_ACCESS,
+      requesterId: "U123",
+      addressed: true,
+      usableFeatures: new Set(["google:docs"]),
+    };
+
+    function connectionSetup(opts: {
+      resolved?: ConnectionServer;
+      access?: QueryToolContext["connectionAccess"];
+      attach?: AttachResult;
+    }) {
+      const t = setup({
+        state: "unregistered",
+        connectionAccess: opts.access,
+        deps: {
+          isConnectionServer: vi.fn<IsConnectionServerFn>((name) => name === "gdocs"),
+          resolveConnectionServer: vi.fn<ResolveConnectionServerFn>(() => opts.resolved),
+          connectionServerConfig: vi.fn<ConnectionServerConfigFn>(async () => ({
+            ok: true,
+            config: TOKEN_CFG,
+            expiresAt: 1_000,
+          })),
+        },
+      });
+      if (opts.attach) t.manager.attachConnectionServer.mockResolvedValue(opts.attach);
+      return t;
+    }
+
+    it("refuses a server whose configuration is invalid, without attaching", async () => {
+      const t = connectionSetup({ access: USABLE });
+
+      const { result, text } = await t.run("gdocs");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        `Failed to attach gdocs: it is not available (its configuration is invalid). ${RETRY_WILL_NOT_HELP}`,
+      );
+      expect(t.manager.attachConnectionServer).not.toHaveBeenCalled();
+      expect(t.lastRecord().entry.outcome).toBe("failed");
+      expect(t.lastRecord().attachedName).toBeUndefined();
+    });
+
+    it.each([
+      ["no requester", { ...USABLE, requesterId: null }],
+      ["the feature is not usable", { ...USABLE, usableFeatures: new Set<string>() }],
+      ["no connection access", undefined],
+    ])("refuses when %s, naming the provider, without attaching", async (_label, access) => {
+      const t = connectionSetup({ resolved: DOCS_SERVER, access });
+
+      const { result, text } = await t.run("gdocs");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain("available only when the person who connected google asks Clack");
+      expect(text).toContain(RETRY_WILL_NOT_HELP);
+      expect(t.manager.attachConnectionServer).not.toHaveBeenCalled();
+      expect(t.manager.attach).not.toHaveBeenCalled();
+      expect(t.deps.addPrivateAttachedServer).not.toHaveBeenCalled();
+    });
+
+    it("attaches with the requester's config, records history only, and records the private attach", async () => {
+      const t = connectionSetup({ resolved: DOCS_SERVER, access: USABLE, attach: MADE_LIVE });
+
+      const { result, text } = await t.run("gdocs");
+
+      expect(result.isError).toBeUndefined();
+      expect(text).toBe(
+        `Attached integration: gdocs. ${TOOLS_NOTE}\n\nTopic instructions for gdocs`,
+      );
+      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function));
+      const getConfig = t.manager.attachConnectionServer.mock.calls[0]![1];
+      await expect(getConfig()).resolves.toEqual({ ok: true, config: TOKEN_CFG, expiresAt: 1_000 });
+      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "U123");
+      expect(t.manager.attach).not.toHaveBeenCalled();
+      expect(t.manager.recordTopicAttached).toHaveBeenCalledWith("gdocs");
+      expect(t.recordMcpAttach).toHaveBeenCalledTimes(1);
+      expect(t.recordMcpAttach.mock.calls[0]).toHaveLength(2);
+      expect(t.lastRecord().entry.outcome).toBe("ok");
+      expect(t.deps.addPrivateAttachedServer).toHaveBeenCalledWith("sess-1", "U123", "gdocs");
+    });
+
+    it("returns a failure and records no private attach when the attach fails", async () => {
+      const t = connectionSetup({
+        resolved: DOCS_SERVER,
+        access: USABLE,
+        attach: { ok: false, error: "the google connection is expired", retryable: true },
+      });
+
+      const { result, text } = await t.run("gdocs");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        `Failed to attach gdocs: the google connection is expired ${RETRY_MAY_HELP}`,
+      );
+      expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
+      expect(t.lastRecord().entry.outcome).toBe("failed");
+      expect(t.deps.addPrivateAttachedServer).not.toHaveBeenCalled();
+    });
+
+    it("is a no-op, recording no private attach, when the server is already live", async () => {
+      const t = connectionSetup({ resolved: DOCS_SERVER, access: USABLE, attach: LIVE });
+
+      const { text } = await t.run("gdocs");
+
+      expect(text).toBe("Integration already attached: gdocs. No additional action taken.");
+      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function));
+      expect(t.deps.addPrivateAttachedServer).not.toHaveBeenCalled();
+      expect(t.lastRecord().entry.outcome).toBe("duplicate");
+    });
+
+    it("still succeeds when recording the private attach fails", async () => {
+      const t = connectionSetup({ resolved: DOCS_SERVER, access: USABLE, attach: MADE_LIVE });
+      vi.mocked(t.deps.addPrivateAttachedServer).mockRejectedValue(new Error("disk full"));
+
+      const { result } = await t.run("gdocs");
+
+      expect(result.isError).toBeUndefined();
     });
   });
 });
