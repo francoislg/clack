@@ -433,6 +433,18 @@ describe("connect submission", () => {
     expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_A");
   });
 
+  it("shows the connected state without an account for a grant that has none", async () => {
+    mocks.completeConnect.mockResolvedValue({
+      ok: true,
+      grant: grant("U_A", { account: undefined }),
+    });
+    const args = submitArgs("U_A");
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    const text = blocksText(updatedModal(args));
+    expect(text).toContain(t("connections.modal.connected_no_account", { provider: "Google" }));
+    expect(text).not.toContain("example.com");
+  });
+
   it("returns the input error synchronously for text that is not a redirect", async () => {
     mocks.parseRedirect.mockReturnValue(null);
     const args = submitArgs("U_A", { pasted: "not a url" });

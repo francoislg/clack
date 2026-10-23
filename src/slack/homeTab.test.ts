@@ -2729,6 +2729,32 @@ describe("buildConnectedAccountsSection", () => {
     assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_RECONNECT, "google"]]);
   });
 
+  it("shows the active row without an account for a grant that has none", async () => {
+    connectionMocks.getConnection.mockResolvedValue(grant({ account: undefined }));
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    const text = getSectionTexts(blocks).join("\n");
+    assert.ok(text.includes(t("connections.home.active_no_account", { provider: "Google" })));
+    assert.ok(text.includes(t("connections.home.features", { features: "Drive, Mail" })));
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
+  });
+
+  it("shows the expired row without an account for a grant that has none", async () => {
+    connectionMocks.getConnection.mockResolvedValue(
+      grant({ status: "expired", account: undefined }),
+    );
+
+    const blocks = await buildConnectedAccountsSection("U001");
+
+    assert.ok(
+      getSectionTexts(blocks).includes(
+        t("connections.home.expired_no_account", { provider: "Google" }),
+      ),
+    );
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_RECONNECT, "google"]]);
+  });
+
   it("is empty when the only provider has no features and no grant", async () => {
     connectionMocks.listFeatures.mockReturnValue([]);
 

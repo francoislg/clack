@@ -23,12 +23,13 @@ import {
   CONNECTION_HTTP_TIMEOUT_MS,
   defaultConnectionHttpDeps,
   postTokenEndpoint,
+  setClientCredentials,
   type ConnectionHttpDeps,
   type TokenResponse,
 } from "./tokenEndpoint.js";
-import { forgetAccessToken } from "./tokens.js";
+import { forgetConnectionTokens } from "./tokens.js";
 
-export const REDIRECT_URI = "http://127.0.0.1";
+const LOOPBACK_ORIGIN = "http://127.0.0.1";
 const STATE_TTL_MS = 10 * 60_000;
 
 interface PendingConnect {
@@ -64,6 +65,11 @@ function requireSpec(providerKey: string): ConnectionProviderSpec {
   const provider = getProvider(providerKey);
   if (!provider) throw new Error(`Connection provider "${providerKey}" is not registered`);
   return provider.spec;
+}
+
+/** The loopback redirect the consent link and the code exchange both send. */
+export function redirectUri(spec: ConnectionProviderSpec): string {
+  return LOOPBACK_ORIGIN + (spec.redirectPath ?? "");
 }
 
 function featureScopes(featureIds: string[], providerKey: string): string[] {
@@ -109,7 +115,7 @@ export async function startConnect(
   const url = new URL(spec.authorizeUrl);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientCredentials(providerKey).clientId);
-  url.searchParams.set("redirect_uri", REDIRECT_URI);
+  url.searchParams.set("redirect_uri", redirectUri(spec));
   url.searchParams.set("scope", scopes.join(" "));
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challenge);
@@ -150,12 +156,20 @@ function decodeIdTokenClaims(idToken: string | undefined): IdTokenClaims | null 
   }
 }
 
-/** The account identifier when every declared check passes on the id-token claims, else null. */
-function checkAccount(spec: ConnectionProviderSpec, response: TokenResponse): string | null {
+/**
+ * The account identifier when every declared check passes on the id-token claims, `undefined`
+ * when the provider declares no account check, else null.
+ */
+function checkAccount(
+  spec: ConnectionProviderSpec,
+  response: TokenResponse,
+): string | undefined | null {
+  const { account: declared } = spec;
+  if (!declared) return undefined;
   const claims = decodeIdTokenClaims(response.id_token);
   if (!claims) return null;
-  if (!spec.account.require.every(({ claim, equals }) => claims[claim] === equals)) return null;
-  const account = claims[spec.account.emailClaim];
+  if (!declared.require.every(({ claim, equals }) => claims[claim] === equals)) return null;
+  const account = claims[declared.emailClaim];
   return typeof account === "string" && account.length > 0 ? account : null;
 }
 
@@ -166,10 +180,12 @@ async function postRevoke(
 ): Promise<void> {
   if (!spec.revokeUrl) return;
   try {
+    const body = new URLSearchParams({ token });
+    setClientCredentials(body, spec.key);
     const response = await deps.fetch(spec.revokeUrl, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token }).toString(),
+      body: body.toString(),
       signal: AbortSignal.timeout(CONNECTION_HTTP_TIMEOUT_MS),
     });
     if (!response.ok) {
@@ -208,7 +224,7 @@ export async function completeConnect(
         grant_type: "authorization_code",
         code: redirect.code,
         code_verifier: entry.verifier,
-        redirect_uri: REDIRECT_URI,
+        redirect_uri: redirectUri(spec),
       }),
       deps,
     );
@@ -218,7 +234,7 @@ export async function completeConnect(
   }
 
   const account = checkAccount(spec, response);
-  if (!account) {
+  if (account === null) {
     await postRevoke(spec, response.refresh_token ?? response.access_token, deps);
     return { ok: false, reason: "account_check_failed" };
   }
@@ -245,7 +261,7 @@ export async function completeConnect(
   const grant: ConnectionGrant = {
     userId,
     provider: providerKey,
-    account,
+    ...(account ? { account } : {}),
     scopes: granted,
     features,
     status: "active",
@@ -255,7 +271,7 @@ export async function completeConnect(
   if (!(await upsertConnection(grant))) {
     throw new Error("The connection store is frozen; the connection was not saved");
   }
-  forgetAccessToken(userId, providerKey);
+  forgetConnectionTokens(userId, providerKey);
   return { ok: true, grant };
 }
 
@@ -280,7 +296,7 @@ export async function revokeConnection(
     }
   }
   await deleteConnection(userId, providerKey);
-  forgetAccessToken(userId, providerKey);
+  forgetConnectionTokens(userId, providerKey);
 }
 
 export function resetPendingConnectsForTesting(): void {

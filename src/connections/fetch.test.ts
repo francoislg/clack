@@ -13,13 +13,14 @@ import {
   type RegisteredFeature,
   type RegisteredProvider,
 } from "./registry.js";
-import { getConnection, type ConnectionGrant } from "./store.js";
+import { getConnection, markConnectionExpired, type ConnectionGrant } from "./store.js";
 import type { ConnectionHttpDeps } from "./tokenEndpoint.js";
 import { getAccessToken } from "./tokens.js";
 
 vi.mock("./store.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./store.js")>()),
   getConnection: vi.fn(),
+  markConnectionExpired: vi.fn(),
 }));
 vi.mock("./registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./registry.js")>()),
@@ -258,6 +259,16 @@ describe("connectionsFetch", () => {
     const error = refusalError(await run(issueCallContext(ENTRY)));
     expect(error).toBe("Could not get a Google access token: token endpoint unreachable");
   });
+
+  it.each([401, 503])(
+    "returns a %s from the resource API without expiring the grant",
+    async (status) => {
+      fetchMock.mockResolvedValue(new Response("nope", { status }));
+      const result = await run(issueCallContext(ENTRY));
+      expect(result).toEqual({ ok: true, status, headers: expect.any(Array), body: "nope" });
+      expect(markConnectionExpired).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns a network error without the token", async () => {
     fetchMock.mockRejectedValue(new Error("socket hang up"));

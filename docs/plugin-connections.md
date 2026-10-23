@@ -5,8 +5,8 @@ A plugin can act with a user's own account at an external service (for example t
 ## Prerequisites
 
 - `CLACK_SECRETS_KEY` in `<secure>/auth/.env`: 32 random bytes, base64 (`openssl rand -base64 32`). Without it, connections stay off and the owner gets one DM per boot.
-- The provider's OAuth client id and secret in the plugin's own secrets file, `<secure>/plugins/<plugin>/.env`, under the key names the provider declares.
-- An OAuth client whose redirect URI accepts `http://127.0.0.1`. The user's browser lands on that unreachable address after consent, and they paste the URL back into Clack.
+- The provider's OAuth client id, and its secret unless it is a public client, in the plugin's own secrets file, `<secure>/plugins/<plugin>/.env`, under the key names the provider declares.
+- An OAuth client whose redirect URI accepts `http://127.0.0.1`, followed by the provider's `redirectPath` when it declares one. The user's browser lands on that unreachable address after consent, and they paste the URL back into Clack.
 
 ## Declare a provider and its features
 
@@ -36,7 +36,31 @@ export const plugin = async (sdk) => {
 
 - Endpoints must be https. A provider key belongs to the first plugin that registers it.
 - A feature belongs to its plugin and is stored as `<plugin>:<key>`. A user picks features in the Home Tab's Connected accounts section: Connect, Reconnect and Edit open one modal whose ticked boxes become the connection's features. Adding a feature goes through the provider's consent page; removing one saves at once, and the provider keeps that permission until the user disconnects and reconnects. Disconnect sits in the Edit modal behind a confirmation.
-- `account.require` checks run on the id token's claims. A failed check revokes the token and refuses the connection.
+- `account.require` checks run on the id token's claims. A failed check, or a missing id token, revokes the token and refuses the connection.
+- Revoke requests carry the client id, and the client secret when declared, along with the token.
+
+### Public clients
+
+A provider registered without `clientSecretKey` is a public client: its token, refresh and revoke requests carry `client_id` and no secret, and PKCE protects the code exchange. Without `account`, the connection needs no id token, stores no account identifier, and the Home Tab names the provider only.
+
+```ts
+sdk.registerConnectionProvider({
+  key: "acme",
+  label: "Acme",
+  authorizeUrl: "https://auth.example.com/authorize",
+  tokenUrl: "https://auth.example.com/token",
+  revokeUrl: "https://auth.example.com/revoke",
+  clientIdKey: "ACME_CLIENT_ID",
+  baseScopes: ["offline_access"],
+  redirectPath: "/callback",
+  tokenParams: [["resource", "https://mcp.example.com"]],
+  apiHosts: ["mcp.example.com"],
+});
+```
+
+- `redirectPath` (starting with `/`) is appended to the loopback redirect in both the consent link and the code exchange.
+- `tokenParams` are added to the code exchange and every refresh request, for example an RFC 8707 `resource`. They can't name a field the flow sets (`grant_type`, `code`, `code_verifier`, `redirect_uri`, `refresh_token`, `client_id`, `client_secret`).
+- When a refresh rotates the refresh token, core uses the new one for the next refresh even if saving it failed, so a provider that revokes on replay keeps the grant.
 
 ## Register a tool that needs the connection
 

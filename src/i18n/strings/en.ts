@@ -509,6 +509,8 @@ export const en = {
   "connections.home.not_connected": "*{provider}*: not connected",
   "connections.home.active": "*{provider}*: connected as {account}",
   "connections.home.expired": "*{provider}*: the connection for {account} expired, reconnect it",
+  "connections.home.active_no_account": "*{provider}*: connected",
+  "connections.home.expired_no_account": "*{provider}*: the connection expired, reconnect it",
   "connections.home.features": "Features: {features}",
   "connections.home.no_features": "none",
   "connections.home.connect_button": "Connect",
@@ -526,6 +528,7 @@ export const en = {
   "connections.modal.url_label": "Redirected URL",
   "connections.modal.connecting": "Connecting your {provider} account…",
   "connections.modal.connected": "Your {provider} account {account} is connected.",
+  "connections.modal.connected_no_account": "Your {provider} account is connected.",
   "connections.modal.edit_title": "Edit connection",
   "connections.modal.save": "Save",
   "connections.modal.removal_note":

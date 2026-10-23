@@ -15,7 +15,8 @@ const sealedSecretZod = z.object({
 const connectionGrantZod = z.object({
   userId: z.string(),
   provider: z.string(),
-  account: z.string(),
+  /** Absent for a provider that declares no account check. */
+  account: z.string().optional(),
   scopes: z.array(z.string()),
   features: z.array(z.string()),
   /** Not read by any gate; kept so a stored value round-trips unchanged. */

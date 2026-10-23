@@ -6,6 +6,7 @@ import {
   clientCredentials,
   CONNECTION_HTTP_TIMEOUT_MS,
   postTokenEndpoint,
+  setClientCredentials,
   TokenEndpointError,
 } from "./tokenEndpoint.js";
 
@@ -26,6 +27,14 @@ const PROVIDER: RegisteredProvider = {
     account: { emailClaim: "email", require: [] },
     apiHosts: ["api.example.com"],
   },
+};
+
+const { clientSecretKey: _clientSecretKey, ...PUBLIC_SPEC } = PROVIDER.spec;
+const PUBLIC_PROVIDER: RegisteredProvider = { ownerPlugin: "google", spec: PUBLIC_SPEC };
+
+const TOKEN_PARAMS_PROVIDER: RegisteredProvider = {
+  ownerPlugin: "google",
+  spec: { ...PROVIDER.spec, tokenParams: [["resource", "https://mcp.acme.example"]] },
 };
 
 const SECRETS: { [key: string]: string } = { CLIENT_ID: "cid", CLIENT_SECRET: "csecret" };
@@ -58,9 +67,41 @@ describe("tokenEndpoint", () => {
       expect(() => clientCredentials("google")).toThrow(/CLIENT_SECRET/);
     });
 
+    it("reads only the id for a public client", () => {
+      vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
+      expect(clientCredentials("google")).toEqual({ clientId: "cid" });
+      expect(readPluginSecret).toHaveBeenCalledTimes(1);
+      expect(readPluginSecret).toHaveBeenCalledWith("google", "CLIENT_ID");
+    });
+
+    it("throws naming the client id key when a public client's id is missing", () => {
+      vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
+      vi.mocked(readPluginSecret).mockReturnValue(undefined);
+      expect(() => clientCredentials("google")).toThrow(/CLIENT_ID/);
+    });
+
     it("throws for an unregistered provider", () => {
       vi.mocked(getProvider).mockReturnValue(undefined);
       expect(() => clientCredentials("nope")).toThrow(/not registered/);
+    });
+  });
+
+  describe("setClientCredentials", () => {
+    it("sets the client id and secret beside the body's existing fields", () => {
+      const body = new URLSearchParams({ token: "refresh-1" });
+      setClientCredentials(body, "google");
+      expect(Object.fromEntries(body)).toEqual({
+        token: "refresh-1",
+        client_id: "cid",
+        client_secret: "csecret",
+      });
+    });
+
+    it("sets only the client id for a public client", () => {
+      vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
+      const body = new URLSearchParams({ token: "refresh-1" });
+      setClientCredentials(body, "google");
+      expect(Object.fromEntries(body)).toEqual({ token: "refresh-1", client_id: "cid" });
     });
   });
 
@@ -98,6 +139,41 @@ describe("tokenEndpoint", () => {
       });
       expect(registerSecret).toHaveBeenCalledWith("at");
       expect(registerSecret).toHaveBeenCalledWith("rt");
+    });
+
+    it("sends client_id and no client_secret for a public client", async () => {
+      vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
+      fetchMock.mockResolvedValue(jsonResponse({ access_token: "at" }));
+      await postTokenEndpoint(
+        "google",
+        new URLSearchParams({ grant_type: "refresh_token", refresh_token: "old" }),
+        { fetch: fetchMock },
+      );
+      const body = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(Object.fromEntries(body)).toEqual({
+        grant_type: "refresh_token",
+        refresh_token: "old",
+        client_id: "cid",
+      });
+    });
+
+    it.each([
+      ["authorization_code", { code: "c", code_verifier: "v", redirect_uri: "http://127.0.0.1" }],
+      ["refresh_token", { refresh_token: "old" }],
+    ])("adds the provider's token params to a %s request", async (grantType, fields) => {
+      vi.mocked(getProvider).mockReturnValue(TOKEN_PARAMS_PROVIDER);
+      fetchMock.mockResolvedValue(jsonResponse({ access_token: "at" }));
+      await postTokenEndpoint("google", new URLSearchParams({ grant_type: grantType, ...fields }), {
+        fetch: fetchMock,
+      });
+      const body = new URLSearchParams(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(Object.fromEntries(body)).toEqual({
+        grant_type: grantType,
+        ...fields,
+        client_id: "cid",
+        client_secret: "csecret",
+        resource: "https://mcp.acme.example",
+      });
     });
 
     it("throws a TokenEndpointError carrying the OAuth error code on non-2xx", async () => {

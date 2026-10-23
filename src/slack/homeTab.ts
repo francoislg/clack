@@ -678,7 +678,10 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
         ),
       );
     } else if (grant.status === "expired") {
-      text = t("connections.home.expired", { provider, account: grant.account });
+      text =
+        grant.account === undefined
+          ? t("connections.home.expired_no_account", { provider })
+          : t("connections.home.expired", { provider, account: grant.account });
       buttons.push(
         features.length === 0
           ? connectionButton(t("connections.home.edit_button"), ACTION_CONNECTIONS_EDIT, spec.key)
@@ -695,7 +698,9 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
           ? granted.map((feature) => feature.label).join(", ")
           : t("connections.home.no_features");
       text = [
-        t("connections.home.active", { provider, account: grant.account }),
+        grant.account === undefined
+          ? t("connections.home.active_no_account", { provider })
+          : t("connections.home.active", { provider, account: grant.account }),
         t("connections.home.features", { features: featureList }),
       ].join("\n");
       buttons.push(

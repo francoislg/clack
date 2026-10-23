@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
 import {
   completeConnect,
+  parseRedirect,
+  redirectUri,
   resetPendingConnectsForTesting,
   revokeConnection,
   startConnect,
@@ -24,10 +26,11 @@ import {
 import {
   clientCredentials,
   postTokenEndpoint,
+  setClientCredentials,
   TokenEndpointError,
   type TokenResponse,
 } from "./tokenEndpoint.js";
-import { forgetAccessToken } from "./tokens.js";
+import { forgetConnectionTokens } from "./tokens.js";
 
 vi.mock("./registry.js", () => ({ getProvider: vi.fn(), getFeature: vi.fn() }));
 vi.mock("./store.js", () => ({
@@ -46,8 +49,9 @@ vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./tokenEndpoint.js")>()),
   postTokenEndpoint: vi.fn(),
   clientCredentials: vi.fn(),
+  setClientCredentials: vi.fn(),
 }));
-vi.mock("./tokens.js", () => ({ forgetAccessToken: vi.fn() }));
+vi.mock("./tokens.js", () => ({ forgetConnectionTokens: vi.fn() }));
 vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
 
 const KEY = Buffer.alloc(32, 1);
@@ -72,6 +76,14 @@ const PROVIDER: RegisteredProvider = {
     apiHosts: ["api.example.com"],
   },
 };
+
+const CALLBACK_PROVIDER: RegisteredProvider = {
+  ...PROVIDER,
+  spec: { ...PROVIDER.spec, redirectPath: "/callback" },
+};
+
+const { clientSecretKey: _secretKey, account: _account, ...PUBLIC_SPEC } = PROVIDER.spec;
+const PUBLIC_PROVIDER: RegisteredProvider = { ...PROVIDER, spec: PUBLIC_SPEC };
 
 const FEATURES: { [id: string]: RegisteredFeature } = {
   "google:docs": {
@@ -208,8 +220,46 @@ describe("oauth", () => {
       ).resolves.toMatchObject({ ok: true });
     });
 
+    it("sends the provider's redirect path in the consent link and the code exchange", async () => {
+      vi.mocked(getProvider).mockReturnValue(CALLBACK_PROVIDER);
+      const { url, state } = await start();
+      expect(url.searchParams.get("redirect_uri")).toBe("http://127.0.0.1/callback");
+      await completeConnect("U1", `http://127.0.0.1/callback?state=${state}&code=c`, {
+        fetch: fetchMock,
+      });
+      const exchange = vi.mocked(postTokenEndpoint).mock.calls[0]?.[1];
+      expect(exchange?.get("redirect_uri")).toBe("http://127.0.0.1/callback");
+    });
+
+    it("completes a pasted redirect without the provider's redirect path", async () => {
+      vi.mocked(getProvider).mockReturnValue(CALLBACK_PROVIDER);
+      const { state } = await start();
+      await expect(
+        completeConnect("U1", redirect(state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
     it("refuses an unknown feature", async () => {
       await expect(startConnect("U1", "google", ["google:mail"])).rejects.toThrow(/google:mail/);
+    });
+  });
+
+  describe("redirectUri", () => {
+    it("is the bare loopback origin without a redirect path", () => {
+      expect(redirectUri(PROVIDER.spec)).toBe("http://127.0.0.1");
+    });
+
+    it("appends the provider's redirect path", () => {
+      expect(redirectUri(CALLBACK_PROVIDER.spec)).toBe("http://127.0.0.1/callback");
+    });
+  });
+
+  describe("parseRedirect", () => {
+    it("reads code and state from a redirect with a path", () => {
+      expect(parseRedirect("http://127.0.0.1/callback?code=c&state=s")).toEqual({
+        code: "c",
+        state: "s",
+      });
     });
   });
 
@@ -305,7 +355,9 @@ describe("oauth", () => {
       });
       const [url, init] = fetchMock.mock.calls[0] ?? [];
       expect(url).toBe("https://oauth.example.com/revoke");
-      expect(String(init?.body)).toBe("token=refresh-1");
+      expect(new URLSearchParams(String(init?.body)).get("token")).toBe("refresh-1");
+      expect(setClientCredentials).toHaveBeenCalledWith(expect.any(URLSearchParams), "google");
+      expect(vi.mocked(setClientCredentials).mock.calls[0]?.[0].get("token")).toBe("refresh-1");
       expect(upsertConnection).not.toHaveBeenCalled();
     });
 
@@ -317,6 +369,33 @@ describe("oauth", () => {
         ok: false,
         reason: "account_check_failed",
       });
+    });
+
+    it("connects a provider without an account check and stores no account", async () => {
+      vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
+      vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid" });
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      const { state } = await start();
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({ ok: true });
+      const stored = vi.mocked(upsertConnection).mock.calls[0]?.[0];
+      expect(stored).toMatchObject({ userId: "U1", provider: "google", status: "active" });
+      expect(stored).not.toHaveProperty("account");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("revokes and refuses when a provider declaring an account check returns no id token", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "account_check_failed",
+      });
+      expect(fetchMock.mock.calls[0]?.[0]).toBe("https://oauth.example.com/revoke");
+      expect(setClientCredentials).toHaveBeenCalledWith(expect.any(URLSearchParams), "google");
+      expect(vi.mocked(setClientCredentials).mock.calls[0]?.[0].get("token")).toBe("refresh-1");
+      expect(upsertConnection).not.toHaveBeenCalled();
     });
 
     it("exchanges the code and stores an active grant", async () => {
@@ -348,7 +427,7 @@ describe("oauth", () => {
       expect(params?.get("code")).toBe("the-code");
       expect(params?.get("redirect_uri")).toBe("http://127.0.0.1");
       expect(deps).toEqual({ fetch: fetchMock });
-      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+      expect(forgetConnectionTokens).toHaveBeenCalledWith("U1", "google");
     });
 
     it("drops a feature whose scope was declined", async () => {
@@ -437,11 +516,13 @@ describe("oauth", () => {
       await revokeConnection("U1", "google", { fetch: fetchMock });
       const [url, init] = fetchMock.mock.calls[0] ?? [];
       expect(url).toBe("https://oauth.example.com/revoke");
-      expect(String(init?.body)).toBe("token=old-refresh");
+      expect(new URLSearchParams(String(init?.body)).get("token")).toBe("old-refresh");
+      expect(setClientCredentials).toHaveBeenCalledWith(expect.any(URLSearchParams), "google");
+      expect(vi.mocked(setClientCredentials).mock.calls[0]?.[0].get("token")).toBe("old-refresh");
       expect(connectionKey).toHaveBeenCalledWith("U1", "google");
       expect(decryptSecret).toHaveBeenCalledWith(OLD_SEALED, KEY, AAD);
       expect(deleteConnection).toHaveBeenCalledWith("U1", "google");
-      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+      expect(forgetConnectionTokens).toHaveBeenCalledWith("U1", "google");
     });
 
     it("still deletes when the revoke call fails", async () => {
@@ -449,7 +530,7 @@ describe("oauth", () => {
       fetchMock.mockRejectedValue(new Error("timeout"));
       await expect(revokeConnection("U1", "google", { fetch: fetchMock })).resolves.toBeUndefined();
       expect(deleteConnection).toHaveBeenCalledWith("U1", "google");
-      expect(forgetAccessToken).toHaveBeenCalledWith("U1", "google");
+      expect(forgetConnectionTokens).toHaveBeenCalledWith("U1", "google");
     });
 
     it("still deletes when the revoke endpoint returns an error status", async () => {

@@ -181,7 +181,11 @@ export function registerConnectionHandlers(app: App): void {
     try {
       const result = await completeConnect(userId, pastedUrl);
       if (result.ok) {
-        const text = t("connections.modal.connected", { provider, account: result.grant.account });
+        const { account } = result.grant;
+        const text =
+          account === undefined
+            ? t("connections.modal.connected_no_account", { provider })
+            : t("connections.modal.connected", { provider, account });
         await updateModal(client, body.view.id, providerKey, buildMessageModal(providerKey, text));
         await refreshHomeView(client, userId);
         return;

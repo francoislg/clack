@@ -195,6 +195,14 @@ describe("connection store", () => {
     expect(writeFile).not.toHaveBeenCalled();
   });
 
+  it("reads back a grant stored without an account", async () => {
+    const { account: _account, ...withoutAccount } = grant();
+    seed({ "U1|google": withoutAccount });
+    const read = await getConnection("U1", "google");
+    expect(read).toEqual(withoutAccount);
+    expect(read).not.toHaveProperty("account");
+  });
+
   it("loads entries with a dm context, several contexts, or none", async () => {
     const withoutContexts: ConnectionGrant = {
       userId: "U3",

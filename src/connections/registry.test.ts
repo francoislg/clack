@@ -93,6 +93,40 @@ describe("connection registry", () => {
     );
   });
 
+  it("accepts a public client with no secret, no account, a redirect path and token params", () => {
+    const spec: ConnectionProviderSpec = {
+      key: "acme",
+      label: "Acme",
+      authorizeUrl: "https://auth.acme.example/authorize",
+      tokenUrl: "https://auth.acme.example/token",
+      clientIdKey: "ACME_CLIENT_ID",
+      baseScopes: [],
+      redirectPath: "/callback",
+      tokenParams: [["resource", "https://mcp.acme.example"]],
+      apiHosts: ["mcp.acme.example"],
+    };
+    expect(registerConnectionProvider("acme", spec)).toEqual({ ok: true });
+    expect(getProvider("acme")).toEqual({ ownerPlugin: "acme", spec });
+  });
+
+  it("refuses a redirect path that doesn't start with /", () => {
+    const result = registerConnectionProvider("google", providerSpec({ redirectPath: "callback" }));
+    expect(result.ok).toBe(false);
+    expect(getProvider("google")).toBeUndefined();
+  });
+
+  it.each([
+    ["client_id", "other"],
+    ["grant_type", "password"],
+  ])("refuses a token param naming the flow-owned field %s", (name, value) => {
+    const result = registerConnectionProvider(
+      "google",
+      providerSpec({ tokenParams: [[name, value]] }),
+    );
+    expect(result.ok).toBe(false);
+    expect(getProvider("google")).toBeUndefined();
+  });
+
   it("builds a feature id as <plugin>:<key>", () => {
     expect(featureId("google", "docs")).toBe("google:docs");
   });

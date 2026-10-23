@@ -36,6 +36,8 @@ interface CachedToken {
 
 const cache = new Map<string, CachedToken>();
 const inflight = new Map<string, Promise<AccessTokenResult>>();
+/** The latest refresh token a refresh rotated, used even when storing it failed. */
+const rotatedRefreshTokens = new Map<string, string>();
 
 async function expire(userId: string, providerKey: string): Promise<AccessTokenResult> {
   await markConnectionExpired(userId, providerKey);
@@ -55,14 +57,20 @@ async function refresh(
   const key = readSecretsKey();
   if (!key) return { ok: false, reason: "expired" };
 
+  const cacheKey = connectionKey(userId, providerKey);
   let refreshToken: string;
-  try {
-    refreshToken = decryptSecret(grant.secret, key, connectionKey(userId, providerKey));
-  } catch (error) {
-    logger.warn(
-      `[connections] Could not decrypt the ${providerKey} connection of ${userId}: ${errorMessage(error)}`,
-    );
-    return expire(userId, providerKey);
+  const rotated = rotatedRefreshTokens.get(cacheKey);
+  if (rotated) {
+    refreshToken = rotated;
+  } else {
+    try {
+      refreshToken = decryptSecret(grant.secret, key, cacheKey);
+    } catch (error) {
+      logger.warn(
+        `[connections] Could not decrypt the ${providerKey} connection of ${userId}: ${errorMessage(error)}`,
+      );
+      return expire(userId, providerKey);
+    }
   }
   registerSecret(refreshToken);
 
@@ -76,13 +84,14 @@ async function refresh(
   } catch (error) {
     if (error instanceof TokenEndpointError && error.code === "invalid_grant") {
       logger.warn(`[connections] ${providerKey} refused the refresh token of ${userId}`);
+      rotatedRefreshTokens.delete(cacheKey);
       return expire(userId, providerKey);
     }
     throw error;
   }
   registerSecret(response.access_token);
   const expiresIn = response.expires_in ?? DEFAULT_EXPIRES_IN_SECONDS;
-  cache.set(connectionKey(userId, providerKey), {
+  cache.set(cacheKey, {
     token: response.access_token,
     expiresAt: now + expiresIn * 1000,
   });
@@ -99,15 +108,16 @@ async function persistRotatedRefreshToken(
   key: Buffer,
 ): Promise<void> {
   registerSecret(refreshToken);
+  rotatedRefreshTokens.set(connectionKey(userId, providerKey), refreshToken);
   try {
     const sealed = encryptSecret(refreshToken, key, connectionKey(userId, providerKey));
     if (!(await updateConnectionSecret(userId, providerKey, sealed))) {
-      logger.warn(
+      logger.error(
         `[connections] Could not store the rotated ${providerKey} refresh token of ${userId}`,
       );
     }
   } catch (error) {
-    logger.warn(
+    logger.error(
       `[connections] Could not store the rotated ${providerKey} refresh token of ${userId}: ${errorMessage(error)}`,
     );
   }
@@ -142,7 +152,14 @@ export function forgetAccessToken(userId: string, providerKey: string): void {
   cache.delete(connectionKey(userId, providerKey));
 }
 
+/** Drop every token held for a connection whose stored refresh token was replaced or removed. */
+export function forgetConnectionTokens(userId: string, providerKey: string): void {
+  forgetAccessToken(userId, providerKey);
+  rotatedRefreshTokens.delete(connectionKey(userId, providerKey));
+}
+
 export function resetTokenCacheForTesting(): void {
   cache.clear();
   inflight.clear();
+  rotatedRefreshTokens.clear();
 }

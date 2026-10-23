@@ -54,21 +54,36 @@ function requireProvider(providerKey: string): RegisteredProvider {
   return provider;
 }
 
-/** The declaring plugin's client id and secret, read from that plugin's own secrets file. */
-export function clientCredentials(providerKey: string): { clientId: string; clientSecret: string } {
+/**
+ * The declaring plugin's client id and, when the provider declares a secret key, its client
+ * secret, read from that plugin's own secrets file. A provider without one is a public client.
+ */
+export function clientCredentials(providerKey: string): {
+  clientId: string;
+  clientSecret?: string;
+} {
   const { ownerPlugin, spec } = requireProvider(providerKey);
   const clientId = readPluginSecret(ownerPlugin, spec.clientIdKey);
-  const clientSecret = readPluginSecret(ownerPlugin, spec.clientSecretKey);
+  const clientSecret = spec.clientSecretKey
+    ? readPluginSecret(ownerPlugin, spec.clientSecretKey)
+    : undefined;
   const missing = [
     ...(clientId ? [] : [spec.clientIdKey]),
-    ...(clientSecret ? [] : [spec.clientSecretKey]),
+    ...(spec.clientSecretKey && !clientSecret ? [spec.clientSecretKey] : []),
   ];
-  if (!clientId || !clientSecret) {
+  if (!clientId || missing.length > 0) {
     throw new Error(
       `Connection provider "${providerKey}": ${missing.join(", ")} missing from plugin "${ownerPlugin}" secrets`,
     );
   }
-  return { clientId, clientSecret };
+  return clientSecret ? { clientId, clientSecret } : { clientId };
+}
+
+/** Set the provider's client credentials on a token or revoke request body. */
+export function setClientCredentials(body: URLSearchParams, providerKey: string): void {
+  const { clientId, clientSecret } = clientCredentials(providerKey);
+  body.set("client_id", clientId);
+  if (clientSecret) body.set("client_secret", clientSecret);
 }
 
 function parseJson(text: string): unknown {
@@ -80,7 +95,8 @@ function parseJson(text: string): unknown {
 }
 
 /**
- * POST `params` form-encoded to the provider's token endpoint with its client credentials added.
+ * POST `params` form-encoded to the provider's token endpoint with its client credentials and
+ * declared token parameters added.
  * Throws `TokenEndpointError` on a network failure or timeout (status 0), a non-2xx status, or an
  * unexpected body.
  */
@@ -90,10 +106,9 @@ export async function postTokenEndpoint(
   deps: ConnectionHttpDeps = defaultConnectionHttpDeps,
 ): Promise<TokenResponse> {
   const { spec } = requireProvider(providerKey);
-  const { clientId, clientSecret } = clientCredentials(providerKey);
   const body = new URLSearchParams(params);
-  body.set("client_id", clientId);
-  body.set("client_secret", clientSecret);
+  setClientCredentials(body, providerKey);
+  for (const [name, value] of spec.tokenParams ?? []) body.append(name, value);
 
   let response: Response;
   let text: string;

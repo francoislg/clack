@@ -22,6 +22,27 @@ function isHttpsUrl(value: string): boolean {
 const httpsUrlZod = z.string().refine(isHttpsUrl, { message: "must be an https URL" });
 const keyZod = z.string().regex(KEY_PATTERN, { message: "must match ^[a-z0-9-]+$" });
 
+/** Token request fields the flow sets itself; a provider's `tokenParams` can't name them. */
+const RESERVED_TOKEN_PARAMS = new Set([
+  "grant_type",
+  "code",
+  "code_verifier",
+  "redirect_uri",
+  "refresh_token",
+  "client_id",
+  "client_secret",
+]);
+
+const tokenParamZod = z.tuple([
+  z
+    .string()
+    .min(1)
+    .refine((name) => !RESERVED_TOKEN_PARAMS.has(name), {
+      message: "is set by the OAuth flow and can't be overridden",
+    }),
+  z.string(),
+]);
+
 export const connectionProviderSpecZod = z.object({
   key: keyZod,
   label: z.string().min(1),
@@ -29,18 +50,26 @@ export const connectionProviderSpecZod = z.object({
   tokenUrl: httpsUrlZod,
   revokeUrl: httpsUrlZod.optional(),
   clientIdKey: z.string().min(1),
-  clientSecretKey: z.string().min(1),
+  /** Absent for a public client: requests carry `client_id` and no `client_secret`. */
+  clientSecretKey: z.string().min(1).optional(),
   baseScopes: z.array(z.string().min(1)),
   authorizeParams: z.array(z.tuple([z.string().min(1), z.string()])).optional(),
-  account: z.object({
-    emailClaim: z.string().min(1),
-    require: z.array(
-      z.object({
-        claim: z.string().min(1),
-        equals: z.union([z.string(), z.boolean()]),
-      }),
-    ),
-  }),
+  /** Added to the code exchange and every refresh request. */
+  tokenParams: z.array(tokenParamZod).optional(),
+  /** Appended to the `http://127.0.0.1` loopback redirect. */
+  redirectPath: z.string().startsWith("/", { message: "must start with /" }).optional(),
+  /** Absent: no id_token is needed and the grant stores no account. */
+  account: z
+    .object({
+      emailClaim: z.string().min(1),
+      require: z.array(
+        z.object({
+          claim: z.string().min(1),
+          equals: z.union([z.string(), z.boolean()]),
+        }),
+      ),
+    })
+    .optional(),
   apiHosts: z
     .array(
       z

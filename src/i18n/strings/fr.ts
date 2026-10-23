@@ -528,6 +528,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.home.not_connected": "*{provider}* : non connecté",
   "connections.home.active": "*{provider}* : connecté en tant que {account}",
   "connections.home.expired": "*{provider}* : la connexion de {account} a expiré, reconnectez-la",
+  "connections.home.active_no_account": "*{provider}* : connecté",
+  "connections.home.expired_no_account": "*{provider}* : la connexion a expiré, reconnectez-la",
   "connections.home.features": "Fonctionnalités : {features}",
   "connections.home.no_features": "aucune",
   "connections.home.connect_button": "Connecter",
@@ -546,6 +548,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.modal.url_label": "URL de redirection",
   "connections.modal.connecting": "Connexion de votre compte {provider} en cours…",
   "connections.modal.connected": "Votre compte {provider} {account} est connecté.",
+  "connections.modal.connected_no_account": "Votre compte {provider} est connecté.",
   "connections.modal.edit_title": "Modifier la connexion",
   "connections.modal.save": "Enregistrer",
   "connections.modal.removal_note":
