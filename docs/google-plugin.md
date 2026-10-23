@@ -5,7 +5,7 @@ The bundled `google` plugin lets each user connect their own Google account so C
 ## Google Cloud setup
 
 1. Create or pick a Google Cloud project (`<project>`).
-2. Enable the Google Drive API.
+2. Enable the Google Drive API and the Google Docs API.
 3. Configure the OAuth consent screen as **Internal**. An internal app needs no Google verification for the restricted `drive.readonly` scope.
 4. Add the scopes `openid`, `email` and `https://www.googleapis.com/auth/drive.readonly`.
 5. Create an OAuth client of type **Desktop app**. A Desktop app client accepts the `http://127.0.0.1` loopback redirect Clack uses.
@@ -46,7 +46,10 @@ A user opens the Home Tab → Connected accounts → Connect Google, approves "G
 Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thread reply Clack takes up), in any conversation:
 
 - `search_docs` finds Docs by text (up to 20 results).
-- `read_doc` reads a Doc by link or id as Markdown, truncated at 100,000 characters.
+- `read_doc` reads a Doc by link or id as Markdown, tabs included.
+  - A Doc that fits one page (50,000 characters) comes back whole, each tab under its own heading when there are several.
+  - A longer Doc returns an outline (tabs, nested tabs as `Parent / Child`, and their headings with sizes) and the first page of its first tab.
+  - Claude then reads a part with `tab` (title, path or tab id; a link's `?tab=` is used by default) and `section` (a heading, read with its subheadings), and continues a part longer than a page with `offset`.
 - A Docs link pasted in the message is opened automatically.
 
 A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches are never shared. When Clack replies without being asked directly (auto-respond, scheduled runs), it says the feature works when the person asks Clack directly. Results are not stored in sessions or transcripts, and anything Clack posts from a Doc is visible where it posts. Disconnect, in the same Home Tab section, revokes the token at Google.
@@ -56,5 +59,5 @@ A Doc read with `read_doc` stays readable in that thread: later turns, whoever a
 - "redirect_uri_mismatch": the OAuth client isn't a Desktop app.
 - "access blocked" or an admin policy error: allow the client in the Admin console (see [Workspace admin](#workspace-admin)).
 - "not found or you don't have access": the user can't open that Doc.
-- "too large for Google to export": Google's export limit; the Doc can't be read through Clack.
+- "The Google Docs API is not enabled for this deployment's Google Cloud project": enable the Google Docs API in the project that owns the OAuth client (see [Google Cloud setup](#google-cloud-setup), step 2).
 - Only Google Docs are supported, not Sheets, Slides or PDFs.

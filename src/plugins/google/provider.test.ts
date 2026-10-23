@@ -26,7 +26,7 @@ describe("buildGoogleProvider", () => {
           { claim: "email_verified", equals: true },
         ],
       },
-      apiHosts: ["www.googleapis.com"],
+      apiHosts: ["www.googleapis.com", "docs.googleapis.com"],
     });
   });
 

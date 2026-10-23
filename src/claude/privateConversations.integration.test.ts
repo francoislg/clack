@@ -56,7 +56,26 @@ const DOC_1 = "doc1AAAAAAAAAAAA";
 const DOC_2 = "doc2BBBBBBBBBBBB";
 const DOC_1_URL = `https://docs.google.com/document/d/${DOC_1}/edit`;
 const DOC_2_URL = `https://docs.google.com/document/d/${DOC_2}/edit`;
-const DOC_1_BODY = "# Doc one\n\nPrivate notes of user A.";
+const DOC_1_BODY = {
+  tabs: [
+    {
+      tabProperties: { tabId: "t.0", title: "Tab 1" },
+      documentTab: {
+        body: {
+          content: [
+            {
+              paragraph: {
+                paragraphStyle: { namedStyleType: "HEADING_1" },
+                elements: [{ textRun: { content: "Doc one\n" } }],
+              },
+            },
+            { paragraph: { elements: [{ textRun: { content: "Private notes of user A.\n" } }] } },
+          ],
+        },
+      },
+    },
+  ],
+};
 
 function grantFor(userId: string): ConnectionGrant {
   return {
@@ -79,9 +98,14 @@ function testConfig(): Config {
   );
 }
 
-/** Drive's answer for a metadata or export request. */
+/** Google's answer for a Drive metadata or Docs API document request. */
 function driveResponse(url: string): Response {
-  if (url.includes("/export?")) return new Response(DOC_1_BODY, { status: 200 });
+  if (url.startsWith("https://docs.googleapis.com/")) {
+    return new Response(JSON.stringify(DOC_1_BODY), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
   return new Response(
     JSON.stringify({
       id: DOC_1,
@@ -255,7 +279,7 @@ describe("private conversations — two requesters in one channel thread", () =>
     expect(textOf(result)).toContain("Doc one");
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (const [url, init] of fetchMock.mock.calls) {
-      expect(String(url)).toContain(`/files/${DOC_1}`);
+      expect(String(url)).toContain(`/${DOC_1}`);
       expect(authorizationOf(init)).toBe(`Bearer token-${USER_A}`);
     }
     const stored = await getSession(sessionId);

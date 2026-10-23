@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { parseToolResult, toolResultText } from "../../../plugins-sdk/testHelpers.js";
 import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE } from "../constants.js";
-import { driveStatusError } from "./drive.js";
+import { googleStatusError } from "./drive.js";
 import { createSearchDocsTool, escapeDriveQuery } from "./searchDocs.js";
 
 const CTX = { sentinel: "turn-context" };
@@ -126,20 +126,20 @@ describe("search_docs", () => {
     fetch.mockResolvedValue({ ok: true, status: 500, headers: [], body: "oops" });
     const result = await tool.handler({ limit: undefined, query: "roadmap" }, CTX);
     expect(result.isError).toBe(true);
-    expect(parseToolResult(result)).toEqual({ error: driveStatusError(500) });
+    expect(parseToolResult(result)).toEqual({ error: googleStatusError(500) });
   });
 
   it("reports an unparseable body", async () => {
     fetch.mockResolvedValue({ ok: true, status: 200, headers: [], body: "not json" });
     const result = await tool.handler({ limit: undefined, query: "roadmap" }, CTX);
     expect(result.isError).toBe(true);
-    expect(toolResultText(result)).toContain("Google Drive returned an unexpected response.");
+    expect(toolResultText(result)).toContain("Google returned an unexpected response.");
   });
 
   it("reports a body of the wrong shape", async () => {
     fetch.mockResolvedValue(okResponse({ files: "nope" }));
     const result = await tool.handler({ limit: undefined, query: "roadmap" }, CTX);
     expect(result.isError).toBe(true);
-    expect(toolResultText(result)).toContain("Google Drive returned an unexpected response.");
+    expect(toolResultText(result)).toContain("Google returned an unexpected response.");
   });
 });
