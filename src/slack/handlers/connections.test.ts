@@ -358,6 +358,16 @@ describe("connect modal", () => {
     expect(hasUrlInput(view)).toBe(true);
   });
 
+  it("shows the link-failed notice when rebuilding the link on a feature tick fails", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A"));
+    mocks.startConnect.mockRejectedValue(new Error("missing client id"));
+    const { view } = await selectFeatures(BOTH.features);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(consentButton(view)).toBeUndefined();
+    expect(blocksText(view)).toContain(t("connections.modal.link_failed"));
+    expect(hasUrlInput(view)).toBe(true);
+  });
+
   it("only acknowledges a click on the consent button", async () => {
     const args = modalActionArgs(ACTION_CONNECTIONS_OPEN_CONSENT, "U_A", "consent");
     await actionHandler(ACTION_CONNECTIONS_OPEN_CONSENT)(args);
@@ -450,6 +460,18 @@ describe("connect submission", () => {
     expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", ["google:drive"]);
     expect(consentButton(view)?.url).toBe(CONSENT_URL);
     expect(mocks.publishHomeView).not.toHaveBeenCalled();
+  });
+
+  it("shows the connect error and the link-failed notice when the rebuilt link also fails", async () => {
+    mocks.completeConnect.mockResolvedValue({ ok: false, reason: "expired_state" });
+    mocks.startConnect.mockRejectedValue(new Error("missing client id"));
+    const args = submitArgs("U_A");
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    const view = updatedModal(args);
+    expect(blocksText(view)).toContain(t("connections.errors.expired_state"));
+    expect(blocksText(view)).toContain(t("connections.modal.link_failed"));
+    expect(consentButton(view)).toBeUndefined();
+    expect(hasUrlInput(view)).toBe(true);
   });
 
   it("puts the input modal back with the generic error when the connect throws", async () => {

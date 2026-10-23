@@ -193,6 +193,21 @@ describe("oauth", () => {
       expect(url.searchParams.get("scope")).toBe("openid email drive.read docs.read");
     });
 
+    it("replaces the user's earlier state for the provider, leaving other users' states", async () => {
+      const first = await start(["google:docs"]);
+      const other = await start(["google:docs"], "U2");
+      const latest = await start(["google:drive"]);
+      await expect(
+        completeConnect("U1", redirect(first.state), { fetch: fetchMock }),
+      ).resolves.toEqual({ ok: false, reason: "unknown_state" });
+      await expect(
+        completeConnect("U2", redirect(other.state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(
+        completeConnect("U1", redirect(latest.state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
     it("refuses an unknown feature", async () => {
       await expect(startConnect("U1", "google", ["google:mail"])).rejects.toThrow(/google:mail/);
     });

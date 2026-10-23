@@ -73,13 +73,19 @@ function featureScopes(featureIds: string[], providerKey: string): string[] {
   });
 }
 
-function pruneExpired(now: number): void {
+/** Drops expired states and the user's earlier states for this provider. */
+function prunePending(now: number, userId: string, providerKey: string): void {
   for (const [state, entry] of pending) {
-    if (now - entry.createdAt > STATE_TTL_MS) pending.delete(state);
+    const expired = now - entry.createdAt > STATE_TTL_MS;
+    const superseded = entry.userId === userId && entry.providerKey === providerKey;
+    if (expired || superseded) pending.delete(state);
   }
 }
 
-/** Build the consent URL for `featureIds` and hold a single-use `state` bound to `userId`. */
+/**
+ * Build the consent URL for `featureIds` and hold a single-use `state` bound to `userId`. It
+ * replaces the user's earlier consent URLs for this provider, so only the latest one completes.
+ */
 export async function startConnect(
   userId: string,
   providerKey: string,
@@ -97,7 +103,7 @@ export async function startConnect(
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = base64url(randomBytes(32));
-  pruneExpired(now);
+  prunePending(now, userId, providerKey);
   pending.set(state, { userId, providerKey, featureIds, scopes, verifier, createdAt: now });
 
   const url = new URL(spec.authorizeUrl);

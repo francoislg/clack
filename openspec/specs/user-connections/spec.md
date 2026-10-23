@@ -35,7 +35,11 @@ The store SHALL be read through a permissive zod schema and written by a single 
 - **THEN** both entries are present after the writes complete
 
 ### Requirement: Generic OAuth flow from a declared provider
-Connecting SHALL use the provider's declared endpoints with the authorization-code flow and PKCE (S256), a single-use random `state` bound to the starting user's Slack id and expiring after 10 minutes, the loopback redirect, the provider's base scopes plus the selected features' scopes, and the provider's extra authorize parameters. The user SHALL complete it by pasting the redirected URL.
+Connecting SHALL use the provider's declared endpoints with the authorization-code flow and PKCE (S256), a single-use random `state` bound to the starting user's Slack id, expiring after 10 minutes and replacing that user's earlier one for the provider, the loopback redirect, the provider's base scopes plus the selected features' scopes, and the provider's extra authorize parameters. The user SHALL complete it by pasting the redirected URL.
+
+#### Scenario: Newer consent link
+- **WHEN** a user gets a consent link, then a newer one for the same provider, and completes consent with the first
+- **THEN** the paste is refused as an unknown link and only the newer link completes
 
 #### Scenario: Consent link
 - **WHEN** a user selects features and asks to connect
