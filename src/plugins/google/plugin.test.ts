@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestClackSdk, NoopFileWatcher } from "../../plugins-sdk/testHelpers.js";
 import { GOOGLE_DOC_URL_PATTERN } from "./docs/readDoc.js";
 import { googlePlugin } from "./index.js";
-import { buildGoogleProvider } from "./provider.js";
+import { buildCalendarEditFeature, buildCalendarFeature, buildGoogleProvider } from "./provider.js";
 
 function configText(config: unknown): string {
   return JSON.stringify(config);
@@ -157,6 +157,30 @@ describe("google plugin load", () => {
       expect(ctx.harvest().tools).toEqual([]);
     });
 
+    it("records the error and registers no tools when the calendar read feature is refused", async () => {
+      ctx = setup(configText({ ...ENABLED, features: { docs: false, calendar: true } }));
+      ctx.spies.registerConnectionFeature.mockReturnValue({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Google Calendar read connection feature: bad feature",
+      );
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+
+    it("records the error and registers no tools when the calendar edit feature is refused", async () => {
+      ctx = setup(configText({ ...ENABLED, features: { docs: false, calendarEdit: true } }));
+      ctx.spies.registerConnectionFeature.mockReturnValue({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Google Calendar edit connection feature: bad feature",
+      );
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+
     it("records the error and keeps the tools when the ref kind is refused", async () => {
       ctx.spies.registerRefKind.mockReturnValue({ ok: false, error: "bad kind" });
 
@@ -172,6 +196,124 @@ describe("google plugin load", () => {
   describe("enabled with docs off", () => {
     beforeEach(() => {
       ctx = setup(configText({ ...ENABLED, features: { docs: false } }));
+    });
+
+    it("registers only the provider", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionProvider).toHaveBeenCalledTimes(1);
+      expect(ctx.spies.registerConnectionFeature).not.toHaveBeenCalled();
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+  });
+
+  describe("enabled with calendar on and docs off", () => {
+    beforeEach(() => {
+      ctx = setup(
+        configText({ ...ENABLED, features: { docs: false, calendar: true, calendarEdit: false } }),
+      );
+    });
+
+    it("registers the calendar read feature and its tools without sharing or a ref kind", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(1);
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(
+        buildCalendarFeature("Google Calendar (read)"),
+      );
+      const tools = ctx.harvest().tools;
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "list_calendars",
+        "search_calendar",
+        "get_event",
+        "find_free_time",
+      ]);
+      for (const tool of tools) {
+        expect(tool.requiresConnection).toEqual(
+          expect.objectContaining({ provider: "google", feature: "google:calendar" }),
+        );
+        expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+      }
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+    });
+
+    it("maps search_calendar to its label", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().toolMappings.get("search_calendar")).toBe(
+        "Searching Google Calendar for {query|events}",
+      );
+    });
+  });
+
+  describe("enabled with only calendar edit on", () => {
+    beforeEach(() => {
+      ctx = setup(
+        configText({ ...ENABLED, features: { docs: false, calendar: false, calendarEdit: true } }),
+      );
+    });
+
+    it("registers the calendar edit feature and its tools", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(1);
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(
+        buildCalendarEditFeature("Google Calendar (edit)"),
+      );
+      const tools = ctx.harvest().tools;
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "create_event",
+        "update_event",
+        "delete_event",
+      ]);
+      for (const tool of tools) {
+        expect(tool.requiresConnection).toEqual(
+          expect.objectContaining({ provider: "google", feature: "google:calendar-edit" }),
+        );
+        expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+      }
+    });
+
+    it("maps create_event to its label", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().toolMappings.get("create_event")).toBe(
+        "Creating calendar event {title}",
+      );
+    });
+  });
+
+  describe("enabled with every feature on", () => {
+    beforeEach(() => {
+      ctx = setup(
+        configText({ ...ENABLED, features: { docs: true, calendar: true, calendarEdit: true } }),
+      );
+    });
+
+    it("registers every tool, docs first", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(3);
+      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual([
+        "search_drive",
+        "read_doc",
+        "list_calendars",
+        "search_calendar",
+        "get_event",
+        "find_free_time",
+        "create_event",
+        "update_event",
+        "delete_event",
+      ]);
+    });
+  });
+
+  describe("enabled with every feature off", () => {
+    beforeEach(() => {
+      ctx = setup(
+        configText({ ...ENABLED, features: { docs: false, calendar: false, calendarEdit: false } }),
+      );
     });
 
     it("registers only the provider", async () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
-import { GOOGLE_PROVIDER_KEY } from "../constants.js";
+import type { ClackSdk } from "../../plugins-sdk/sdk.js";
+import { GOOGLE_PROVIDER_KEY } from "./constants.js";
 
 /** Returned when Google answers 403 or 404 for a file. */
 export const NO_ACCESS_MESSAGE = "Not found or you don't have access.";
@@ -21,9 +21,16 @@ export async function fetchGoogle(
   sdk: Pick<ClackSdk, "connections">,
   ctx: unknown,
   url: string,
-  options: { hideMissing: boolean; forbidden?: (body: string) => string | undefined },
+  options: {
+    hideMissing: boolean;
+    forbidden?: (body: string) => string | undefined;
+    init?: Parameters<ClackSdk["connections"]["fetch"]>[3];
+  },
 ): Promise<GoogleResult<string>> {
-  const res = await sdk.connections.fetch(ctx, GOOGLE_PROVIDER_KEY, url);
+  const res =
+    options.init === undefined
+      ? await sdk.connections.fetch(ctx, GOOGLE_PROVIDER_KEY, url)
+      : await sdk.connections.fetch(ctx, GOOGLE_PROVIDER_KEY, url, options.init);
   if (!res.ok) return { ok: false, error: res.error };
   if (res.status === 403 && options.forbidden) {
     const error = options.forbidden(res.body);
@@ -49,4 +56,22 @@ export function parseGoogleJson<T>(body: string, schema: z.ZodType<T>): GoogleRe
   const parsed = schema.safeParse(json);
   if (!parsed.success) return { ok: false, error: UNEXPECTED_RESPONSE };
   return { ok: true, value: parsed.data };
+}
+
+const DISABLED_REASONS = new Set(["SERVICE_DISABLED", "accessNotConfigured"]);
+
+const reasonsZod = z.array(z.object({ reason: z.string().optional() })).optional();
+
+const googleErrorZod = z.object({
+  error: z.object({ errors: reasonsZod, details: reasonsZod }).optional(),
+});
+
+/** True when a Google error body reports the API as disabled for the deployment's Cloud project. */
+export function isApiDisabled(body: string): boolean {
+  const parsed = parseGoogleJson(body, googleErrorZod);
+  if (!parsed.ok) return false;
+  const error = parsed.value.error;
+  return [...(error?.errors ?? []), ...(error?.details ?? [])].some(
+    (entry) => entry.reason !== undefined && DISABLED_REASONS.has(entry.reason),
+  );
 }

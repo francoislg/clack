@@ -266,7 +266,11 @@ describe("served MCP tool schemas", () => {
     await mkdir(join(pluginsDir, "google"), { recursive: true });
     await writeFile(
       join(pluginsDir, "google", "config.json"),
-      JSON.stringify({ enabled: true, workspaceDomain: "example.com" }),
+      JSON.stringify({
+        enabled: true,
+        workspaceDomain: "example.com",
+        features: { docs: true, calendar: true, calendarEdit: true },
+      }),
     );
     plugins = await loadPlugins(Object.keys(BUILTIN_PLUGINS), isolatedSdkDeps(), pluginsDir);
     setLoadedPlugins(plugins);

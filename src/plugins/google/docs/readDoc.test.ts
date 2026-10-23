@@ -6,7 +6,7 @@ import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
 import type { DocsTab } from "./docsSchema.js";
 import { buildOutline, PAGE_CHARS, pageOf, parseDocTab, selectPart } from "./docParts.js";
-import { NO_ACCESS_MESSAGE } from "./drive.js";
+import { NO_ACCESS_MESSAGE } from "../googleApi.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./readDoc.js";
 import { readArgs } from "./testHelpers.readArgs.js";
 

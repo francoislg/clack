@@ -153,6 +153,12 @@ describe("buildDriveQuery", () => {
     expect(errorOf(args)).toBe(error);
   });
 
+  it("refuses an impossible date", () => {
+    expect(errorOf({ modifiedAfter: "2026-02-30" })).toBe(
+      "Invalid modifiedAfter: use an RFC 3339 date-time with an offset, or YYYY-MM-DD.",
+    );
+  });
+
   it("keeps relevance order with a query and notes an ignored orderBy", () => {
     const value = queryOf({ query: "x", orderBy: "name" });
     expect(value.orderBy).toBeUndefined();

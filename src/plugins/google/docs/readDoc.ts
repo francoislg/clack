@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
 import { describeMimeType } from "./driveFileTypes.js";
-import { fetchGoogle, parseGoogleJson, type GoogleResult } from "./drive.js";
+import { fetchGoogle, parseGoogleJson, type GoogleResult } from "../googleApi.js";
 import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
 import { buildOutline, PAGE_CHARS, pageOf, parseDocTab, selectPart } from "./docParts.js";

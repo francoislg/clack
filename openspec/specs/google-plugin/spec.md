@@ -6,7 +6,7 @@ The bundled google plugin: its config file and reload, the Google connection pro
 ## Requirements
 
 ### Requirement: Plugin config
-The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, workspaceDomain, features: { docs } }`), seeding `enabled: false` when absent. When disabled, it SHALL register nothing. A config that can't load, or an enabled one with an empty `workspaceDomain`, SHALL leave it inert and record a plugin load error. A valid change to the file SHALL soft-restart the plugins; an invalid one SHALL keep the loaded config and DM the owner.
+The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, workspaceDomain, features: { docs, calendar, calendarEdit } }`; `docs` defaults to on, the Calendar flags to off), seeding `enabled: false` when absent. Disabled, it SHALL register nothing; each feature flag SHALL register its feature and tools independently. A config that can't load, or an empty `workspaceDomain`, SHALL leave it inert with a load error. A valid change SHALL soft-restart the plugins.
 
 #### Scenario: Seeded default
 - **WHEN** the plugin starts with no config file
@@ -15,6 +15,10 @@ The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, work
 #### Scenario: Feature turned off
 - **WHEN** an admin sets `features.docs` to false
 - **THEN** a soft restart is requested, and after it the docs feature, its tools and its reference kind are no longer registered
+
+#### Scenario: Calendar without Docs
+- **WHEN** `features.docs` is false and `features.calendar` is true
+- **THEN** the Calendar read feature and its tools are registered and nothing of Docs is
 
 #### Scenario: Empty workspace domain
 - **WHEN** the plugin is enabled with an empty `workspaceDomain`

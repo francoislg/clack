@@ -6,7 +6,13 @@ export const CONFIG_PATH = "config.json";
 export const googleConfigSchema = z.object({
   enabled: z.boolean(),
   workspaceDomain: z.string().trim().toLowerCase().default(""),
-  features: z.object({ docs: z.boolean().default(true) }).default({ docs: true }),
+  features: z
+    .object({
+      docs: z.boolean().default(true),
+      calendar: z.boolean().default(false),
+      calendarEdit: z.boolean().default(false),
+    })
+    .default({ docs: true, calendar: false, calendarEdit: false }),
 });
 
 export type GoogleConfig = z.infer<typeof googleConfigSchema>;
@@ -14,7 +20,7 @@ export type GoogleConfig = z.infer<typeof googleConfigSchema>;
 export const DEFAULT_CONFIG: GoogleConfig = {
   enabled: false,
   workspaceDomain: "",
-  features: { docs: true },
+  features: { docs: true, calendar: false, calendarEdit: false },
 };
 
 export type ParsedConfig = { ok: true; config: GoogleConfig } | { ok: false; error: string };
@@ -43,6 +49,8 @@ export function sameConfig(a: GoogleConfig, b: GoogleConfig): boolean {
   return (
     a.enabled === b.enabled &&
     a.workspaceDomain === b.workspaceDomain &&
-    a.features.docs === b.features.docs
+    a.features.docs === b.features.docs &&
+    a.features.calendar === b.features.calendar &&
+    a.features.calendarEdit === b.features.calendarEdit
   );
 }

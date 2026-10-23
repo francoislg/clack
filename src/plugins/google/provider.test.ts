@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { DOCS_FEATURE_KEY, DRIVE_READONLY_SCOPE, GOOGLE_PROVIDER_KEY } from "./constants.js";
-import { buildDocsFeature, buildGoogleProvider } from "./provider.js";
+import {
+  CALENDAR_CALENDARLIST_READONLY_SCOPE,
+  CALENDAR_EDIT_FEATURE_KEY,
+  CALENDAR_EVENTS_READONLY_SCOPE,
+  CALENDAR_EVENTS_SCOPE,
+  CALENDAR_FEATURE_KEY,
+  CALENDAR_FREEBUSY_SCOPE,
+  DOCS_FEATURE_KEY,
+  DRIVE_READONLY_SCOPE,
+  GOOGLE_PROVIDER_KEY,
+} from "./constants.js";
+import {
+  buildCalendarEditFeature,
+  buildCalendarFeature,
+  buildDocsFeature,
+  buildGoogleProvider,
+} from "./provider.js";
 
 describe("buildGoogleProvider", () => {
   it("builds the full provider spec for the workspace domain", () => {
@@ -44,6 +59,32 @@ describe("buildDocsFeature", () => {
       key: DOCS_FEATURE_KEY,
       label: "Google Docs (read)",
       scopes: [DRIVE_READONLY_SCOPE],
+    });
+  });
+});
+
+describe("buildCalendarFeature", () => {
+  it("builds the Calendar read feature with the given label", () => {
+    expect(buildCalendarFeature("Google Calendar (read)")).toEqual({
+      provider: GOOGLE_PROVIDER_KEY,
+      key: CALENDAR_FEATURE_KEY,
+      label: "Google Calendar (read)",
+      scopes: [
+        CALENDAR_EVENTS_READONLY_SCOPE,
+        CALENDAR_CALENDARLIST_READONLY_SCOPE,
+        CALENDAR_FREEBUSY_SCOPE,
+      ],
+    });
+  });
+});
+
+describe("buildCalendarEditFeature", () => {
+  it("builds the Calendar edit feature with the given label", () => {
+    expect(buildCalendarEditFeature("Google Calendar (edit)")).toEqual({
+      provider: GOOGLE_PROVIDER_KEY,
+      key: CALENDAR_EDIT_FEATURE_KEY,
+      label: "Google Calendar (edit)",
+      scopes: [CALENDAR_EVENTS_SCOPE],
     });
   });
 });

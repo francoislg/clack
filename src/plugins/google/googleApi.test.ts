@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod";
-import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
+import type { ClackSdk } from "../../plugins-sdk/sdk.js";
 import {
   googleStatusError,
   fetchGoogle,
+  isApiDisabled,
   NO_ACCESS_MESSAGE,
   parseGoogleJson,
   UNEXPECTED_RESPONSE,
-} from "./drive.js";
+} from "./googleApi.js";
 
 const CTX = { sentinel: "turn-context" };
 const FILE_URL = "https://www.googleapis.com/drive/v3/files/abc";
@@ -69,6 +70,17 @@ describe("fetchGoogle", () => {
     expect(fetch).toHaveBeenCalledWith(CTX, "google", FILE_URL);
   });
 
+  it("passes init through to the connection fetch", async () => {
+    fetch.mockResolvedValueOnce(response("{}", 200));
+    const init = {
+      method: "POST",
+      headers: [["content-type", "application/json"]] satisfies [string, string][],
+      body: '{"a":1}',
+    };
+    await fetchGoogle(sdk, CTX, FILE_URL, { hideMissing: false, init });
+    expect(fetch).toHaveBeenCalledWith(CTX, "google", FILE_URL, init);
+  });
+
   describe("forbidden", () => {
     const forbidden = (body: string): string | undefined =>
       body === "disabled" ? "API disabled" : undefined;
@@ -106,5 +118,28 @@ describe("parseGoogleJson", () => {
       ok: false,
       error: UNEXPECTED_RESPONSE,
     });
+  });
+});
+
+describe("isApiDisabled", () => {
+  it("detects SERVICE_DISABLED in error.details", () => {
+    const body = JSON.stringify({ error: { details: [{ reason: "SERVICE_DISABLED" }] } });
+    expect(isApiDisabled(body)).toBe(true);
+  });
+
+  it("detects accessNotConfigured in error.errors", () => {
+    const body = JSON.stringify({ error: { errors: [{ reason: "accessNotConfigured" }] } });
+    expect(isApiDisabled(body)).toBe(true);
+  });
+
+  it("is false for another reason", () => {
+    const body = JSON.stringify({
+      error: { errors: [{ reason: "forbidden" }], details: [{ reason: "PERMISSION_DENIED" }] },
+    });
+    expect(isApiDisabled(body)).toBe(false);
+  });
+
+  it("is false for a non-JSON body", () => {
+    expect(isApiDisabled("not json")).toBe(false);
   });
 });

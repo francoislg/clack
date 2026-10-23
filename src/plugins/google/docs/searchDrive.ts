@@ -2,7 +2,7 @@ import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DRIVE_FILES_URL, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
-import { fetchGoogle, parseGoogleJson } from "./drive.js";
+import { fetchGoogle, parseGoogleJson } from "../googleApi.js";
 import { DRIVE_FILE_TYPES, classifyMimeType } from "./driveFileTypes.js";
 import { DRIVE_ORDER_BY, buildDriveQuery } from "./driveQuery.js";
 

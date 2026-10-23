@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { parseToolResult, toolResultText } from "../../../plugins-sdk/testHelpers.js";
 import { DRIVE_FILES_URL, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
-import { googleStatusError } from "./drive.js";
+import { googleStatusError } from "../googleApi.js";
 import type * as DriveQueryModule from "./driveQuery.js";
 import type * as DriveFileTypesModule from "./driveFileTypes.js";
 import { createSearchDriveTool } from "./searchDrive.js";

@@ -1,4 +1,5 @@
-import type { GoogleResult } from "./drive.js";
+import type { GoogleResult } from "../googleApi.js";
+import { INVALID_DATE_HINT, parseSearchDate } from "../searchDates.js";
 import { type DriveFileType, typeClause } from "./driveFileTypes.js";
 
 /** Escape text for a single-quoted Drive query string literal. */
@@ -51,8 +52,6 @@ const DATE_FIELDS: readonly { arg: DateArg; field: string; op: ">=" | "<" }[] = 
   { arg: "viewedAfter", field: "viewedByMeTime", op: ">=" },
 ];
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FOLDER_ID = /^[A-Za-z0-9_-]+$/;
 
@@ -64,18 +63,6 @@ const ORDER_BY_FIELDS: Record<DriveOrderBy, string | undefined> = {
   name: "name",
 };
 
-function normalizeDate(value: string): string | undefined {
-  const candidate = DATE_ONLY.test(value)
-    ? `${value}T00:00:00Z`
-    : DATE_TIME.test(value)
-      ? value
-      : undefined;
-  if (candidate === undefined) return undefined;
-  const parsed = Date.parse(candidate);
-  if (Number.isNaN(parsed)) return undefined;
-  return new Date(parsed).toISOString();
-}
-
 /** Build and validate the Drive `files.list` query for a search. */
 export function buildDriveQuery(args: DriveSearchArgs): GoogleResult<DriveQuery> {
   if (args.titleOnly && !args.query) return { ok: false, error: "titleOnly needs a query." };
@@ -84,12 +71,9 @@ export function buildDriveQuery(args: DriveSearchArgs): GoogleResult<DriveQuery>
   for (const { arg, field, op } of DATE_FIELDS) {
     const value = args[arg];
     if (value === undefined) continue;
-    const iso = normalizeDate(value);
+    const iso = parseSearchDate(value);
     if (iso === undefined) {
-      return {
-        ok: false,
-        error: `Invalid ${arg}: use an RFC 3339 date-time with an offset, or YYYY-MM-DD.`,
-      };
+      return { ok: false, error: `Invalid ${arg}: ${INVALID_DATE_HINT}` };
     }
     dateClauses.push(`${field} ${op} '${iso}'`);
   }

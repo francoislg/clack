@@ -11,7 +11,7 @@ import {
 const base: GoogleConfig = {
   enabled: true,
   workspaceDomain: "example.com",
-  features: { docs: true },
+  features: { docs: true, calendar: false, calendarEdit: false },
 };
 
 describe("parseConfig", () => {
@@ -23,7 +23,11 @@ describe("parseConfig", () => {
     });
     expect(parseConfig(raw)).toEqual({
       ok: true,
-      config: { enabled: true, workspaceDomain: "example.com", features: { docs: false } },
+      config: {
+        enabled: true,
+        workspaceDomain: "example.com",
+        features: { docs: false, calendar: false, calendarEdit: false },
+      },
     });
   });
 
@@ -31,8 +35,31 @@ describe("parseConfig", () => {
     const result = parseConfig(JSON.stringify({ enabled: false }));
     expect(result).toEqual({
       ok: true,
-      config: { enabled: false, workspaceDomain: "", features: { docs: true } },
+      config: {
+        enabled: false,
+        workspaceDomain: "",
+        features: { docs: true, calendar: false, calendarEdit: false },
+      },
     });
+  });
+
+  it("defaults both calendar flags to false when a features object omits them", () => {
+    const result = parseConfig(JSON.stringify({ enabled: true, features: { docs: true } }));
+    expect(result.ok && result.config.features).toEqual({
+      docs: true,
+      calendar: false,
+      calendarEdit: false,
+    });
+  });
+
+  it("parses features.calendar true", () => {
+    const result = parseConfig(JSON.stringify({ enabled: true, features: { calendar: true } }));
+    expect(result.ok && result.config.features.calendar).toBe(true);
+  });
+
+  it("parses features.calendarEdit true", () => {
+    const result = parseConfig(JSON.stringify({ enabled: true, features: { calendarEdit: true } }));
+    expect(result.ok && result.config.features.calendarEdit).toBe(true);
   });
 
   it("trims and lowercases workspaceDomain", () => {
@@ -66,7 +93,11 @@ describe("loadConfig", () => {
     );
     expect(result).toEqual({
       ok: true,
-      config: { enabled: true, workspaceDomain: "acme.io", features: { docs: true } },
+      config: {
+        enabled: true,
+        workspaceDomain: "acme.io",
+        features: { docs: true, calendar: false, calendarEdit: false },
+      },
     });
   });
 });
@@ -85,6 +116,18 @@ describe("sameConfig", () => {
   });
 
   it("returns false when features.docs differs", () => {
-    expect(sameConfig(base, { ...base, features: { docs: false } })).toBe(false);
+    expect(sameConfig(base, { ...base, features: { ...base.features, docs: false } })).toBe(false);
+  });
+
+  it("returns false when features.calendar differs", () => {
+    expect(sameConfig(base, { ...base, features: { ...base.features, calendar: true } })).toBe(
+      false,
+    );
+  });
+
+  it("returns false when features.calendarEdit differs", () => {
+    expect(sameConfig(base, { ...base, features: { ...base.features, calendarEdit: true } })).toBe(
+      false,
+    );
   });
 });

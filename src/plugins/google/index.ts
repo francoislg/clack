@@ -1,12 +1,29 @@
 import type { ClackPlugin, ClackSdk } from "../../plugins-sdk/sdk.js";
 import { CONFIG_PATH, loadConfig, parseConfig, sameConfig, type GoogleConfig } from "./config.js";
-import { DOCS_FEATURE_KEY, GOOGLE_PROVIDER_KEY } from "./constants.js";
+import { createCreateEventTool } from "./calendar/tools/createEvent.js";
+import { createDeleteEventTool } from "./calendar/tools/deleteEvent.js";
+import { createFindFreeTimeTool } from "./calendar/tools/findFreeTime.js";
+import { createGetEventTool } from "./calendar/tools/getEvent.js";
+import { createListCalendarsTool } from "./calendar/tools/listCalendars.js";
+import { createSearchCalendarTool } from "./calendar/tools/searchCalendar.js";
+import { createUpdateEventTool } from "./calendar/tools/updateEvent.js";
+import {
+  CALENDAR_EDIT_FEATURE_KEY,
+  CALENDAR_FEATURE_KEY,
+  DOCS_FEATURE_KEY,
+  GOOGLE_PROVIDER_KEY,
+} from "./constants.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./docs/readDoc.js";
 import { createSearchDriveTool } from "./docs/searchDrive.js";
 import { GOOGLE_DICTIONARY } from "./i18n.js";
-import { buildDocsFeature, buildGoogleProvider } from "./provider.js";
+import {
+  buildCalendarEditFeature,
+  buildCalendarFeature,
+  buildDocsFeature,
+  buildGoogleProvider,
+} from "./provider.js";
 
-/** Lets users connect their Google account and read their Google Docs. */
+/** Lets users connect their Google account to search Drive, read Google Docs, and read and edit their Google Calendar. */
 export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary(GOOGLE_DICTIONARY);
   const loaded = await loadConfig(sdk);
@@ -26,7 +43,12 @@ export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
     reportRefused(sdk, "what.provider", provider.error);
     return;
   }
-  if (!config.features.docs) return;
+  if (config.features.docs) registerDocs(sdk);
+  if (config.features.calendar) registerCalendar(sdk);
+  if (config.features.calendarEdit) registerCalendarEdit(sdk);
+};
+
+function registerDocs(sdk: ClackSdk): void {
   const feature = sdk.registerConnectionFeature(buildDocsFeature(sdk.t("feature.docs")));
   if (!feature.ok) {
     reportRefused(sdk, "what.feature", feature.error);
@@ -49,11 +71,57 @@ export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
     mustOpen: true,
   });
   if (!refKind.ok) reportRefused(sdk, "what.ref_kind", refKind.error);
-};
+}
+
+function registerCalendar(sdk: ClackSdk): void {
+  const feature = sdk.registerConnectionFeature(buildCalendarFeature(sdk.t("feature.calendar")));
+  if (!feature.ok) {
+    reportRefused(sdk, "what.calendar_feature", feature.error);
+    return;
+  }
+  const requires = { connection: { provider: GOOGLE_PROVIDER_KEY, feature: CALENDAR_FEATURE_KEY } };
+  sdk.registerTool("member", createListCalendarsTool(sdk), sdk.t("label.list_calendars"), {
+    requires,
+  });
+  sdk.registerTool("member", createSearchCalendarTool(sdk), sdk.t("label.search_calendar"), {
+    requires,
+  });
+  sdk.registerTool("member", createGetEventTool(sdk), sdk.t("label.get_event"), { requires });
+  sdk.registerTool("member", createFindFreeTimeTool(sdk), sdk.t("label.find_free_time"), {
+    requires,
+  });
+}
+
+function registerCalendarEdit(sdk: ClackSdk): void {
+  const feature = sdk.registerConnectionFeature(
+    buildCalendarEditFeature(sdk.t("feature.calendar_edit")),
+  );
+  if (!feature.ok) {
+    reportRefused(sdk, "what.calendar_edit_feature", feature.error);
+    return;
+  }
+  const requires = {
+    connection: { provider: GOOGLE_PROVIDER_KEY, feature: CALENDAR_EDIT_FEATURE_KEY },
+  };
+  sdk.registerTool("member", createCreateEventTool(sdk), sdk.t("label.create_event"), {
+    requires,
+  });
+  sdk.registerTool("member", createUpdateEventTool(sdk), sdk.t("label.update_event"), {
+    requires,
+  });
+  sdk.registerTool("member", createDeleteEventTool(sdk), sdk.t("label.delete_event"), {
+    requires,
+  });
+}
 
 function reportRefused(
   sdk: ClackSdk,
-  what: "what.provider" | "what.feature" | "what.ref_kind",
+  what:
+    | "what.provider"
+    | "what.feature"
+    | "what.ref_kind"
+    | "what.calendar_feature"
+    | "what.calendar_edit_feature",
   error: string,
 ): void {
   sdk.error(sdk.t("owner.registration_refused", { what: sdk.t(what), error }));

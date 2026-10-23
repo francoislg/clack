@@ -1,5 +1,15 @@
 import type { ClackSdk } from "../../plugins-sdk/sdk.js";
-import { DOCS_FEATURE_KEY, DRIVE_READONLY_SCOPE, GOOGLE_PROVIDER_KEY } from "./constants.js";
+import {
+  CALENDAR_CALENDARLIST_READONLY_SCOPE,
+  CALENDAR_EDIT_FEATURE_KEY,
+  CALENDAR_EVENTS_READONLY_SCOPE,
+  CALENDAR_EVENTS_SCOPE,
+  CALENDAR_FEATURE_KEY,
+  CALENDAR_FREEBUSY_SCOPE,
+  DOCS_FEATURE_KEY,
+  DRIVE_READONLY_SCOPE,
+  GOOGLE_PROVIDER_KEY,
+} from "./constants.js";
 
 export type ProviderSpec = Parameters<ClackSdk["registerConnectionProvider"]>[0];
 export type FeatureSpec = Parameters<ClackSdk["registerConnectionFeature"]>[0];
@@ -39,5 +49,29 @@ export function buildDocsFeature(label: string): FeatureSpec {
     key: DOCS_FEATURE_KEY,
     label,
     scopes: [DRIVE_READONLY_SCOPE],
+  };
+}
+
+/** Builds the Google Calendar read feature with the given label. */
+export function buildCalendarFeature(label: string): FeatureSpec {
+  return {
+    provider: GOOGLE_PROVIDER_KEY,
+    key: CALENDAR_FEATURE_KEY,
+    label,
+    scopes: [
+      CALENDAR_EVENTS_READONLY_SCOPE,
+      CALENDAR_CALENDARLIST_READONLY_SCOPE,
+      CALENDAR_FREEBUSY_SCOPE,
+    ],
+  };
+}
+
+/** Builds the Google Calendar edit feature with the given label. */
+export function buildCalendarEditFeature(label: string): FeatureSpec {
+  return {
+    provider: GOOGLE_PROVIDER_KEY,
+    key: CALENDAR_EDIT_FEATURE_KEY,
+    label,
+    scopes: [CALENDAR_EVENTS_SCOPE],
   };
 }
