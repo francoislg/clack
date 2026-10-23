@@ -72,13 +72,6 @@ The system SHALL accept a pasted URL only from the user who started the flow, ex
 - **WHEN** the submitted text has no `code` or `state` parameter
 - **THEN** the connection is refused without consuming the pending state
 
-### Requirement: Adding features to an existing connection
-Selecting more features for a connected provider SHALL re-run consent for the union of the granted and newly selected scopes, then update the grant's `features` and `scopes` to what the provider granted, replacing the stored refresh token with the new one.
-
-#### Scenario: Add a feature
-- **WHEN** a user with an active grant for one feature selects a second feature and completes consent
-- **THEN** the grant lists both features and the union of their scopes
-
 ### Requirement: Token refresh and expiry
 Access tokens SHALL be cached in memory until 60 seconds before expiry. Concurrent refreshes of one connection SHALL share one request. `invalid_grant` or a decryption failure SHALL mark the connection `expired`. Every decrypted refresh token and obtained access token SHALL be registered with the secret-redaction registry.
 
@@ -119,3 +112,22 @@ A new grant SHALL be stored without a `contexts` field. The store SHALL still re
 #### Scenario: Unknown context value
 - **WHEN** a stored grant carries `contexts: ["dm", "channel"]`
 - **THEN** the store reads the grant without logging a mismatch
+
+### Requirement: Editing a connection's features
+A connection's features SHALL be the set the user last saved. Completing consent SHALL store exactly the selected features whose scopes the provider granted, replacing the stored refresh token with the new one. Saving a selection that only removes features SHALL update the grant's `features` without consent, keep its `scopes` and refresh token, and drop cached access tokens.
+
+#### Scenario: Add a feature
+- **WHEN** a user with an active grant for one feature selects both features and completes consent
+- **THEN** the grant lists both features and the union of their scopes
+
+#### Scenario: Replace a feature
+- **WHEN** a user with feature A selects only feature B and completes consent
+- **THEN** the grant lists only feature B
+
+#### Scenario: Remove a feature without consent
+- **WHEN** a user with features A and B saves a selection of only A
+- **THEN** the grant lists only A, its scopes and refresh token are unchanged, and no request is sent to the provider
+
+#### Scenario: Removal on a connection that is no longer active
+- **WHEN** a removal is saved but the grant has meanwhile expired or been disconnected
+- **THEN** nothing is written and the user is told to reconnect

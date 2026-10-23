@@ -29,9 +29,8 @@ import {
   buildConfigCreateFileModal,
   buildCronJobModal,
   buildConnectedAccountsSection,
-  ACTION_CONNECTIONS_ADD_FEATURES,
   ACTION_CONNECTIONS_CONNECT,
-  ACTION_CONNECTIONS_DISCONNECT,
+  ACTION_CONNECTIONS_EDIT,
   ACTION_CONNECTIONS_RECONNECT,
   type HomeTabDeps,
   type ClackPluginSummary,
@@ -2692,7 +2691,7 @@ describe("buildConnectedAccountsSection", () => {
     assert.deepEqual(connectionMocks.getConnection.mock.calls, [["U001", "google"]]);
   });
 
-  it("shows the account, granted features and Disconnect for a full grant", async () => {
+  it("shows the account, granted features and Edit for a full grant", async () => {
     connectionMocks.getConnection.mockResolvedValue(grant());
 
     const blocks = await buildConnectedAccountsSection("U001");
@@ -2704,20 +2703,17 @@ describe("buildConnectedAccountsSection", () => {
       ),
     );
     assert.ok(text.includes(t("connections.home.features", { features: "Drive, Mail" })));
-    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
   });
 
-  it("adds Add features when an enabled feature isn't granted", async () => {
+  it("shows only Edit when an enabled feature isn't granted", async () => {
     connectionMocks.getConnection.mockResolvedValue(grant({ features: ["google:drive"] }));
 
     const blocks = await buildConnectedAccountsSection("U001");
 
     const text = getSectionTexts(blocks).join("\n");
     assert.ok(text.includes(t("connections.home.features", { features: "Drive" })));
-    assert.deepEqual(buttonIds(blocks), [
-      [ACTION_CONNECTIONS_ADD_FEATURES, "google"],
-      [ACTION_CONNECTIONS_DISCONNECT, "google"],
-    ]);
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
   });
 
   it("shows Reconnect for an expired connection", async () => {
@@ -2739,7 +2735,7 @@ describe("buildConnectedAccountsSection", () => {
     assert.deepEqual(await buildConnectedAccountsSection("U001"), []);
   });
 
-  it("shows Disconnect without Add features for a featureless provider with an active grant", async () => {
+  it("shows Edit for a featureless provider with an active grant", async () => {
     connectionMocks.listFeatures.mockReturnValue([]);
     connectionMocks.getConnection.mockResolvedValue(grant({ features: [] }));
 
@@ -2750,10 +2746,10 @@ describe("buildConnectedAccountsSection", () => {
         .join("\n")
         .includes(t("connections.home.active", { provider: "Google", account: "me@example.com" })),
     );
-    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
   });
 
-  it("shows Disconnect instead of Reconnect for a featureless provider with an expired grant", async () => {
+  it("shows Edit instead of Reconnect for a featureless provider with an expired grant", async () => {
     connectionMocks.listFeatures.mockReturnValue([]);
     connectionMocks.getConnection.mockResolvedValue(grant({ status: "expired", features: [] }));
 
@@ -2764,7 +2760,7 @@ describe("buildConnectedAccountsSection", () => {
         t("connections.home.expired", { provider: "Google", account: "me@example.com" }),
       ),
     );
-    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_DISCONNECT, "google"]]);
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
   });
 
   it("skips a featureless unconnected provider and keeps the others", async () => {

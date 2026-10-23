@@ -532,8 +532,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.home.no_features": "aucune",
   "connections.home.connect_button": "Connecter",
   "connections.home.reconnect_button": "Reconnecter",
-  "connections.home.add_features_button": "Ajouter des fonctionnalités",
-  "connections.home.disconnect_button": "Déconnecter",
+  "connections.home.edit_button": "Modifier",
   "connections.modal.title": "Connecter un compte",
   "connections.modal.submit": "Terminer",
   "connections.modal.intro":
@@ -547,6 +546,22 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.modal.url_label": "URL de redirection",
   "connections.modal.connecting": "Connexion de votre compte {provider} en cours…",
   "connections.modal.connected": "Votre compte {provider} {account} est connecté.",
+  "connections.modal.edit_title": "Modifier la connexion",
+  "connections.modal.save": "Enregistrer",
+  "connections.modal.removal_note":
+    ":information_source: Clack cesse d'utiliser {features} dès que ce changement est fait. {provider} conserve cette autorisation jusqu'à ce que vous vous déconnectiez puis reconnectiez, ce que nous recommandons quand vous retirez des autorisations.",
+  "connections.modal.no_change":
+    "Cochez une fonctionnalité pour l'ajouter ou décochez-en une pour la retirer.",
+  "connections.modal.empty_selection":
+    "Aucune fonctionnalité n'est cochée. Pour retirer votre compte {provider}, utilisez Déconnecter.",
+  "connections.modal.disconnect_button": "Déconnecter",
+  "connections.modal.disconnect_confirm_title": "Déconnecter {provider} ?",
+  "connections.modal.disconnect_confirm_text":
+    "Clack révoquera son accès à votre compte {provider} et cessera d'utiliser toutes les fonctionnalités.",
+  "connections.modal.disconnect_confirm_confirm": "Déconnecter",
+  "connections.modal.saved":
+    "Enregistré. Clack n'utilise plus {features}. {provider} conserve cette autorisation jusqu'à ce que vous vous déconnectiez puis reconnectiez, ce que nous recommandons.",
+  "connections.modal.disconnected": "Votre compte {provider} est déconnecté.",
   "connections.errors.not_redirect":
     "Ce n'est pas l'URL de redirection. Collez l'adresse complète.",
   "connections.errors.unknown_state":
@@ -557,6 +572,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.errors.account_check_failed": "Ce compte n'est pas autorisé pour cette connexion.",
   "connections.errors.no_key": "Les connexions sont désactivées sur ce Clack.",
   "connections.errors.failed": "La connexion a échoué. Réessayez.",
+  "connections.errors.not_active":
+    "Cette connexion n'est plus active. Reconnectez-la pour modifier ses fonctionnalités.",
 
   // ─── État en quarantaine — panneau de l'onglet Accueil ─────────────
   "home.state_quarantine.header": "État en quarantaine",

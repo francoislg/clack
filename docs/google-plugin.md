@@ -41,7 +41,7 @@ Set `enabled` to `true` and `workspaceDomain` to your Workspace domain, for exam
 
 ## Using it
 
-A user opens the Home Tab → Connected accounts → Connect Google, approves "Google Docs (read)", and pastes back the `http://127.0.0.1/…` URL the browser lands on.
+A user opens the Home Tab → Connected accounts → Connect Google, approves "Google Docs (read)", and pastes back the `http://127.0.0.1/…` URL the browser lands on. Edit, in the same row, changes which features Clack uses: ticking one goes through Google's consent page, unticking one saves at once (Google keeps that permission until you disconnect and reconnect).
 
 Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thread reply Clack takes up), in any conversation:
 
@@ -52,7 +52,7 @@ Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thre
   - Claude then reads a part with `tab` (title, path or tab id; a link's `?tab=` is used by default) and `section` (a heading, read with its subheadings), and continues a part longer than a page with `offset`.
 - A Docs link pasted in the message is opened automatically.
 
-A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches are never shared. When Clack replies without being asked directly (auto-respond, scheduled runs), it says the feature works when the person asks Clack directly. Results are not stored in sessions or transcripts, and anything Clack posts from a Doc is visible where it posts. Disconnect, in the same Home Tab section, revokes the token at Google.
+A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches are never shared. When Clack replies without being asked directly (auto-respond, scheduled runs), it says the feature works when the person asks Clack directly. Results are not stored in sessions or transcripts, and anything Clack posts from a Doc is visible where it posts. Disconnect, in the Edit modal, revokes the token at Google after a confirmation.
 
 ## Troubleshooting
 

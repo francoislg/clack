@@ -35,7 +35,7 @@ export const plugin = async (sdk) => {
 ```
 
 - Endpoints must be https. A provider key belongs to the first plugin that registers it.
-- A feature belongs to its plugin and is stored as `<plugin>:<key>`. A user approves features one by one in the Home Tab's Connected accounts section.
+- A feature belongs to its plugin and is stored as `<plugin>:<key>`. A user picks features in the Home Tab's Connected accounts section: Connect, Reconnect and Edit open one modal whose ticked boxes become the connection's features. Adding a feature goes through the provider's consent page; removing one saves at once, and the provider keeps that permission until the user disconnects and reconnects. Disconnect sits in the Edit modal behind a confirmation.
 - `account.require` checks run on the id token's claims. A failed check revokes the token and refuses the connection.
 
 ## Register a tool that needs the connection

@@ -180,9 +180,16 @@ describe("oauth", () => {
       );
     });
 
-    it("adds the scopes of the existing grant's features, deduped", async () => {
+    it("requests only the base scopes and the selected features' scopes", async () => {
       vi.mocked(getConnection).mockResolvedValue(existingGrant());
-      const { url } = await start(["google:drive", "google:docs"]);
+      const { url } = await start(["google:drive"]);
+      const scope = url.searchParams.get("scope");
+      expect(scope).toBe("openid email drive.read");
+      expect(scope?.split(" ")).not.toContain("docs.read");
+    });
+
+    it("dedupes the requested scopes", async () => {
+      const { url } = await start(["google:drive", "google:docs", "google:drive"]);
       expect(url.searchParams.get("scope")).toBe("openid email drive.read docs.read");
     });
 
@@ -351,9 +358,9 @@ describe("oauth", () => {
       });
     });
 
-    it("adds a feature to an existing grant (union)", async () => {
+    it("adds a feature when the selection keeps the existing one", async () => {
       vi.mocked(getConnection).mockResolvedValue(existingGrant());
-      const { state } = await start(["google:drive"]);
+      const { state } = await start(["google:docs", "google:drive"]);
       vi.mocked(postTokenEndpoint).mockResolvedValue(
         tokenResponse({ scope: "openid email docs.read drive.read" }),
       );
@@ -366,6 +373,26 @@ describe("oauth", () => {
           secret: SEALED,
         },
       });
+    });
+
+    it("replaces the existing features with the selection", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { state } = await start(["google:drive"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(
+        tokenResponse({ scope: "openid email drive.read" }),
+      );
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({ ok: true, grant: { features: ["google:drive"] } });
+    });
+
+    it("keeps only the selected features whose scopes were granted", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { state } = await start(["google:docs", "google:drive"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(
+        tokenResponse({ scope: "openid email docs.read" }),
+      );
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result).toMatchObject({ ok: true, grant: { features: ["google:docs"] } });
     });
 
     it("returns exchange_failed on a first connect without a refresh token", async () => {

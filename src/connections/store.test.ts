@@ -6,6 +6,7 @@ import {
   listAllConnections,
   listConnections,
   markConnectionExpired,
+  setConnectionFeatures,
   setConnectionStoreDeps,
   updateConnectionSecret,
   upsertConnection,
@@ -150,6 +151,24 @@ describe("connection store", () => {
     expect(await markConnectionExpired("U1", "google")).toBe(true);
     expect(written()["U1|google"]?.status).toBe("expired");
     expect(await markConnectionExpired("U9", "google")).toBe(false);
+  });
+
+  it("replaces only the features of an active grant", async () => {
+    seed({ "U1|google": grant() });
+    expect(await setConnectionFeatures("U1", "google", ["google:docs"])).toBe(true);
+    expect(written()["U1|google"]).toEqual(grant({ features: ["google:docs"] }));
+  });
+
+  it("refuses to set the features of an expired grant", async () => {
+    seed({ "U1|google": grant({ status: "expired" }) });
+    expect(await setConnectionFeatures("U1", "google", ["google:docs"])).toBe(false);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses to set the features of a missing grant", async () => {
+    seed({ "U1|google": grant() });
+    expect(await setConnectionFeatures("U9", "google", ["google:docs"])).toBe(false);
+    expect(writeFile).not.toHaveBeenCalled();
   });
 
   it("applies concurrent upserts one after another", async () => {

@@ -513,8 +513,7 @@ export const en = {
   "connections.home.no_features": "none",
   "connections.home.connect_button": "Connect",
   "connections.home.reconnect_button": "Reconnect",
-  "connections.home.add_features_button": "Add features",
-  "connections.home.disconnect_button": "Disconnect",
+  "connections.home.edit_button": "Edit",
   "connections.modal.title": "Connect an account",
   "connections.modal.submit": "Finish",
   "connections.modal.intro": "Choose what {provider} access to grant, then get the consent link.",
@@ -527,6 +526,21 @@ export const en = {
   "connections.modal.url_label": "Redirected URL",
   "connections.modal.connecting": "Connecting your {provider} account…",
   "connections.modal.connected": "Your {provider} account {account} is connected.",
+  "connections.modal.edit_title": "Edit connection",
+  "connections.modal.save": "Save",
+  "connections.modal.removal_note":
+    ":information_source: Clack stops using {features} once this change is done. {provider} keeps that permission until you disconnect and reconnect, which we recommend when removing permissions.",
+  "connections.modal.no_change": "Tick a feature to add it or untick one to remove it.",
+  "connections.modal.empty_selection":
+    "No feature is ticked. To remove your {provider} account, use Disconnect.",
+  "connections.modal.disconnect_button": "Disconnect",
+  "connections.modal.disconnect_confirm_title": "Disconnect {provider}?",
+  "connections.modal.disconnect_confirm_text":
+    "Clack will revoke its access to your {provider} account and stop using every feature.",
+  "connections.modal.disconnect_confirm_confirm": "Disconnect",
+  "connections.modal.saved":
+    "Saved. Clack no longer uses {features}. {provider} keeps that permission until you disconnect and reconnect, which we recommend.",
+  "connections.modal.disconnected": "Your {provider} account is disconnected.",
   "connections.errors.not_redirect": "This is not the redirected URL. Paste the full address.",
   "connections.errors.unknown_state":
     "This link is not recognized or was already used. Get a new consent link.",
@@ -536,6 +550,8 @@ export const en = {
   "connections.errors.account_check_failed": "This account is not allowed for this connection.",
   "connections.errors.no_key": "Connections are disabled on this Clack.",
   "connections.errors.failed": "The connection failed. Try again.",
+  "connections.errors.not_active":
+    "This connection is no longer active. Reconnect it to change its features.",
 
   // ─── Quarantined state Home Tab panel ──────────────────────────────
   "home.state_quarantine.header": "Quarantined state",

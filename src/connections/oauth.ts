@@ -92,15 +92,7 @@ export async function startConnect(
       throw new Error(`Unknown feature "${id}" for connection provider "${providerKey}"`);
     }
   }
-  const existing = await getConnection(userId, providerKey);
-  const grantedFeatures = existing?.status === "active" ? existing.features : [];
-  const scopes = [
-    ...new Set([
-      ...spec.baseScopes,
-      ...featureScopes(featureIds, providerKey),
-      ...featureScopes(grantedFeatures, providerKey),
-    ]),
-  ];
+  const scopes = [...new Set([...spec.baseScopes, ...featureScopes(featureIds, providerKey)])];
 
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
@@ -228,14 +220,12 @@ export async function completeConnect(
   const granted = response.scope ? response.scope.split(/\s+/).filter(Boolean) : entry.scopes;
   const grantedSet = new Set(granted);
   const existing = await getConnection(userId, providerKey);
-  const features = [...new Set([...(existing?.features ?? []), ...entry.featureIds])].filter(
-    (id) => {
-      const feature = getFeature(id);
-      return (
-        feature?.provider === providerKey && feature.scopes.every((scope) => grantedSet.has(scope))
-      );
-    },
-  );
+  const features = [...new Set(entry.featureIds)].filter((id) => {
+    const feature = getFeature(id);
+    return (
+      feature?.provider === providerKey && feature.scopes.every((scope) => grantedSet.has(scope))
+    );
+  });
 
   const aad = connectionKey(userId, providerKey);
   const secret = response.refresh_token

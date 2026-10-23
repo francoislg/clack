@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ViewStateValue } from "@slack/bolt";
-import type { InputBlock, ModalView } from "@slack/types";
+import type { ActionsBlock, Button, InputBlock, ModalView } from "@slack/types";
 import { t } from "../../i18n/t.js";
-import type { RegisteredFeature, RegisteredProvider } from "../../connections/registry.js";
-import type { ConnectionGrant } from "../../connections/store.js";
+import type * as registryModule from "../../connections/registry.js";
+import type * as storeModule from "../../connections/store.js";
+import type * as tokensModule from "../../connections/tokens.js";
+import type * as oauthModule from "../../connections/oauth.js";
+import type * as homeTabHandlersModule from "./homeTab.js";
 import {
   createBlockActionArgs,
   createSlackAppMock,
@@ -11,13 +14,14 @@ import {
   type MockSlackApp,
 } from "../testBoltApp.js";
 import {
-  ACTION_CONNECTIONS_ADD_FEATURES,
-  ACTION_CONNECTIONS_DISCONNECT,
+  ACTION_CONNECTIONS_CONNECT,
+  ACTION_CONNECTIONS_EDIT,
   ACTION_CONNECTIONS_RECONNECT,
 } from "../homeTab.js";
 import {
   ACTION_CONNECTIONS_FEATURES_INPUT,
   ACTION_CONNECTIONS_GET_LINK,
+  ACTION_CONNECTIONS_MODAL_DISCONNECT,
   ACTION_CONNECTIONS_URL_INPUT,
   BLOCK_CONNECTIONS_FEATURES,
   BLOCK_CONNECTIONS_URL,
@@ -26,22 +30,28 @@ import {
 } from "./connections.js";
 
 const mocks = vi.hoisted(() => ({
-  getProvider: vi.fn<typeof import("../../connections/registry.js").getProvider>(),
-  listFeatures: vi.fn<typeof import("../../connections/registry.js").listFeatures>(),
-  getConnection: vi.fn<typeof import("../../connections/store.js").getConnection>(),
-  startConnect: vi.fn<typeof import("../../connections/oauth.js").startConnect>(),
-  completeConnect: vi.fn<typeof import("../../connections/oauth.js").completeConnect>(),
-  parseRedirect: vi.fn<typeof import("../../connections/oauth.js").parseRedirect>(),
-  revokeConnection: vi.fn<typeof import("../../connections/oauth.js").revokeConnection>(),
-  publishHomeView: vi.fn<typeof import("./homeTab.js").publishHomeView>(),
+  getProvider: vi.fn<typeof registryModule.getProvider>(),
+  listFeatures: vi.fn<typeof registryModule.listFeatures>(),
+  getConnection: vi.fn<typeof storeModule.getConnection>(),
+  setConnectionFeatures: vi.fn<typeof storeModule.setConnectionFeatures>(),
+  forgetAccessToken: vi.fn<typeof tokensModule.forgetAccessToken>(),
+  startConnect: vi.fn<typeof oauthModule.startConnect>(),
+  completeConnect: vi.fn<typeof oauthModule.completeConnect>(),
+  parseRedirect: vi.fn<typeof oauthModule.parseRedirect>(),
+  revokeConnection: vi.fn<typeof oauthModule.revokeConnection>(),
+  publishHomeView: vi.fn<typeof homeTabHandlersModule.publishHomeView>(),
 }));
 
 vi.mock("../../connections/registry.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../connections/registry.js")>()),
+  ...(await importOriginal<typeof registryModule>()),
   getProvider: mocks.getProvider,
   listFeatures: mocks.listFeatures,
 }));
-vi.mock("../../connections/store.js", () => ({ getConnection: mocks.getConnection }));
+vi.mock("../../connections/store.js", () => ({
+  getConnection: mocks.getConnection,
+  setConnectionFeatures: mocks.setConnectionFeatures,
+}));
+vi.mock("../../connections/tokens.js", () => ({ forgetAccessToken: mocks.forgetAccessToken }));
 vi.mock("../../connections/oauth.js", () => ({
   startConnect: mocks.startConnect,
   completeConnect: mocks.completeConnect,
@@ -49,11 +59,11 @@ vi.mock("../../connections/oauth.js", () => ({
   revokeConnection: mocks.revokeConnection,
 }));
 vi.mock("./homeTab.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./homeTab.js")>()),
+  ...(await importOriginal<typeof homeTabHandlersModule>()),
   publishHomeView: mocks.publishHomeView,
 }));
 
-const provider: RegisteredProvider = {
+const provider: registryModule.RegisteredProvider = {
   ownerPlugin: "google",
   spec: {
     key: "google",
@@ -68,26 +78,18 @@ const provider: RegisteredProvider = {
   },
 };
 
-const features: RegisteredFeature[] = [
-  {
-    id: "google:drive",
-    provider: "google",
-    ownerPlugin: "google",
-    key: "drive",
-    label: "Drive",
-    scopes: ["d"],
-  },
-  {
-    id: "google:mail",
-    provider: "google",
-    ownerPlugin: "google",
-    key: "mail",
-    label: "Mail",
-    scopes: ["m"],
-  },
+const base = { provider: "google", ownerPlugin: "google" };
+const features: registryModule.RegisteredFeature[] = [
+  { ...base, id: "google:drive", key: "drive", label: "Drive", scopes: ["d"] },
+  { ...base, id: "google:mail", key: "mail", label: "Mail", scopes: ["m"] },
 ];
+const BOTH = { features: ["google:drive", "google:mail"] };
+const CONSENT_URL = "https://accounts.example.com/auth?state=s";
 
-function grant(userId: string, overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
+type Mode = "consent" | "save" | "none";
+type Grant = storeModule.ConnectionGrant;
+
+function grant(userId: string, overrides: Partial<Grant> = {}): Grant {
   return {
     userId,
     provider: "google",
@@ -116,9 +118,23 @@ function viewHandler(id: string) {
   return handler;
 }
 
+function meta(mode: Mode): string {
+  return JSON.stringify({ provider: "google", mode });
+}
+
+function metaOf(view: ModalView): unknown {
+  return JSON.parse(view.private_metadata ?? "");
+}
+
 function openedModal(args: ReturnType<typeof createBlockActionArgs>): ModalView {
   const view = args.client.views.open.mock.calls[0]?.[0]?.view;
   if (!view || view.type !== "modal") throw new Error("no modal opened");
+  return view;
+}
+
+function updatedModal(args: { client: ReturnType<typeof createBlockActionArgs>["client"] }) {
+  const view = args.client.views.update.mock.calls.at(-1)?.[0]?.view;
+  if (!view || view.type !== "modal") throw new Error("no modal update");
   return view;
 }
 
@@ -126,20 +142,80 @@ function isInputBlock(block: ModalView["blocks"][number]): block is InputBlock {
   return block.type === "input";
 }
 
-function checkboxInitialValues(view: ModalView): string[] {
+function checkboxes(view: ModalView) {
   const block = view.blocks.find((b) => b.block_id === BLOCK_CONNECTIONS_FEATURES);
-  if (!block || !isInputBlock(block) || block.element.type !== "checkboxes") return [];
-  return (block.element.initial_options ?? []).flatMap((o) => (o.value ? [o.value] : []));
+  if (!block || !isInputBlock(block) || block.element.type !== "checkboxes") {
+    return { all: [], initial: [] };
+  }
+  const values = (options: { value?: string }[]) => options.flatMap((o) => o.value ?? []);
+  return {
+    all: values(block.element.options),
+    initial: values(block.element.initial_options ?? []),
+  };
 }
 
-function checkboxValues(view: ModalView): string[] {
-  const block = view.blocks.find((b) => b.block_id === BLOCK_CONNECTIONS_FEATURES);
-  if (!block || !isInputBlock(block) || block.element.type !== "checkboxes") return [];
-  return block.element.options.flatMap((o) => (o.value ? [o.value] : []));
+function hasUrlInput(view: ModalView): boolean {
+  return view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_URL);
+}
+
+function isActionsBlock(block: ModalView["blocks"][number]): block is ActionsBlock {
+  return block.type === "actions";
+}
+
+function blocksText(view: ModalView): string {
+  return JSON.stringify(view.blocks);
+}
+
+function disconnectButton(view: ModalView): Button | undefined {
+  return view.blocks
+    .flatMap((block) => (isActionsBlock(block) ? block.elements : []))
+    .find(
+      (element): element is Button =>
+        element.type === "button" && element.action_id === ACTION_CONNECTIONS_MODAL_DISCONNECT,
+    );
+}
+
+function removalNote(name: string): string {
+  return t("connections.modal.removal_note", { features: name, provider: "Google" });
 }
 
 function urlInput(value: string): ViewStateValue {
   return { type: "plain_text_input", value };
+}
+
+function featureValues(selected: string[]) {
+  const selected_options = selected.map((value) => ({
+    text: { type: "plain_text" as const, text: value },
+    value,
+  }));
+  return {
+    [BLOCK_CONNECTIONS_FEATURES]: {
+      [ACTION_CONNECTIONS_FEATURES_INPUT]: { type: "checkboxes", selected_options },
+    },
+  };
+}
+
+/** Block-action args from inside a connect modal with the given mode and ticked features. */
+function modalActionArgs(actionId: string, userId: string, mode: Mode, selected: string[] = []) {
+  const args = createBlockActionArgs({ actionId, value: "google", userId });
+  const values = featureValues(selected);
+  args.body.view = createViewSubmitArgs({ privateMetadata: meta(mode), values }).view;
+  return args;
+}
+
+async function openWith(actionId: string, userId = "U_A") {
+  const args = createBlockActionArgs({ actionId, value: "google", userId, triggerId: "trig-9" });
+  await actionHandler(actionId)(args);
+  return { args, view: openedModal(args) };
+}
+
+/** Ticks `selected` in a modal that currently shows a consent link. */
+async function selectFeatures(selected: string[]) {
+  const args = modalActionArgs(ACTION_CONNECTIONS_FEATURES_INPUT, "U_A", "none", selected);
+  const linkText = `<${CONSENT_URL}|Open consent page>`;
+  args.body.view?.blocks.push({ type: "section", text: { type: "mrkdwn", text: linkText } });
+  await actionHandler(ACTION_CONNECTIONS_FEATURES_INPUT)(args);
+  return { args, view: updatedModal(args) };
 }
 
 beforeEach(() => {
@@ -147,7 +223,8 @@ beforeEach(() => {
   mocks.getProvider.mockImplementation((key) => (key === "google" ? provider : undefined));
   mocks.listFeatures.mockImplementation((key) => (key === "google" ? features : []));
   mocks.getConnection.mockResolvedValue(null);
-  mocks.startConnect.mockResolvedValue({ url: "https://accounts.example.com/auth?state=s" });
+  mocks.setConnectionFeatures.mockResolvedValue(true);
+  mocks.startConnect.mockResolvedValue({ url: CONSENT_URL });
   mocks.parseRedirect.mockReturnValue({ code: "c", state: "s" });
   mocks.revokeConnection.mockResolvedValue(undefined);
   mocks.publishHomeView.mockResolvedValue(undefined);
@@ -156,119 +233,137 @@ beforeEach(() => {
 });
 
 describe("connect modal", () => {
-  it("opens with the granted features pre-checked for Add features", async () => {
+  it("opens Edit on an active grant with no change pending", async () => {
     mocks.getConnection.mockResolvedValue(grant("U_A"));
-    const args = createBlockActionArgs({
-      actionId: ACTION_CONNECTIONS_ADD_FEATURES,
-      value: "google",
-      userId: "U_A",
-      triggerId: "trig-9",
-    });
-
-    await actionHandler(ACTION_CONNECTIONS_ADD_FEATURES)(args);
-
+    const { args, view } = await openWith(ACTION_CONNECTIONS_EDIT);
     expect(mocks.getConnection).toHaveBeenCalledWith("U_A", "google");
-    expect(args.client.views.open).toHaveBeenCalledWith(
-      expect.objectContaining({ trigger_id: "trig-9" }),
-    );
-    const view = openedModal(args);
+    expect(args.client.views.open.mock.calls[0]?.[0]).toMatchObject({ trigger_id: "trig-9" });
     expect(view.callback_id).toBe(CALLBACK_CONNECTIONS_SUBMIT);
-    expect(view.private_metadata).toBe("google");
-    expect(checkboxValues(view)).toEqual(["google:drive", "google:mail"]);
-    expect(checkboxInitialValues(view)).toEqual(["google:drive"]);
-    expect(view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_URL)).toBe(true);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "none" });
+    expect(view.title.text).toBe(t("connections.modal.edit_title"));
+    expect(view.submit).toBeUndefined();
+    expect(checkboxes(view)).toEqual({ all: BOTH.features, initial: ["google:drive"] });
+    expect(blocksText(view)).toContain(t("connections.modal.no_change"));
+    expect(hasUrlInput(view)).toBe(false);
+    const button = disconnectButton(view);
+    expect(button?.style).toBe("danger");
+    expect(button?.confirm).toBeDefined();
   });
 
-  it("opens with the feature checkboxes and URL input for Reconnect", async () => {
+  it("opens Reconnect on an expired grant in consent mode with Disconnect", async () => {
     mocks.getConnection.mockResolvedValue(grant("U_A", { status: "expired" }));
-    const args = createBlockActionArgs({
-      actionId: ACTION_CONNECTIONS_RECONNECT,
-      value: "google",
-      userId: "U_A",
-    });
+    const { view } = await openWith(ACTION_CONNECTIONS_RECONNECT);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(view.title.text).toBe(t("connections.modal.edit_title"));
+    expect(checkboxes(view).initial).toEqual(["google:drive"]);
+    expect(hasUrlInput(view)).toBe(true);
+    expect(disconnectButton(view)).toBeDefined();
+  });
 
-    await actionHandler(ACTION_CONNECTIONS_RECONNECT)(args);
+  it("opens Edit with no declared features in no-change mode with Disconnect only", async () => {
+    mocks.listFeatures.mockReturnValue([]);
+    mocks.getConnection.mockResolvedValue(grant("U_A", { features: [] }));
+    const { view } = await openWith(ACTION_CONNECTIONS_EDIT);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "none" });
+    expect(view.submit).toBeUndefined();
+    expect(view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_FEATURES)).toBe(false);
+    expect(hasUrlInput(view)).toBe(false);
+    expect(disconnectButton(view)).toBeDefined();
+  });
 
-    const view = openedModal(args);
-    expect(checkboxValues(view)).toEqual(["google:drive", "google:mail"]);
-    expect(view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_URL)).toBe(true);
+  it("opens Connect with no grant without Disconnect", async () => {
+    const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
+    expect(view.title.text).toBe(t("connections.modal.title"));
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(disconnectButton(view)).toBeUndefined();
+  });
+
+  it("switches to consent when a feature is added, dropping any consent link", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A"));
+    const { args, view } = await selectFeatures(BOTH.features);
+    expect(args.client.views.update).toHaveBeenCalledWith(
+      expect.objectContaining({ view_id: "V_TEST", hash: "test-hash" }),
+    );
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(blocksText(view)).toContain(ACTION_CONNECTIONS_GET_LINK);
+    expect(hasUrlInput(view)).toBe(true);
+    expect(blocksText(view)).not.toContain(removalNote("Drive"));
+    expect(blocksText(view)).not.toContain(removalNote("Mail"));
+    expect(blocksText(view)).not.toContain(CONSENT_URL);
+  });
+
+  it("switches to save with a removal note when a feature is unticked", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A", BOTH));
+    const { view } = await selectFeatures(["google:drive"]);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "save" });
+    expect(view.submit?.text).toBe(t("connections.modal.save"));
+    expect(blocksText(view)).toContain(removalNote("Mail"));
+    expect(hasUrlInput(view)).toBe(false);
+  });
+
+  it("stays in consent with a removal note when a feature is swapped", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A"));
+    const { view } = await selectFeatures(["google:mail"]);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(blocksText(view)).toContain(removalNote("Drive"));
+    expect(hasUrlInput(view)).toBe(true);
+  });
+
+  it("explains an empty selection on an active grant", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A"));
+    const { view } = await selectFeatures([]);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "none" });
+    expect(view.submit).toBeUndefined();
+    const emptyText = t("connections.modal.empty_selection", { provider: "Google" });
+    expect(blocksText(view)).toContain(emptyText);
+  });
+
+  it("writes nothing when Edit is opened and changed but never submitted", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A"));
+    await openWith(ACTION_CONNECTIONS_EDIT);
+    await selectFeatures(["google:mail"]);
+    expect(mocks.setConnectionFeatures).not.toHaveBeenCalled();
+    expect(mocks.completeConnect).not.toHaveBeenCalled();
+    expect(mocks.revokeConnection).not.toHaveBeenCalled();
   });
 
   it("builds the consent link for the clicking user with the selected features", async () => {
-    const args = createBlockActionArgs({
-      actionId: ACTION_CONNECTIONS_GET_LINK,
-      value: "google",
-      userId: "U_B",
-    });
-    args.body.view = createViewSubmitArgs({
-      privateMetadata: "google",
-      values: {
-        [BLOCK_CONNECTIONS_FEATURES]: {
-          [ACTION_CONNECTIONS_FEATURES_INPUT]: {
-            type: "checkboxes",
-            selected_options: [
-              { text: { type: "plain_text", text: "Mail" }, value: "google:mail" },
-              { text: { type: "plain_text", text: "Evil" }, value: "other:evil" },
-            ],
-          },
-        },
-      },
-    }).view;
-
+    const selected = ["google:mail", "other:evil"];
+    const args = modalActionArgs(ACTION_CONNECTIONS_GET_LINK, "U_B", "consent", selected);
     await actionHandler(ACTION_CONNECTIONS_GET_LINK)(args);
-
     expect(mocks.startConnect).toHaveBeenCalledWith("U_B", "google", ["google:mail"]);
-    expect(args.client.views.update).toHaveBeenCalledWith(
-      expect.objectContaining({ view_id: "V_TEST" }),
-    );
-    const update = args.client.views.update.mock.calls[0]?.[0];
-    const view = update?.view;
-    if (!view || view.type !== "modal") throw new Error("no modal update");
-    expect(view.private_metadata).toBe("google");
-    expect(checkboxInitialValues(view)).toEqual(["google:mail"]);
-    expect(JSON.stringify(view.blocks)).toContain("https://accounts.example.com/auth?state=s");
+    expect(args.client.views.update.mock.calls.at(-1)?.[0]).toMatchObject({ view_id: "V_TEST" });
+    const view = updatedModal(args);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(checkboxes(view).initial).toEqual(["google:mail"]);
+    expect(blocksText(view)).toContain(CONSENT_URL);
   });
+
   it("shows the link-failed notice when building the consent link fails", async () => {
     mocks.startConnect.mockRejectedValue(new Error("missing client id"));
-    const args = createBlockActionArgs({
-      actionId: ACTION_CONNECTIONS_GET_LINK,
-      value: "google",
-      userId: "U_B",
-    });
-    args.body.view = createViewSubmitArgs({ privateMetadata: "google" }).view;
-
+    const args = modalActionArgs(ACTION_CONNECTIONS_GET_LINK, "U_B", "consent");
     await actionHandler(ACTION_CONNECTIONS_GET_LINK)(args);
-
-    const view = args.client.views.update.mock.calls[0]?.[0]?.view;
-    if (!view || view.type !== "modal") throw new Error("no modal update");
-    expect(JSON.stringify(view.blocks)).toContain(t("connections.modal.link_failed"));
-    expect(JSON.stringify(view.blocks)).not.toContain("accounts.example.com");
+    const view = updatedModal(args);
+    expect(blocksText(view)).toContain(t("connections.modal.link_failed"));
+    expect(blocksText(view)).not.toContain("accounts.example.com");
   });
 });
 
 describe("connect submission", () => {
   const PASTED = "http://127.0.0.1/?code=c&state=s";
 
-  function submitArgs(userId: string, pasted = PASTED) {
+  function submitArgs(userId: string, opts: { pasted?: string; metadata?: string } = {}) {
     return createViewSubmitArgs({
       callbackId: CALLBACK_CONNECTIONS_SUBMIT,
-      privateMetadata: "google",
+      privateMetadata: opts.metadata ?? meta("consent"),
       userId,
       values: {
+        ...featureValues(["google:drive"]),
         [BLOCK_CONNECTIONS_URL]: {
-          [ACTION_CONNECTIONS_URL_INPUT]: urlInput(pasted),
+          [ACTION_CONNECTIONS_URL_INPUT]: urlInput(opts.pasted ?? PASTED),
         },
       },
     });
-  }
-
-  function updatedModal(args: ReturnType<typeof submitArgs>): ModalView {
-    expect(args.client.views.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ view_id: "V_TEST" }),
-    );
-    const view = args.client.views.update.mock.calls.at(-1)?.[0]?.view;
-    if (!view || view.type !== "modal") throw new Error("no modal update");
-    return view;
   }
 
   function ackedModal(args: ReturnType<typeof submitArgs>): ModalView {
@@ -286,42 +381,34 @@ describe("connect submission", () => {
       acksBeforeConnect = args.ack.mock.calls.length;
       return { ok: true, grant: grant("U_A") };
     });
-
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-
     expect(acksBeforeConnect).toBe(1);
     expect(mocks.parseRedirect).toHaveBeenCalledWith(PASTED);
     const view = ackedModal(args);
     expect(view.submit).toBeUndefined();
-    expect(view.private_metadata).toBe("google");
-    expect(JSON.stringify(view.blocks)).toContain(
-      t("connections.modal.connecting", { provider: "Google" }),
-    );
-    expect(view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_URL)).toBe(false);
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "none" });
+    expect(blocksText(view)).toContain(t("connections.modal.connecting", { provider: "Google" }));
+    expect(hasUrlInput(view)).toBe(false);
   });
 
   it("shows the connected state and refreshes the submitter's Home Tab", async () => {
     mocks.completeConnect.mockResolvedValue({ ok: true, grant: grant("U_A") });
     const args = submitArgs("U_A");
-
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-
     expect(mocks.completeConnect).toHaveBeenCalledWith("U_A", PASTED);
+    expect(args.client.views.update.mock.calls.at(-1)?.[0]).toMatchObject({ view_id: "V_TEST" });
     const view = updatedModal(args);
     expect(view.submit).toBeUndefined();
     expect(view.close).toEqual({ type: "plain_text", text: t("common.close") });
-    expect(JSON.stringify(view.blocks)).toContain(
-      t("connections.modal.connected", { provider: "Google", account: "U_A@example.com" }),
-    );
+    const connected = { provider: "Google", account: "U_A@example.com" };
+    expect(blocksText(view)).toContain(t("connections.modal.connected", connected));
     expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_A");
   });
 
   it("returns the input error synchronously for text that is not a redirect", async () => {
     mocks.parseRedirect.mockReturnValue(null);
-    const args = submitArgs("U_A", "not a url");
-
+    const args = submitArgs("U_A", { pasted: "not a url" });
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-
     expect(args.ack).toHaveBeenCalledWith({
       response_action: "errors",
       errors: { [BLOCK_CONNECTIONS_URL]: t("connections.errors.not_redirect") },
@@ -333,12 +420,10 @@ describe("connect submission", () => {
   it("puts the input modal back with the localized error when the connect fails", async () => {
     mocks.completeConnect.mockResolvedValue({ ok: false, reason: "expired_state" });
     const args = submitArgs("U_A");
-
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-
     const view = updatedModal(args);
-    expect(view.private_metadata).toBe("google");
-    expect(JSON.stringify(view.blocks)).toContain(t("connections.errors.expired_state"));
+    expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(blocksText(view)).toContain(t("connections.errors.expired_state"));
     const input = view.blocks.find((b) => b.block_id === BLOCK_CONNECTIONS_URL);
     if (!input || !isInputBlock(input) || input.element.type !== "plain_text_input") {
       throw new Error("no URL input");
@@ -350,29 +435,63 @@ describe("connect submission", () => {
   it("puts the input modal back with the generic error when the connect throws", async () => {
     mocks.completeConnect.mockRejectedValue(new Error("store frozen"));
     const args = submitArgs("U_A");
-
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-
     const view = updatedModal(args);
-    expect(JSON.stringify(view.blocks)).toContain(t("connections.errors.failed"));
-    expect(view.blocks.some((b) => b.block_id === BLOCK_CONNECTIONS_URL)).toBe(true);
+    expect(blocksText(view)).toContain(t("connections.errors.failed"));
+    expect(hasUrlInput(view)).toBe(true);
     expect(mocks.publishHomeView).not.toHaveBeenCalled();
   });
-});
 
-describe("disconnect", () => {
-  it("revokes only the clicking user's connection", async () => {
-    const args = createBlockActionArgs({
-      actionId: ACTION_CONNECTIONS_DISCONNECT,
-      value: "google",
-      userId: "U_B",
-    });
+  it("saves the kept features, drops the cached token and refreshes the Home Tab", async () => {
+    mocks.getConnection.mockResolvedValue(grant("U_A", BOTH));
+    const args = submitArgs("U_A", { metadata: meta("save") });
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    expect(mocks.setConnectionFeatures).toHaveBeenCalledWith("U_A", "google", ["google:drive"]);
+    expect(mocks.forgetAccessToken).toHaveBeenCalledWith("U_A", "google");
+    expect(blocksText(ackedModal(args))).toContain("Mail");
+    expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_A");
+  });
 
-    await actionHandler(ACTION_CONNECTIONS_DISCONNECT)(args);
+  it.each([
+    ["the grant expired", "expired"],
+    ["the store does not write", "false"],
+    ["the store throws", "throws"],
+  ] as const)("refuses a save when %s", async (_case, failure) => {
+    const status = failure === "expired" ? "expired" : "active";
+    mocks.getConnection.mockResolvedValue(grant("U_A", { ...BOTH, status }));
+    if (failure === "false") mocks.setConnectionFeatures.mockResolvedValue(false);
+    if (failure === "throws") mocks.setConnectionFeatures.mockRejectedValue(new Error("disk full"));
+    const args = submitArgs("U_A", { metadata: meta("save") });
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    expect(mocks.setConnectionFeatures).toHaveBeenCalledTimes(failure === "expired" ? 0 : 1);
+    expect(blocksText(ackedModal(args))).toContain(t("connections.errors.not_active"));
+    expect(mocks.forgetAccessToken).not.toHaveBeenCalled();
+  });
 
-    expect(mocks.revokeConnection).toHaveBeenCalledTimes(1);
-    expect(mocks.revokeConnection).toHaveBeenCalledWith("U_B", "google");
-    expect(mocks.revokeConnection).not.toHaveBeenCalledWith("U_A", expect.anything());
+  it("acks a no-change submission without touching the store", async () => {
+    const args = submitArgs("U_A", { metadata: meta("none") });
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    expect(args.ack).toHaveBeenCalledWith();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+    expect(mocks.setConnectionFeatures).not.toHaveBeenCalled();
+    expect(mocks.completeConnect).not.toHaveBeenCalled();
+  });
+
+  it("answers invalid metadata with the generic failure", async () => {
+    const args = submitArgs("U_A", { metadata: "google" });
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    expect(blocksText(ackedModal(args))).toContain(t("connections.errors.failed"));
+    expect(mocks.setConnectionFeatures).not.toHaveBeenCalled();
+    expect(mocks.completeConnect).not.toHaveBeenCalled();
+    expect(mocks.parseRedirect).not.toHaveBeenCalled();
+  });
+
+  it("revokes only the clicking user's connection from the modal and confirms it", async () => {
+    const args = modalActionArgs(ACTION_CONNECTIONS_MODAL_DISCONNECT, "U_B", "none");
+    await actionHandler(ACTION_CONNECTIONS_MODAL_DISCONNECT)(args);
+    expect(mocks.revokeConnection.mock.calls).toEqual([["U_B", "google"]]);
+    const disconnected = t("connections.modal.disconnected", { provider: "Google" });
+    expect(blocksText(updatedModal(args))).toContain(disconnected);
     expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_B");
   });
 });

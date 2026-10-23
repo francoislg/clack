@@ -145,6 +145,21 @@ export function markConnectionExpired(userId: string, provider: string): Promise
   return updateGrant(userId, provider, { status: "expired" });
 }
 
+/** Replace an active grant's features. False when there is no active grant or the store is frozen. */
+export function setConnectionFeatures(
+  userId: string,
+  provider: string,
+  features: string[],
+): Promise<boolean> {
+  return serialize(async () => {
+    const entries = await store.load();
+    const key = connectionKey(userId, provider);
+    const grant = entries[key];
+    if (grant?.status !== "active") return false;
+    return store.save({ ...entries, [key]: { ...grant, features } });
+  });
+}
+
 /** Replace the grant's sealed secret. False when there was none or the store is frozen. */
 export function updateConnectionSecret(
   userId: string,

@@ -638,8 +638,7 @@ export function buildConfigurationSection(
 
 export const ACTION_CONNECTIONS_CONNECT = "connections_connect";
 export const ACTION_CONNECTIONS_RECONNECT = "connections_reconnect";
-export const ACTION_CONNECTIONS_ADD_FEATURES = "connections_add_features";
-export const ACTION_CONNECTIONS_DISCONNECT = "connections_disconnect";
+export const ACTION_CONNECTIONS_EDIT = "connections_edit";
 
 function connectionButton(text: string, actionId: string, providerKey: string): Button {
   return {
@@ -682,11 +681,7 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
       text = t("connections.home.expired", { provider, account: grant.account });
       buttons.push(
         features.length === 0
-          ? connectionButton(
-              t("connections.home.disconnect_button"),
-              ACTION_CONNECTIONS_DISCONNECT,
-              spec.key,
-            )
+          ? connectionButton(t("connections.home.edit_button"), ACTION_CONNECTIONS_EDIT, spec.key)
           : connectionButton(
               t("connections.home.reconnect_button"),
               ACTION_CONNECTIONS_RECONNECT,
@@ -703,21 +698,8 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
         t("connections.home.active", { provider, account: grant.account }),
         t("connections.home.features", { features: featureList }),
       ].join("\n");
-      if (granted.length < features.length) {
-        buttons.push(
-          connectionButton(
-            t("connections.home.add_features_button"),
-            ACTION_CONNECTIONS_ADD_FEATURES,
-            spec.key,
-          ),
-        );
-      }
       buttons.push(
-        connectionButton(
-          t("connections.home.disconnect_button"),
-          ACTION_CONNECTIONS_DISCONNECT,
-          spec.key,
-        ),
+        connectionButton(t("connections.home.edit_button"), ACTION_CONNECTIONS_EDIT, spec.key),
       );
     }
 
