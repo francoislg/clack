@@ -27,7 +27,7 @@ import {
 import { publishHomeView } from "./homeTab.js";
 
 export const CALLBACK_CONNECTIONS_SUBMIT = "connections_connect_submit";
-export const ACTION_CONNECTIONS_GET_LINK = "connections_get_link";
+export const ACTION_CONNECTIONS_OPEN_CONSENT = "connections_open_consent";
 export const BLOCK_CONNECTIONS_FEATURES = "connections_features";
 export const ACTION_CONNECTIONS_FEATURES_INPUT = "connections_features_input";
 export const BLOCK_CONNECTIONS_URL = "connections_url";
@@ -86,7 +86,8 @@ export function registerConnectionHandlers(app: App): void {
       await ack();
       const providerKey = actionValue(body);
       if (!providerKey || !getProvider(providerKey)) return;
-      const view = buildConnectModal(await loadModalState(body.user.id, providerKey));
+      const state = await loadModalState(body.user.id, providerKey);
+      const view = buildConnectModal(await withConsentLink(body.user.id, state));
       try {
         await client.views.open({ trigger_id: body.trigger_id, view });
       } catch (err) {
@@ -100,30 +101,19 @@ export function registerConnectionHandlers(app: App): void {
     const view = body.view;
     const meta = view ? parseMetadata(view.private_metadata) : null;
     if (!view || !meta) return;
-    const selected = selectedProviderFeatures(view.state.values, meta.provider);
-    const state = await loadModalState(body.user.id, meta.provider, selected);
-    await updateModal(client, view.id, meta.provider, buildConnectModal(state), view.hash);
-  });
-
-  app.action<BlockAction>(ACTION_CONNECTIONS_GET_LINK, async ({ ack, body, client }) => {
-    await ack();
-    const view = body.view;
-    const meta = view ? parseMetadata(view.private_metadata) : null;
-    if (!view || !meta) return;
-    const providerKey = meta.provider;
     const values = view.state.values;
-    const selectedFeatureIds = selectedProviderFeatures(values, providerKey);
+    const selected = selectedProviderFeatures(values, meta.provider);
     const state: ConnectModalState = {
-      ...(await loadModalState(body.user.id, providerKey, selectedFeatureIds)),
+      ...(await loadModalState(body.user.id, meta.provider, selected)),
       pastedUrl: readUrl(values) ?? undefined,
     };
-    try {
-      state.consentUrl = (await startConnect(body.user.id, providerKey, selectedFeatureIds)).url;
-    } catch (err) {
-      logger.warn(`Failed to build the consent link for ${providerKey}: ${errorMessage(err)}`);
-      state.linkFailed = true;
-    }
-    await updateModal(client, view.id, providerKey, buildConnectModal(state), view.hash);
+    const updated = buildConnectModal(await withConsentLink(body.user.id, state));
+    await updateModal(client, view.id, meta.provider, updated, view.hash);
+  });
+
+  // The consent button opens its URL in the browser; Slack still sends the click to acknowledge.
+  app.action<BlockAction>(ACTION_CONNECTIONS_OPEN_CONSENT, async ({ ack }) => {
+    await ack();
   });
 
   app.view<ViewSubmitAction>(CALLBACK_CONNECTIONS_SUBMIT, async ({ ack, body, client }) => {
@@ -203,7 +193,9 @@ export function registerConnectionHandlers(app: App): void {
     }
     const selected = selectedProviderFeatures(values, providerKey);
     const state = await loadModalState(userId, providerKey, selected);
-    const view = buildConnectModal({ ...state, pastedUrl, errorKey });
+    const view = buildConnectModal(
+      await withConsentLink(userId, { ...state, pastedUrl, errorKey }),
+    );
     await updateModal(client, body.view.id, providerKey, view);
   });
 
@@ -285,6 +277,21 @@ async function loadModalState(
     selectedFeatureIds: selectedFeatureIds ?? granted,
     ...grantFacts(grant, providerKey),
   };
+}
+
+/** In consent mode, the state with a fresh consent URL for the user's ticked features. */
+async function withConsentLink(
+  userId: string,
+  state: ConnectModalState,
+): Promise<ConnectModalState> {
+  if (modalMode(state) !== "consent") return state;
+  try {
+    const { url } = await startConnect(userId, state.providerKey, state.selectedFeatureIds);
+    return { ...state, consentUrl: url };
+  } catch (err) {
+    logger.warn(`Failed to build the consent link for ${state.providerKey}: ${errorMessage(err)}`);
+    return { ...state, linkFailed: true };
+  }
 }
 
 function modalMode(state: ConnectModalState): ModalMode {
@@ -376,24 +383,23 @@ function buildConnectModal(state: ConnectModalState): ModalView {
     const features = featureLabels(state.providerKey, removed);
     blocks.push(textSection(t("connections.modal.removal_note", { features, provider })));
   }
-  if (mode === "consent") {
+  if (mode === "consent" && state.consentUrl) {
     blocks.push({
       type: "actions",
       elements: [
         {
           type: "button",
-          text: plainText(t("connections.modal.get_link_button")),
-          action_id: ACTION_CONNECTIONS_GET_LINK,
+          style: "primary",
+          text: plainText(t("connections.modal.open_consent_button")),
+          action_id: ACTION_CONNECTIONS_OPEN_CONSENT,
+          url: state.consentUrl,
           value: state.providerKey,
         },
       ],
     });
-    if (state.consentUrl) {
-      const link = t("connections.modal.consent_link", { url: state.consentUrl });
-      blocks.push(textSection(`${link}\n${t("connections.modal.consent_hint")}`));
-    } else if (state.linkFailed) {
-      blocks.push(textSection(t("connections.modal.link_failed")));
-    }
+    blocks.push(textSection(t("connections.modal.consent_hint")));
+  } else if (mode === "consent" && state.linkFailed) {
+    blocks.push(textSection(t("connections.modal.link_failed")));
   }
   if (state.errorKey) blocks.push(textSection(`:warning: ${t(state.errorKey)}`));
   if (mode === "consent") {

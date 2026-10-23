@@ -20,8 +20,8 @@ import {
 } from "../homeTab.js";
 import {
   ACTION_CONNECTIONS_FEATURES_INPUT,
-  ACTION_CONNECTIONS_GET_LINK,
   ACTION_CONNECTIONS_MODAL_DISCONNECT,
+  ACTION_CONNECTIONS_OPEN_CONSENT,
   ACTION_CONNECTIONS_URL_INPUT,
   BLOCK_CONNECTIONS_FEATURES,
   BLOCK_CONNECTIONS_URL,
@@ -166,13 +166,20 @@ function blocksText(view: ModalView): string {
   return JSON.stringify(view.blocks);
 }
 
-function disconnectButton(view: ModalView): Button | undefined {
+function button(view: ModalView, actionId: string): Button | undefined {
   return view.blocks
     .flatMap((block) => (isActionsBlock(block) ? block.elements : []))
     .find(
-      (element): element is Button =>
-        element.type === "button" && element.action_id === ACTION_CONNECTIONS_MODAL_DISCONNECT,
+      (element): element is Button => element.type === "button" && element.action_id === actionId,
     );
+}
+
+function disconnectButton(view: ModalView): Button | undefined {
+  return button(view, ACTION_CONNECTIONS_MODAL_DISCONNECT);
+}
+
+function consentButton(view: ModalView): Button | undefined {
+  return button(view, ACTION_CONNECTIONS_OPEN_CONSENT);
 }
 
 function removalNote(name: string): string {
@@ -209,11 +216,9 @@ async function openWith(actionId: string, userId = "U_A") {
   return { args, view: openedModal(args) };
 }
 
-/** Ticks `selected` in a modal that currently shows a consent link. */
-async function selectFeatures(selected: string[]) {
-  const args = modalActionArgs(ACTION_CONNECTIONS_FEATURES_INPUT, "U_A", "none", selected);
-  const linkText = `<${CONSENT_URL}|Open consent page>`;
-  args.body.view?.blocks.push({ type: "section", text: { type: "mrkdwn", text: linkText } });
+/** Ticks `selected` in an open connect modal. */
+async function selectFeatures(selected: string[], userId = "U_A") {
+  const args = modalActionArgs(ACTION_CONNECTIONS_FEATURES_INPUT, userId, "none", selected);
   await actionHandler(ACTION_CONNECTIONS_FEATURES_INPUT)(args);
   return { args, view: updatedModal(args) };
 }
@@ -245,9 +250,11 @@ describe("connect modal", () => {
     expect(checkboxes(view)).toEqual({ all: BOTH.features, initial: ["google:drive"] });
     expect(blocksText(view)).toContain(t("connections.modal.no_change"));
     expect(hasUrlInput(view)).toBe(false);
-    const button = disconnectButton(view);
-    expect(button?.style).toBe("danger");
-    expect(button?.confirm).toBeDefined();
+    expect(consentButton(view)).toBeUndefined();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+    const disconnect = disconnectButton(view);
+    expect(disconnect?.style).toBe("danger");
+    expect(disconnect?.confirm).toBeDefined();
   });
 
   it("opens Reconnect on an expired grant in consent mode with Disconnect", async () => {
@@ -256,6 +263,8 @@ describe("connect modal", () => {
     expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
     expect(view.title.text).toBe(t("connections.modal.edit_title"));
     expect(checkboxes(view).initial).toEqual(["google:drive"]);
+    expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", ["google:drive"]);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
     expect(hasUrlInput(view)).toBe(true);
     expect(disconnectButton(view)).toBeDefined();
   });
@@ -271,25 +280,28 @@ describe("connect modal", () => {
     expect(disconnectButton(view)).toBeDefined();
   });
 
-  it("opens Connect with no grant without Disconnect", async () => {
+  it("opens Connect with no grant with a consent button and without Disconnect", async () => {
     const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
     expect(view.title.text).toBe(t("connections.modal.title"));
     expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
+    expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", []);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
+    expect(blocksText(view)).toContain(t("connections.modal.consent_hint"));
     expect(disconnectButton(view)).toBeUndefined();
   });
 
-  it("switches to consent when a feature is added, dropping any consent link", async () => {
+  it("switches to consent with a fresh consent button when a feature is added", async () => {
     mocks.getConnection.mockResolvedValue(grant("U_A"));
     const { args, view } = await selectFeatures(BOTH.features);
     expect(args.client.views.update).toHaveBeenCalledWith(
       expect.objectContaining({ view_id: "V_TEST", hash: "test-hash" }),
     );
     expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
-    expect(blocksText(view)).toContain(ACTION_CONNECTIONS_GET_LINK);
+    expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", BOTH.features);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
     expect(hasUrlInput(view)).toBe(true);
     expect(blocksText(view)).not.toContain(removalNote("Drive"));
     expect(blocksText(view)).not.toContain(removalNote("Mail"));
-    expect(blocksText(view)).not.toContain(CONSENT_URL);
   });
 
   it("switches to save with a removal note when a feature is unticked", async () => {
@@ -299,6 +311,8 @@ describe("connect modal", () => {
     expect(view.submit?.text).toBe(t("connections.modal.save"));
     expect(blocksText(view)).toContain(removalNote("Mail"));
     expect(hasUrlInput(view)).toBe(false);
+    expect(consentButton(view)).toBeUndefined();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
   });
 
   it("stays in consent with a removal note when a feature is swapped", async () => {
@@ -327,25 +341,29 @@ describe("connect modal", () => {
     expect(mocks.revokeConnection).not.toHaveBeenCalled();
   });
 
-  it("builds the consent link for the clicking user with the selected features", async () => {
-    const selected = ["google:mail", "other:evil"];
-    const args = modalActionArgs(ACTION_CONNECTIONS_GET_LINK, "U_B", "consent", selected);
-    await actionHandler(ACTION_CONNECTIONS_GET_LINK)(args);
+  it("builds the consent link for the clicking user with the provider's ticked features", async () => {
+    const { view } = await selectFeatures(["google:mail", "other:evil"], "U_B");
     expect(mocks.startConnect).toHaveBeenCalledWith("U_B", "google", ["google:mail"]);
-    expect(args.client.views.update.mock.calls.at(-1)?.[0]).toMatchObject({ view_id: "V_TEST" });
-    const view = updatedModal(args);
     expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
     expect(checkboxes(view).initial).toEqual(["google:mail"]);
-    expect(blocksText(view)).toContain(CONSENT_URL);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
   });
 
-  it("shows the link-failed notice when building the consent link fails", async () => {
+  it("shows the link-failed notice instead of a button when building the link fails", async () => {
     mocks.startConnect.mockRejectedValue(new Error("missing client id"));
-    const args = modalActionArgs(ACTION_CONNECTIONS_GET_LINK, "U_B", "consent");
-    await actionHandler(ACTION_CONNECTIONS_GET_LINK)(args);
-    const view = updatedModal(args);
+    const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
     expect(blocksText(view)).toContain(t("connections.modal.link_failed"));
+    expect(consentButton(view)).toBeUndefined();
     expect(blocksText(view)).not.toContain("accounts.example.com");
+    expect(hasUrlInput(view)).toBe(true);
+  });
+
+  it("only acknowledges a click on the consent button", async () => {
+    const args = modalActionArgs(ACTION_CONNECTIONS_OPEN_CONSENT, "U_A", "consent");
+    await actionHandler(ACTION_CONNECTIONS_OPEN_CONSENT)(args);
+    expect(args.ack).toHaveBeenCalledWith();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+    expect(args.client.views.update).not.toHaveBeenCalled();
   });
 });
 
@@ -429,6 +447,8 @@ describe("connect submission", () => {
       throw new Error("no URL input");
     }
     expect(input.element.initial_value).toBe(PASTED);
+    expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", ["google:drive"]);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
     expect(mocks.publishHomeView).not.toHaveBeenCalled();
   });
 

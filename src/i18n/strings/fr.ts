@@ -536,13 +536,13 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.modal.title": "Connecter un compte",
   "connections.modal.submit": "Terminer",
   "connections.modal.intro":
-    "Choisissez les accès {provider} à accorder, puis obtenez le lien de consentement.",
+    "Choisissez les accès {provider} à accorder, puis ouvrez la page de consentement.",
   "connections.modal.features_label": "Fonctionnalités",
-  "connections.modal.get_link_button": "Obtenir le lien de consentement",
-  "connections.modal.consent_link": "<{url}|Ouvrir la page de consentement>",
+  "connections.modal.open_consent_button": "Ouvrir la page de consentement",
   "connections.modal.consent_hint":
     "Après votre approbation, votre navigateur ouvre une page qui ne se charge pas. Copiez l'adresse complète de cette page et collez-la ci-dessous.",
-  "connections.modal.link_failed": "Impossible de créer le lien de consentement. Réessayez.",
+  "connections.modal.link_failed":
+    "Impossible de créer le lien de consentement. Fermez cette fenêtre et réessayez.",
   "connections.modal.url_label": "URL de redirection",
   "connections.modal.connecting": "Connexion de votre compte {provider} en cours…",
   "connections.modal.connected": "Votre compte {provider} {account} est connecté.",
@@ -565,8 +565,9 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.errors.not_redirect":
     "Ce n'est pas l'URL de redirection. Collez l'adresse complète.",
   "connections.errors.unknown_state":
-    "Ce lien n'est pas reconnu ou a déjà été utilisé. Obtenez un nouveau lien de consentement.",
-  "connections.errors.expired_state": "Ce lien de consentement a expiré. Obtenez-en un nouveau.",
+    "Ce lien n'est pas reconnu ou a déjà été utilisé. Ouvrez à nouveau la page de consentement.",
+  "connections.errors.expired_state":
+    "Ce lien de consentement a expiré. Ouvrez à nouveau la page de consentement.",
   "connections.errors.wrong_user": "Ce lien de consentement a été créé pour quelqu'un d'autre.",
   "connections.errors.exchange_failed": "Le fournisseur a refusé la connexion. Réessayez.",
   "connections.errors.account_check_failed": "Ce compte n'est pas autorisé pour cette connexion.",

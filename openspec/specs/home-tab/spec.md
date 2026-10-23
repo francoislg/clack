@@ -1109,22 +1109,26 @@ Every action SHALL act only on the acting user's (`body.user.id`) connection. La
 - **THEN** users without a connection see no row for it (and no section when no other row remains), an active connection keeps Edit (its modal holding only Disconnect), and an expired one shows Edit instead of Reconnect
 
 ### Requirement: Connect modal
-Connect, Reconnect and Edit SHALL open a modal with one checkbox per enabled feature of that provider (granted ones pre-checked). The ticked boxes SHALL be the connection's new feature set. The modal SHALL update when a box changes: a consent link and a redirected-URL input appear only when a ticked feature isn't granted (or the connection is new or expired), and a Save button without consent appears when the change only removes features.
+Connect, Reconnect and Edit SHALL open a modal with one checkbox per enabled feature of that provider (granted ones pre-checked). The ticked boxes SHALL be the connection's new feature set. The modal SHALL update when a box changes: a button that opens a freshly built consent page and a redirected-URL input appear only when a ticked feature isn't granted (or the connection is new or expired), and a Save button without consent appears when the change only removes features.
 
 #### Scenario: Add features on an active connection
 - **WHEN** a connected user clicks Edit and ticks a feature they don't have
-- **THEN** the modal shows the consent link button and the redirected-URL input
+- **THEN** the modal shows a consent page button built for the ticked features and the redirected-URL input
 
 #### Scenario: Reconnect an expired connection
 - **WHEN** a user with an expired Google connection clicks Reconnect
-- **THEN** a modal opens with Google's feature checkboxes, a consent link for that user, and the redirected-URL input
+- **THEN** a modal opens with Google's feature checkboxes, a consent page button for that user, and the redirected-URL input
 
 #### Scenario: No change
 - **WHEN** a connected user opens Edit and changes nothing
 - **THEN** the modal offers no save, only Close and Disconnect
 
+#### Scenario: Consent link expired
+- **WHEN** a user pastes a redirect whose consent link expired or was already used
+- **THEN** the modal comes back with the error and a consent page button carrying a new link
+
 #### Scenario: Leaving the modal
-- **WHEN** a user changes the boxes, or gets a consent link, then closes the modal without saving
+- **WHEN** a user changes the boxes, or opens the consent page, then closes the modal without saving
 - **THEN** their connection is unchanged
 
 ### Requirement: Removing features from the Edit modal
@@ -1136,7 +1140,7 @@ When the ticked set only removes granted features, saving SHALL update the grant
 
 #### Scenario: Remove and add at once
 - **WHEN** a user unticks one feature and ticks another
-- **THEN** the modal shows the removal note and the consent link, and completing consent stores exactly the ticked features
+- **THEN** the modal shows the removal note and the consent page button, and completing consent stores exactly the ticked features
 
 #### Scenario: Nothing ticked
 - **WHEN** a user unticks every feature

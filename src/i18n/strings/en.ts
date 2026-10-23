@@ -516,13 +516,13 @@ export const en = {
   "connections.home.edit_button": "Edit",
   "connections.modal.title": "Connect an account",
   "connections.modal.submit": "Finish",
-  "connections.modal.intro": "Choose what {provider} access to grant, then get the consent link.",
+  "connections.modal.intro": "Choose what {provider} access to grant, then open the consent page.",
   "connections.modal.features_label": "Features",
-  "connections.modal.get_link_button": "Get consent link",
-  "connections.modal.consent_link": "<{url}|Open consent page>",
+  "connections.modal.open_consent_button": "Open consent page",
   "connections.modal.consent_hint":
     "After you approve, your browser opens a page that does not load. Copy that page's full address and paste it below.",
-  "connections.modal.link_failed": "Could not build the consent link. Try again.",
+  "connections.modal.link_failed":
+    "Could not build the consent link. Close this window and try again.",
   "connections.modal.url_label": "Redirected URL",
   "connections.modal.connecting": "Connecting your {provider} account…",
   "connections.modal.connected": "Your {provider} account {account} is connected.",
@@ -543,8 +543,8 @@ export const en = {
   "connections.modal.disconnected": "Your {provider} account is disconnected.",
   "connections.errors.not_redirect": "This is not the redirected URL. Paste the full address.",
   "connections.errors.unknown_state":
-    "This link is not recognized or was already used. Get a new consent link.",
-  "connections.errors.expired_state": "This consent link expired. Get a new one.",
+    "This link is not recognized or was already used. Open the consent page again.",
+  "connections.errors.expired_state": "This consent link expired. Open the consent page again.",
   "connections.errors.wrong_user": "This consent link was made for someone else.",
   "connections.errors.exchange_failed": "The provider refused the connection. Try again.",
   "connections.errors.account_check_failed": "This account is not allowed for this connection.",
