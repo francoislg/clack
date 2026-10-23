@@ -4,7 +4,7 @@ vi.mock("./botIdentity.js", () => ({
   getBotIdentity: vi.fn(),
 }));
 vi.mock("../sessions.js", () => ({
-  addAccessGrant: vi.fn(),
+  recordSessionAccessGrant: vi.fn(),
 }));
 vi.mock("../config.js", () => ({
   getSlackAccessMode: vi.fn(),
@@ -16,7 +16,7 @@ import {
   clearRequesterAccessCache,
 } from "./requesterAccess.js";
 import { getSlackAccessMode } from "../config.js";
-import { addAccessGrant } from "../sessions.js";
+import { recordSessionAccessGrant } from "../sessions.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 import {
   PRIVATE,
@@ -62,8 +62,8 @@ describe("requesterAccess: slackAccessMode", () => {
 
       await checkConversationAccess(makeRequest(client, { session }), PRIVATE);
 
-      expect(addAccessGrant).not.toHaveBeenCalled();
-      expect(session.accessGranted).toBeUndefined();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
+      expect(session.accessGrants).toBeUndefined();
     });
 
     it("allows a file the requester has no evidence for and reports the bot's access", async () => {
@@ -77,7 +77,7 @@ describe("requesterAccess: slackAccessMode", () => {
         facts: {},
       });
       expect(client.conversations.members).not.toHaveBeenCalled();
-      expect(addAccessGrant).not.toHaveBeenCalled();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
     });
 
     it("still denies a file the bot cannot see", async () => {

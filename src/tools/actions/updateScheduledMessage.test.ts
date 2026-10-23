@@ -414,7 +414,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       prompt: "Summarize PRs",
       createdBy: "U123",
       timezone: "UTC",
-      accessGranted: ["C456"],
+      accessGrants: [{ kind: "slackConversation", id: "C456" }],
     });
   }
 
@@ -431,7 +431,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
     assert.equal(parseToolResult(result).error, ACCESS_DENIED_MESSAGE);
     const unchanged = await getJob(job.id);
     assert.equal(unchanged?.channel, "C456");
-    assert.deepEqual(unchanged?.accessGranted, ["C456"]);
+    assert.deepEqual(unchanged?.accessGrants, [{ kind: "slackConversation", id: "C456" }]);
   });
 
   it("grants the job access to a new channel the editing user can see", async () => {
@@ -444,7 +444,9 @@ describe("update_scheduled_message tool — skipConditions", () => {
     assert.notEqual(result.isError, true);
     const updated = await getJob(job.id);
     assert.equal(updated?.channel, "C789");
-    assert.deepEqual(updated?.accessGranted, ["C789"]);
+    expect(updated?.accessGrants).toEqual([
+      { kind: "slackConversation", id: "C789", grantedBy: "U123", grantedAt: expect.any(String) },
+    ]);
     const calls = vi.mocked(checkConversationAccess).mock.calls;
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0].client, ctx.slackClient);
@@ -468,7 +470,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
     );
   });
 
-  it("skips the access check and keeps accessGranted when the channel is not changed", async () => {
+  it("skips the access check and keeps accessGrants when the channel is not changed", async () => {
     const job = await seedGrantedJob();
     const tool = createUpdateScheduledMessageTool(
       buildCtx({ slackClient: createSlackClientMock() }),
@@ -479,7 +481,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
     assert.notEqual(result.isError, true);
     assert.equal(vi.mocked(checkConversationAccess).mock.calls.length, 0);
     const updated = await getJob(job.id);
-    assert.deepEqual(updated?.accessGranted, ["C456"]);
+    assert.deepEqual(updated?.accessGrants, [{ kind: "slackConversation", id: "C456" }]);
   });
 
   it("sets enabled to false to pause the schedule", async () => {
@@ -663,7 +665,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
         prompt: "Summarize PRs",
         createdBy: "U123",
         timezone: "UTC",
-        accessGranted: ["C456"],
+        accessGrants: [{ kind: "slackConversation", id: "C456" }],
         editableByAnyone: true,
         ...overrides,
       });
@@ -692,7 +694,14 @@ describe("update_scheduled_message tool — skipConditions", () => {
       );
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U_STRANGER");
-      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      expect(updated?.accessGrants).toEqual([
+        {
+          kind: "slackConversation",
+          id: "C456",
+          grantedBy: "U_STRANGER",
+          grantedAt: expect.any(String),
+        },
+      ]);
       assert.equal(updated?.prompt, "New prompt");
       assert.equal(parseToolResult(result).ownershipTransferredFrom, "U123");
     });
@@ -712,12 +721,12 @@ describe("update_scheduled_message tool — skipConditions", () => {
       const unchanged = await getJob(job.id);
       assert.equal(unchanged?.createdBy, "U123");
       assert.equal(unchanged?.prompt, "Summarize PRs");
-      assert.deepEqual(unchanged?.accessGranted, ["C456"]);
+      assert.deepEqual(unchanged?.accessGrants, [{ kind: "slackConversation", id: "C456" }]);
     });
 
     it("refuses a re-bind when only the calling session holds a grant for the channel", async () => {
       vi.mocked(checkConversationAccess).mockImplementation(async (req, channelId) =>
-        req.session?.accessGranted?.includes(channelId)
+        req.session?.accessGrants?.some((grant) => grant.id === channelId)
           ? { allowed: true }
           : { allowed: false, reason: "not_member" },
       );
@@ -725,7 +734,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       const { tool } = strangerTool({
         session: {
           sessionId: "test-session",
-          accessGranted: ["C456"],
+          accessGrants: [{ kind: "slackConversation", id: "C456" }],
         } as QueryToolContext["session"],
       });
 
@@ -754,7 +763,14 @@ describe("update_scheduled_message tool — skipConditions", () => {
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U_STRANGER");
       assert.equal(updated?.channel, "C789");
-      assert.deepEqual(updated?.accessGranted, ["C789"]);
+      expect(updated?.accessGrants).toEqual([
+        {
+          kind: "slackConversation",
+          id: "C789",
+          grantedBy: "U_STRANGER",
+          grantedAt: expect.any(String),
+        },
+      ]);
     });
 
     it("refuses a channel-only edit to a channel the non-creator can't see", async () => {
@@ -788,7 +804,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       expect(checkConversationAccess).not.toHaveBeenCalled();
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U123");
-      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      assert.deepEqual(updated?.accessGrants, [{ kind: "slackConversation", id: "C456" }]);
       assert.equal(parseToolResult(result).ownershipTransferredFrom, undefined);
     });
 
@@ -809,7 +825,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       });
       const job = await seedOwnedJob({
         channel: "D123",
-        accessGranted: ["D123"],
+        accessGrants: [{ kind: "slackConversation", id: "D123" }],
         editableByAnyone: undefined,
       });
       const { tool } = strangerTool({ userId: "U_ADMIN", role: "admin" });
@@ -831,13 +847,20 @@ describe("update_scheduled_message tool — skipConditions", () => {
       assert.notEqual(result.isError, true);
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U_ADMIN");
-      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      expect(updated?.accessGrants).toEqual([
+        {
+          kind: "slackConversation",
+          id: "C456",
+          grantedBy: "U_ADMIN",
+          grantedAt: expect.any(String),
+        },
+      ]);
     });
 
     it("re-binds a channelless job with no grant and no access check", async () => {
       const job = await seedOwnedJob({
         channel: undefined,
-        accessGranted: ["C_OLD"],
+        accessGrants: [{ kind: "slackConversation", id: "C_OLD" }],
         editableByAnyone: undefined,
       });
       const { tool } = strangerTool({ userId: "U_ADMIN", role: "admin" });
@@ -848,7 +871,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       expect(checkConversationAccess).not.toHaveBeenCalled();
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U_ADMIN");
-      assert.equal(updated?.accessGranted, undefined);
+      assert.equal(updated?.accessGrants, undefined);
       assert.equal(parseToolResult(result).ownershipTransferredFrom, "U123");
     });
 
@@ -863,7 +886,7 @@ describe("update_scheduled_message tool — skipConditions", () => {
       expect(checkConversationAccess).not.toHaveBeenCalled();
       const updated = await getJob(job.id);
       assert.equal(updated?.createdBy, "U123");
-      assert.deepEqual(updated?.accessGranted, ["C456"]);
+      assert.deepEqual(updated?.accessGrants, [{ kind: "slackConversation", id: "C456" }]);
       assert.equal(parseToolResult(result).ownershipTransferredFrom, undefined);
     });
   });

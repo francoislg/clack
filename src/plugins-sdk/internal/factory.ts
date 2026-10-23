@@ -160,6 +160,7 @@ export function createClackSdk(
             requiresConnection: {
               provider: connection.provider,
               feature: featureId(pluginName, connection.feature),
+              ...(connection.shareInThread && { shareInThread: connection.shareInThread }),
             },
           }),
           ...(toolDef.redact && { redact: toolDef.redact }),

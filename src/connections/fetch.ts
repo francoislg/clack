@@ -82,14 +82,9 @@ export async function connectionsFetch(
     );
   }
 
-  const grant = await getConnection(requesterId, providerKey);
-  if (
-    !isConnectionUsable(
-      grant,
-      { id: entry.feature ?? "", scopes: feature.scopes },
-      entry.conversation,
-    )
-  ) {
+  const grantUserId = entry.grantUserId ?? requesterId;
+  const grant = await getConnection(grantUserId, providerKey);
+  if (!isConnectionUsable(grant, { id: entry.feature ?? "", scopes: feature.scopes })) {
     return reconnectError(label);
   }
 
@@ -108,7 +103,7 @@ export async function connectionsFetch(
 
   let token: AccessTokenResult;
   try {
-    token = await getAccessToken(requesterId, providerKey, deps);
+    token = await getAccessToken(grantUserId, providerKey, deps);
   } catch (error) {
     return refuse(`Could not get a ${label} access token: ${errorMessage(error)}`);
   }

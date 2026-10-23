@@ -21,6 +21,7 @@ import type { RolesConfig } from "./roles.js";
 import { beginQuiesce, _resetForTesting } from "./shutdown.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { createSlackClientMock, type MockSlackClient } from "./slack/testSlackClient.js";
+import type { AccessGrant } from "./accessGrants.js";
 
 vi.mock("./slack/requesterAccess.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./slack/requesterAccess.js")>()),
@@ -506,24 +507,25 @@ describe("cronScheduler", () => {
       assert.equal(deps.processMessage.mock.calls[0][0].preAttachedTopics, undefined);
     });
 
-    it("forwards job.accessGranted to processMessage", async () => {
+    it("forwards job.accessGrants to processMessage", async () => {
       const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
+      const grants: AccessGrant[] = [{ kind: "slackConversation", id: "C123" }];
 
-      await executeJob(baseJob({ accessGranted: ["C123"] }), client, deps);
+      await executeJob(baseJob({ accessGrants: grants }), client, deps);
 
       assert.equal(deps.processMessage.mock.calls.length, 1);
-      assert.deepEqual(deps.processMessage.mock.calls[0][0].accessGranted, ["C123"]);
+      assert.deepEqual(deps.processMessage.mock.calls[0][0].accessGrants, grants);
     });
 
-    it("passes undefined accessGranted when the job carries none", async () => {
+    it("passes undefined accessGrants when the job carries none", async () => {
       const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
 
       await executeJob(baseJob(), client, deps);
 
       assert.equal(deps.processMessage.mock.calls.length, 1);
-      assert.equal(deps.processMessage.mock.calls[0][0].accessGranted, undefined);
+      assert.equal(deps.processMessage.mock.calls[0][0].accessGrants, undefined);
     });
 
     it("cleans up one-shot jobs after a skipped run", async () => {
@@ -1020,6 +1022,11 @@ describe("cronScheduler", () => {
     let processMessage: ReturnType<typeof vi.fn<CronSchedulerDeps["processMessage"]>>;
     let updateJobRunStatus: ReturnType<typeof vi.fn<CronSchedulerDeps["updateJobRunStatus"]>>;
 
+    const STORED_GRANTS: AccessGrant[] = [
+      { kind: "slackConversation", id: "C456" },
+      { kind: "slackConversation", id: "C_STORED" },
+    ];
+
     function job(overrides: Partial<CronJob> = {}): CronJob {
       return {
         id: "job-run-now",
@@ -1030,7 +1037,7 @@ describe("cronScheduler", () => {
         createdAt: new Date().toISOString(),
         enabled: true,
         timezone: "UTC",
-        accessGranted: ["C456", "C_STORED"],
+        accessGrants: STORED_GRANTS,
         ...overrides,
       };
     }
@@ -1063,7 +1070,7 @@ describe("cronScheduler", () => {
 
       expect(checkConversationAccess).not.toHaveBeenCalled();
       expect(processMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "U_CREATOR", accessGranted: ["C456", "C_STORED"] }),
+        expect.objectContaining({ userId: "U_CREATOR", accessGrants: STORED_GRANTS }),
       );
     });
 
@@ -1077,7 +1084,17 @@ describe("cronScheduler", () => {
         "C456",
       );
       expect(processMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "U_OTHER", accessGranted: ["C456"] }),
+        expect.objectContaining({
+          userId: "U_OTHER",
+          accessGrants: [
+            {
+              kind: "slackConversation",
+              id: "C456",
+              grantedBy: "U_OTHER",
+              grantedAt: expect.any(String),
+            },
+          ],
+        }),
       );
       expect(updateJobRunStatus).toHaveBeenCalledWith(
         "job-run-now",
@@ -1112,7 +1129,7 @@ describe("cronScheduler", () => {
           userId: "system:auth-monitor",
           roleOverride: "system",
           noRequester: true,
-          accessGranted: ["C456", "C_STORED"],
+          accessGrants: STORED_GRANTS,
         }),
       );
     });
@@ -1133,7 +1150,7 @@ describe("cronScheduler", () => {
           userId: "plugin:trivia",
           roleOverride: "member",
           pluginActor: "trivia",
-          accessGranted: ["C456", "C_STORED"],
+          accessGrants: STORED_GRANTS,
         }),
       );
     });
@@ -1146,13 +1163,13 @@ describe("cronScheduler", () => {
         role: "admin",
       });
 
-      expect(grant).toEqual({ allowed: true, accessGranted: ["C456", "C_STORED"] });
+      expect(grant).toEqual({ allowed: true, accessGrants: STORED_GRANTS });
       expect(checkConversationAccess).not.toHaveBeenCalled();
     });
 
     it("gives another clicker no grant on a channelless job", async () => {
       await runJobNow(
-        job({ channel: undefined, accessGranted: undefined }),
+        job({ channel: undefined, accessGrants: undefined }),
         client,
         undefined,
         { userId: "U_OTHER", role: "member" },
@@ -1161,7 +1178,7 @@ describe("cronScheduler", () => {
 
       expect(checkConversationAccess).not.toHaveBeenCalled();
       expect(processMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "U_OTHER", accessGranted: undefined }),
+        expect.objectContaining({ userId: "U_OTHER", accessGrants: undefined }),
       );
     });
   });

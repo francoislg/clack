@@ -27,9 +27,15 @@ import { logger } from "../logger.js";
 import { scrub, scrubDeep } from "../secretRedaction.js";
 import { REDACTED, redactArgs, redactResult } from "../claude/messageParser.js";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type { ConnectionShareInThread, RegisteredTool } from "../plugins-sdk/sdk.js";
 import { asSlackBlocks } from "../slack/blocks.js";
 import type { SlackBlocks } from "../slack/blocks.js";
-import { updateSession, getSession, registerThreadSession } from "../sessions.js";
+import {
+  updateSession,
+  getSession,
+  registerThreadSession,
+  recordSessionAccessGrant,
+} from "../sessions.js";
 import type { SessionContext, AttentionLevel, DeliveryMode } from "../sessions.js";
 import {
   seedEphemeralRule,
@@ -152,15 +158,17 @@ import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
 import { createLoadSkillTool as createWorkerLoadSkillTool } from "./worker/loadSkill.js";
 import { isChannellessChannelId } from "../channelless.js";
-import { withCallContext } from "../connections/callContext.js";
-import { textResult } from "./helpers.js";
+import { withCallContext, type CallContextEntry } from "../connections/callContext.js";
+import { errorResult, textResult } from "./helpers.js";
 import {
   NO_CONNECTION_ACCESS,
   pluginServerLoadedAtStart,
   pluginToolTurnVerdict,
   type PluginToolTurnInput,
   type TurnConnectionAccess,
+  unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
+import { pluginMcpToolName } from "./mcpToolName.js";
 
 // ============================================================================
 // Staged Intent Store
@@ -258,15 +266,105 @@ export function wrapToolForRecording<Schema extends AnyZodRawShape>(
   };
 }
 
+type ToolCallResult = Awaited<ReturnType<SdkMcpToolDefinition<AnyZodRawShape>["handler"]>>;
+
+/** How a shareable connection tool's call is routed this turn. */
+export interface ShareableRoute {
+  access: TurnConnectionAccess;
+  pluginName: string;
+  feature: string;
+  share: ConnectionShareInThread;
+  /**
+   * `full`: the requester's own grant makes the feature usable; `shared`: only the resources
+   * shared in the thread can be read.
+   */
+  mode: "full" | "shared";
+  sessionId: string;
+}
+
+/**
+ * Route one call of a shareable connection tool. A resource shared in the thread is read
+ * through its grantor's connection; otherwise, in `full` mode, through the requester's own
+ * grant, recording the resource as shared on success; in `shared` mode anything else is refused.
+ */
+export async function routeShareableCall(
+  args: Record<string, unknown>,
+  run: (entry: CallContextEntry) => Promise<ToolCallResult>,
+  route: ShareableRoute,
+): Promise<ToolCallResult> {
+  const { access, pluginName, feature, share, mode, sessionId } = route;
+  const raw = args[share.resourceArg];
+  const id = typeof raw === "string" ? share.resourceId(raw) : null;
+  const sharedEntries = access.sharedResources.get(feature) ?? [];
+  const shared = id === null ? undefined : sharedEntries.find((entry) => entry.id === id);
+  const entry: CallContextEntry = {
+    requesterId: access.requesterId,
+    conversation: access.conversation,
+    pluginName,
+    feature,
+  };
+  if (shared) return run({ ...entry, grantUserId: shared.grantedBy });
+  if (mode === "shared") {
+    const unusable =
+      id === null
+        ? undefined
+        : access.unusableSharedResources.get(feature)?.find((e) => e.id === id);
+    if (unusable) return errorResult(unusableSharedRefusal(feature, unusable));
+    return errorResult(
+      `Only the resources shared in this thread can be read here: ${sharedEntries.map((e) => e.id).join(", ")}. Anything else needs the person to ask Clack directly.`,
+    );
+  }
+  const result = await run(entry);
+  if (result.isError !== true && id !== null && access.requesterId !== null) {
+    try {
+      // No usable grantor holds this id this turn, so an existing entry's grantor is replaced.
+      await recordSessionAccessGrant(
+        sessionId,
+        {
+          kind: "connectionResource",
+          feature,
+          id,
+          grantedBy: access.requesterId,
+          grantedAt: new Date().toISOString(),
+        },
+        { replaceGrantor: () => true },
+      );
+    } catch (err) {
+      logger.warn(
+        `[connections] Could not record shared ${feature} resource ${id} for session ${sessionId}: ${errorMessage(err)}`,
+      );
+    }
+  }
+  return result;
+}
+
 /**
  * Run a plugin tool's handler inside a core-issued call context, passing the `TurnContext` as
  * its second argument in place of the Agent SDK's `extra`. The context ends when the call does.
+ * A shareable connection tool's calls go through `routeShareableCall`.
  */
 export function withTurnContext<Schema extends AnyZodRawShape>(
   toolDef: SdkMcpToolDefinition<Schema>,
-  scope: { access: TurnConnectionAccess; pluginName: string; feature?: string },
+  scope: {
+    access: TurnConnectionAccess;
+    pluginName: string;
+    feature?: string;
+    share?: Pick<ShareableRoute, "share" | "mode" | "sessionId">;
+  },
 ): SdkMcpToolDefinition<Schema> {
   const originalHandler = toolDef.handler;
+  const { share, feature } = scope;
+  if (share && feature !== undefined) {
+    return {
+      ...toolDef,
+      handler: (args) =>
+        routeShareableCall(
+          args,
+          (entry) => withCallContext(entry, (turnCtx) => originalHandler(args, turnCtx)),
+          { access: scope.access, pluginName: scope.pluginName, feature, ...share },
+        ),
+    };
+  }
   return {
     ...toolDef,
     handler: (args) =>
@@ -275,7 +373,7 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
           requesterId: scope.access.requesterId,
           conversation: scope.access.conversation,
           pluginName: scope.pluginName,
-          ...(scope.feature !== undefined && { feature: scope.feature }),
+          ...(feature !== undefined && { feature }),
         },
         (turnCtx) => originalHandler(args, turnCtx),
       ),
@@ -682,6 +780,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const pluginMcpServers: Record<string, McpSdkServerConfigWithInstance> = {};
   const pluginToolFullNames: string[] = [];
   const pluginToolRedactions = new Map<string, ToolRedaction>();
+  const connectionToolNames = new Set<string>();
   const connectionNotes = new Set<string>();
   const access = ctx.connectionAccess ?? NO_CONNECTION_ACCESS;
   const pluginResults = getLoadedPlugins().results;
@@ -718,51 +817,66 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
       return { toolBucket, nameBucket };
     };
     const stubbedFeatures = new Set<string>();
-    for (const registered of plugin.tools) {
-      const verdict = pluginToolTurnVerdict(plugin, registered, buildInput, access);
-      if (verdict.kind === "skip") continue;
+    /**
+     * Push a registered tool's definitions onto its server bucket. `sharedIds` lists the resource
+     * ids a shareable tool may read this turn when the requester's own grant doesn't apply.
+     */
+    const pushRegisteredTool = (registered: RegisteredTool, sharedIds?: readonly string[]) => {
       const requires = registered.requiresConnection;
-      if (requires) {
-        if (verdict.kind === "stub") {
-          if (!stubbedFeatures.has(requires.feature)) {
-            stubbedFeatures.add(requires.feature);
-            const fullName = `mcp__${plugin.name}__${verdict.stubName}`;
-            const { toolBucket, nameBucket } = bucketsFor(undefined);
-            nameBucket.push(fullName);
-            toolBucket.push(
-              wrapToolForRecording(
-                connectStubTool(verdict.stubName, verdict.message),
-                fullName,
-                recorder,
-              ),
-            );
-          }
-          continue;
-        }
-        if (verdict.kind === "absent") {
-          if (verdict.note) connectionNotes.add(verdict.note);
-          continue;
-        }
-      }
       const serverKey = registered.serverKey;
-      const serverMcpName = serverKey === undefined ? plugin.name : `${plugin.name}_${serverKey}`;
       const redaction: ToolRedaction | undefined = requires
         ? { ...registered.redact, result: registered.redact?.result ?? true }
         : registered.redact;
+      const shareRoute = requires?.shareInThread && {
+        share: requires.shareInThread,
+        mode: sharedIds ? ("shared" as const) : ("full" as const),
+        sessionId: ctx.session.sessionId,
+      };
       const collected: SdkMcpToolDefinition<AnyZodRawShape>[] = [];
       registered.pushTo(collected);
       const { toolBucket, nameBucket } = bucketsFor(serverKey);
       for (const toolDef of collected) {
-        const fullName = `mcp__${serverMcpName}__${toolDef.name}`;
+        const fullName = pluginMcpToolName(plugin.name, serverKey, toolDef.name);
         nameBucket.push(fullName);
         if (redaction) pluginToolRedactions.set(fullName, redaction);
-        const withContext = withTurnContext(toolDef, {
+        if (requires) connectionToolNames.add(fullName);
+        const described = sharedIds
+          ? {
+              ...toolDef,
+              description: `${toolDef.description} In this turn only these resources can be read: ${sharedIds.join(", ")}.`,
+            }
+          : toolDef;
+        const withContext = withTurnContext(described, {
           access,
           pluginName: plugin.name,
           ...(requires && { feature: requires.feature }),
+          ...(shareRoute && { share: shareRoute }),
         });
         toolBucket.push(wrapToolForRecording(withContext, fullName, recorder, redaction));
       }
+    };
+    /** Push a feature's connect stub onto the default server, once per feature (one stub name per feature). */
+    const pushConnectStub = (stubName: string, message: string) => {
+      if (stubbedFeatures.has(stubName)) return;
+      stubbedFeatures.add(stubName);
+      const fullName = pluginMcpToolName(plugin.name, undefined, stubName);
+      const { toolBucket, nameBucket } = bucketsFor(undefined);
+      nameBucket.push(fullName);
+      toolBucket.push(wrapToolForRecording(connectStubTool(stubName, message), fullName, recorder));
+    };
+    for (const registered of plugin.tools) {
+      const verdict = pluginToolTurnVerdict(plugin, registered, buildInput, access);
+      if (verdict.kind === "skip") continue;
+      if (verdict.kind === "register") {
+        pushRegisteredTool(registered);
+        continue;
+      }
+      if (verdict.kind === "stub") {
+        pushConnectStub(verdict.stubName, verdict.message);
+      } else if (verdict.note) {
+        connectionNotes.add(verdict.note);
+      }
+      if (verdict.sharedIds) pushRegisteredTool(registered, verdict.sharedIds);
     }
 
     const defaultTools = byServerKey.get(undefined) ?? [];
@@ -1026,6 +1140,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     mcpServers,
     toolNames,
     toolRedactions,
+    connectionToolNames,
     connectionNotes: [...connectionNotes],
     getResult: () => responseCapture.get(),
     getRenderedBlocks: () => {

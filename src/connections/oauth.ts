@@ -252,7 +252,6 @@ export async function completeConnect(
     account,
     scopes: granted,
     features,
-    contexts: ["dm"],
     status: "active",
     connectedAt: new Date(now).toISOString(),
     secret,

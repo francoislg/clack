@@ -22,6 +22,15 @@ import {
 import { writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CronJob } from "./cronJobs.js";
+import type { AccessGrant } from "./accessGrants.js";
+
+const GRANT_C123: AccessGrant = {
+  kind: "slackConversation",
+  id: "C123",
+  grantedBy: "U456",
+  grantedAt: "2026-01-01T00:00:00.000Z",
+};
+const GRANT_C999: AccessGrant = { ...GRANT_C123, id: "C999" };
 
 interface PersistedCronJobsFile {
   jobs: Array<Partial<CronJob>>;
@@ -219,7 +228,7 @@ describe("cronJobs", () => {
       assert.equal(job.attachedTopics, undefined);
     });
 
-    it("persists accessGranted when supplied", async () => {
+    it("persists accessGrants when supplied", async () => {
       const job = await createJob({
         name: "Test schedule",
         cronExpression: "0 9 * * *",
@@ -227,18 +236,42 @@ describe("cronJobs", () => {
         prompt: "Summarize PRs",
         createdBy: "U456",
         timezone: "UTC",
-        accessGranted: ["C123"],
+        accessGrants: [GRANT_C123],
       });
 
-      assert.deepEqual(job.accessGranted, ["C123"]);
+      assert.deepEqual(job.accessGrants, [GRANT_C123]);
 
       clearCronJobsCache();
       const loaded = await getJob(job.id);
       assert.ok(loaded);
-      assert.deepEqual(loaded.accessGranted, ["C123"]);
+      assert.deepEqual(loaded.accessGrants, [GRANT_C123]);
     });
 
-    it("omits accessGranted when not supplied", async () => {
+    it("reads a legacy accessGranted id list as accessGrants", async () => {
+      const job = await createJob({
+        name: "Test schedule",
+        cronExpression: "0 9 * * *",
+        channel: "C1",
+        prompt: "Summarize PRs",
+        createdBy: "U456",
+        timezone: "UTC",
+      });
+      const filePath = resolve(tempDir, "data", "state", "cron-jobs.json");
+      const persisted: PersistedCronJobsFile = JSON.parse(await readFile(filePath, "utf-8"));
+      await writeFile(
+        filePath,
+        JSON.stringify({ jobs: persisted.jobs.map((j) => ({ ...j, accessGranted: ["C1"] })) }),
+      );
+
+      clearCronJobsCache();
+      const loaded = await getJob(job.id);
+
+      assert.ok(loaded);
+      assert.deepEqual(loaded.accessGrants, [{ kind: "slackConversation", id: "C1" }]);
+      assert.equal("accessGranted" in loaded, false);
+    });
+
+    it("omits accessGrants when not supplied", async () => {
       const job = await createJob({
         name: "Test schedule",
         cronExpression: "0 9 * * *",
@@ -248,10 +281,10 @@ describe("cronJobs", () => {
         timezone: "UTC",
       });
 
-      assert.equal(job.accessGranted, undefined);
+      assert.equal(job.accessGrants, undefined);
     });
 
-    it("omits accessGranted when supplied as empty array", async () => {
+    it("omits accessGrants when supplied as empty array", async () => {
       const job = await createJob({
         name: "Test schedule",
         cronExpression: "0 9 * * *",
@@ -259,10 +292,10 @@ describe("cronJobs", () => {
         prompt: "Summarize PRs",
         createdBy: "U456",
         timezone: "UTC",
-        accessGranted: [],
+        accessGrants: [],
       });
 
-      assert.equal(job.accessGranted, undefined);
+      assert.equal(job.accessGrants, undefined);
     });
 
     it("creates a system-owned job with createdBy: null + systemActor", async () => {
@@ -447,7 +480,7 @@ describe("cronJobs", () => {
     });
   });
 
-  describe("updateJob (accessGranted)", () => {
+  describe("updateJob (accessGrants)", () => {
     async function seedGrantedJob() {
       return createJob({
         name: "Test schedule",
@@ -456,35 +489,35 @@ describe("cronJobs", () => {
         prompt: "Summarize PRs",
         createdBy: "U456",
         timezone: "UTC",
-        accessGranted: ["C123"],
+        accessGrants: [GRANT_C123],
       });
     }
 
-    it("replaces accessGranted when supplied as a non-empty array", async () => {
+    it("replaces accessGrants when supplied as a non-empty array", async () => {
       const job = await seedGrantedJob();
 
-      const updated = await updateJob(job.id, { accessGranted: ["C999"] });
+      const updated = await updateJob(job.id, { accessGrants: [GRANT_C999] });
 
-      assert.deepEqual(updated?.accessGranted, ["C999"]);
+      assert.deepEqual(updated?.accessGrants, [GRANT_C999]);
       clearCronJobsCache();
       const loaded = await getJob(job.id);
-      assert.deepEqual(loaded?.accessGranted, ["C999"]);
+      assert.deepEqual(loaded?.accessGrants, [GRANT_C999]);
     });
 
-    it("clears accessGranted when supplied as an empty array", async () => {
+    it("clears accessGrants when supplied as an empty array", async () => {
       const job = await seedGrantedJob();
 
-      const updated = await updateJob(job.id, { accessGranted: [] });
+      const updated = await updateJob(job.id, { accessGrants: [] });
 
-      assert.equal(updated?.accessGranted, undefined);
+      assert.equal(updated?.accessGrants, undefined);
     });
 
-    it("leaves accessGranted unchanged when the field is omitted", async () => {
+    it("leaves accessGrants unchanged when the field is omitted", async () => {
       const job = await seedGrantedJob();
 
       const updated = await updateJob(job.id, { prompt: "New prompt" });
 
-      assert.deepEqual(updated?.accessGranted, ["C123"]);
+      assert.deepEqual(updated?.accessGrants, [GRANT_C123]);
     });
   });
 

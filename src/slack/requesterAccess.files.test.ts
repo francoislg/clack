@@ -4,7 +4,7 @@ vi.mock("./botIdentity.js", () => ({
   getBotIdentity: vi.fn(),
 }));
 vi.mock("../sessions.js", () => ({
-  addAccessGrant: vi.fn(),
+  recordSessionAccessGrant: vi.fn(),
 }));
 
 import {
@@ -13,7 +13,8 @@ import {
   type AccessRequest,
 } from "./requesterAccess.js";
 import { getBotIdentity } from "./botIdentity.js";
-import { addAccessGrant } from "../sessions.js";
+import { recordSessionAccessGrant } from "../sessions.js";
+import type { AccessGrant } from "../accessGrants.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 import {
   DM,
@@ -52,7 +53,7 @@ describe("requesterAccess: files", () => {
       botId: "B_BOT",
       teamId: HOME_TEAM,
     });
-    vi.mocked(addAccessGrant).mockResolvedValue(null);
+    vi.mocked(recordSessionAccessGrant).mockResolvedValue(null);
     setUser(client, { team_id: HOME_TEAM });
     setMembers(client);
   });
@@ -296,13 +297,19 @@ describe("requesterAccess: files", () => {
       const session = makeSession();
       setFile(client, { user: "U_OTHER", groups: [PRIVATE] });
       setMembers(client, "U_ALICE");
-      vi.mocked(addAccessGrant).mockResolvedValue(makeSession(["F1"]));
+      const persisted: AccessGrant[] = [{ kind: "slackFile", id: "F1" }];
+      vi.mocked(recordSessionAccessGrant).mockResolvedValue(makeSession(persisted));
 
       await checkFileAccess(request({ session }), "F1");
 
-      expect(session.accessGranted).toEqual(["F1"]);
-      expect(addAccessGrant).toHaveBeenCalledTimes(1);
-      expect(addAccessGrant).toHaveBeenCalledWith("SID", "F1");
+      expect(session.accessGrants).toEqual(persisted);
+      expect(recordSessionAccessGrant).toHaveBeenCalledTimes(1);
+      expect(recordSessionAccessGrant).toHaveBeenCalledWith("SID", {
+        kind: "slackFile",
+        id: "F1",
+        grantedBy: "U_ALICE",
+        grantedAt: expect.any(String),
+      });
     });
 
     it("allows a file granted to one participant for the others", async () => {
@@ -319,11 +326,11 @@ describe("requesterAccess: files", () => {
         facts: {},
       });
       expect(client.files.info).toHaveBeenCalledTimes(2);
-      expect(addAccessGrant).toHaveBeenCalledTimes(1);
+      expect(recordSessionAccessGrant).toHaveBeenCalledTimes(1);
     });
 
     it("denies a session-granted file the bot can no longer see", async () => {
-      const session = makeSession(["F1"]);
+      const session = makeSession([{ kind: "slackFile", id: "F1" }]);
       client.files.info.mockRejectedValue(new Error("file_not_found"));
 
       expect(await checkFileAccess(request({ session }), "F1")).toEqual(FILE_UNAVAILABLE);
@@ -335,12 +342,12 @@ describe("requesterAccess: files", () => {
 
       await checkFileAccess(request({ session }), "F1");
 
-      expect(session.accessGranted).toBeUndefined();
-      expect(addAccessGrant).not.toHaveBeenCalled();
+      expect(session.accessGrants).toBeUndefined();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
     });
 
     it("counts a session-granted channel as evidence for a file shared to it", async () => {
-      const session = makeSession([PRIVATE]);
+      const session = makeSession([{ kind: "slackConversation", id: PRIVATE }]);
       setFile(client, { user: "U_OTHER", groups: [PRIVATE] });
 
       const verdict = await checkFileAccess(request({ session, userId: "U_BOB" }), "F1");

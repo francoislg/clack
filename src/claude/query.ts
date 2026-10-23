@@ -153,9 +153,14 @@ async function* flushAfter(
 
 export interface ClackSessionParams {
   prompt: string;
-  options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue" | "abortController">;
+  options: Omit<
+    SandboxedOptions,
+    "persistSession" | "resume" | "forkSession" | "continue" | "abortController"
+  >;
   /** SDK session ID from a previous turn — passed as `resume` */
   resumeSessionId?: string;
+  /** With `resumeSessionId`, branch a new SDK session from it instead of continuing it. */
+  forkSession?: boolean;
   /** Called once the SDK emits the init message with the session ID */
   onSessionId?: (sessionId: string) => void;
   /**
@@ -172,12 +177,14 @@ export interface ClackSessionParams {
   onTerminal?: () => void;
   /**
    * Fires when a `resumeSessionId` run falls back to a fresh session (the backend has no
-   * record of the session, or the resume attempt threw). The fresh session replays the
-   * prompt WITHOUT the original conversation context — callers whose prompt only makes
-   * sense against that context use this to abort rather than let it run. Must be
+   * record of the session, or the resume attempt threw). The fresh session starts from
+   * `fallbackPrompt` (or the prompt) WITHOUT the original conversation — callers whose
+   * prompt only makes sense against that conversation use this to abort. Must be
    * synchronous — it is not awaited, and a rejected promise would go unobserved.
    */
   onResumeFallback?: () => void;
+  /** The initial prompt to use when the resume fallback starts a fresh session; defaults to `prompt`. */
+  fallbackPrompt?: string;
 }
 
 /**
@@ -232,8 +239,17 @@ export function clackSession(
   params: ClackSessionParams,
   deps: QueryDeps = defaultQueryDeps,
 ): ClackSessionRun {
-  const { prompt, options, resumeSessionId, onSessionId, onQuery, onTerminal, onResumeFallback } =
-    params;
+  const {
+    prompt,
+    options,
+    resumeSessionId,
+    forkSession,
+    onSessionId,
+    onQuery,
+    onTerminal,
+    onResumeFallback,
+    fallbackPrompt,
+  } = params;
   // Fail at the call, not on the first iteration of `messages`.
   assertSandboxedTools(options);
 
@@ -327,7 +343,9 @@ export function clackSession(
         ...withAgentSandbox(options),
         verbatimPrompts: true,
         persistSession: true,
-        ...(useResume && resumeSessionId ? { resume: resumeSessionId } : {}),
+        ...(useResume && resumeSessionId
+          ? { resume: resumeSessionId, ...(forkSession ? { forkSession: true } : {}) }
+          : {}),
         abortController: driver.abortController,
       },
     });
@@ -376,7 +394,8 @@ export function clackSession(
     }
 
     // Fallback: tear down the resume input stream, build a fresh one, and replay
-    // every buffered message (initial prompt + any sendUpdate calls so far).
+    // every buffered message (initial prompt + any sendUpdate calls so far). The initial
+    // prompt is replaced by `fallbackPrompt` when one was given.
     // A throwing consumer callback must not break the recovery itself.
     try {
       onResumeFallback?.();
@@ -385,8 +404,10 @@ export function clackSession(
     }
     if (!currentInputStream.ended) currentInputStream.end();
     currentInputStream = createPushableAsyncIterable();
-    for (const msg of replayBuffer) {
-      currentInputStream.push(msg);
+    for (const [index, msg] of replayBuffer.entries()) {
+      currentInputStream.push(
+        index === 0 && fallbackPrompt !== undefined ? makeUserMessage(fallbackPrompt) : msg,
+      );
     }
 
     stream = startSdkQuery(false);

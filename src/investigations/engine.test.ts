@@ -73,6 +73,7 @@ import { openDmChannel } from "../slack/channelResolver.js";
 import { isBotInConversation } from "../slack/botMembership.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
+import type { AccessGrant } from "../accessGrants.js";
 
 const ORIGIN = { channel: "CSIDE", threadTs: "1000.0001" };
 
@@ -183,6 +184,12 @@ describe("investigations engine (unit)", () => {
       });
       expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ deferProgress: true });
     });
+
+    it("runs the round as a turn not addressed to Clack", async () => {
+      vi.mocked(listOpenInvestigations).mockReturnValue([anchor("SID")]);
+      await runInvestigationRound(createSlackClientMock(), "SID", "U1", "text");
+      expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ addressed: false });
+    });
   });
 
   it("handleFollowedThreadEvent (followAndInteract + respond) defers progress", async () => {
@@ -266,8 +273,11 @@ describe("investigations engine (unit)", () => {
     }
 
     it("copies the origin session's grants onto the investigation session", async () => {
-      const grants = ["CPRIV", "F123"];
-      const origin = { ...makeSession("SID-origin", []), accessGranted: grants };
+      const grants: AccessGrant[] = [
+        { kind: "slackConversation", id: "CPRIV" },
+        { kind: "slackFile", id: "F123" },
+      ];
+      const origin = { ...makeSession("SID-origin", []), accessGrants: grants };
       vi.mocked(findSessionByThread).mockResolvedValue(origin);
 
       const result = await bootstrap();
@@ -276,11 +286,34 @@ describe("investigations engine (unit)", () => {
       expect(findSessionByThread).toHaveBeenCalledWith(ORIGIN.channel, ORIGIN.threadTs);
       expect(updateSession).toHaveBeenCalledWith(
         "SID",
-        expect.objectContaining({ accessGranted: ["CPRIV", "F123"] }),
+        expect.objectContaining({ accessGrants: grants }),
       );
       const updates = vi.mocked(updateSession).mock.calls[0]?.[1];
-      expect(updates?.accessGranted).not.toBe(grants);
+      expect(updates?.accessGrants).not.toBe(grants);
       expect(updates?.followedThreads).toHaveLength(1);
+    });
+
+    it("leaves the origin session's connection resource grants in their thread", async () => {
+      const connectionGrant: AccessGrant = {
+        kind: "connectionResource",
+        feature: "google:docs",
+        id: "DOC1",
+        grantedBy: "U1",
+        grantedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const slackGrant: AccessGrant = { kind: "slackConversation", id: "C1" };
+      const origin = {
+        ...makeSession("SID-origin", []),
+        accessGrants: [connectionGrant, slackGrant],
+      };
+      vi.mocked(findSessionByThread).mockResolvedValue(origin);
+
+      await bootstrap();
+
+      expect(updateSession).toHaveBeenCalledWith(
+        "SID",
+        expect.objectContaining({ accessGrants: [slackGrant] }),
+      );
     });
 
     it("starts with no grants when the origin message has no session", async () => {
@@ -291,7 +324,7 @@ describe("investigations engine (unit)", () => {
       expect(result.status).toBe("ok");
       const updates = vi.mocked(updateSession).mock.calls[0]?.[1];
       expect(updates?.followedThreads).toHaveLength(1);
-      expect(updates).not.toHaveProperty("accessGranted");
+      expect(updates).not.toHaveProperty("accessGrants");
     });
 
     it("starts with no grants when the origin session holds none", async () => {
@@ -299,7 +332,7 @@ describe("investigations engine (unit)", () => {
 
       await bootstrap();
 
-      expect(vi.mocked(updateSession).mock.calls[0]?.[1]).not.toHaveProperty("accessGranted");
+      expect(vi.mocked(updateSession).mock.calls[0]?.[1]).not.toHaveProperty("accessGrants");
     });
 
     it("continues with no grants when the origin session lookup fails", async () => {
@@ -308,7 +341,7 @@ describe("investigations engine (unit)", () => {
       const result = await bootstrap();
 
       expect(result.status).toBe("ok");
-      expect(vi.mocked(updateSession).mock.calls[0]?.[1]).not.toHaveProperty("accessGranted");
+      expect(vi.mocked(updateSession).mock.calls[0]?.[1]).not.toHaveProperty("accessGrants");
     });
   });
 });

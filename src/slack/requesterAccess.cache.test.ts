@@ -4,7 +4,7 @@ vi.mock("./botIdentity.js", () => ({
   getBotIdentity: vi.fn(),
 }));
 vi.mock("../sessions.js", () => ({
-  addAccessGrant: vi.fn(),
+  recordSessionAccessGrant: vi.fn(),
 }));
 
 import {
@@ -16,8 +16,9 @@ import {
   type AccessRequest,
 } from "./requesterAccess.js";
 import { getBotIdentity } from "./botIdentity.js";
-import { addAccessGrant } from "../sessions.js";
+import { recordSessionAccessGrant } from "../sessions.js";
 import { logger } from "../logger.js";
+import type { AccessGrant } from "../accessGrants.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 import {
   HOME_TEAM,
@@ -52,7 +53,7 @@ describe("requesterAccess: caches and session grants", () => {
       botId: "B_BOT",
       teamId: HOME_TEAM,
     });
-    vi.mocked(addAccessGrant).mockResolvedValue(null);
+    vi.mocked(recordSessionAccessGrant).mockResolvedValue(null);
     setUser(client, { team_id: HOME_TEAM });
     setMembers(client);
   });
@@ -210,29 +211,57 @@ describe("requesterAccess: caches and session grants", () => {
   });
 
   describe("session grants", () => {
+    const conversation = (id: string): AccessGrant => ({ kind: "slackConversation", id });
+    const recorded = (id: string, grantedBy = "U_ALICE") => ({
+      kind: "slackConversation",
+      id,
+      grantedBy,
+      grantedAt: expect.any(String),
+    });
+
     it("persists an allowed conversation and takes the session's list from the persisted one", async () => {
-      const session = makeSession(["C_EARLIER"]);
+      const session = makeSession([conversation("C_EARLIER")]);
       setMembers(client, "U_ALICE");
       // The persisted list carries a grant another run added, which the in-memory copy lacks.
-      const persisted = ["C_EARLIER", "C_CONCURRENT", PRIVATE];
-      vi.mocked(addAccessGrant).mockResolvedValue(makeSession(persisted));
+      const persisted = [
+        conversation("C_EARLIER"),
+        conversation("C_CONCURRENT"),
+        conversation(PRIVATE),
+      ];
+      vi.mocked(recordSessionAccessGrant).mockResolvedValue(makeSession(persisted));
 
       await checkConversationAccess(request({ session }), PRIVATE);
 
-      expect(addAccessGrant).toHaveBeenCalledWith("SID", PRIVATE);
-      expect(session.accessGranted).toEqual(persisted);
+      expect(recordSessionAccessGrant).toHaveBeenCalledWith("SID", recorded(PRIVATE));
+      expect(session.accessGrants).toEqual(persisted);
+    });
+
+    it("names the requester and a time on a recorded grant", async () => {
+      const session = makeSession();
+      setMembers(client, "U_ALICE");
+      vi.mocked(recordSessionAccessGrant).mockResolvedValue(null);
+      vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+      await checkConversationAccess(request({ session }), PRIVATE);
+
+      expect(recordSessionAccessGrant).toHaveBeenCalledWith("SID", {
+        kind: "slackConversation",
+        id: PRIVATE,
+        grantedBy: "U_ALICE",
+        grantedAt: expect.any(String),
+      });
     });
 
     it("keeps the grant in memory and warns when the session is not found", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
-      const session = makeSession(["C_EARLIER"]);
+      const session = makeSession([conversation("C_EARLIER")]);
       setMembers(client, "U_ALICE");
-      vi.mocked(addAccessGrant).mockResolvedValue(null);
+      vi.mocked(recordSessionAccessGrant).mockResolvedValue(null);
 
       const verdict = await checkConversationAccess(request({ session }), PRIVATE);
 
       expect(verdict).toEqual({ allowed: true });
-      expect(session.accessGranted).toEqual(["C_EARLIER", PRIVATE]);
+      expect(session.accessGrants).toEqual([conversation("C_EARLIER"), recorded(PRIVATE)]);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("not found"));
     });
@@ -246,11 +275,28 @@ describe("requesterAccess: caches and session grants", () => {
 
       expect(verdict).toEqual({ allowed: true });
       expect(client.conversations.members).toHaveBeenCalledTimes(1);
-      expect(addAccessGrant).toHaveBeenCalledTimes(1);
+      expect(recordSessionAccessGrant).toHaveBeenCalledTimes(1);
     });
 
     it("denies a participant a channel nobody was granted in the session", async () => {
-      const session = makeSession(["C_OTHER_GRANT"]);
+      const session = makeSession([conversation("C_OTHER_GRANT")]);
+      setMembers(client, "U_ALICE");
+
+      const verdict = await checkConversationAccess(request({ session, userId: "U_BOB" }), PRIVATE);
+
+      expect(verdict).toEqual(NOT_MEMBER);
+    });
+
+    it("does not allow a channel from a connection resource grant with the same id", async () => {
+      const session = makeSession([
+        {
+          kind: "connectionResource",
+          feature: "google:docs",
+          id: PRIVATE,
+          grantedBy: "U_ALICE",
+          grantedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ]);
       setMembers(client, "U_ALICE");
 
       const verdict = await checkConversationAccess(request({ session, userId: "U_BOB" }), PRIVATE);
@@ -264,27 +310,27 @@ describe("requesterAccess: caches and session grants", () => {
 
       const denied = await checkConversationAccess(request({ session, userId: "U_BOB" }), PRIVATE);
       expect(denied).toEqual(NOT_MEMBER);
-      expect(session.accessGranted).toBeUndefined();
-      expect(addAccessGrant).not.toHaveBeenCalled();
+      expect(session.accessGrants).toBeUndefined();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
 
       const allowed = await checkConversationAccess(request({ session }), PRIVATE);
       expect(allowed).toEqual({ allowed: true });
-      expect(session.accessGranted).toEqual([PRIVATE]);
+      expect(session.accessGrants).toEqual([recorded(PRIVATE)]);
     });
 
     it("allows a target granted on a reloaded session without any lookup", async () => {
-      const reloaded = makeSession([PRIVATE]);
+      const reloaded = makeSession([conversation(PRIVATE)]);
 
       const verdict = await checkConversationAccess(request({ session: reloaded }), PRIVATE);
 
       expect(verdict).toEqual({ allowed: true });
       expect(client.conversations.info).not.toHaveBeenCalled();
       expect(client.conversations.members).not.toHaveBeenCalled();
-      expect(addAccessGrant).not.toHaveBeenCalled();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
     });
 
     it("honours a session grant for a run with no requester", async () => {
-      const session = makeSession([PRIVATE]);
+      const session = makeSession([conversation(PRIVATE)]);
 
       expect(await checkConversationAccess(request({ session, role: "system" }), PRIVATE)).toEqual({
         allowed: true,
@@ -295,12 +341,12 @@ describe("requesterAccess: caches and session grants", () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
       const session = makeSession();
       setMembers(client, "U_ALICE");
-      vi.mocked(addAccessGrant).mockRejectedValue(new Error("disk full"));
+      vi.mocked(recordSessionAccessGrant).mockRejectedValue(new Error("disk full"));
 
       const verdict = await checkConversationAccess(request({ session }), PRIVATE);
 
       expect(verdict).toEqual({ allowed: true });
-      expect(session.accessGranted).toEqual([PRIVATE]);
+      expect(session.accessGrants).toEqual([recorded(PRIVATE)]);
       expect(warn).toHaveBeenCalledTimes(1);
     });
   });

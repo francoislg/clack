@@ -24,6 +24,7 @@ import {
   type Viewer,
 } from "../../tools/cronJobAccess.js";
 import { checkConversationAccess } from "../requesterAccess.js";
+import { slackGrant } from "../../accessGrants.js";
 import {
   buildHomeView,
   buildUserSelectModal,
@@ -1642,7 +1643,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         | "jitterMinutes"
         | "editableByAnyone"
         | "createdBy"
-        | "accessGranted"
+        | "accessGrants"
       > = {
         name,
         channel,
@@ -1668,7 +1669,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
           await postHomeNotice(client, body.user.id, t("home.scheduled.error_channel_denied"));
           return;
         }
-        updates.accessGranted = [accessCheckChannel];
+        updates.accessGrants = [slackGrant("slackConversation", accessCheckChannel, viewer.userId)];
       }
       if (rebind) updates.createdBy = viewer.userId;
 

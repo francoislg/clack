@@ -22,7 +22,7 @@ import type { QueryToolContext } from "./types.js";
 import { makeWorkerCtx } from "./worker/testCtx.js";
 import type { Config } from "../config.js";
 import type { UserRole } from "../roles.js";
-import type { SessionContext } from "../sessions.js";
+import { recordSessionAccessGrant, type SessionContext } from "../sessions.js";
 import type { SlackRef } from "../slack/slackRefs.js";
 import { setLoadedPlugins } from "../plugins-core/state.js";
 import type { PluginLoadResult, RegisteredTool } from "../plugins-sdk/sdk.js";
@@ -34,6 +34,7 @@ import {
   NO_CONNECTION_ACCESS,
   pluginToolTurnVerdict,
   type TurnConnectionAccess,
+  unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
 import { lookupCallContext } from "../connections/callContext.js";
 
@@ -44,7 +45,15 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
 });
 vi.mock("./pluginConnectionGate.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pluginConnectionGate.js")>();
-  return { ...actual, pluginToolTurnVerdict: vi.fn(actual.pluginToolTurnVerdict) };
+  return {
+    ...actual,
+    pluginToolTurnVerdict: vi.fn(actual.pluginToolTurnVerdict),
+    unusableSharedRefusal: vi.fn(actual.unusableSharedRefusal),
+  };
+});
+vi.mock("../sessions.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sessions.js")>();
+  return { ...actual, recordSessionAccessGrant: vi.fn() };
 });
 vi.mock("./worker/reportStatus.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./worker/reportStatus.js")>();
@@ -710,7 +719,11 @@ describe("buildClackTools — connection-gated plugin tools", () => {
   const DM_ACCESS: TurnConnectionAccess = {
     requesterId: "U1",
     conversation: "dm",
+    addressed: true,
     usableFeatures: new Set(["google:docs"]),
+    sharedResources: new Map(),
+    featureStatus: new Map(),
+    unusableSharedResources: new Map(),
   };
 
   function textTool(name: string) {
@@ -769,6 +782,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
     expect(result.toolRedactions.get("mcp__google__search_docs")).toEqual({ result: true });
     expect(result.toolRedactions.has("mcp__google__ping")).toBe(false);
     expect(result.connectionNotes).toEqual([]);
+    expect(result.connectionToolNames).toEqual(new Set(["mcp__google__search_docs"]));
   });
 
   it("keeps a gated tool's explicit result: false and its declared args", () => {
@@ -786,11 +800,11 @@ describe("buildClackTools — connection-gated plugin tools", () => {
   });
 
   it("registers one connect stub per feature in place of its tools", async () => {
-    vi.mocked(pluginToolTurnVerdict).mockReturnValue({
-      kind: "stub",
-      stubName: "connect_google_docs",
-      message: "connect from the Home Tab",
-    });
+    vi.mocked(pluginToolTurnVerdict).mockImplementation((_plugin, registered) =>
+      registered.requiresConnection
+        ? { kind: "stub", stubName: "connect_google_docs", message: "connect from the Home Tab" }
+        : { kind: "register" },
+    );
     setLoadedPlugins({
       results: [googlePlugin([{ name: "search_docs" }, { name: "read_doc" }])],
     });
@@ -873,6 +887,315 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       expect.anything(),
       NO_CONNECTION_ACCESS,
     );
+  });
+});
+
+describe("buildClackTools — shareable connection tools", () => {
+  const SHARE = {
+    resourceArg: "doc",
+    resourceId: (value: string) => (value.startsWith("doc") ? value : null),
+  };
+  const READ_DOC = { provider: "google", feature: "google:docs", shareInThread: SHARE };
+  const SEARCH_DOCS = { provider: "google", feature: "google:docs" };
+  const SHARED_NOTE = "Google Docs (Google): only the listed resources can be re-read here.";
+
+  function accessWith(overrides: Partial<TurnConnectionAccess>): TurnConnectionAccess {
+    return {
+      requesterId: "U1",
+      conversation: "dm",
+      addressed: true,
+      usableFeatures: new Set(),
+      sharedResources: new Map(),
+      featureStatus: new Map(),
+      unusableSharedResources: new Map(),
+      ...overrides,
+    };
+  }
+
+  const handler = vi.fn<(args: { doc: string }, extra: unknown) => Promise<CallToolResult>>();
+  type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition<AnyZodRawShape>["handler"]>>;
+
+  function googlePlugin(): PluginLoadResult {
+    const readDoc = tool("read_doc", "Read a doc.", { doc: z.string() }, handler);
+    const searchDocs = tool("search_docs", "Search docs.", { q: z.string() }, async () => ({
+      content: [{ type: "text" as const, text: "results" }],
+    }));
+    const plugin = stubPlugin("google", [readDoc, searchDocs]);
+    plugin.tools = plugin.tools.map((registered) => ({
+      ...registered,
+      requiresConnection: registered.name === "read_doc" ? READ_DOC : SEARCH_DOCS,
+    }));
+    return plugin;
+  }
+
+  function serverTool(name: string): SdkMcpToolDefinition<AnyZodRawShape> {
+    const last = vi
+      .mocked(createSdkMcpServer)
+      .mock.calls.filter(([opts]) => opts.name === "google")
+      .at(-1);
+    assert.ok(last, "expected a google server");
+    const found = (last[0].tools ?? []).find((t) => t.name === name);
+    assert.ok(found, `expected ${name}`);
+    return found;
+  }
+
+  let seenContexts: unknown[] = [];
+
+  beforeEach(() => {
+    vi.mocked(pluginToolTurnVerdict).mockReset();
+    vi.mocked(recordSessionAccessGrant).mockReset();
+    handler.mockReset().mockImplementation(async (_args, extra) => {
+      seenContexts.push(lookupCallContext(extra));
+      return { content: [{ type: "text" as const, text: "doc text" }] };
+    });
+    seenContexts = [];
+    setLoadedPlugins({ results: [googlePlugin()] });
+  });
+
+  afterEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+
+  describe("full mode", () => {
+    beforeEach(() => {
+      vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+    });
+
+    it("runs with the requester's own grant and records the resource on success", async () => {
+      buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({ usableFeatures: new Set(["google:docs"]) }),
+        }),
+      );
+
+      const out = await serverTool("read_doc").handler({ doc: "doc1" }, {});
+
+      expect(out.content).toEqual([{ type: "text", text: "doc text" }]);
+      expect(seenContexts).toEqual([
+        { requesterId: "U1", conversation: "dm", pluginName: "google", feature: "google:docs" },
+      ]);
+      expect(recordSessionAccessGrant).toHaveBeenCalledWith(
+        "sess-1",
+        {
+          kind: "connectionResource",
+          feature: "google:docs",
+          id: "doc1",
+          grantedBy: "U1",
+          grantedAt: expect.any(String),
+        },
+        { replaceGrantor: expect.any(Function) },
+      );
+      const options = vi.mocked(recordSessionAccessGrant).mock.calls[0]?.[2];
+      assert.ok(options?.replaceGrantor);
+      expect(
+        options.replaceGrantor({
+          kind: "connectionResource",
+          feature: "google:docs",
+          id: "doc1",
+          grantedBy: "U_OLD",
+          grantedAt: "t",
+        }),
+      ).toBe(true);
+    });
+
+    it("records nothing for an error result", async () => {
+      handler.mockResolvedValue({
+        content: [{ type: "text", text: "not found" }],
+        isError: true,
+      });
+      buildClackTools(makeQueryCtx({ connectionAccess: accessWith({}) }));
+
+      await serverTool("read_doc").handler({ doc: "doc1" }, {});
+
+      expect(handler).toHaveBeenCalled();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
+    });
+
+    it("records nothing when the argument names no resource", async () => {
+      buildClackTools(makeQueryCtx({ connectionAccess: accessWith({}) }));
+
+      await serverTool("read_doc").handler({ doc: "not-a-doc" }, {});
+
+      expect(handler).toHaveBeenCalled();
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
+    });
+
+    it("keeps the result when recording fails", async () => {
+      vi.mocked(recordSessionAccessGrant).mockRejectedValue(new Error("disk full"));
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      buildClackTools(makeQueryCtx({ connectionAccess: accessWith({}) }));
+
+      const out = await serverTool("read_doc").handler({ doc: "doc1" }, {});
+
+      expect(out.content).toEqual([{ type: "text", text: "doc text" }]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+    });
+
+    it("reads a shared resource through its grantor, recording nothing", async () => {
+      buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({
+            sharedResources: new Map([["google:docs", [{ id: "doc1", grantedBy: "U_A" }]]]),
+          }),
+        }),
+      );
+
+      await serverTool("read_doc").handler({ doc: "doc1" }, {});
+
+      expect(seenContexts).toEqual([expect.objectContaining({ grantUserId: "U_A" })]);
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
+    });
+
+    it("reads each shared resource through its own grantor", async () => {
+      buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({
+            sharedResources: new Map([
+              [
+                "google:docs",
+                [
+                  { id: "doc1", grantedBy: "U_A" },
+                  { id: "doc2", grantedBy: "U_B" },
+                ],
+              ],
+            ]),
+          }),
+        }),
+      );
+      const readDoc = serverTool("read_doc");
+
+      await readDoc.handler({ doc: "doc1" }, {});
+      await readDoc.handler({ doc: "doc2" }, {});
+
+      expect(seenContexts).toEqual([
+        expect.objectContaining({ grantUserId: "U_A" }),
+        expect.objectContaining({ grantUserId: "U_B" }),
+      ]);
+    });
+  });
+
+  describe("shared mode", () => {
+    const SHARED = new Map([["google:docs", [{ id: "doc1", grantedBy: "U_A" }]]]);
+
+    it("registers the tool for the shared resources only in an unaddressed turn", async () => {
+      vi.mocked(pluginToolTurnVerdict).mockImplementation((_plugin, registered) =>
+        registered.name === "read_doc"
+          ? { kind: "absent", note: SHARED_NOTE, sharedIds: ["doc1"] }
+          : { kind: "absent", note: SHARED_NOTE },
+      );
+
+      const result = buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({
+            addressed: false,
+            conversation: "channel",
+            sharedResources: SHARED,
+          }),
+        }),
+      );
+
+      expect(result.toolNames).toContain("mcp__google__read_doc");
+      expect(result.toolNames).not.toContain("mcp__google__search_docs");
+      expect(result.toolRedactions.get("mcp__google__read_doc")).toEqual({ result: true });
+      expect(result.connectionNotes).toEqual([SHARED_NOTE]);
+      const readDoc = serverTool("read_doc");
+      expect(readDoc.description).toBe(
+        "Read a doc. In this turn only these resources can be read: doc1.",
+      );
+
+      await readDoc.handler({ doc: "doc1" }, {});
+      expect(seenContexts).toEqual([expect.objectContaining({ grantUserId: "U_A" })]);
+
+      const refused = await readDoc.handler({ doc: "doc2" }, {});
+      expect(refused).toEqual({
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              error:
+                "Only the resources shared in this thread can be read here: doc1. Anything else needs the person to ask Clack directly.",
+            }),
+          },
+        ],
+        isError: true,
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(recordSessionAccessGrant).not.toHaveBeenCalled();
+    });
+
+    it("names the grantor of a shared resource whose connection is no longer usable", async () => {
+      vi.mocked(pluginToolTurnVerdict).mockImplementation((_plugin, registered) =>
+        registered.name === "read_doc"
+          ? { kind: "absent", note: SHARED_NOTE, sharedIds: ["doc1"] }
+          : { kind: "absent", note: SHARED_NOTE },
+      );
+      vi.mocked(unusableSharedRefusal).mockReturnValue("doc2 was shared by U_B");
+      const unusable = { id: "doc2", grantedBy: "U_B", status: "expired" as const };
+
+      buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({
+            addressed: false,
+            conversation: "channel",
+            sharedResources: SHARED,
+            unusableSharedResources: new Map([["google:docs", [unusable]]]),
+          }),
+        }),
+      );
+      const readDoc = serverTool("read_doc");
+
+      const refused = await readDoc.handler({ doc: "doc2" }, {});
+      expect(unusableSharedRefusal).toHaveBeenCalledWith("google:docs", unusable);
+      expect(refused).toEqual({
+        content: [{ type: "text", text: JSON.stringify({ error: "doc2 was shared by U_B" }) }],
+        isError: true,
+      });
+      const other = await readDoc.handler({ doc: "doc3" }, {});
+      expect(other).toEqual({
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              error:
+                "Only the resources shared in this thread can be read here: doc1. Anything else needs the person to ask Clack directly.",
+            }),
+          },
+        ],
+        isError: true,
+      });
+      expect(unusableSharedRefusal).toHaveBeenCalledTimes(1);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("registers both the connect stub and the shared tool in an addressed turn", () => {
+      vi.mocked(pluginToolTurnVerdict).mockImplementation((_plugin, registered) => ({
+        kind: "stub",
+        stubName: "connect_google_docs",
+        message: "connect",
+        ...(registered.name === "read_doc" && { sharedIds: ["doc1"] }),
+      }));
+
+      const result = buildClackTools(
+        makeQueryCtx({ connectionAccess: accessWith({ sharedResources: SHARED }) }),
+      );
+
+      const googleNames = result.toolNames.filter((name) => name.startsWith("mcp__google__"));
+      // search_docs has no shareInThread, so it gets no shared-mode registration.
+      expect(googleNames).toEqual(["mcp__google__connect_google_docs", "mcp__google__read_doc"]);
+    });
+
+    it("registers neither for a turn without a requester", () => {
+      vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "absent" });
+
+      const result = buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({ requesterId: null, sharedResources: SHARED }),
+        }),
+      );
+
+      expect(result.toolNames.filter((name) => name.startsWith("mcp__google__"))).toEqual([]);
+      expect(result.connectionNotes).toEqual([]);
+    });
   });
 });
 

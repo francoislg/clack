@@ -5,31 +5,128 @@
  */
 
 import type { App } from "@slack/bolt";
+import { connectionGrantsFor, type AccessGrant } from "../accessGrants.js";
 import { isChannellessChannelId } from "../channelless.js";
-import { isConnectionUsable, type ConversationKind } from "../connections/gate.js";
-import { getFeature, getProvider } from "../connections/registry.js";
+import {
+  connectionStatus,
+  type ConnectionStatus,
+  type ConversationKind,
+} from "../connections/gate.js";
+import { getFeature, getProvider, type RegisteredFeature } from "../connections/registry.js";
 import { connectionsEnabled } from "../connections/secretsKey.js";
-import { getConnection } from "../connections/store.js";
+import { getConnection, type ConnectionGrant } from "../connections/store.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { meetsMinimumRole } from "../permissions.js";
 import type { PluginLoadResult, PluginMcpServerSpec, RegisteredTool } from "../plugins-sdk/sdk.js";
 import type { UserRole } from "../roles.js";
 import { conversationKind, getChannelInfo } from "../slack/channelCache.js";
+import { isSlackUserId } from "../slack/slackIds.js";
 
 export interface TurnConnectionAccess {
   /** The turn's requester, or null when the run has none. */
   requesterId: string | null;
   conversation: ConversationKind;
-  /** Registered feature ids the requester's grants make usable in this conversation. */
+  /** Whether the turn was aimed at Clack by its requester (see `isAddressedTrigger`). */
+  addressed: boolean;
+  /**
+   * Registered feature ids the requester's own grants make usable. Filled only for addressed
+   * turns.
+   */
   usableFeatures: ReadonlySet<string>;
+  /**
+   * Per feature, the resources read earlier in this session whose grantor's connection is still
+   * usable; later turns re-read them through that grantor.
+   */
+  sharedResources: ReadonlyMap<string, readonly { id: string; grantedBy: string }[]>;
+  /**
+   * The requester's connection status per required registered feature. Filled only for
+   * addressed turns.
+   */
+  featureStatus: ReadonlyMap<string, ConnectionStatus>;
+  /** Per feature, the resources read earlier in this session whose grantor's connection isn't usable. */
+  unusableSharedResources: ReadonlyMap<string, readonly UnusableSharedResource[]>;
+}
+
+export interface UnusableSharedResource {
+  id: string;
+  grantedBy: string;
+  status: ConnectionStatus;
 }
 
 export const NO_CONNECTION_ACCESS: TurnConnectionAccess = {
   requesterId: null,
   conversation: "none",
+  addressed: false,
   usableFeatures: new Set(),
+  sharedResources: new Map(),
+  featureStatus: new Map(),
+  unusableSharedResources: new Map(),
 };
+
+/** A connection status in words, for messages to Claude ("their connection is <words>"). */
+export function connectionStatusInWords(status: ConnectionStatus): string {
+  switch (status) {
+    case "usable":
+      return "usable";
+    case "not_connected":
+      return "disconnected";
+    case "expired":
+      return "expired";
+    case "feature_not_granted":
+      return "without this feature";
+    case "missing_scope":
+      return "missing a permission";
+  }
+}
+
+/**
+ * The note naming a feature's resources shared earlier in the session whose grantor's
+ * connection is no longer usable, with a leading space; empty when there are none.
+ */
+function unusableSharedSuffix(featureId: string, access: TurnConnectionAccess): string {
+  const entries = access.unusableSharedResources.get(featureId) ?? [];
+  if (entries.length === 0) return "";
+  const listed = entries
+    .map(
+      (entry) =>
+        `${entry.id} (shared by <@${entry.grantedBy}>, their connection is ${connectionStatusInWords(entry.status)})`,
+    )
+    .join(", ");
+  return ` Shared earlier in this thread but no longer readable: ${listed}; it can be re-read once someone with access reads it again.`;
+}
+
+/**
+ * The turn's connection decisions, persisted on the assistant message for debugging access
+ * after the fact. Holds no token or resource content.
+ */
+export interface TurnConnectionRecord {
+  addressed: boolean;
+  features: { feature: string; status: ConnectionStatus }[];
+  shared: { feature: string; id: string; grantedBy: string; usable: boolean }[];
+}
+
+/**
+ * The record of a turn's connection decisions: undefined when the turn has no requester, or no
+ * feature status and no shared resource to record.
+ */
+export function connectionRecord(access: TurnConnectionAccess): TurnConnectionRecord | undefined {
+  if (access.requesterId === null) return undefined;
+  const features = [...access.featureStatus].map(([feature, status]) => ({ feature, status }));
+  const shared: TurnConnectionRecord["shared"] = [];
+  for (const [feature, entries] of access.sharedResources) {
+    for (const entry of entries) {
+      shared.push({ feature, id: entry.id, grantedBy: entry.grantedBy, usable: true });
+    }
+  }
+  for (const [feature, entries] of access.unusableSharedResources) {
+    for (const entry of entries) {
+      shared.push({ feature, id: entry.id, grantedBy: entry.grantedBy, usable: false });
+    }
+  }
+  if (features.length === 0 && shared.length === 0) return undefined;
+  return { addressed: access.addressed, features, shared };
+}
 
 export interface TurnConnectionInput {
   userId: string;
@@ -38,6 +135,8 @@ export interface TurnConnectionInput {
   pluginActor?: string;
   channelId?: string;
   slackClient?: App["client"];
+  addressed: boolean;
+  accessGrants: readonly AccessGrant[];
 }
 
 export interface TurnConnectionDeps {
@@ -55,7 +154,12 @@ const defaultTurnConnectionDeps: TurnConnectionDeps = {
 };
 
 function hasRequester(input: TurnConnectionInput): boolean {
-  return input.noRequester !== true && input.pluginActor === undefined && input.role !== "system";
+  return (
+    input.noRequester !== true &&
+    input.pluginActor === undefined &&
+    input.role !== "system" &&
+    isSlackUserId(input.userId)
+  );
 }
 
 async function resolveConversation(
@@ -80,15 +184,119 @@ function requiredFeatureIds(plugins: readonly PluginLoadResult[]): Set<string> {
   return ids;
 }
 
-/** A DM turn whose requester can use every connection feature the plugins' tools require. */
+/**
+ * An addressed turn whose requester can use every connection feature the plugins' tools
+ * require, with no shared resources.
+ */
 export function everyConnectionFeatureAccess(
   requesterId: string,
   plugins: readonly PluginLoadResult[],
 ): TurnConnectionAccess {
-  return { requesterId, conversation: "dm", usableFeatures: requiredFeatureIds(plugins) };
+  return {
+    requesterId,
+    conversation: "dm",
+    addressed: true,
+    usableFeatures: requiredFeatureIds(plugins),
+    sharedResources: new Map(),
+    featureStatus: new Map(),
+    unusableSharedResources: new Map(),
+  };
 }
 
-/** Resolve the turn's requester, conversation kind and usable connection features. */
+type GrantReader = (userId: string, provider: string) => Promise<ConnectionGrant | null>;
+
+/** A memoized grant reader: one store read per user and provider; a failed read logs and is null. */
+function createGrantReader(getConnectionFn: TurnConnectionDeps["getConnection"]): GrantReader {
+  const grantReads = new Map<string, Promise<ConnectionGrant | null>>();
+  return (userId, provider) => {
+    const key = `${userId}|${provider}`;
+    let pending = grantReads.get(key);
+    if (!pending) {
+      pending = getConnectionFn(userId, provider).catch((error: unknown) => {
+        logger.warn(
+          `[connections] Could not read ${userId}'s ${provider} grant: ${errorMessage(error)}`,
+        );
+        return null;
+      });
+      grantReads.set(key, pending);
+    }
+    return pending;
+  };
+}
+
+/**
+ * The requester's connection status for each registered feature among `featureIds`. A failed
+ * grant read counts as `not_connected`.
+ */
+async function resolveFeatureStatus(
+  requesterId: string,
+  featureIds: ReadonlySet<string>,
+  getFeatureFn: TurnConnectionDeps["getFeature"],
+  readGrant: GrantReader,
+): Promise<Map<string, ConnectionStatus>> {
+  const checks: Promise<{ id: string; status: ConnectionStatus }>[] = [];
+  for (const id of featureIds) {
+    const feature = getFeatureFn(id);
+    if (!feature) continue;
+    checks.push(
+      readGrant(requesterId, feature.provider).then((grant) => ({
+        id,
+        status: connectionStatus(grant, { id, scopes: feature.scopes }),
+      })),
+    );
+  }
+  const statuses = new Map<string, ConnectionStatus>();
+  for (const check of await Promise.all(checks)) statuses.set(check.id, check.status);
+  return statuses;
+}
+
+interface SharedResolution {
+  shared: Map<string, { id: string; grantedBy: string }[]>;
+  unusable: Map<string, UnusableSharedResource[]>;
+}
+
+/**
+ * Per feature among `featureIds`, the session's shared resources split by whether their
+ * grantor's connection is still usable.
+ */
+async function resolveSharedResources(
+  accessGrants: readonly AccessGrant[],
+  featureIds: ReadonlySet<string>,
+  getFeatureFn: TurnConnectionDeps["getFeature"],
+  readGrant: GrantReader,
+): Promise<SharedResolution> {
+  const perFeature: Promise<{ id: string; checked: UnusableSharedResource[] }>[] = [];
+  for (const id of featureIds) {
+    const feature = getFeatureFn(id);
+    if (!feature) continue;
+    const required = { id, scopes: feature.scopes };
+    const entryChecks = connectionGrantsFor(accessGrants, id).map((entry) =>
+      readGrant(entry.grantedBy, feature.provider).then((grant) => ({
+        id: entry.id,
+        grantedBy: entry.grantedBy,
+        status: connectionStatus(grant, required),
+      })),
+    );
+    perFeature.push(Promise.all(entryChecks).then((checked) => ({ id, checked })));
+  }
+  const resolution: SharedResolution = { shared: new Map(), unusable: new Map() };
+  for (const { id, checked } of await Promise.all(perFeature)) {
+    const kept = checked
+      .filter((entry) => entry.status === "usable")
+      .map((entry) => ({ id: entry.id, grantedBy: entry.grantedBy }));
+    const keptIds = new Set(kept.map((entry) => entry.id));
+    const unusable = checked.filter((entry) => entry.status !== "usable" && !keptIds.has(entry.id));
+    if (kept.length > 0) resolution.shared.set(id, kept);
+    if (unusable.length > 0) resolution.unusable.set(id, unusable);
+  }
+  return resolution;
+}
+
+/**
+ * Resolve the turn's requester, conversation kind, the features the requester's own grants
+ * make usable (addressed turns only), and the session's shared resources whose grantor's
+ * connection is still usable (every turn).
+ */
 export async function resolveTurnConnections(
   input: TurnConnectionInput,
   plugins: readonly PluginLoadResult[],
@@ -97,32 +305,52 @@ export async function resolveTurnConnections(
   if (!hasRequester(input)) return NO_CONNECTION_ACCESS;
   const requesterId = input.userId;
   const conversation = await resolveConversation(input, deps);
-  const usableFeatures = new Set<string>();
+  const addressed = input.addressed;
   const featureIds = requiredFeatureIds(plugins);
-  if (featureIds.size === 0 || conversation === "none" || !deps.connectionsEnabled()) {
-    return { requesterId, conversation, usableFeatures };
+  if (featureIds.size === 0 || !deps.connectionsEnabled()) {
+    return {
+      requesterId,
+      conversation,
+      addressed,
+      usableFeatures: new Set(),
+      sharedResources: new Map(),
+      featureStatus: new Map(),
+      unusableSharedResources: new Map(),
+    };
   }
-  for (const id of featureIds) {
-    const feature = deps.getFeature(id);
-    if (!feature) continue;
-    try {
-      const grant = await deps.getConnection(requesterId, feature.provider);
-      if (isConnectionUsable(grant, { id, scopes: feature.scopes }, conversation)) {
-        usableFeatures.add(id);
-      }
-    } catch (error) {
-      logger.warn(
-        `[connections] Could not read ${requesterId}'s ${feature.provider} grant: ${errorMessage(error)}`,
-      );
-    }
-  }
-  return { requesterId, conversation, usableFeatures };
+
+  const readGrant = createGrantReader(deps.getConnection);
+  const featureStatus = addressed
+    ? await resolveFeatureStatus(requesterId, featureIds, deps.getFeature, readGrant)
+    : new Map<string, ConnectionStatus>();
+  const usableFeatures = new Set(
+    [...featureStatus].filter(([, status]) => status === "usable").map(([id]) => id),
+  );
+  const { shared, unusable } = await resolveSharedResources(
+    input.accessGrants,
+    featureIds,
+    deps.getFeature,
+    readGrant,
+  );
+  return {
+    requesterId,
+    conversation,
+    addressed,
+    usableFeatures,
+    sharedResources: shared,
+    featureStatus,
+    unusableSharedResources: unusable,
+  };
 }
 
+/**
+ * What tool assembly does with a connection-gated tool this turn. `sharedIds`, present only
+ * when non-empty, also registers the tool in shared mode for those resource ids.
+ */
 export type ConnectionToolVerdict =
   | { kind: "register" }
-  | { kind: "stub"; stubName: string; message: string }
-  | { kind: "absent"; note?: string };
+  | { kind: "stub"; stubName: string; message: string; sharedIds?: readonly string[] }
+  | { kind: "absent"; note?: string; sharedIds?: readonly string[] };
 
 export interface ConnectionVerdictDeps {
   getFeature: typeof getFeature;
@@ -136,10 +364,46 @@ const defaultConnectionVerdictDeps: ConnectionVerdictDeps = {
   connectionsEnabled: () => connectionsEnabled(),
 };
 
+/** The display label of a feature's provider, falling back to the provider key. */
+function providerLabelFor(
+  feature: RegisteredFeature,
+  deps: Pick<ConnectionVerdictDeps, "getProvider">,
+): string {
+  return deps.getProvider(feature.provider)?.spec.label ?? feature.provider;
+}
+
+/**
+ * The prompt note for a turn where a feature's tools are registered only for the resources
+ * shared in the thread. Undefined for an unregistered feature.
+ */
+export function sharedResourceNote(
+  featureId: string,
+  deps: ConnectionVerdictDeps = defaultConnectionVerdictDeps,
+): string | undefined {
+  const feature = deps.getFeature(featureId);
+  if (!feature) return undefined;
+  return `${feature.label} (${providerLabelFor(feature, deps)}): only the listed resources can be re-read here; anything else needs the person to ask Clack directly.`;
+}
+
+/**
+ * The refusal for a resource shared in the thread whose grantor's connection is no longer
+ * usable, naming the resource and the grantor.
+ */
+export function unusableSharedRefusal(
+  featureId: string,
+  entry: UnusableSharedResource,
+  deps: Pick<ConnectionVerdictDeps, "getFeature" | "getProvider"> = defaultConnectionVerdictDeps,
+): string {
+  const feature = deps.getFeature(featureId);
+  const label = feature ? providerLabelFor(feature, deps) : featureId;
+  return `${entry.id} was shared in this thread by <@${entry.grantedBy}>, but their ${label} connection is no longer usable (${connectionStatusInWords(entry.status)}), so it can't be re-read until someone with access reads it again.`;
+}
+
 /**
  * What tool assembly does with a tool requiring `featureId` this turn: register it when the
- * feature is usable; otherwise, for a registered feature with connections enabled, a connect
- * stub in a DM or a prompt note elsewhere; otherwise nothing.
+ * requester's own grant makes the feature usable. Otherwise, for a registered feature with
+ * connections enabled and a requester: a connect stub when the turn is addressed, or a prompt
+ * note saying the feature works when the person asks Clack directly. Otherwise nothing.
  */
 export function connectionToolVerdict(
   featureId: string,
@@ -149,19 +413,40 @@ export function connectionToolVerdict(
   if (access.usableFeatures.has(featureId)) return { kind: "register" };
   const feature = deps.getFeature(featureId);
   if (!feature || !deps.connectionsEnabled()) return { kind: "absent" };
-  const providerLabel = deps.getProvider(feature.provider)?.spec.label ?? feature.provider;
-  if (access.conversation === "dm") {
+  const providerLabel = providerLabelFor(feature, deps);
+  if (access.requesterId === null) return { kind: "absent" };
+  const sharedSuffix = unusableSharedSuffix(featureId, access);
+  if (access.addressed) {
+    const reason = stubReason(
+      access.featureStatus.get(featureId) ?? "not_connected",
+      providerLabel,
+      feature.label,
+    );
     return {
       kind: "stub",
       stubName: `connect_${feature.provider}_${feature.key}`,
-      message: `The user has no usable ${providerLabel} connection for ${feature.label}: it is not connected, has expired, or doesn't include this feature. Tell them they can connect, reconnect or add ${feature.label} from the Connected accounts section of Clack's Home Tab, then ask again.`,
+      message: `${reason} Tell them they can connect, reconnect or add ${feature.label} from the Connected accounts section of Clack's Home Tab, then ask again.${sharedSuffix}`,
     };
   }
-  if (access.requesterId === null) return { kind: "absent" };
   return {
     kind: "absent",
-    note: `${feature.label} (${providerLabel}) is available only in a direct message with Clack.`,
+    note: `${feature.label} (${providerLabel}) works when the person asks Clack directly (a DM, an @mention, a reaction or a thread reply to Clack).${sharedSuffix}`,
   };
+}
+
+/** Why the requester can't use a feature, as the connect stub's opening sentence. */
+function stubReason(status: ConnectionStatus, providerLabel: string, featureLabel: string): string {
+  switch (status) {
+    case "expired":
+      return `The user's ${providerLabel} connection has expired.`;
+    case "feature_not_granted":
+      return `The user's ${providerLabel} connection doesn't include ${featureLabel}.`;
+    case "missing_scope":
+      return `The user's ${providerLabel} connection is missing a permission ${featureLabel} needs.`;
+    case "not_connected":
+    case "usable":
+      return `The user hasn't connected ${providerLabel} for ${featureLabel}.`;
+  }
 }
 
 export interface PluginToolTurnInput {
@@ -207,13 +492,55 @@ export function pluginToolTurnVerdict(
   }
   if (tool.requiresConnection) {
     const { provider, feature } = tool.requiresConnection;
-    if (deps.getFeature(feature)?.provider !== provider) return { kind: "absent" };
-    return connectionToolVerdict(feature, access, deps);
+    const verdict: ConnectionToolVerdict =
+      deps.getFeature(feature)?.provider !== provider
+        ? { kind: "absent" }
+        : connectionToolVerdict(feature, access, deps);
+    return withSharedMode(plugin, tool, verdict, access, deps);
   }
   return { kind: "register" };
 }
 
-/** Short names of the plugin tools registered for a turn: every tool whose verdict is `register`. */
+/**
+ * Layer the session's shared resources over a connection-gated tool's verdict when the
+ * requester's own grant doesn't apply: when any of the plugin's tools on the feature reads
+ * shared resources, the feature's note becomes the shared-resource note, and a shareable tool
+ * is also registered in shared mode for those resources.
+ */
+function withSharedMode(
+  plugin: PluginLoadResult,
+  tool: RegisteredTool,
+  verdict: ConnectionToolVerdict,
+  access: TurnConnectionAccess,
+  deps: ConnectionVerdictDeps,
+): ConnectionToolVerdict {
+  const requires = tool.requiresConnection;
+  if (!requires || verdict.kind === "register" || access.requesterId === null) return verdict;
+  const sharedIds = (access.sharedResources.get(requires.feature) ?? []).map((entry) => entry.id);
+  if (sharedIds.length === 0) return verdict;
+  const featureShared = plugin.tools.some(
+    (other) =>
+      other.requiresConnection?.feature === requires.feature &&
+      other.requiresConnection.shareInThread !== undefined,
+  );
+  if (!featureShared) return verdict;
+  let result: ConnectionToolVerdict = verdict;
+  if (result.kind === "absent" && result.note !== undefined) {
+    const sharedNote = sharedResourceNote(requires.feature, deps);
+    const note =
+      sharedNote === undefined
+        ? result.note
+        : `${sharedNote}${unusableSharedSuffix(requires.feature, access)}`;
+    result = { ...result, note };
+  }
+  if (requires.shareInThread !== undefined) result = { ...result, sharedIds };
+  return result;
+}
+
+/**
+ * Short names of the plugin tools registered for a turn: every tool whose verdict is
+ * `register` or that is registered in shared mode.
+ */
 export function turnPluginToolNames(
   plugins: readonly PluginLoadResult[],
   input: PluginToolTurnInput,
@@ -223,7 +550,8 @@ export function turnPluginToolNames(
   const names = new Set<string>();
   for (const plugin of plugins) {
     for (const tool of plugin.tools) {
-      if (pluginToolTurnVerdict(plugin, tool, input, access, deps).kind === "register") {
+      const verdict = pluginToolTurnVerdict(plugin, tool, input, access, deps);
+      if (verdict.kind === "register" || (verdict.kind !== "skip" && verdict.sharedIds)) {
         names.add(tool.name);
       }
     }

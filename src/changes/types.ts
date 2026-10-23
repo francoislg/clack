@@ -138,6 +138,19 @@ export function isProactiveTrigger(triggerType: TriggerType): boolean {
   return PROACTIVE_TRIGGERS.has(triggerType);
 }
 
+/** Triggers whose author aimed the turn at Clack: a DM, an @mention, a reaction, or a thread
+ *  reply Clack took up. Auto-respond, channel-conversation replies and scheduled runs are not. */
+export const ADDRESSED_TRIGGERS: ReadonlySet<TriggerType> = new Set<TriggerType>([
+  "directMessages",
+  "mentions",
+  "reactions",
+  "threadReply",
+]);
+
+export function isAddressedTrigger(triggerType: TriggerType): boolean {
+  return ADDRESSED_TRIGGERS.has(triggerType);
+}
+
 export interface FollowUpInfo {
   command: FollowUpCommand;
   additionalInstructions?: string;

@@ -63,7 +63,7 @@ async function fetchDocExport(
 export function createReadDocTool(sdk: Pick<ClackSdk, "connections">) {
   return tool(
     "read_doc",
-    "Read one of the requester's Google Docs as Markdown, by Docs link or file id. Long documents are truncated at 100,000 characters.",
+    "Read one of the requester's Google Docs as Markdown, by Docs link or file id. Long documents are truncated at 100,000 characters. Outside a DM, quote only what answers the question: the conversation's other members see the answer. A Doc read here stays re-readable by later turns in this thread, through the same person's access.",
     {
       doc: z.string().min(1).describe("A Google Docs link or file id."),
     },

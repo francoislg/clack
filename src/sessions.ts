@@ -17,6 +17,17 @@ import type { ActiveChangeState } from "./changes/activeState.js";
 import { getActiveChange, clearActiveChange } from "./changes/activeState.js";
 import { z } from "zod";
 import type { FollowedThread } from "./investigations/types.js";
+import type { TurnConnectionRecord } from "./tools/pluginConnectionGate.js";
+import {
+  addAccessGrant,
+  moveLegacyAccessGranted,
+  readAccessGrants,
+  type AccessGrant,
+} from "./accessGrants.js";
+import {
+  withPrivateConversation,
+  type PrivateConversation,
+} from "./claude/privateConversations.js";
 
 /** Graceful validator for the persisted `followedThreads` array — drops malformed entries
  *  rather than failing session load (permissive state-reader philosophy). */
@@ -38,13 +49,21 @@ function sanitizeFollowedThreads(raw: unknown): FollowedThread[] | undefined {
   return kept.length > 0 ? kept : undefined;
 }
 
-/** Graceful validator for the persisted `accessGranted` list — anything but a list of strings
- *  reads as no grants. */
-const accessGrantedZod = z.array(z.string());
+/** Graceful validator for one persisted private-conversation entry. */
+const privateConversationZod: z.ZodType<PrivateConversation> = z.object({
+  userId: z.string(),
+  sdkSessionId: z.string().optional(),
+  lastSeenThreadTs: z.string().optional(),
+});
 
-function sanitizeAccessGranted(raw: unknown): string[] | undefined {
-  const parsed = accessGrantedZod.safeParse(raw);
-  return parsed.success ? parsed.data : undefined;
+/** Keeps the well-formed private-conversation entries; undefined when none survive. */
+function sanitizePrivateConversations(raw: unknown): PrivateConversation[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const kept = raw.flatMap((entry) => {
+    const parsed = privateConversationZod.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return kept.length > 0 ? kept : undefined;
 }
 
 /** Graceful validator for one persisted attachment entry. */
@@ -223,6 +242,10 @@ export interface SessionAssistantMessage {
   /** Pre-analysis verdict for the autoRespond/threadReply gate that preceded this turn.
    *  Present for autoRespond-driven turns; absent for user-first and scheduled triggers. */
   preAnalysis?: string;
+  /** The requester of the turn that produced this message; absent for turns without one. */
+  requesterId?: string;
+  /** The turn's connection decisions, for debugging access after the fact. Holds no token or resource content. */
+  connections?: TurnConnectionRecord;
 }
 
 export type SessionMessage = SessionUserMessage | SessionAssistantMessage;
@@ -315,6 +338,9 @@ export interface SessionContext {
   sdkSessionId?: string;
   /** Timestamp of the most recent thread message at last query start (for delta context) */
   lastSeenThreadTs?: string;
+  /** Requesters' own Claude conversations in this thread (see `selectConversation`); the shared
+   *  conversation is `sdkSessionId` / `lastSeenThreadTs`. */
+  privateConversations?: PrivateConversation[];
   /** Active change execution state (runtime-only, not persisted) */
   activeChange?: ActiveChangeState;
   /** Per-conversation attention dial governing thread auto-respond engagement and the
@@ -361,8 +387,9 @@ export interface SessionContext {
    * only a projection. See `src/investigations/`.
    */
   followedThreads?: FollowedThread[];
-  /** Conversation and file ids the requester-access check allowed during this session. */
-  accessGranted?: string[];
+  /** Targets this session may read on its requesters' behalf: Slack conversations and files the
+   *  requester-access check allowed, and connection resources read in the thread. */
+  accessGrants?: AccessGrant[];
   /** A session created for another user's turn in a reaction session's thread. `false` keeps it
    *  out of the thread index, so the thread keeps resolving to the reaction session. Absent reads
    *  as indexed. */
@@ -674,9 +701,8 @@ export interface CreateSessionOptions {
   attentionLevel?: SettableAttentionLevel;
   /** Initial delivery mode seeded by the trigger source. Omit to leave it default (`"streamer"`). */
   deliveryMode?: DeliveryMode;
-  /** Conversation or file ids the session starts with as already allowed by the
-   *  requester-access check. See `SessionContext.accessGranted`. */
-  accessGranted?: string[];
+  /** Grants the session starts with. See `SessionContext.accessGrants`. */
+  accessGrants?: AccessGrant[];
   /** `false` creates the session outside the thread index. See `SessionContext.threadIndexed`. */
   threadIndexed?: false;
 }
@@ -714,8 +740,8 @@ export async function createSession(opts: CreateSessionOptions): Promise<Session
     createdAt: now,
     attentionLevel: opts.attentionLevel ?? "medium",
     ...(opts.deliveryMode && { deliveryMode: opts.deliveryMode }),
-    ...(opts.accessGranted && opts.accessGranted.length > 0
-      ? { accessGranted: opts.accessGranted }
+    ...(opts.accessGrants && opts.accessGrants.length > 0
+      ? { accessGrants: opts.accessGrants }
       : {}),
     ...(opts.threadIndexed === false ? { threadIndexed: false } : {}),
   };
@@ -841,7 +867,8 @@ export async function getSession(sessionId: string): Promise<SessionContext | nu
     //   (b) First-wave unified-log: has `messages[]` with `messages[0]` as `source: "initial"`, no `trigger`.
     //   (c) Final: has `trigger` + `messages[]` (assistant-first).
     // The synthesizer handles (a) and (b); (c) passes through untouched.
-    const session = parsed as SessionContext & Partial<LegacySessionShape>;
+    const migrated = moveLegacyAccessGranted(parsed);
+    const session = migrated as SessionContext & Partial<LegacySessionShape>;
 
     // Backward compatibility: ensure arrays exist
     if (!session.errors) session.errors = [];
@@ -869,9 +896,13 @@ export async function getSession(sessionId: string): Promise<SessionContext | nu
     if ("followedThreads" in session) {
       session.followedThreads = sanitizeFollowedThreads(session.followedThreads);
     }
+    // Graceful: keep only well-formed private-conversation entries.
+    if ("privateConversations" in session) {
+      session.privateConversations = sanitizePrivateConversations(session.privateConversations);
+    }
     // Graceful: a malformed grant list reads as no grants rather than failing the load.
-    if ("accessGranted" in session) {
-      session.accessGranted = sanitizeAccessGranted(session.accessGranted);
+    if ("accessGrants" in session) {
+      session.accessGrants = readAccessGrants(session.accessGrants);
     }
 
     // Merge active change state from dedicated module
@@ -1058,22 +1089,52 @@ export function addSessionUsage(
 }
 
 /**
- * Append a target (conversation or file id) to a session's persisted `accessGranted` list.
- * Read-modify-write inside the session lock so concurrent grants (e.g. two tool calls checking
- * different targets close together) don't clobber each other. A target already on the list
- * returns the session as is, without a write. Returns null if the session no longer exists
- * (evicted) — never throws.
+ * Record a grant on a session's persisted `accessGrants` list (see `addAccessGrant` in
+ * `accessGrants.ts` for dedup and `replaceGrantor`). Read-modify-write inside the session lock so
+ * concurrent grants (e.g. two tool calls checking different targets close together) don't
+ * clobber each other. A grant that leaves the list unchanged returns the session as is, without
+ * a write. Returns null if the session no longer exists (evicted) — never throws.
  */
-export function addAccessGrant(
+export function recordSessionAccessGrant(
   sessionId: string,
-  targetId: string,
+  grant: AccessGrant,
+  options?: { replaceGrantor?: (existing: AccessGrant) => boolean },
 ): Promise<SessionContext | null> {
   return withSessionLock(sessionId, async () => {
     const session = await getSession(sessionId);
     if (!session) return null;
-    if (session.accessGranted?.includes(targetId)) return session;
+    const current = session.accessGrants ?? [];
+    const next = addAccessGrant(current, grant, options);
+    const unchanged =
+      next.length === current.length && next.every((entry, i) => entry === current[i]);
+    if (unchanged) return session;
+    return updateSessionUnlocked(sessionId, { accessGrants: next });
+  });
+}
+
+/**
+ * Update one requester's private conversation in a session: finds the user's entry (or starts
+ * `{ userId }`), applies `update` (`sdkSessionId: null` clears it) and writes the list back.
+ * Other users' entries and the shared `sdkSessionId` are never touched. Read-modify-write inside
+ * the session lock. Returns null if the session no longer exists (evicted).
+ */
+export function updatePrivateConversation(
+  sessionId: string,
+  userId: string,
+  update: { sdkSessionId?: string | null; lastSeenThreadTs?: string },
+): Promise<SessionContext | null> {
+  return withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (!session) return null;
+    const existing = session.privateConversations?.find((c) => c.userId === userId) ?? {
+      userId,
+    };
+    const entry: PrivateConversation = { ...existing };
+    if (update.sdkSessionId === null) delete entry.sdkSessionId;
+    else if (update.sdkSessionId !== undefined) entry.sdkSessionId = update.sdkSessionId;
+    if (update.lastSeenThreadTs !== undefined) entry.lastSeenThreadTs = update.lastSeenThreadTs;
     return updateSessionUnlocked(sessionId, {
-      accessGranted: [...(session.accessGranted ?? []), targetId],
+      privateConversations: withPrivateConversation(session.privateConversations, entry),
     });
   });
 }

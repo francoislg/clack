@@ -118,6 +118,7 @@ export function createCreateListTool(ctx: QueryToolContext, api: ListApi = defau
 
       await recordGrant(
         { client, userId: ctx.userId, role: ctx.role, session: ctx.session },
+        "slackFile",
         listId,
       );
 

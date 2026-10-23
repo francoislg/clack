@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { normalizePath } from "../../testUtils.js";
-import { fetchSessionTranscript, type FindSessionTranscriptDeps } from "./findSessionTranscript.js";
+import {
+  connectionGatedToolNames,
+  fetchSessionTranscript,
+  type FindSessionTranscriptDeps,
+} from "./findSessionTranscript.js";
 import type { QueryToolContext } from "../types.js";
+import type { PluginLoadResult, RegisteredTool } from "../../plugins-sdk/sdk.js";
+import { stub } from "../../testStubs.js";
 import {
   readLegacyImageFiles,
   type SessionAssistantMessage,
@@ -81,6 +87,7 @@ type PrivacyOverrides = Record<string, boolean>;
 function makeDeps(
   sessions: SessionMap = {},
   privacy: PrivacyOverrides = {},
+  gatedTools: ReadonlySet<string> = new Set(),
 ): FindSessionTranscriptDeps {
   const sessionsDir = "/fake/sessions";
   return {
@@ -100,6 +107,7 @@ function makeDeps(
       return content;
     },
     getChannelPrivacy: async (channelId: string) => privacy[channelId],
+    connectionGatedTools: () => gatedTools,
   };
 }
 
@@ -303,6 +311,125 @@ describe("fetchSessionTranscript", () => {
       expect(result).toEqual({ error: "session not visible" });
     });
 
+    describe("connection-gated tool calls", () => {
+      const GATED = "mcp__google__read_doc";
+      const gatedCall = {
+        tool: GATED,
+        args: { doc: "secret-doc" },
+        result: { text: "private" },
+        timestamp: 1060,
+      };
+      const ungatedCall = {
+        tool: "mcp__clack__git_log",
+        args: { repo: "r" },
+        result: { out: "x" },
+        timestamp: 1050,
+      };
+      const withTurn = (requesterId?: string): string =>
+        makeSessionFile({
+          messages: [
+            {
+              role: "assistant",
+              ts: 1100,
+              text: "A1",
+              toolCalls: [ungatedCall, gatedCall],
+              ...(requesterId !== undefined && { requesterId }),
+            },
+          ],
+        });
+      const read = async (caller: string, file: string) => {
+        const deps = makeDeps({ "sess-1": file }, { C001: false }, new Set([GATED]));
+        const result = await fetchSessionTranscript(
+          makeCtx(caller),
+          { sessionId: "sess-1", offset: 0, limit: 20 },
+          deps,
+        );
+        if ("error" in result) return assert.fail(result.error);
+        const msg = result.messages[0];
+        if (msg?.role !== "assistant") return assert.fail("expected an assistant turn");
+        return msg.toolCalls;
+      };
+
+      it("shows the owner only name and timestamp of another user's gated call", async () => {
+        expect(await read("U001", withTurn("U002"))).toEqual([
+          ungatedCall,
+          { tool: GATED, timestamp: 1060 },
+        ]);
+      });
+
+      it("shows the requester their own gated call in full", async () => {
+        expect(await read("U002", withTurn("U002"))).toEqual([
+          { tool: "mcp__clack__git_log", timestamp: 1050 },
+          gatedCall,
+        ]);
+      });
+
+      it("shows a gated call on a turn without requesterId to the owner only", async () => {
+        expect(await read("U001", withTurn())).toEqual([ungatedCall, gatedCall]);
+        expect(await read("U002", withTurn())).toEqual([
+          { tool: "mcp__clack__git_log", timestamp: 1050 },
+          { tool: GATED, timestamp: 1060 },
+        ]);
+      });
+
+      it("hides a stamped call from the owner when its plugin isn't loaded and another user requested the turn", async () => {
+        const stampedCall = {
+          tool: "mcp__unloaded__read_item",
+          args: { item: "secret-item" },
+          result: { text: "private" },
+          timestamp: 1070,
+          connection: true as const,
+        };
+        const file = makeSessionFile({
+          messages: [
+            {
+              role: "assistant",
+              ts: 1100,
+              text: "A1",
+              toolCalls: [ungatedCall, stampedCall],
+              requesterId: "U002",
+            },
+          ],
+        });
+        const deps = makeDeps({ "sess-1": file }, { C001: false }, new Set());
+        const result = await fetchSessionTranscript(
+          makeCtx("U001"),
+          { sessionId: "sess-1", offset: 0, limit: 20 },
+          deps,
+        );
+        if ("error" in result) return assert.fail(result.error);
+        const msg = result.messages[0];
+        if (msg?.role !== "assistant") return assert.fail("expected an assistant turn");
+        expect(msg.toolCalls).toEqual([
+          ungatedCall,
+          { tool: "mcp__unloaded__read_item", timestamp: 1070 },
+        ]);
+      });
+
+      it("shows a turn's connection record only to that turn's requester", async () => {
+        const connections = {
+          addressed: true,
+          features: [{ feature: "google:docs", status: "usable" as const }],
+          shared: [{ feature: "google:docs", id: "doc-1", grantedBy: "U002", usable: true }],
+        };
+        const file = makeSessionFile({
+          messages: [{ role: "assistant", ts: 1100, text: "A1", requesterId: "U002", connections }],
+        });
+        const readTurn = async (caller: string) => {
+          const deps = makeDeps({ "sess-1": file }, { C001: false }, new Set());
+          const result = await fetchSessionTranscript(
+            makeCtx(caller),
+            { sessionId: "sess-1", offset: 0, limit: 20 },
+            deps,
+          );
+          if ("error" in result) return assert.fail(result.error);
+          return result.messages[0];
+        };
+        expect(await readTurn("U002")).toMatchObject({ connections });
+        expect(await readTurn("U001")).not.toHaveProperty("connections");
+      });
+    });
+
     it("shows a reaction session to its owner", async () => {
       const deps = makeDeps(
         { "sess-r": withToolCalls({ sessionId: "sess-r", triggerType: "reactions" }) },
@@ -451,5 +578,27 @@ describe("fetchSessionTranscript", () => {
       if ("error" in result) return;
       assert.equal(result.lastActivity, 1000);
     });
+  });
+});
+
+describe("connectionGatedToolNames", () => {
+  it("names each connection-gated tool by its server's full MCP name", () => {
+    const tool = (fields: Partial<RegisteredTool>): RegisteredTool =>
+      stub<RegisteredTool>({ minRole: "member", ...fields });
+    const requiresConnection = { provider: "google", feature: "google:docs" };
+    const plugins = [
+      stub<PluginLoadResult>({
+        name: "google",
+        tools: [
+          tool({ name: "read_doc", requiresConnection }),
+          tool({ name: "search_docs", serverKey: "admin", requiresConnection }),
+          tool({ name: "status" }),
+        ],
+      }),
+    ];
+
+    expect(connectionGatedToolNames(plugins)).toEqual(
+      new Set(["mcp__google__read_doc", "mcp__google_admin__search_docs"]),
+    );
   });
 });

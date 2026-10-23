@@ -556,7 +556,9 @@ describe("createScheduledMessage tool", () => {
 
     const jobs = await getJobs();
     assert.equal(jobs.length, 1);
-    assert.deepEqual(jobs[0].accessGranted, ["C456"]);
+    expect(jobs[0].accessGrants).toEqual([
+      { kind: "slackConversation", id: "C456", grantedBy: "U123", grantedAt: expect.any(String) },
+    ]);
   });
 
   it("checks access for the requester against the resolved channel", async () => {

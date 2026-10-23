@@ -297,7 +297,7 @@ describe("oauth", () => {
       });
     });
 
-    it("exchanges the code and stores an active DM grant", async () => {
+    it("exchanges the code and stores an active grant", async () => {
       const { state } = await start();
       const result = await completeConnect(
         "U1",
@@ -310,13 +310,13 @@ describe("oauth", () => {
         account: "u1@example.com",
         scopes: ["openid", "email", "docs.read"],
         features: ["google:docs"],
-        contexts: ["dm"],
         status: "active",
         connectedAt: START.toISOString(),
         secret: SEALED,
       };
       expect(result).toEqual({ ok: true, grant: expected });
       expect(upsertConnection).toHaveBeenCalledWith(expected);
+      expect(vi.mocked(upsertConnection).mock.calls[0]?.[0]).not.toHaveProperty("contexts");
       expect(connectionKey).toHaveBeenCalledWith("U1", "google");
       expect(encryptSecret).toHaveBeenCalledWith("refresh-1", KEY, AAD);
 

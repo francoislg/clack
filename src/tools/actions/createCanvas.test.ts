@@ -69,6 +69,7 @@ describe("create_canvas", () => {
     expect(api.shareCanvasWithChannel).toHaveBeenCalledWith(client, "F0NEW123", "C1");
     expect(recordGrant).toHaveBeenCalledWith(
       { client, userId: "U1", role: "member", session: ctx.session },
+      "slackFile",
       "F0NEW123",
     );
     expect(parseToolResult(result)).toEqual({
@@ -84,7 +85,7 @@ describe("create_canvas", () => {
     const result = await createCreateCanvasTool(ctx, api).handler(input, extra);
 
     expect(api.shareCanvasWithChannel).not.toHaveBeenCalled();
-    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "F0NEW123");
+    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "slackFile", "F0NEW123");
     expect(parseToolResult(result)).toEqual({ canvas_id: "F0NEW123", permalink: PERMALINK });
   });
 
@@ -99,7 +100,7 @@ describe("create_canvas", () => {
     expect(parsed.permalink).toBe(PERMALINK);
     expect(typeof parsed.warning).toBe("string");
     expect(parsed).not.toHaveProperty("shared_with_channel");
-    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "F0NEW123");
+    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "slackFile", "F0NEW123");
   });
 
   it("succeeds with a warning and no share when the conversation lookup fails", async () => {

@@ -81,9 +81,16 @@ describe("resolveTurnConnections with the real registry and gate", () => {
     resetConnectionRegistryForTesting();
   });
 
-  async function usable(channelId: string): Promise<boolean> {
+  async function usable(channelId: string, addressed = true): Promise<boolean> {
     const access = await resolveTurnConnections(
-      { userId: "U1", role: "member", channelId, slackClient: createSlackClientMock() },
+      {
+        userId: "U1",
+        role: "member",
+        channelId,
+        slackClient: createSlackClientMock(),
+        addressed,
+        accessGrants: [],
+      },
       [GOOGLE],
       deps,
     );
@@ -94,8 +101,12 @@ describe("resolveTurnConnections with the real registry and gate", () => {
     expect(await usable("D1")).toBe(true);
   });
 
-  it("keeps the feature unusable for the same user in a channel", async () => {
-    expect(await usable("C1")).toBe(false);
+  it("makes the feature usable for the same user in a channel", async () => {
+    expect(await usable("C1")).toBe(true);
+  });
+
+  it("keeps the feature unusable in an unaddressed turn", async () => {
+    expect(await usable("D1", false)).toBe(false);
   });
 
   it("keeps the feature unusable when the grant lists only another feature", async () => {

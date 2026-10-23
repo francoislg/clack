@@ -27,15 +27,26 @@ import type { UserRecord } from "../../userRegistry.js";
 import { stub } from "../../testStubs.js";
 import { t } from "../../i18n/t.js";
 import {
+  connectionRecord,
   NO_CONNECTION_ACCESS,
   type TurnConnectionAccess,
+  type TurnConnectionRecord,
 } from "../../tools/pluginConnectionGate.js";
 import type { PluginLoadResult } from "../../plugins-sdk/sdk.js";
+
+vi.mock("../../tools/pluginConnectionGate.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../tools/pluginConnectionGate.js")>();
+  return { ...actual, connectionRecord: vi.fn(actual.connectionRecord) };
+});
 
 const DM_ACCESS: TurnConnectionAccess = {
   requesterId: "U001",
   conversation: "dm",
   usableFeatures: new Set(["google:docs"]),
+  addressed: false,
+  sharedResources: new Map(),
+  featureStatus: new Map(),
+  unusableSharedResources: new Map(),
 };
 
 function makeUserRecord(overrides: Partial<UserRecord> & { userId: string }): UserRecord {
@@ -1297,6 +1308,8 @@ describe("processMessage — Slack reference registry", () => {
         noRequester: false,
         channelId: session.channelId,
         slackClient: client,
+        addressed: true,
+        accessGrants: [],
       },
       plugins,
     );
@@ -1526,6 +1539,154 @@ describe("processMessage — deferProgress", () => {
         sessionInfo: expect.objectContaining({ triggerType: "autoRespond" }),
       }),
     );
+  });
+});
+
+describe("processMessage — addressed turns and connection resolution", () => {
+  beforeEach(() => {
+    resetAllMocks();
+  });
+
+  afterEach(() => {
+    resetShutdown();
+  });
+
+  it.each([
+    ["threadReply", true],
+    ["mentions", true],
+    ["autoRespond", false],
+  ] satisfies [TriggerType, boolean][])(
+    "resolves connections for a %s turn with addressed: %s",
+    async (triggerType, addressed) => {
+      await processMessage(makeParams({ triggerType }), makeDeps());
+
+      expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+        expect.objectContaining({ addressed }),
+        [],
+      );
+      const { claudeOptions } = mockExecuteAndDeliver.mock.calls[0]![0];
+      expect(claudeOptions.addressed).toBe(addressed);
+    },
+  );
+
+  it("honors an explicit addressed:false over a mentions trigger", async () => {
+    await processMessage(makeParams({ triggerType: "mentions", addressed: false }), makeDeps());
+
+    expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+      expect.objectContaining({ addressed: false }),
+      [],
+    );
+    const { claudeOptions } = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(claudeOptions.addressed).toBe(false);
+  });
+
+  it("passes the session's access grants to the connection resolution", async () => {
+    const grants = [
+      {
+        kind: "connectionResource" as const,
+        feature: "google:docs",
+        id: "doc-1",
+        grantedBy: "U002",
+        grantedAt: "2026-10-01T00:00:00.000Z",
+      },
+    ];
+    mockCreateSession.mockImplementation(async () => makeSession({ accessGrants: grants }));
+
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+      expect.objectContaining({ accessGrants: grants }),
+      [],
+    );
+  });
+
+  it("passes no access grants when the session has none", async () => {
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+      expect.objectContaining({ accessGrants: [] }),
+      [],
+    );
+  });
+});
+
+describe("processMessage — requester recorded on the turn", () => {
+  beforeEach(() => {
+    resetAllMocks();
+  });
+
+  afterEach(() => {
+    resetShutdown();
+  });
+
+  it("hands a member's turn the connection gate's requester for the assistant message", async () => {
+    mockGetClaudeOptions.mockImplementation(async () => ({
+      role: "member" as const,
+      changesWorkflowEnabled: false,
+    }));
+    mockResolveTurnConnections.mockResolvedValue({ ...NO_CONNECTION_ACCESS, requesterId: "U001" });
+
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    expect(mockExecuteAndDeliver).toHaveBeenCalledWith(
+      expect.objectContaining({ requesterId: "U001" }),
+    );
+  });
+
+  it("records no requester on a no-requester turn", async () => {
+    mockResolveTurnConnections.mockResolvedValue({ ...NO_CONNECTION_ACCESS, requesterId: null });
+
+    await processMessage(
+      makeParams({ triggerType: "scheduled", noRequester: true, roleOverride: "member" }),
+      makeDeps(),
+    );
+
+    const [delivered] = mockExecuteAndDeliver.mock.calls[0]!;
+    expect("requesterId" in delivered).toBe(false);
+  });
+
+  it("records no requester on a system-role turn", async () => {
+    mockGetClaudeOptions.mockImplementation(async () => ({
+      role: "system" as const,
+      changesWorkflowEnabled: false,
+    }));
+    mockResolveTurnConnections.mockResolvedValue({ ...NO_CONNECTION_ACCESS, requesterId: null });
+
+    await processMessage(
+      makeParams({ triggerType: "scheduled", roleOverride: "system" }),
+      makeDeps(),
+    );
+
+    const [delivered] = mockExecuteAndDeliver.mock.calls[0]!;
+    expect("requesterId" in delivered).toBe(false);
+  });
+
+  it("hands the turn's connection record to delivery", async () => {
+    const access = { ...NO_CONNECTION_ACCESS, requesterId: "U001" };
+    const record: TurnConnectionRecord = {
+      addressed: true,
+      features: [{ feature: "google:docs", status: "expired" }],
+      shared: [],
+    };
+    mockResolveTurnConnections.mockResolvedValue(access);
+    vi.mocked(connectionRecord).mockReturnValue(record);
+
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    expect(connectionRecord).toHaveBeenCalledWith(access);
+    expect(mockExecuteAndDeliver).toHaveBeenCalledWith(
+      expect.objectContaining({ connections: record }),
+    );
+  });
+
+  it("hands no connection record when there is none", async () => {
+    mockResolveTurnConnections.mockResolvedValue({ ...NO_CONNECTION_ACCESS, requesterId: "U001" });
+    vi.mocked(connectionRecord).mockReturnValue(undefined);
+
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    const [delivered] = mockExecuteAndDeliver.mock.calls[0]!;
+    expect("connections" in delivered).toBe(false);
   });
 });
 

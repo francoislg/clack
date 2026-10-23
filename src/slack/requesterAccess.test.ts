@@ -4,7 +4,7 @@ vi.mock("./botIdentity.js", () => ({
   getBotIdentity: vi.fn(),
 }));
 vi.mock("../sessions.js", () => ({
-  addAccessGrant: vi.fn(),
+  recordSessionAccessGrant: vi.fn(),
 }));
 
 import {
@@ -16,7 +16,7 @@ import {
   type AccessRequest,
 } from "./requesterAccess.js";
 import { getBotIdentity } from "./botIdentity.js";
-import { addAccessGrant } from "../sessions.js";
+import { recordSessionAccessGrant } from "../sessions.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 import {
   DM,
@@ -58,7 +58,7 @@ describe("requesterAccess: conversations", () => {
       botId: "B_BOT",
       teamId: HOME_TEAM,
     });
-    vi.mocked(addAccessGrant).mockResolvedValue(null);
+    vi.mocked(recordSessionAccessGrant).mockResolvedValue(null);
     setUser(client, { team_id: HOME_TEAM });
     setMembers(client);
   });

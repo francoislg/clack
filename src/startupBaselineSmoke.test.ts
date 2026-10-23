@@ -54,6 +54,7 @@ const stubBuildClackTools: BaselineSmokeDeps["buildClackTools"] = () => ({
   toolNames: [],
   toolRedactions: new Map(),
   connectionNotes: [],
+  connectionToolNames: new Set(),
   getResult: () => null,
   getRenderedBlocks: () => null,
   getStagedIntents: () => new Map(),

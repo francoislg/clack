@@ -2163,7 +2163,7 @@ describe("scheduled job actions", () => {
       createdAt: new Date().toISOString(),
       enabled: true,
       timezone: "UTC",
-      accessGranted: ["C456"],
+      accessGrants: [{ kind: "slackConversation", id: "C456" }],
       ...overrides,
     };
   }
@@ -2380,7 +2380,14 @@ describe("scheduled job actions", () => {
         expect.objectContaining({
           prompt: "New prompt",
           createdBy: "U_STRANGER",
-          accessGranted: ["C456"],
+          accessGrants: [
+            {
+              kind: "slackConversation",
+              id: "C456",
+              grantedBy: "U_STRANGER",
+              grantedAt: expect.any(String),
+            },
+          ],
         }),
       );
       expect(args.ack).toHaveBeenCalledWith();
@@ -2412,7 +2419,17 @@ describe("scheduled job actions", () => {
       expect(mockCheckConversationAccess).toHaveBeenCalledWith(expect.anything(), "C789");
       expect(mockUpdateJob).toHaveBeenCalledWith(
         "job-1",
-        expect.objectContaining({ createdBy: "U_STRANGER", accessGranted: ["C789"] }),
+        expect.objectContaining({
+          createdBy: "U_STRANGER",
+          accessGrants: [
+            {
+              kind: "slackConversation",
+              id: "C789",
+              grantedBy: "U_STRANGER",
+              grantedAt: expect.any(String),
+            },
+          ],
+        }),
       );
     });
 
@@ -2426,7 +2443,7 @@ describe("scheduled job actions", () => {
       const updates = mockUpdateJob.mock.calls[0]?.[1];
       assert.ok(updates);
       assert.equal("createdBy" in updates, false);
-      assert.equal("accessGranted" in updates, false);
+      assert.equal("accessGrants" in updates, false);
       expect(args.ack).toHaveBeenCalledWith();
     });
 
@@ -2439,7 +2456,17 @@ describe("scheduled job actions", () => {
 
       expect(mockUpdateJob).toHaveBeenCalledWith(
         "job-1",
-        expect.objectContaining({ createdBy: "U_ADMIN", accessGranted: ["C456"] }),
+        expect.objectContaining({
+          createdBy: "U_ADMIN",
+          accessGrants: [
+            {
+              kind: "slackConversation",
+              id: "C456",
+              grantedBy: "U_ADMIN",
+              grantedAt: expect.any(String),
+            },
+          ],
+        }),
       );
     });
 
@@ -2457,7 +2484,14 @@ describe("scheduled job actions", () => {
       const updates = mockUpdateJob.mock.calls[0]?.[1];
       assert.ok(updates);
       assert.equal(updates.channel, "C789");
-      assert.deepEqual(updates.accessGranted, ["C789"]);
+      expect(updates.accessGrants).toEqual([
+        {
+          kind: "slackConversation",
+          id: "C789",
+          grantedBy: "U_CREATOR",
+          grantedAt: expect.any(String),
+        },
+      ]);
       assert.equal("createdBy" in updates, false);
       expect(args.ack).toHaveBeenCalledWith();
     });

@@ -197,10 +197,18 @@ describe("connectionsFetch", () => {
     expect(getConnection).toHaveBeenCalledWith("U1", "google");
   });
 
-  it("refuses a usable grant outside its allowed conversation", async () => {
-    expect(
-      refusalError(await run(issueCallContext({ ...ENTRY, conversation: "channel" }))),
-    ).toContain("Connected accounts");
+  it("uses the grantor's grant and token when the entry names a grantUserId", async () => {
+    const result = await run(issueCallContext({ ...ENTRY, grantUserId: "U_GRANTOR" }));
+    expect(result.ok).toBe(true);
+    expect(getConnection).toHaveBeenCalledWith("U_GRANTOR", "google");
+    expect(getAccessToken).toHaveBeenCalledWith("U_GRANTOR", "google", deps);
+  });
+
+  it("uses the requester's grant and token when the entry names no grantUserId", async () => {
+    const result = await run(issueCallContext(ENTRY));
+    expect(result.ok).toBe(true);
+    expect(getConnection).toHaveBeenCalledWith("U1", "google");
+    expect(getAccessToken).toHaveBeenCalledWith("U1", "google", deps);
   });
 
   it("refuses a non-https URL", async () => {

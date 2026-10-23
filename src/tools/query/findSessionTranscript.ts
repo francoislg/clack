@@ -19,6 +19,9 @@ import {
   synthesizeMessagesFromLegacy,
 } from "../../sessions.js";
 import type { TriggerType } from "../../changes/types.js";
+import type { PluginLoadResult } from "../../plugins-sdk/sdk.js";
+import { getLoadedPlugins } from "../../plugins-core/state.js";
+import { pluginMcpToolName } from "../mcpToolName.js";
 
 export interface FindSessionTranscriptDeps {
   readFile: (path: string, encoding: BufferEncoding) => Promise<string>;
@@ -27,6 +30,23 @@ export interface FindSessionTranscriptDeps {
   /** Resolve channel privacy. Returns true/false if known, undefined when it can't be determined.
    *  Unknown is treated as private by the visibility filter to avoid leaking data. */
   getChannelPrivacy: (channelId: string) => Promise<boolean | undefined>;
+  /** Full MCP names of the loaded plugins' connection-gated tools. */
+  connectionGatedTools: () => ReadonlySet<string>;
+}
+
+/**
+ * Full MCP names (`mcp__<plugin>__<tool>`, or `mcp__<plugin>_<serverKey>__<tool>` for an
+ * on-demand server) of every plugin tool that requires a user connection.
+ */
+export function connectionGatedToolNames(plugins: readonly PluginLoadResult[]): Set<string> {
+  const names = new Set<string>();
+  for (const plugin of plugins) {
+    for (const registered of plugin.tools) {
+      if (!registered.requiresConnection) continue;
+      names.add(pluginMcpToolName(plugin.name, registered.serverKey, registered.name));
+    }
+  }
+  return names;
 }
 
 export const defaultDeps: FindSessionTranscriptDeps = {
@@ -34,6 +54,7 @@ export const defaultDeps: FindSessionTranscriptDeps = {
   fileExists,
   getSessionsDir,
   getChannelPrivacy: async () => undefined,
+  connectionGatedTools: () => connectionGatedToolNames(getLoadedPlugins().results),
 };
 
 interface PersistedSession {
@@ -64,7 +85,7 @@ interface PersistedSession {
 export type ToolCallSummary = Pick<ToolCallRecord, "tool" | "timestamp">;
 
 export type TranscriptAssistantMessage = Omit<SessionAssistantMessage, "toolCalls"> & {
-  toolCalls?: ToolCallRecord[] | ToolCallSummary[];
+  toolCalls?: (ToolCallRecord | ToolCallSummary)[];
 };
 
 export type TranscriptMessage = SessionUserMessage | TranscriptAssistantMessage;
@@ -83,14 +104,30 @@ export interface TranscriptResult {
   messages: TranscriptMessage[];
 }
 
-/** Strip every assistant turn's tool calls down to name + timestamp. */
-function summarizeToolCalls(messages: SessionMessage[]): TranscriptMessage[] {
+/**
+ * Reduce the tool calls the caller may not see to name + timestamp. A connection-gated call
+ * (stamped `connection: true`, or named by a loaded plugin's connection-gated tool) is shown in full only to the turn's requester (the session owner when the turn records
+ * none); every other call only to the session owner.
+ */
+function visibleToolCalls(
+  messages: SessionMessage[],
+  callerUserId: string,
+  ownerUserId: string,
+  gatedTools: ReadonlySet<string>,
+): TranscriptMessage[] {
+  const isOwner = callerUserId === ownerUserId;
   return messages.map((m) => {
-    if (m.role !== "assistant" || !m.toolCalls) return m;
-    return {
-      ...m,
-      toolCalls: m.toolCalls.map(({ tool, timestamp }) => ({ tool, timestamp })),
-    };
+    if (m.role !== "assistant") return m;
+    const seesGated = callerUserId === (m.requesterId ?? ownerUserId);
+    const { connections, ...rest } = m;
+    const shown = seesGated && connections ? { ...rest, connections } : rest;
+    if (!m.toolCalls) return shown;
+    const toolCalls = m.toolCalls.map((call) => {
+      const gated = call.connection === true || gatedTools.has(call.tool);
+      const visible = gated ? seesGated : isOwner;
+      return visible ? call : { tool: call.tool, timestamp: call.timestamp };
+    });
+    return { ...shown, toolCalls };
   });
 }
 
@@ -194,7 +231,12 @@ export async function fetchSessionTranscript(
   const { trigger, messages } = resolveTriggerAndMessages(session);
   const totalMessages = messages.length;
   const page = messages.slice(args.offset, args.offset + args.limit);
-  const paginated = isOwner ? page : summarizeToolCalls(page);
+  const paginated = visibleToolCalls(
+    page,
+    callerUserId,
+    session.userId,
+    deps.connectionGatedTools(),
+  );
 
   return {
     sessionId: session.sessionId,

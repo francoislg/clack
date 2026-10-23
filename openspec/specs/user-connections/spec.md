@@ -1,7 +1,7 @@
 # user-connections Specification
 
 ## Purpose
-Per-user connections to external services: one generic OAuth authorization-code flow with PKCE run by core from a plugin's provider declaration, an encrypted store of refresh tokens in the credentials directory, token refresh and expiry, disconnect and purge, and grants that record approved features and the contexts they may be used in.
+Per-user connections to external services: one generic OAuth authorization-code flow with PKCE run by core from a plugin's provider declaration, an encrypted store of refresh tokens in the credentials directory, token refresh and expiry, disconnect and purge, and grants that record the approved features a requester can use in any turn addressed to Clack.
 
 ## Requirements
 
@@ -13,7 +13,7 @@ Connections SHALL be enabled only when `CLACK_SECRETS_KEY` holds a valid 32-byte
 - **THEN** no Connected accounts section appears and the owner receives one DM
 
 ### Requirement: Encrypted connection store
-Connections SHALL be stored in `connections.json` in the credentials directory's `secrets/` folder (file `0600`, directory `0700`), keyed by `(userId, provider)`. Each entry SHALL hold the account identifier, granted scopes, granted features (`<plugin>:<feature>`), contexts, status (`active` or `expired`), timestamps, and the refresh token encrypted with AES-256-GCM under `CLACK_SECRETS_KEY` with `userId|provider` as additional authenticated data. Access tokens SHALL never be persisted.
+Connections SHALL be stored in `connections.json` in the credentials directory's `secrets/` folder (file `0600`, directory `0700`), keyed by `(userId, provider)`. Each entry SHALL hold the account identifier, granted scopes, granted features (`<plugin>:<feature>`), status (`active` or `expired`), timestamps, and the refresh token encrypted with AES-256-GCM under `CLACK_SECRETS_KEY` with `userId|provider` as additional authenticated data. Access tokens SHALL never be persisted.
 
 #### Scenario: Ciphertext moved between users
 - **WHEN** user A's encrypted secret is placed in user B's entry
@@ -33,13 +33,6 @@ The store SHALL be read through a permissive zod schema and written by a single 
 #### Scenario: Concurrent writes
 - **WHEN** two connections are saved at the same time
 - **THEN** both entries are present after the writes complete
-
-### Requirement: Contexts accept only DM in this version
-A grant's `contexts` SHALL accept only `"dm"`. Every new grant SHALL be stored with `contexts: ["dm"]`.
-
-#### Scenario: Stored grant
-- **WHEN** a user completes a connection
-- **THEN** the grant's contexts are exactly `["dm"]`
 
 ### Requirement: Generic OAuth flow from a declared provider
 Connecting SHALL use the provider's declared endpoints with the authorization-code flow and PKCE (S256), a single-use random `state` bound to the starting user's Slack id and expiring after 10 minutes, the loopback redirect, the provider's base scopes plus the selected features' scopes, and the provider's extra authorize parameters. The user SHALL complete it by pasting the redirected URL.
@@ -111,3 +104,18 @@ Disconnecting SHALL call the provider's revoke endpoint when declared (logging a
 #### Scenario: Member deactivated
 - **WHEN** the roster sync sees a connected member as deleted
 - **THEN** their connections are revoked and deleted
+
+### Requirement: Grants carry no usage contexts
+A new grant SHALL be stored without a `contexts` field. The store SHALL still read a grant that carries `contexts` with any array of strings, and SHALL ignore it when deciding whether the grant is usable.
+
+#### Scenario: Stored grant
+- **WHEN** a user completes a connection
+- **THEN** the stored grant has no `contexts` field
+
+#### Scenario: Existing DM-only grant
+- **WHEN** a grant stored with `contexts: ["dm"]` belongs to a user who mentions Clack in a channel
+- **THEN** the grant is usable for that turn
+
+#### Scenario: Unknown context value
+- **WHEN** a stored grant carries `contexts: ["dm", "channel"]`
+- **THEN** the store reads the grant without logging a mismatch

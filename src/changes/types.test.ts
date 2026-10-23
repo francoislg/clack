@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { isProactiveTrigger } from "./types.js";
+import { isAddressedTrigger, isProactiveTrigger } from "./types.js";
 import type {
   TriggerType,
   ChangeRequest,
@@ -40,6 +40,21 @@ describe("changes/types", () => {
       assert.equal(isProactiveTrigger("directMessages"), false);
       assert.equal(isProactiveTrigger("mentions"), false);
       assert.equal(isProactiveTrigger("reactions"), false);
+    });
+  });
+
+  describe("isAddressedTrigger", () => {
+    it("is true for directMessages, mentions, reactions, and threadReply", () => {
+      assert.equal(isAddressedTrigger("directMessages"), true);
+      assert.equal(isAddressedTrigger("mentions"), true);
+      assert.equal(isAddressedTrigger("reactions"), true);
+      assert.equal(isAddressedTrigger("threadReply"), true);
+    });
+
+    it("is false for autoRespond, channelReply, and scheduled", () => {
+      assert.equal(isAddressedTrigger("autoRespond"), false);
+      assert.equal(isAddressedTrigger("channelReply"), false);
+      assert.equal(isAddressedTrigger("scheduled"), false);
     });
   });
 

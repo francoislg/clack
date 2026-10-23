@@ -30,7 +30,7 @@ export function escapeDriveQuery(text: string): string {
 export function createSearchDocsTool(sdk: Pick<ClackSdk, "connections">) {
   return tool(
     "search_docs",
-    "Search the requester's Google Docs (including shared drives) by full text. Returns id, name, modifiedTime, owner and link for each match. Read one with read_doc.",
+    "Search the requester's Google Docs (including shared drives) by full text. Returns id, name, modifiedTime, owner and link for each match. Read one with read_doc. Outside a DM, quote only what answers the question: the conversation's other members see the answer.",
     {
       query: z.string().min(1).max(500),
       limit: z.number().int().min(1).max(20).optional().describe("Max results, 1–20 (default 10)."),

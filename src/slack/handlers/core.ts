@@ -5,6 +5,7 @@ import type {
   SessionTrigger,
   SettableAttentionLevel,
 } from "../../sessions.js";
+import type { AccessGrant } from "../../accessGrants.js";
 import {
   findSessionByThread,
   createSession,
@@ -42,7 +43,7 @@ import {
 import { addDeliveryReactions } from "../messageReactions.js";
 import { storeDmCoordinates } from "../dmResponse.js";
 import { executeAndDeliver } from "./handlerResponse.js";
-import { isProactiveTrigger, type TriggerType } from "../../changes/types.js";
+import { isAddressedTrigger, isProactiveTrigger, type TriggerType } from "../../changes/types.js";
 import type { SlackFileBase } from "../slackFileBase.js";
 import {
   readerGatesOf,
@@ -55,6 +56,7 @@ import {
 import { accessRequestFrom, type AccessRequest } from "../requesterAccess.js";
 import { getRole } from "../../roles.js";
 import {
+  connectionRecord,
   NO_CONNECTION_ACCESS,
   resolveTurnConnections,
   turnPluginToolNames,
@@ -402,10 +404,10 @@ export interface ProcessMessageParams {
    */
   preAttachedTopics?: string[];
   /**
-   * Conversation ids seeded onto a NEW session as already allowed by the requester-access
-   * check. Populated by the cron scheduler from the originating job's `accessGranted`.
+   * Access grants seeded onto a NEW session. Populated by the cron scheduler from the
+   * originating job's `accessGrants`.
    */
-  accessGranted?: string[];
+  accessGrants?: AccessGrant[];
   /**
    * Explicit session to continue instead of resolving by thread. Set by the ephemeral
    * channel-conversation path (`triggerType: "channelReply"`): the incoming message is
@@ -418,6 +420,11 @@ export interface ProcessMessageParams {
    *  triggers (`autoRespond`, `threadReply`, `channelReply`); a caller whose borrowed trigger type
    *  doesn't match whether anyone is waiting overrides it. */
   deferProgress?: boolean;
+  /**
+   * Whether the turn was aimed at Clack by its author. Absent → `isAddressedTrigger(triggerType)`.
+   * Background investigation rounds pass `false`.
+   */
+  addressed?: boolean;
   /**
    * Reaction-delivery choice already resolved for this message (reaction triggers only). Set on a
    * queued turn's params when the message is enqueued, so the drained turn reaches the thread
@@ -473,10 +480,12 @@ interface ProcessingContext {
   readonly pluginActor?: string;
   /** Topic names pre-attached for the session — see ProcessMessageParams.preAttachedTopics. */
   readonly preAttachedTopics?: string[];
-  /** Access grants seeded onto a NEW session — see ProcessMessageParams.accessGranted. */
-  readonly accessGranted?: string[];
+  /** Access grants seeded onto a NEW session — see ProcessMessageParams.accessGrants. */
+  readonly accessGrants?: AccessGrant[];
   /** Explicit session to continue — see ProcessMessageParams.resumeSessionId. */
   readonly resumeSessionId?: string;
+  /** Whether the turn was aimed at Clack by its author — see ProcessMessageParams.addressed. */
+  readonly addressed: boolean;
 }
 
 /** Construct a `SessionTrigger` from the inputs we have at handler time. The switch on
@@ -639,7 +648,7 @@ async function setupSession(
       additionalSystemPrompt: ctx.additionalSystemPrompt,
       channelName: channelInfo?.name,
       attentionLevel: ctx.attentionLevel,
-      accessGranted: ctx.accessGranted,
+      accessGrants: ctx.accessGrants,
       ...(threadIndexed === false ? { threadIndexed } : {}),
     });
     logger.debug(`Created session ${session.sessionId}`);
@@ -1046,8 +1055,9 @@ export async function processMessage(
       noRequester: runHasNoRequester(params),
       pluginActor: params.pluginActor,
       preAttachedTopics: params.preAttachedTopics,
-      accessGranted: params.accessGranted,
+      accessGrants: params.accessGrants,
       resumeSessionId: params.resumeSessionId,
+      addressed: params.addressed ?? isAddressedTrigger(triggerType),
     };
 
     const userLabel = await deps.resolveUserLabel(client, userId);
@@ -1106,9 +1116,13 @@ export async function processMessage(
         ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
         channelId: session.channelId,
         slackClient: client,
+        addressed: ctx.addressed,
+        accessGrants: session.accessGrants ?? [],
       },
       plugins,
     );
+    const turnRequesterId = connectionAccess.requesterId ?? undefined;
+    const turnConnections = connectionRecord(connectionAccess);
     const registeredTools = deps.turnPluginToolNames(
       plugins,
       {
@@ -1153,6 +1167,7 @@ export async function processMessage(
         ...(ctx.pluginActor && { pluginActor: ctx.pluginActor }),
         preAttachedTopics,
         connectionAccess,
+        addressed: ctx.addressed,
         // Releases the per-thread lock the instant this run claims its active-runs slot.
         onRegistered: release,
       },
@@ -1164,6 +1179,8 @@ export async function processMessage(
       silent: ctx.silent,
       preAnalysis: ctx.preAnalysis,
       deferProgress: params.deferProgress ?? isProactiveTrigger(triggerType),
+      ...(turnRequesterId !== undefined && { requesterId: turnRequesterId }),
+      ...(turnConnections !== undefined && { connections: turnConnections }),
     });
   });
 }

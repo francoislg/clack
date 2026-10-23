@@ -28,7 +28,8 @@ import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import type { UserRole } from "../roles.js";
 import type { SessionContext, AttentionLevel, DeliveryMode } from "../sessions.js";
-import { updateSession, addSessionUsage } from "../sessions.js";
+import { updateSession, addSessionUsage, updatePrivateConversation } from "../sessions.js";
+import { selectConversation, type ConversationChoice } from "./privateConversations.js";
 import { recordUsageLimit } from "../usageLimits.js";
 import type {
   SubmitResponsePayload,
@@ -36,6 +37,7 @@ import type {
   StagedIntent,
   DeliverFn,
   DeliveryControl,
+  ClackQueryToolsResult,
   ClackToolsResult,
   ToolRedaction,
 } from "../tools/types.js";
@@ -186,6 +188,11 @@ export interface AskClaudeOptions {
   /** The turn's connection access, when the caller already resolved it. Resolved here otherwise. */
   connectionAccess?: TurnConnectionAccess;
   /**
+   * Whether the turn was aimed at Clack by its requester; decides which connection tools it
+   * gets. Absent reads as not addressed.
+   */
+  addressed?: boolean;
+  /**
    * Fired exactly once the moment the run has attempted to claim its active-runs slot —
    * whether the claim succeeded or the slot was already occupied. Used by `processMessage`'s
    * per-thread lock (`withThreadLock`) to release as soon as the slot is settled, so the lock
@@ -235,10 +242,14 @@ export interface QuerySetup {
   systemPrompt: string;
   userPrompt: string;
   model: string | undefined;
-  clackTools: ClackToolsResult;
+  clackTools: ClackQueryToolsResult;
   mcpServers: Record<string, McpServerConfig>;
   mcpManager: McpServerManager;
   connectionAccess: TurnConnectionAccess;
+  /** The Claude conversation this turn runs in (see `selectConversation`). */
+  conversation: ConversationChoice;
+  /** The prompt with full thread context, for a resume that falls back to a fresh session. Set only when resuming. */
+  fallbackPrompt?: string;
 }
 
 /**
@@ -288,11 +299,18 @@ export async function buildQuerySetup(
           pluginActor: options?.pluginActor,
           channelId: session.channelId,
           slackClient: options?.slackClient,
+          addressed: options?.addressed ?? false,
+          accessGrants: session.accessGrants ?? [],
         },
         getLoadedPlugins().results,
       ),
     trackedMemoryKindsForRole(options?.role),
   ]);
+  const conversation = selectConversation(
+    session,
+    connectionAccess.requesterId,
+    connectionAccess.usableFeatures.size > 0,
+  );
 
   const skillsManager = prepareSkillsSession(
     session,
@@ -340,21 +358,29 @@ export async function buildQuerySetup(
 
   const systemPrompt = buildSystemPrompt({ ...options, trackedMemoryKinds });
   const omitSkillCatalogs = shouldOmitSkillCatalogs(session.triggerType, options?.pluginManagedJob);
-  const userPrompt = buildPrompt(session, {
-    ...options,
-    mcpRegistry: mcpSetup.registry,
-    connectionNotes: clackTools.connectionNotes,
-    ...(omitSkillCatalogs
-      ? {}
-      : {
-          skillPluginsRegistry: config.skillPlugins,
-          userSkills: config.userSkills?.enabled
-            ? discoverUserSkills()
-                .filter((s) => !s.disabledAt)
-                .map((s) => ({ slug: s.slug, description: s.description }))
-            : undefined,
-        }),
+  const buildUserPrompt = (conversationResume: { resumeId?: string; lastSeenThreadTs?: string }) =>
+    buildPrompt(session, {
+      ...options,
+      mcpRegistry: mcpSetup.registry,
+      connectionNotes: clackTools.connectionNotes,
+      conversationResume,
+      ...(omitSkillCatalogs
+        ? {}
+        : {
+            skillPluginsRegistry: config.skillPlugins,
+            userSkills: config.userSkills?.enabled
+              ? discoverUserSkills()
+                  .filter((s) => !s.disabledAt)
+                  .map((s) => ({ slug: s.slug, description: s.description }))
+              : undefined,
+          }),
+    });
+  const userPrompt = buildUserPrompt({
+    resumeId: conversation.resumeId,
+    lastSeenThreadTs: conversation.lastSeenThreadTs,
   });
+  // A resume that falls back to a fresh session needs the whole thread, not the delta.
+  const fallbackPrompt = conversation.resumeId ? buildUserPrompt({}) : undefined;
 
   // Hand the clack + plugin servers back to the factory. It hydrates the
   // manager's baseline and returns the merged `options.mcpServers` (baseline +
@@ -373,7 +399,28 @@ export async function buildQuerySetup(
     mcpServers,
     mcpManager: mcpSetup.manager,
     connectionAccess,
+    conversation,
+    ...(fallbackPrompt !== undefined && { fallbackPrompt }),
   };
+}
+
+/**
+ * Persist a change to the conversation a turn ran in: the session's shared conversation fields,
+ * or the owner's private conversation entry.
+ */
+function saveConversationState(
+  sessionId: string,
+  conversation: ConversationChoice,
+  update: { sdkSessionId?: string | null; lastSeenThreadTs?: string },
+): Promise<unknown> {
+  if (conversation.kind === "private") {
+    return updatePrivateConversation(sessionId, conversation.ownerId, update);
+  }
+  const { sdkSessionId, ...rest } = update;
+  return updateSession(sessionId, {
+    ...rest,
+    ...(sdkSessionId !== undefined && { sdkSessionId: sdkSessionId ?? undefined }),
+  });
 }
 
 export function recordTraceEntry(
@@ -554,6 +601,8 @@ export async function askClaude(
     mcpServers,
     mcpManager,
     connectionAccess,
+    conversation,
+    fallbackPrompt,
   } = await buildQuerySetup(
     session,
     options,
@@ -576,12 +625,28 @@ export async function askClaude(
   // Forward declare so the run can reference itself in onTerminal (registry slot guard).
   let registeredHandle: ClaudeRunHandle | undefined;
 
+  // The save never blocks the stream, but a private conversation's id must be persisted before
+  // the turn ends: the next turn's conversation selection reads it.
+  let pendingSessionIdSave: Promise<void> = Promise.resolve();
+  async function awaitPrivateSessionIdSave(): Promise<void> {
+    if (conversation.kind === "private") {
+      await pendingSessionIdSave;
+    }
+  }
+
   const run = clackSession({
     prompt: userPrompt,
-    resumeSessionId: session.sdkSessionId,
+    ...(fallbackPrompt !== undefined && { fallbackPrompt }),
+    resumeSessionId: conversation.resumeId,
+    ...(conversation.fork && { forkSession: true }),
     onSessionId: (id) => {
-      updateSession(session.sessionId, { sdkSessionId: id }).catch((err) =>
-        logger.warn(`Failed to save sdkSessionId: ${errorMessage(err)}`),
+      pendingSessionIdSave = saveConversationState(session.sessionId, conversation, {
+        sdkSessionId: id,
+      }).then(
+        () => undefined,
+        (err) => {
+          logger.warn(`Failed to save sdkSessionId: ${errorMessage(err)}`);
+        },
       );
     },
     onTerminal: () => {
@@ -671,7 +736,11 @@ export async function askClaude(
   }
 
   async function driveRunToCompletion(): Promise<void> {
-    const parser = new ClaudeMessageParser(options?.onEvent, clackTools.toolRedactions);
+    const parser = new ClaudeMessageParser(
+      options?.onEvent,
+      clackTools.toolRedactions,
+      clackTools.connectionToolNames,
+    );
     try {
       let answer = "";
 
@@ -706,8 +775,15 @@ export async function askClaude(
           // Defensive: if a "No conversation found" error ever reaches here, the
           // clackSession wrapper should already have retried on a fresh session.
           // Clear sdkSessionId anyway so the user's next turn starts clean.
+          await awaitPrivateSessionIdSave();
           if (isResumeMissingError(parser.result.error ?? "")) {
-            await updateSession(session.sessionId, { sdkSessionId: undefined });
+            await saveConversationState(session.sessionId, conversation, {
+              sdkSessionId: null,
+            }).catch((err) =>
+              logger.warn(
+                `Failed to clear sdkSessionId after resume-missing error: ${errorMessage(err)}`,
+              ),
+            );
           }
           run.settle({
             success: false,
@@ -730,6 +806,7 @@ export async function askClaude(
       if (platformLimit) {
         const limitError = platformLimitMessage(platformLimit);
         logger.warn(`Platform error detected: ${limitError}`);
+        await awaitPrivateSessionIdSave();
         run.settle({
           success: false,
           answer: "",
@@ -743,12 +820,19 @@ export async function askClaude(
 
       // Persist lastSeenThreadTs so the next resumed query only injects delta context
       if (lastSeenTs) {
-        updateSession(session.sessionId, { lastSeenThreadTs: lastSeenTs }).catch((err) =>
-          logger.warn(`Failed to save lastSeenThreadTs: ${errorMessage(err)}`),
-        );
+        saveConversationState(session.sessionId, conversation, {
+          lastSeenThreadTs: lastSeenTs,
+        }).catch((err) => logger.warn(`Failed to save lastSeenThreadTs: ${errorMessage(err)}`));
       }
 
-      run.settle(buildSuccessResponse(answer, conversationTrace, clackTools, streamToolHistory));
+      const successResponse = buildSuccessResponse(
+        answer,
+        conversationTrace,
+        clackTools,
+        streamToolHistory,
+      );
+      await awaitPrivateSessionIdSave();
+      run.settle(successResponse);
     } catch (error) {
       const stderrOutput = stderrLines.join("");
       const response = handleQueryError(
@@ -761,6 +845,7 @@ export async function askClaude(
       );
       // handleQueryError already builds a complete ClaudeResponse; settle with it directly
       // rather than re-converting via run.fail (which would lose the conversationTrace etc.).
+      await awaitPrivateSessionIdSave();
       run.settle(response);
     } finally {
       // Persist the final rate-limit snapshot once per run (all exit paths), for the Home Tab

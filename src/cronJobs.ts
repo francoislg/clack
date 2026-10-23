@@ -7,6 +7,7 @@ import { errorMessage } from "./errors.js";
 import { fileExists } from "./fs.js";
 import { getCronMaxRunHistory } from "./config.js";
 import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "./sessions.js";
+import { moveLegacyAccessGranted, readAccessGrants, type AccessGrant } from "./accessGrants.js";
 
 // ============================================================================
 // Types
@@ -170,10 +171,10 @@ export interface CronJob {
    */
   attachedTopics?: string[];
   /**
-   * Conversation ids the requester-access check allowed when the job's channel was set.
-   * Seeded into each fire's session.
+   * Grants recorded when the job's channel was set (the requester-access check allowed the
+   * channel for the acting user). Seeded into each fire's session.
    */
-  accessGranted?: string[];
+  accessGrants?: AccessGrant[];
   /**
    * Attention level seeded onto the session this job's fire creates. Forwarded by the cron
    * scheduler into `processMessage`. Absent → the session defaults to `"medium"`. Plugins set
@@ -283,7 +284,16 @@ const skipDateZod = z.object({
   label: z.string(),
 });
 
-const cronJobZod = z.object({
+/** A persisted grant list; absent or empty reads as absent so no empty list is written back. */
+const cronJobAccessGrantsZod = z
+  .unknown()
+  .optional()
+  .transform((value) => {
+    const grants = readAccessGrants(value);
+    return grants.length > 0 ? grants : undefined;
+  });
+
+const cronJobObjectZod = z.object({
   id: z.string(),
   cronExpression: z.string(),
   channel: z.string().optional(),
@@ -310,13 +320,15 @@ const cronJobZod = z.object({
   pluginManaged: z.boolean().optional(),
   specKey: z.string().optional(),
   attachedTopics: z.array(z.string()).optional(),
-  accessGranted: z.array(z.string()).optional(),
+  accessGrants: cronJobAccessGrantsZod,
   attentionLevel: z.enum(SETTABLE_ATTENTION_LEVELS).optional(),
   role: z.enum(PLUGIN_JOB_ROLES).optional().catch(undefined),
   jitterMinutes: z.number().optional(),
   editableByAnyone: z.boolean().optional(),
   runs: z.array(cronRunZod).optional(),
 });
+
+const cronJobZod = z.preprocess(moveLegacyAccessGranted, cronJobObjectZod);
 
 // Top-level file gate ONLY — jobs are per-element parsed (below) so one bad job never rejects the
 // whole array. `quarantinedJobs` is preserved verbatim, so both arrays are intentionally unknown[].
@@ -538,8 +550,8 @@ export interface CreateCronJobParams {
   specKey?: string;
   /** Topic names to pre-attach when this job fires. See `CronJob.attachedTopics`. */
   attachedTopics?: string[];
-  /** Conversation ids granted to each fire's session. See `CronJob.accessGranted`. */
-  accessGranted?: string[];
+  /** Grants seeded into each fire's session. See `CronJob.accessGrants`. */
+  accessGrants?: AccessGrant[];
   /** Attention level for the session this job creates. See `CronJob.attentionLevel`. */
   attentionLevel?: SettableAttentionLevel;
   /** Tool tier of a plugin-managed job's fires. See `CronJob.role`. */
@@ -612,8 +624,8 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
     ...(params.attachedTopics && params.attachedTopics.length > 0
       ? { attachedTopics: params.attachedTopics }
       : {}),
-    ...(params.accessGranted && params.accessGranted.length > 0
-      ? { accessGranted: params.accessGranted }
+    ...(params.accessGrants && params.accessGrants.length > 0
+      ? { accessGrants: params.accessGrants }
       : {}),
     ...(params.attentionLevel ? { attentionLevel: params.attentionLevel } : {}),
     ...(params.role ? { role: params.role } : {}),
@@ -685,9 +697,9 @@ export interface UpdateCronJobParams {
   attachedTopics?: string[];
   /**
    * Pass an empty array to clear; undefined leaves the field unchanged. Pass a non-empty
-   * array to overwrite. See `CronJob.accessGranted`.
+   * array to overwrite. See `CronJob.accessGrants`.
    */
-  accessGranted?: string[];
+  accessGrants?: AccessGrant[];
   /** Pass a level to set; `null` to clear; undefined leaves the field unchanged. */
   attentionLevel?: SettableAttentionLevel | null;
   /** Pass a tier to set; `null` to clear; undefined leaves the field unchanged. */
@@ -745,8 +757,8 @@ export async function updateJob(
   if (params.attachedTopics !== undefined) {
     job.attachedTopics = params.attachedTopics.length > 0 ? params.attachedTopics : undefined;
   }
-  if (params.accessGranted !== undefined) {
-    job.accessGranted = params.accessGranted.length > 0 ? params.accessGranted : undefined;
+  if (params.accessGrants !== undefined) {
+    job.accessGrants = params.accessGrants.length > 0 ? params.accessGrants : undefined;
   }
   if (params.attentionLevel !== undefined) {
     job.attentionLevel = params.attentionLevel === null ? undefined : params.attentionLevel;

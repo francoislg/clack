@@ -737,6 +737,8 @@ export interface ToolCallRecord {
   args: object;
   result: object;
   timestamp: number;
+  /** A connection-gated tool call; its args and result show only to the turn's requester. */
+  connection?: true;
 }
 
 /**
@@ -778,7 +780,9 @@ interface ClackToolsResultBase {
 /** Query-mode result: map of MCP servers (one `clack` core server plus one per loaded plugin). */
 export interface ClackQueryToolsResult extends ClackToolsResultBase {
   mcpServers: Record<string, McpSdkServerConfigWithInstance>;
-  /** One line per connection feature that is usable only in a DM with Clack, for the prompt. */
+  /** Full MCP names of the connection-gated plugin tools registered this turn. */
+  connectionToolNames: ReadonlySet<string>;
+  /** One line per connection feature this turn can't fully use, for the prompt. */
   connectionNotes: string[];
 }
 

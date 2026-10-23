@@ -16,15 +16,17 @@ import {
   getSession,
   getSessionPath,
   addSessionUsage,
-  addAccessGrant,
+  recordSessionAccessGrant,
   recordMcpAttach,
   findSessionByThread,
   deleteSession,
   isReactionSession,
+  updatePrivateConversation,
 } from "./sessions.js";
 import type { SessionContext, SessionAssistantMessage } from "./sessions.js";
 import type { SessionUsage } from "./claude/usage.js";
 import type { StagedIntent } from "./tools/types.js";
+import type { AccessGrant } from "./accessGrants.js";
 
 describe("parseSessionId", () => {
   it("parses a valid session ID into channelId, messageTs, and userId", () => {
@@ -904,9 +906,114 @@ describe("followedThreads persistence", () => {
 });
 
 // ---------------------------------------------------------------------------
-// accessGranted (requester-access session grants) persistence + graceful load
+// privateConversations persistence + graceful load + updatePrivateConversation
 // ---------------------------------------------------------------------------
-describe("accessGranted persistence", () => {
+describe("privateConversations persistence", () => {
+  const tmpBase = resolve(tmpdir(), `sessions-private-${process.pid}`);
+  const sessionsDir = join(tmpBase, "data", "sessions");
+  const originalCwd = process.cwd();
+
+  beforeEach(() => {
+    if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
+    mkdirSync(sessionsDir, { recursive: true });
+    process.chdir(tmpBase);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
+  });
+
+  function writeColdSession(sessionId: string, privateConversations: unknown): void {
+    const dir = join(sessionsDir, sessionId);
+    mkdirSync(dir, { recursive: true });
+    const record = {
+      sessionId,
+      channelId: "CMAIN",
+      messageTs: "7200.0001",
+      threadTs: "7200.0001",
+      userId: "UOWN",
+      trigger: {
+        type: "mentions",
+        userId: "UOWN",
+        messageTs: "7200.0001",
+        messageText: "private conversations",
+      },
+      messages: [],
+      ...(privateConversations === undefined ? {} : { privateConversations }),
+    };
+    writeFileSync(join(dir, "context.json"), JSON.stringify(record), "utf-8");
+  }
+
+  async function newSession(): Promise<SessionContext> {
+    return createSession({
+      channelId: "CMAIN",
+      messageTs: "7300.0001",
+      threadTs: "7300.0001",
+      userId: "UOWN",
+      trigger: {
+        type: "mentions",
+        userId: "UOWN",
+        messageTs: "7300.0001",
+        messageText: "private",
+      },
+    });
+  }
+
+  it("loads a legacy session without the field with no private conversations", async () => {
+    const id = "C720-7200-0001-UOWN-7200000000001";
+    writeColdSession(id, undefined);
+    const loaded = await getSession(id);
+    assert.ok(loaded);
+    assert.equal(loaded.privateConversations, undefined);
+  });
+
+  it("drops malformed entries on cold load, keeping valid ones", async () => {
+    const id = "C721-7200-0002-UOWN-7200000000002";
+    const valid = { userId: "U1", sdkSessionId: "sdk-1", lastSeenThreadTs: "1.1" };
+    writeColdSession(id, [valid, { sdkSessionId: "no-user" }, { userId: 42 }, "junk"]);
+    const loaded = await getSession(id);
+    assert.deepEqual(loaded?.privateConversations, [valid]);
+  });
+
+  it("creates an entry, advances it, and clears its sdkSessionId with null", async () => {
+    const session = await newSession();
+    await updatePrivateConversation(session.sessionId, "U1", { sdkSessionId: "sdk-a" });
+    let loaded = await getSession(session.sessionId);
+    assert.deepEqual(loaded?.privateConversations, [{ userId: "U1", sdkSessionId: "sdk-a" }]);
+
+    await updatePrivateConversation(session.sessionId, "U1", { lastSeenThreadTs: "5.5" });
+    loaded = await getSession(session.sessionId);
+    assert.deepEqual(loaded?.privateConversations, [
+      { userId: "U1", sdkSessionId: "sdk-a", lastSeenThreadTs: "5.5" },
+    ]);
+
+    await updatePrivateConversation(session.sessionId, "U1", { sdkSessionId: null });
+    loaded = await getSession(session.sessionId);
+    assert.deepEqual(loaded?.privateConversations, [{ userId: "U1", lastSeenThreadTs: "5.5" }]);
+  });
+
+  it("leaves another user's entry and the shared sdkSessionId untouched", async () => {
+    const session = await newSession();
+    await updateSession(session.sessionId, {
+      sdkSessionId: "shared",
+      privateConversations: [{ userId: "U2", sdkSessionId: "sdk-u2" }],
+    });
+    await updatePrivateConversation(session.sessionId, "U1", { sdkSessionId: "sdk-u1" });
+    await updatePrivateConversation(session.sessionId, "U1", { sdkSessionId: null });
+    const loaded = await getSession(session.sessionId);
+    assert.equal(loaded?.sdkSessionId, "shared");
+    assert.deepEqual(loaded?.privateConversations, [
+      { userId: "U2", sdkSessionId: "sdk-u2" },
+      { userId: "U1" },
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// accessGrants (session access grants) persistence + graceful load
+// ---------------------------------------------------------------------------
+describe("accessGrants persistence", () => {
   const tmpBase = resolve(tmpdir(), `sessions-access-${process.pid}`);
   const sessionsDir = join(tmpBase, "data", "sessions");
   const originalCwd = process.cwd();
@@ -931,6 +1038,7 @@ describe("accessGranted persistence", () => {
     trigger: { type: string; userId: string; messageTs: string; messageText: string };
     messages: never[];
     accessGranted?: string | Array<string | number>;
+    accessGrants?: AccessGrant[];
   }
 
   function coldRecord(sessionId: string, messageTs: string): ColdRecord {
@@ -951,7 +1059,10 @@ describe("accessGranted persistence", () => {
     writeFileSync(join(dir, "context.json"), JSON.stringify(record), "utf-8");
   }
 
-  it("persists accessGranted via updateSession and reads it back", async () => {
+  const CPRIV: AccessGrant = { kind: "slackConversation", id: "CPRIV" };
+  const F123: AccessGrant = { kind: "slackFile", id: "F123" };
+
+  it("persists accessGrants via updateSession and reads it back", async () => {
     const session = await createSession({
       channelId: "CMAIN",
       messageTs: "8100.0001",
@@ -959,82 +1070,96 @@ describe("accessGranted persistence", () => {
       userId: "UOWN",
       trigger: { type: "mentions", userId: "UOWN", messageTs: "8100.0001", messageText: "grants" },
     });
-    await updateSession(session.sessionId, { accessGranted: ["CPRIV", "F123"] });
+    await updateSession(session.sessionId, { accessGrants: [CPRIV, F123] });
 
     const reloaded = await getSession(session.sessionId);
-    assert.deepEqual(reloaded?.accessGranted, ["CPRIV", "F123"]);
+    assert.deepEqual(reloaded?.accessGrants, [CPRIV, F123]);
 
     const onDisk: unknown = JSON.parse(
       readFileSync(join(sessionsDir, session.sessionId, "context.json"), "utf-8"),
     );
-    assert.ok(typeof onDisk === "object" && onDisk !== null && "accessGranted" in onDisk);
-    assert.deepEqual(onDisk.accessGranted, ["CPRIV", "F123"]);
+    assert.ok(typeof onDisk === "object" && onDisk !== null && "accessGrants" in onDisk);
+    assert.deepEqual(onDisk.accessGrants, [CPRIV, F123]);
   });
 
-  it("persists accessGranted on a session created with it", async () => {
+  it("persists accessGrants on a session created with it", async () => {
+    const grant: AccessGrant = { kind: "slackConversation", id: "CMAIN" };
     const session = await createSession({
       channelId: "CMAIN",
       messageTs: "8200.0001",
       threadTs: "8200.0001",
       userId: "UOWN",
       trigger: { type: "mentions", userId: "UOWN", messageTs: "8200.0001", messageText: "grants" },
-      accessGranted: ["CMAIN"],
+      accessGrants: [grant],
     });
 
-    assert.deepEqual(session.accessGranted, ["CMAIN"]);
+    assert.deepEqual(session.accessGrants, [grant]);
     const onDisk: unknown = JSON.parse(
       readFileSync(join(sessionsDir, session.sessionId, "context.json"), "utf-8"),
     );
-    assert.ok(typeof onDisk === "object" && onDisk !== null && "accessGranted" in onDisk);
-    assert.deepEqual(onDisk.accessGranted, ["CMAIN"]);
+    assert.ok(typeof onDisk === "object" && onDisk !== null && "accessGrants" in onDisk);
+    assert.deepEqual(onDisk.accessGrants, [grant]);
   });
 
-  it("leaves accessGranted absent on a session created without it", async () => {
+  it("leaves accessGrants absent on a session created without it", async () => {
     const session = await createSession({
       channelId: "CMAIN",
       messageTs: "8300.0001",
       threadTs: "8300.0001",
       userId: "UOWN",
       trigger: { type: "mentions", userId: "UOWN", messageTs: "8300.0001", messageText: "grants" },
+      accessGrants: [],
     });
 
-    assert.equal("accessGranted" in session, false);
+    assert.equal("accessGrants" in session, false);
     const onDisk: unknown = JSON.parse(
       readFileSync(join(sessionsDir, session.sessionId, "context.json"), "utf-8"),
     );
     assert.ok(typeof onDisk === "object" && onDisk !== null);
-    assert.equal("accessGranted" in onDisk, false);
+    assert.equal("accessGrants" in onDisk, false);
   });
 
   it("loads persisted grants on a cold load", async () => {
     const id = "C800-8000-0001-UOWN-8000000000001";
-    writeColdSession(id, { ...coldRecord(id, "8000.0001"), accessGranted: ["CPRIV", "F123"] });
+    writeColdSession(id, { ...coldRecord(id, "8000.0001"), accessGrants: [CPRIV, F123] });
     const loaded = await getSession(id);
-    assert.deepEqual(loaded?.accessGranted, ["CPRIV", "F123"]);
+    assert.deepEqual(loaded?.accessGrants, [CPRIV, F123]);
   });
 
-  it("leaves sessions without accessGranted undefined", async () => {
+  it("reads a legacy accessGranted id list as accessGrants and drops the old key", async () => {
+    const id = "C805-8000-0006-UOWN-8000000000006";
+    writeColdSession(id, { ...coldRecord(id, "8000.0006"), accessGranted: ["C1", "F1"] });
+    const loaded = await getSession(id);
+    assert.ok(loaded);
+    assert.deepEqual(loaded.accessGrants, [
+      { kind: "slackConversation", id: "C1" },
+      { kind: "slackFile", id: "F1" },
+    ]);
+    assert.equal("accessGranted" in loaded, false);
+  });
+
+  it("leaves sessions without grants undefined", async () => {
     const id = "C801-8000-0002-UOWN-8000000000002";
     writeColdSession(id, coldRecord(id, "8000.0002"));
     const loaded = await getSession(id);
     assert.ok(loaded);
-    assert.equal(loaded.accessGranted, undefined);
+    assert.equal(loaded.accessGrants, undefined);
   });
 
-  it("loads a non-array accessGranted as no grants", async () => {
+  it("loads a non-array legacy accessGranted as no grants", async () => {
     const id = "C802-8000-0003-UOWN-8000000000003";
     writeColdSession(id, { ...coldRecord(id, "8000.0003"), accessGranted: "CPRIV" });
     const loaded = await getSession(id);
     assert.ok(loaded);
-    assert.equal(loaded.accessGranted, undefined);
+    assert.deepEqual(loaded.accessGrants, []);
   });
 
-  it("loads an accessGranted array holding a non-string as no grants", async () => {
+  it("loads a legacy accessGranted array holding a non-string as no grants", async () => {
     const id = "C803-8000-0004-UOWN-8000000000004";
     writeColdSession(id, { ...coldRecord(id, "8000.0004"), accessGranted: ["CPRIV", 42] });
     const loaded = await getSession(id);
     assert.ok(loaded);
-    assert.equal(loaded.accessGranted, undefined);
+    assert.deepEqual(loaded.accessGrants, []);
   });
 
   function readGrantsOnDisk(sessionId: string): unknown {
@@ -1042,7 +1167,7 @@ describe("accessGranted persistence", () => {
       readFileSync(join(sessionsDir, sessionId, "context.json"), "utf-8"),
     );
     assert.ok(typeof onDisk === "object" && onDisk !== null);
-    return "accessGranted" in onDisk ? onDisk.accessGranted : undefined;
+    return "accessGrants" in onDisk ? onDisk.accessGrants : undefined;
   }
 
   async function freshSession(messageTs: string) {
@@ -1055,38 +1180,65 @@ describe("accessGranted persistence", () => {
     });
   }
 
-  describe("addAccessGrant", () => {
+  describe("recordSessionAccessGrant", () => {
     it("appends a grant to a session that has none", async () => {
       const session = await freshSession("8200.0001");
 
-      const updated = await addAccessGrant(session.sessionId, "CPRIV");
+      const updated = await recordSessionAccessGrant(session.sessionId, CPRIV);
 
-      assert.deepEqual(updated?.accessGranted, ["CPRIV"]);
-      assert.deepEqual(readGrantsOnDisk(session.sessionId), ["CPRIV"]);
+      assert.deepEqual(updated?.accessGrants, [CPRIV]);
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [CPRIV]);
     });
 
     it("appends to the list read from disk instead of overwriting it", async () => {
       const session = await freshSession("8200.0002");
 
-      await addAccessGrant(session.sessionId, "CPRIV");
-      const updated = await addAccessGrant(session.sessionId, "F123");
+      await recordSessionAccessGrant(session.sessionId, CPRIV);
+      const updated = await recordSessionAccessGrant(session.sessionId, F123);
 
-      assert.deepEqual(updated?.accessGranted, ["CPRIV", "F123"]);
-      assert.deepEqual(readGrantsOnDisk(session.sessionId), ["CPRIV", "F123"]);
+      assert.deepEqual(updated?.accessGrants, [CPRIV, F123]);
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [CPRIV, F123]);
     });
 
     it("does not duplicate a target that is already granted", async () => {
       const session = await freshSession("8200.0003");
 
-      await addAccessGrant(session.sessionId, "CPRIV");
-      const updated = await addAccessGrant(session.sessionId, "CPRIV");
+      await recordSessionAccessGrant(session.sessionId, CPRIV);
+      const updated = await recordSessionAccessGrant(session.sessionId, {
+        ...CPRIV,
+        grantedBy: "UOTHER",
+      });
 
-      assert.deepEqual(updated?.accessGranted, ["CPRIV"]);
-      assert.deepEqual(readGrantsOnDisk(session.sessionId), ["CPRIV"]);
+      assert.deepEqual(updated?.accessGrants, [CPRIV]);
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [CPRIV]);
+    });
+
+    it("replaces an existing grant when replaceGrantor returns true", async () => {
+      const session = await freshSession("8200.0004");
+      const first: AccessGrant = {
+        kind: "connectionResource",
+        feature: "google:docs",
+        id: "DOC1",
+        grantedBy: "UOLD",
+        grantedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const second: AccessGrant = {
+        ...first,
+        grantedBy: "UNEW",
+        grantedAt: "2026-02-01T00:00:00.000Z",
+      };
+
+      await recordSessionAccessGrant(session.sessionId, first);
+      const updated = await recordSessionAccessGrant(session.sessionId, second, {
+        replaceGrantor: (existing) => existing.grantedBy === "UOLD",
+      });
+
+      assert.deepEqual(updated?.accessGrants, [second]);
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [second]);
     });
 
     it("returns null for a missing session without throwing", async () => {
-      const result = await addAccessGrant("C000-0-0-U000-0", "CPRIV");
+      const result = await recordSessionAccessGrant("C000-0-0-U000-0", CPRIV);
       assert.equal(result, null);
     });
   });

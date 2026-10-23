@@ -1,7 +1,7 @@
 # plugin-connections Specification
 
 ## Purpose
-The plugin SDK surface for user connections: provider and feature registration, the core-issued turn context, connection-gated tools with DM connect stubs, result redaction by default, and connections.fetch, through which core makes every authenticated request so plugins never hold a token.
+The plugin SDK surface for user connections: provider and feature registration, the core-issued turn context, connection-gated tools registered for turns addressed to Clack with connect stubs standing in for unusable grants, resources shared in a thread and re-read through their grantor's connection, result redaction by default, and connections.fetch, through which core makes every authenticated request so plugins never hold a token.
 
 ## Requirements
 
@@ -43,15 +43,23 @@ Plugin tool handlers SHALL receive, as their second argument in place of the Age
 - **THEN** connection calls with it are refused
 
 ### Requirement: Connection-gated tool availability
-A tool registered with `requires.connection: { provider, feature }` SHALL be registered for a turn only when the requester has an active grant listing that feature, the grant's contexts include the turn's conversation kind, and the grant's scopes include the feature's scopes. Outside a `dm` without such a grant the tool SHALL be absent, and the prompt SHALL state where the feature can be used.
+A tool registered with `requires.connection: { provider, feature }` SHALL be registered in full for a turn only when the turn is addressed (see "Addressed turns") and its requester has an active grant that lists the feature and whose granted scopes include the feature's scopes, whatever the conversation kind. A turn that is not addressed SHALL get neither the full tool nor its connect stub; it MAY get the tool in shared mode (see "Shared resource reads").
 
 #### Scenario: Granted user in a DM
 - **WHEN** a user with a grant for `google:docs` messages Clack in a DM
 - **THEN** the feature's tools are available for that turn
 
 #### Scenario: Same user in a channel
-- **WHEN** the same user mentions Clack in a channel
-- **THEN** the feature's tools are absent and the prompt says the feature works in a direct message with Clack
+- **WHEN** the same user mentions Clack in a channel or a channel thread
+- **THEN** the feature's tools are available for that turn, acting with that user's grant
+
+#### Scenario: Granted user in a thread someone else started
+- **WHEN** a granted user replies with a Docs link in a channel thread another user started with Clack, and Clack takes the turn
+- **THEN** the feature's tools are available for that turn, acting with the replying user's grant
+
+#### Scenario: Another user in the same thread
+- **WHEN** a user without a grant mentions Clack in the thread where a granted user just used the feature
+- **THEN** the feature's full tools are not registered for that turn
 
 #### Scenario: Grant for another feature only
 - **WHEN** a user's Google grant lists only a different plugin's feature
@@ -61,19 +69,23 @@ A tool registered with `requires.connection: { provider, feature }` SHALL be reg
 - **WHEN** a user's grant lists the feature but lacks a scope the feature requires
 - **THEN** the feature's tools are not registered for that turn
 
-### Requirement: Connect stub in DMs
-In a `dm` whose requester has no usable grant for a registered feature, core SHALL register a parameterless stub for that feature whose result tells Claude the user can connect, reconnect or add the feature from the Home Tab's Connected accounts.
+### Requirement: Connect stub in addressed turns
+In an addressed turn whose requester has no usable grant for a registered feature, core SHALL register a parameterless stub for that feature, in any conversation kind, whose result tells Claude the user can connect, reconnect or add the feature from the Home Tab's Connected accounts.
 
 #### Scenario: Ungranted user in a DM
 - **WHEN** a user without the grant messages Clack in a DM
-- **THEN** only the stub for that feature is registered
+- **THEN** the stub for that feature is registered and none of the feature's full tools
+
+#### Scenario: Ungranted user in a channel
+- **WHEN** a user without the grant mentions Clack in a channel
+- **THEN** the stub for that feature is registered and none of the feature's full tools
 
 #### Scenario: Expired grant in a DM
 - **WHEN** a user whose grant is expired messages Clack in a DM
 - **THEN** the stub's result tells Claude the user can reconnect from the Home Tab
 
 ### Requirement: Core performs connection requests
-`sdk.connections.fetch(ctx, provider, url, init)` SHALL refuse the request unless the call id is live, the requester's grant is usable for the calling tool's feature in the context's conversation, `url` is https with a host in the provider's `apiHosts`, and `init` has no `authorization` header. Otherwise it SHALL send the request with the requester's access token. No SDK member SHALL return a token to a plugin.
+`sdk.connections.fetch(ctx, provider, url, init)` SHALL refuse the request unless the call id is live, the grant core assigned to the call (the requester's, or the sharer's for a shared resource read) is usable for the calling tool's feature, `url` is https with a host in the provider's `apiHosts`, and `init` has no `authorization` header. Otherwise it SHALL send the request with that grant's access token. No SDK member SHALL return a token to a plugin.
 
 #### Scenario: Host outside the allowlist
 - **WHEN** a plugin fetches a URL whose host is not in the provider's `apiHosts`
@@ -91,6 +103,10 @@ In a `dm` whose requester has no usable grant for a registered feature, core SHA
 - **WHEN** a granted tool fetches an allowed URL
 - **THEN** core sends it with the requester's token and returns the status, the body and the response headers without `authorization`, `set-cookie` or `www-authenticate`
 
+#### Scenario: Shared resource read
+- **WHEN** a tool in shared mode fetches for a resource shared in the thread
+- **THEN** core sends the request with the sharer's token, never the current requester's
+
 ### Requirement: Connection tools redact results by default
 A tool registered with `requires.connection` SHALL have its result recorded as `[redacted]` in persisted tool calls, error reports and transcripts unless its definition declares `redact: { result: false }`.
 
@@ -101,3 +117,131 @@ A tool registered with `requires.connection` SHALL have its result recorded as `
 #### Scenario: Tool opts out of redaction
 - **WHEN** a connection-gated tool whose definition declares `redact: { result: false }` returns document text
 - **THEN** the stored result is the tool's output
+
+### Requirement: Addressed turns
+A turn SHALL be addressed when its requester is a real Slack user who wrote the message Clack is answering, delivered as a direct message, an @mention, a reaction, or a thread reply Clack takes up (whoever started the thread). Auto-respond on a message not aimed at Clack, channel-conversation replies, scheduled runs, investigation rounds, plugin turns and system runs SHALL NOT be addressed.
+
+#### Scenario: Reply continuing a mention thread
+- **WHEN** the user who mentioned Clack replies in that thread without mentioning it again and Clack takes the turn
+- **THEN** the turn is addressed and uses that user's grant
+
+#### Scenario: Reaction trigger
+- **WHEN** a granted user reacts with a trigger emoji on a message
+- **THEN** the turn is addressed and the feature's tools act with that user's grant
+
+#### Scenario: Reply in a reaction conversation
+- **WHEN** the reactor replies in the conversation their reaction started and Clack takes the turn
+- **THEN** the turn is addressed and uses the reactor's grant
+
+#### Scenario: Auto-respond turn
+- **WHEN** an auto-respond rule makes Clack answer a granted user's top-level message that did not address Clack
+- **THEN** no full connection tool or stub is registered
+
+#### Scenario: Investigation round
+- **WHEN** an investigation round runs for its requester
+- **THEN** no full connection tool or stub is registered
+
+#### Scenario: User's own schedule
+- **WHEN** a scheduled job created by a granted user fires
+- **THEN** no full connection tool or stub is registered
+
+#### Scenario: Message without a user
+- **WHEN** Clack takes a thread reply whose message carries no user id
+- **THEN** the turn has no requester and is not addressed
+
+### Requirement: Prompt note for unaddressed turns
+When a turn has a requester but is not addressed, and a registered feature exists with connections enabled, the prompt SHALL state that the feature can be used when the person asks Clack directly (a DM, an @mention, a reaction or a thread reply to Clack). A turn with no requester SHALL get no note.
+
+#### Scenario: Auto-respond turn asked for a Doc
+- **WHEN** an auto-respond turn's message asks for a Google Doc
+- **THEN** the prompt says Docs works when the person asks Clack directly, and no full Docs tool is registered
+
+#### Scenario: User-created schedule
+- **WHEN** a scheduled job created by a user fires
+- **THEN** the prompt says the feature works when the person asks Clack directly
+
+#### Scenario: System schedule
+- **WHEN** a system scheduled job runs
+- **THEN** the prompt carries no connection note
+
+### Requirement: Shareable connection tools
+A plugin SHALL be able to declare a connection-gated tool shareable in a thread, naming the argument that identifies the resource and a parser to a resource id. When such a tool, registered in full, returns a non-error result with the requester's own grant, core SHALL record a connection resource grant (feature, resource id, requester as grantor) on the turn's session. Plugins SHALL have no SDK member that reads or writes a session's grants.
+
+#### Scenario: Doc read in a channel thread
+- **WHEN** a granted user's turn reads a Doc with `read_doc` in a channel thread
+- **THEN** a grant for that Doc is recorded on the thread's session with that user as grantor
+
+#### Scenario: Failed read
+- **WHEN** a shareable tool returns an error result
+- **THEN** nothing is recorded
+
+#### Scenario: Non-shareable tool
+- **WHEN** a granted user's turn runs `search_docs`
+- **THEN** nothing is recorded
+
+#### Scenario: Read through another grantor
+- **WHEN** a call reads a resource with another user's grant
+- **THEN** no grant is recorded for the caller
+
+### Requirement: Shared resource reads
+A call of a shareable tool whose parsed resource id has a grant on the session with a usable grantor SHALL run with that grantor's grant, in full or shared mode. For a turn with a requester whose own grant does not register the tool in full, core SHALL register it in shared mode when the session holds such grants for its feature: its description lists those resources, and a call for any other resource SHALL be refused before the plugin's handler runs.
+
+#### Scenario: Another user re-reads a shared Doc
+- **WHEN** a user without a Google grant asks in a thread where another user read a Doc
+- **THEN** `read_doc` is available for that Doc only and reads it with the grantor's grant
+
+#### Scenario: Another Doc requested
+- **WHEN** that user asks `read_doc` for a Doc with no grant in the thread
+- **THEN** the call is refused without reaching the plugin
+
+#### Scenario: Search stays private
+- **WHEN** a turn in that thread has no usable grant of its own
+- **THEN** `search_docs` is not registered in any mode
+
+#### Scenario: Granted user reads a shared Doc
+- **WHEN** a user with their own grant calls their full `read_doc` for a Doc another user's grant covers in the thread
+- **THEN** the call runs with the grantor's grant
+
+#### Scenario: Grantor disconnects
+- **WHEN** the grantor disconnects or their grant expires or loses the feature
+- **THEN** their resources are not readable through them, and no later turn gets the tool in shared mode for them
+
+#### Scenario: Re-shared after the grantor left
+- **WHEN** a granted user reads a Doc whose recorded grantor's grant is no longer usable
+- **THEN** the read runs with the user's own grant and the Doc's grant names them as grantor
+
+#### Scenario: Unaddressed turn in the thread
+- **WHEN** an auto-respond turn runs in a thread holding a usable Doc grant
+- **THEN** `read_doc` is available in shared mode for that Doc
+
+### Requirement: Shared mode alongside the stub and the note
+A turn that gets a feature's tool in shared mode SHALL still get that feature's connect stub when addressed, and SHALL get, instead of the unaddressed-turn note, a note that the listed resources can be re-read and anything else needs the person to ask Clack directly.
+
+#### Scenario: Addressed ungranted user with a shared Doc
+- **WHEN** an ungranted user mentions Clack in a thread holding a usable Doc grant
+- **THEN** `read_doc` is registered in shared mode and the connect stub is registered too
+
+#### Scenario: Unaddressed turn with a shared Doc
+- **WHEN** an auto-respond turn with a requester runs in a thread holding a usable Doc grant
+- **THEN** `read_doc` is registered in shared mode and the prompt says only the listed Docs can be re-read
+
+### Requirement: Connection decisions are explained and recorded
+The system SHALL tell Claude why a connection feature is not usable for the turn's requester (not connected, expired, feature not granted, or a missing scope) and why a resource shared in the thread can't be re-read (its grantor's connection is no longer usable, naming the grantor). Each persisted assistant turn SHALL record the turn's connection decisions, with no token and no resource content.
+
+#### Scenario: Expired connection
+- **WHEN** an addressed turn's requester has an expired Google grant
+- **THEN** the connect stub's message says the connection has expired and how to reconnect
+- **AND** the turn's record lists the docs feature as `expired`
+
+#### Scenario: Feature not granted
+- **WHEN** the requester's grant is active but doesn't include the docs feature
+- **THEN** the connect stub's message says the connection doesn't include Google Docs and how to add it
+
+#### Scenario: Shared Doc whose grantor left
+- **WHEN** a Doc was shared in the thread by user A, A's grant has since expired, and user B asks to read it
+- **THEN** the refusal Claude receives names the Doc and says A's connection is no longer usable, so it can't be re-read until someone with access reads it again
+- **AND** the turn's record lists that shared Doc with grantor A and `usable: false`
+
+#### Scenario: Debugging after the fact
+- **WHEN** someone later asks why Clack couldn't read a Doc on a past turn
+- **THEN** that turn's persisted record answers it without the SDK transcript: whether the turn was addressed, the requester's outcome and reason per feature, and the thread's shared Docs with their grantors and whether each grantor was usable

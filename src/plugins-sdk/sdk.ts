@@ -91,7 +91,9 @@ export type PluginVars = Record<string, string | number>;
 /**
  * What core hands a plugin tool handler as its second argument: the turn's requester, the kind
  * of conversation the turn runs in, and a call id that core tracks only while the call runs.
- * Pass it unchanged to `sdk.connections.fetch`; a context kept past its call is refused.
+ * `conversation` is for information only (a plugin may word its output differently in a
+ * channel); it doesn't gate anything. Pass the context unchanged to `sdk.connections.fetch`; a
+ * context kept past its call is refused.
  */
 export interface TurnContext {
   requesterId: string | null;
@@ -104,15 +106,30 @@ export type PluginToolDefinition<T extends AnyZodRawShape> = SdkMcpToolDefinitio
   redact?: ToolRedaction;
 };
 
+/**
+ * Declares a tool that reads one specific resource. After a successful read with the
+ * requester's own connection, core records the resource on the session so later turns in the
+ * thread can re-read that resource, and only that one, through the same person's connection.
+ */
+export interface ConnectionShareInThread {
+  /** Name of the tool argument holding the resource reference. */
+  resourceArg: string;
+  /** Parses the argument into a stable resource id, or null when it names none. */
+  resourceId: (value: string) => string | null;
+}
+
 /** Options for `registerTool`. */
 export interface RegisterToolOptions {
   /**
    * The connection the tool needs: a provider key and one of this plugin's feature keys. The
-   * tool is registered only for a requester whose grant makes the feature usable in the turn's
-   * conversation, and its result is redacted from persisted records unless the definition sets
-   * `redact.result: false`.
+   * tool is registered for a turn addressed to Clack (a DM, an @mention, a reaction, or a thread
+   * reply Clack takes up) when the requester's grant makes the feature usable; otherwise a
+   * connect stub or a prompt note stands in. Its result is redacted from persisted records
+   * unless the definition sets `redact: { result: false }`.
    */
-  requires?: { connection: { provider: string; feature: string } };
+  requires?: {
+    connection: { provider: string; feature: string; shareInThread?: ConnectionShareInThread };
+  };
 }
 
 /**
@@ -828,7 +845,11 @@ export interface RegisteredTool {
    */
   serverKey?: string;
   /** The connection the tool needs; `feature` is the full feature id `<plugin>:<key>`. */
-  requiresConnection?: { provider: string; feature: string };
+  requiresConnection?: {
+    provider: string;
+    feature: string;
+    shareInThread?: ConnectionShareInThread;
+  };
   /** The redaction the tool definition declares. */
   redact?: ToolRedaction;
   pushTo: (target: SdkMcpToolDefinition<AnyZodRawShape>[]) => void;

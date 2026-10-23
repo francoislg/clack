@@ -206,6 +206,7 @@ interface QueryCallArg {
   options: {
     persistSession: boolean;
     resume?: string;
+    forkSession?: boolean;
     model?: string;
     cwd?: string;
     permissionMode?: string;
@@ -493,6 +494,73 @@ describe("clackSession", () => {
     assert.equal(args.options.resume, "previous-session-id");
   });
 
+  it("passes forkSession alongside resume when forkSession is true", async () => {
+    mockQuery.mockImplementation(() =>
+      makeMockQuery([makeInitMessage("forked-id"), makeResultMessage("done")]),
+    );
+
+    const run = clackSession(
+      {
+        options: { tools: [] },
+        prompt: "test",
+        resumeSessionId: "previous-session-id",
+        forkSession: true,
+      },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
+    assert.equal(args.options.resume, "previous-session-id");
+    assert.equal(args.options.forkSession, true);
+  });
+
+  it("does not pass forkSession when the param is absent", async () => {
+    mockQuery.mockImplementation(() =>
+      makeMockQuery([makeInitMessage("resumed-id"), makeResultMessage("done")]),
+    );
+
+    const run = clackSession(
+      { options: { tools: [] }, prompt: "test", resumeSessionId: "previous-session-id" },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
+    assert.equal("forkSession" in args.options, false);
+  });
+
+  it("falls back to a fresh session with neither resume nor forkSession when a fork's resume is missing", async () => {
+    let callCount = 0;
+    mockQuery.mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) {
+        return makeMockQuery([
+          makeResultErrorMessage(["No conversation found with session ID: broken-session"]),
+        ]);
+      }
+      return makeMockQuery([makeInitMessage("new-session-id"), makeResultMessage("done")]);
+    });
+
+    const run = clackSession(
+      {
+        options: { tools: [] },
+        prompt: "test",
+        resumeSessionId: "broken-session",
+        forkSession: true,
+      },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    assert.equal(mockQuery.mock.calls.length, 2);
+    const firstArgs = mockQuery.mock.calls[0]![0] as QueryCallArg;
+    assert.equal(firstArgs.options.forkSession, true);
+    const secondArgs = mockQuery.mock.calls[1]![0] as QueryCallArg;
+    assert.equal(secondArgs.options.resume, undefined);
+    assert.equal("forkSession" in secondArgs.options, false);
+  });
+
   it("does not pass resume when resumeSessionId is undefined", async () => {
     mockQuery.mockImplementation(() =>
       makeMockQuery([makeInitMessage("fresh-id"), makeResultMessage("done")]),
@@ -579,6 +647,70 @@ describe("clackSession", () => {
     assert.equal(messages.length, 2);
     assert.deepEqual(messages, [makeInitMessage("new-session-id"), makeResultMessage("done")]);
     assert.equal(onResumeFallback.mock.calls.length, 1);
+  });
+
+  describe("fallback prompt replay", () => {
+    async function readInputTexts(callIndex: number, count: number): Promise<string[]> {
+      const args = mockQuery.mock.calls[callIndex]![0] as QueryCallArg;
+      if (typeof args.prompt === "string") {
+        assert.fail("Expected AsyncIterable prompt");
+      }
+      const iter = args.prompt[Symbol.asyncIterator]();
+      const texts: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const msg = (await iter.next()).value as SDKUserMessage;
+        assert.equal(msg.type, "user");
+        const content = msg.message.content;
+        if (Array.isArray(content) && content[0] && "text" in content[0]) {
+          texts.push(content[0].text);
+        } else {
+          assert.fail("Expected text content block");
+        }
+      }
+      return texts;
+    }
+
+    function failResumeThenSucceed(): void {
+      let callCount = 0;
+      mockQuery.mockImplementation(() => {
+        callCount++;
+        if (callCount === 1) throw new Error("Session file not found");
+        return makeMockQuery([makeInitMessage("new-session-id"), makeResultMessage("done")]);
+      });
+    }
+
+    it("replays fallbackPrompt as the fresh session's first message, then later buffered updates", async () => {
+      failResumeThenSucceed();
+
+      const run = clackSession(
+        {
+          options: { tools: [] },
+          prompt: "delta prompt",
+          fallbackPrompt: "full prompt",
+          resumeSessionId: "broken-session",
+        },
+        makeDeps(),
+      );
+      await run.sendUpdate("later update");
+      await collectMessages(run.messages);
+
+      assert.equal(mockQuery.mock.calls.length, 2);
+      assert.deepEqual(await readInputTexts(1, 2), ["full prompt", "later update"]);
+    });
+
+    it("replays the original prompt when no fallbackPrompt is given", async () => {
+      failResumeThenSucceed();
+
+      const run = clackSession(
+        { options: { tools: [] }, prompt: "delta prompt", resumeSessionId: "broken-session" },
+        makeDeps(),
+      );
+      await run.sendUpdate("later update");
+      await collectMessages(run.messages);
+
+      assert.equal(mockQuery.mock.calls.length, 2);
+      assert.deepEqual(await readInputTexts(1, 2), ["delta prompt", "later update"]);
+    });
   });
 
   it("surfaces non-resume-missing error results without retrying", async () => {

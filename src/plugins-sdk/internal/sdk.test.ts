@@ -370,6 +370,17 @@ describe("ClackSdk", () => {
       });
     });
 
+    it("carries the declared shareInThread onto the required connection", () => {
+      const { sdk, harvest } = makeSdk("google");
+      const shareInThread = { resourceArg: "q", resourceId: (value: string) => value };
+      sdk.registerTool("member", docsTool("read_doc"), "Reading doc", {
+        requires: { connection: { provider: "google", feature: "docs", shareInThread } },
+      });
+
+      const [readDoc] = harvest().tools;
+      expect(readDoc?.requiresConnection?.shareInThread).toBe(shareInThread);
+    });
+
     it("records a tool's declared redaction and no connection when none is required", () => {
       const { sdk, harvest } = makeSdk("google");
       sdk.registerTool("member", { ...docsTool("ping"), redact: { args: ["q"] } }, "Pinging");

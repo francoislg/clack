@@ -27,6 +27,7 @@ import { resolveJobActor, actorDmTarget, actorDisplay, type Actor } from "./acto
 import { loadRoles, type UserRole } from "./roles.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
+import { slackGrant, type AccessGrant } from "./accessGrants.js";
 
 // ============================================================================
 // Injectable deps (for tests; production uses module-level imports)
@@ -361,7 +362,7 @@ export interface RunNowActor {
   role: UserRole;
 }
 
-export type RunNowGrant = { allowed: true; accessGranted?: string[] } | { allowed: false };
+export type RunNowGrant = { allowed: true; accessGrants?: AccessGrant[] } | { allowed: false };
 
 /** Thrown by {@link runJobNow} when the clicker can't see the job's channel; nothing was fired. */
 export class RunNowChannelDeniedError extends Error {
@@ -384,14 +385,18 @@ export async function resolveRunNowGrant(
   actor?: RunNowActor,
 ): Promise<RunNowGrant> {
   if (!actor || job.createdBy === null || actor.userId === job.createdBy) {
-    return { allowed: true, accessGranted: job.accessGranted };
+    return { allowed: true, accessGrants: job.accessGrants };
   }
   if (job.channel === undefined) return { allowed: true };
   const access = await checkConversationAccess(
     { client, userId: actor.userId, role: actor.role },
     job.channel,
   );
-  return access.allowed ? { allowed: true, accessGranted: [job.channel] } : { allowed: false };
+  if (!access.allowed) return { allowed: false };
+  return {
+    allowed: true,
+    accessGrants: [slackGrant("slackConversation", job.channel, actor.userId)],
+  };
 }
 
 /**
@@ -426,7 +431,7 @@ export async function runJobNow(
     client,
     deps,
     asOf,
-    actor && job.createdBy !== null ? { actor, accessGranted: grant.accessGranted } : undefined,
+    actor && job.createdBy !== null ? { actor, accessGrants: grant.accessGrants } : undefined,
   );
   if (outcome.skipped) {
     await deps.updateJobRunStatus(job.id, "skipped", undefined, replayOf);
@@ -446,7 +451,7 @@ export async function executeDynamicJob(
   client: App["client"],
   deps: CronSchedulerDeps,
   asOf?: Date,
-  override?: { actor: RunNowActor; accessGranted?: string[] },
+  override?: { actor: RunNowActor; accessGrants?: AccessGrant[] },
 ): Promise<JobOutcome> {
   const messageTs = `${Date.now() / 1000}`;
   const actor: Actor = override
@@ -491,7 +496,7 @@ export async function executeDynamicJob(
     ...runAs,
     asOf,
     preAttachedTopics: job.attachedTopics,
-    accessGranted: override ? override.accessGranted : job.accessGranted,
+    accessGrants: override ? override.accessGrants : job.accessGrants,
     attentionLevel: job.attentionLevel,
   });
 

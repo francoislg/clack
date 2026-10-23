@@ -75,12 +75,23 @@ vi.mock("../tools/pluginConnectionGate.js", () => ({
   resolveTurnConnections: vi.fn(),
 }));
 
+vi.mock("../sessions.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sessions.js")>();
+  return {
+    ...actual,
+    updateSession: vi.fn<typeof actual.updateSession>(async () => null),
+    updatePrivateConversation: vi.fn<typeof actual.updatePrivateConversation>(async () => null),
+    addSessionUsage: vi.fn<typeof actual.addSessionUsage>(async () => null),
+  };
+});
+
 vi.mock("./query.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./query.js")>();
   return { ...actual, clackSession: vi.fn<typeof actual.clackSession>() };
 });
 
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKResultError, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
+import { updateSession, updatePrivateConversation } from "../sessions.js";
 import { askClaude, buildQuerySetup } from "./index.js";
 import { prepareMcpSession } from "./mcpServerManager.js";
 import { buildClackTools } from "../tools/server.js";
@@ -115,7 +126,11 @@ function makeSession(overrides: Partial<SessionContext> = {}): SessionContext {
 const DM_ACCESS = {
   requesterId: "U_SPEAKER",
   conversation: "dm" as const,
+  addressed: true,
   usableFeatures: new Set(["google:docs"]),
+  sharedResources: new Map(),
+  featureStatus: new Map(),
+  unusableSharedResources: new Map(),
 };
 
 beforeEach(() => {
@@ -280,6 +295,8 @@ describe("buildQuerySetup connection access", () => {
         pluginActor: "trivia",
         channelId: "D123",
         slackClient: undefined,
+        addressed: false,
+        accessGrants: [],
       },
       expect.any(Array),
     );
@@ -292,7 +309,11 @@ describe("buildQuerySetup connection access", () => {
     const supplied = {
       requesterId: "U_SPEAKER",
       conversation: "channel" as const,
+      addressed: true,
       usableFeatures: new Set<string>(),
+      sharedResources: new Map(),
+      featureStatus: new Map(),
+      unusableSharedResources: new Map(),
     };
 
     const setup = await buildQuerySetup(
@@ -372,5 +393,222 @@ describe("askClaude run requester", () => {
 
     assert.strictEqual(getByThread("C123", "1.0"), handle);
     assert.equal(getRunRequester(handle), "U_CREATOR");
+  });
+});
+
+/** A run whose SDK stream yields one result message reporting a missing resumed conversation. */
+function makeResumeMissingRun(): ClackSessionRun {
+  const driver = createRunHandle({ push: () => {}, closeInput: () => {} });
+  const result = stub<SDKResultError>({
+    type: "result",
+    subtype: "error_during_execution",
+    errors: ["No conversation found with session ID priv-1"],
+  });
+  async function* stream(): AsyncGenerator<SDKMessage> {
+    yield result;
+  }
+  return Object.assign(driver, { messages: stream() });
+}
+
+function lastClackSessionParams(): Parameters<typeof clackSession>[0] {
+  const call = vi.mocked(clackSession).mock.calls.at(-1);
+  assert.ok(call, "clackSession should be called");
+  return call[0];
+}
+
+describe("askClaude conversation selection", () => {
+  const OTHER_ACCESS = {
+    requesterId: "U_OTHER",
+    conversation: "channel" as const,
+    addressed: true,
+    usableFeatures: new Set<string>(),
+    sharedResources: new Map(),
+    featureStatus: new Map(),
+    unusableSharedResources: new Map(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetActiveRuns();
+    stubBuildQueryContext();
+    vi.mocked(clackSession).mockImplementation(() => makePendingRun());
+  });
+
+  it("forks a private conversation from the shared one when the requester has a usable feature", async () => {
+    const session = makeSession({ sdkSessionId: "shared-1", lastSeenThreadTs: "1.5" });
+
+    await askClaude(session, { requester: { userId: "U_SPEAKER" } });
+
+    const params = lastClackSessionParams();
+    expect(params).toEqual(
+      expect.objectContaining({ resumeSessionId: "shared-1", forkSession: true }),
+    );
+    expect(vi.mocked(buildPrompt)).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({
+        conversationResume: { resumeId: "shared-1", lastSeenThreadTs: "1.5" },
+      }),
+    );
+
+    params.onSessionId?.("forked-1");
+    expect(updatePrivateConversation).toHaveBeenCalledWith("sess-123", "U_SPEAKER", {
+      sdkSessionId: "forked-1",
+    });
+    expect(updateSession).not.toHaveBeenCalledWith(
+      "sess-123",
+      expect.objectContaining({ sdkSessionId: expect.anything() }),
+    );
+  });
+
+  it("passes a full-thread fallbackPrompt on a resumed turn", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+    vi.mocked(buildPrompt).mockImplementation((_session, opts) =>
+      opts?.conversationResume?.resumeId
+        ? "delta: newer message"
+        : "full: older message, newer message",
+    );
+    const session = makeSession({ sdkSessionId: "shared-1", lastSeenThreadTs: "1.5" });
+
+    await askClaude(session, { requester: { userId: "U_OTHER" } });
+
+    expect(vi.mocked(buildPrompt)).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ conversationResume: {} }),
+    );
+    const params = lastClackSessionParams();
+    expect(params.prompt).not.toContain("older message");
+    expect(params.fallbackPrompt).toContain("older message");
+  });
+
+  it("passes no fallbackPrompt on a fresh turn", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+
+    await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+    const params = lastClackSessionParams();
+    expect(params.resumeSessionId).toBeUndefined();
+    expect(params).not.toHaveProperty("fallbackPrompt");
+    expect(vi.mocked(buildPrompt)).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes the owner's private conversation on their next turn", async () => {
+    const session = makeSession({
+      sdkSessionId: "shared-1",
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    await askClaude(session, { requester: { userId: "U_SPEAKER" } });
+
+    const params = lastClackSessionParams();
+    expect(params.resumeSessionId).toBe("priv-1");
+    expect(params).not.toHaveProperty("forkSession");
+  });
+
+  it("resumes the shared conversation for another user without a usable feature", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+    const session = makeSession({
+      sdkSessionId: "shared-1",
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    await askClaude(session, { requester: { userId: "U_OTHER" } });
+
+    const params = lastClackSessionParams();
+    expect(params.resumeSessionId).toBe("shared-1");
+    expect(params).not.toHaveProperty("forkSession");
+
+    params.onSessionId?.("shared-2");
+    expect(updateSession).toHaveBeenCalledWith("sess-123", { sdkSessionId: "shared-2" });
+    expect(updatePrivateConversation).not.toHaveBeenCalled();
+  });
+
+  it("uses the shared conversation for a turn without a requester", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue({ ...DM_ACCESS, requesterId: null });
+    const session = makeSession({ sdkSessionId: "shared-1" });
+
+    await askClaude(session, { role: "member", noRequester: true });
+
+    const params = lastClackSessionParams();
+    expect(params.resumeSessionId).toBe("shared-1");
+    expect(params).not.toHaveProperty("forkSession");
+  });
+
+  it("clears only the private entry when its resumed conversation is missing", async () => {
+    vi.mocked(clackSession).mockImplementation(() => makeResumeMissingRun());
+    const session = makeSession({
+      sdkSessionId: "shared-1",
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    const handle = await askClaude(session, { requester: { userId: "U_SPEAKER" } });
+    const response = await handle.futureResponse;
+
+    assert.equal(response.success, false);
+    expect(updatePrivateConversation).toHaveBeenCalledWith("sess-123", "U_SPEAKER", {
+      sdkSessionId: null,
+    });
+    expect(updateSession).not.toHaveBeenCalled();
+  });
+
+  it("clears only the shared id when the shared conversation's resume is missing", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+    vi.mocked(clackSession).mockImplementation(() => makeResumeMissingRun());
+    const session = makeSession({
+      sdkSessionId: "shared-1",
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    const handle = await askClaude(session, { requester: { userId: "U_OTHER" } });
+    const response = await handle.futureResponse;
+
+    assert.equal(response.success, false);
+    expect(updateSession).toHaveBeenCalledWith("sess-123", { sdkSessionId: undefined });
+    expect(updatePrivateConversation).not.toHaveBeenCalled();
+  });
+
+  it("persists a private conversation's id before the response settles", async () => {
+    vi.mocked(buildClackTools).mockReturnValueOnce(
+      stub<ClackQueryToolsResult>({
+        mcpServers: {},
+        getStagedIntents: () => new Map(),
+        isSkipped: () => true,
+        getAttentionLevel: () => null,
+        getDeliveryMode: () => null,
+        getEscalateToOwner: () => null,
+      }),
+    );
+    const driver = createRunHandle({ push: () => {}, closeInput: () => {} });
+    const result = stub<SDKResultSuccess>({ type: "result", subtype: "success", result: "" });
+    let openStream = (): void => {};
+    const streamGate = new Promise<void>((resolve) => {
+      openStream = resolve;
+    });
+    async function* stream(): AsyncGenerator<SDKMessage> {
+      await streamGate;
+      yield result;
+    }
+    vi.mocked(clackSession).mockImplementation(() => Object.assign(driver, { messages: stream() }));
+    let resolveSave = (_value: null): void => {};
+    const save = new Promise<null>((resolve) => {
+      resolveSave = resolve;
+    });
+    vi.mocked(updatePrivateConversation).mockReturnValueOnce(save);
+    const session = makeSession({
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    const handle = await askClaude(session, { requester: { userId: "U_SPEAKER" } });
+    lastClackSessionParams().onSessionId?.("priv-2");
+    openStream();
+    for (let tick = 0; tick < 50; tick++) await Promise.resolve();
+
+    assert.equal(driver.status, "running");
+    resolveSave(null);
+    const response = await handle.futureResponse;
+
+    assert.equal(response.skipped, true);
+    expect(updatePrivateConversation).toHaveBeenCalledWith("sess-123", "U_SPEAKER", {
+      sdkSessionId: "priv-2",
+    });
   });
 });

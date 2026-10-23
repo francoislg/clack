@@ -250,7 +250,7 @@ The system SHALL cache conversation access verdicts in process memory only, with
 
 ### Requirement: Session grants
 
-The system SHALL record on the session every conversation and file the access check allows during it, and SHALL allow a target already recorded on the session without evaluating the current requester. A denial SHALL NOT be recorded on the session. Grants SHALL be persisted with the session, and a malformed persisted value SHALL read as no grants. A session created by forking another (a split investigation) SHALL start with the origin session's grants.
+The system SHALL record on the session's access grants every conversation and file the access check allows during it, naming its kind, id, requester and time, and SHALL allow a target already recorded on the session without evaluating the current requester. A denial SHALL NOT be recorded. Grants SHALL be persisted with the session; a split investigation starts with the origin session's conversation and file grants.
 
 #### Scenario: Second participant reuses a grant
 
@@ -276,13 +276,24 @@ The system SHALL record on the session every conversation and file the access ch
 
 #### Scenario: Malformed persisted grants
 
-- **WHEN** a session's persisted grants are not a list of strings
+- **WHEN** a session's persisted grants are neither a list of grant entries nor a list of ids
 - **THEN** the session loads with no grants
+
+#### Scenario: Legacy list of ids
+
+- **WHEN** a session persisted with a list of granted ids is loaded
+- **THEN** each `F…` id reads as a file grant and every other id as a conversation grant, with no recorded grantor
+
+#### Scenario: Grantor recorded
+
+- **WHEN** the check allows a private channel for a requester
+- **THEN** the session's grant entry for it names that requester and the time
 
 #### Scenario: Fork inherits grants
 
 - **WHEN** a split investigation is started from a session that holds grants
-- **THEN** the investigation's session holds the same grants
+- **THEN** the investigation's session holds the same conversation and file grants
+- **AND** no connection resource grant: a resource shared in a thread stays re-readable in that thread only
 
 #### Scenario: Fork without an origin session
 
@@ -296,7 +307,7 @@ The system SHALL record on the session every conversation and file the access ch
 
 ### Requirement: Schedule grants
 
-When a user creates a scheduled message, or changes its target channel, the system SHALL run the conversation access check for that user on the target channel and SHALL refuse the creation or change when access is denied. When allowed, the system SHALL record the channel as a grant on the schedule. Every fire of the schedule SHALL start its session with the schedule's grants, so the granted channel is allowed without evaluating the creator again.
+When a user creates a scheduled message, or changes its target channel, the system SHALL run the conversation access check for that user on the target channel and SHALL refuse the creation or change when access is denied. When allowed, the system SHALL record the channel as a conversation grant on the schedule, with that user as grantor. Every fire of the schedule SHALL start its session with the schedule's grants, so the granted channel is allowed without evaluating the creator again.
 
 #### Scenario: Unchecked channel carries no grant
 
@@ -332,6 +343,11 @@ When a user creates a scheduled message, or changes its target channel, the syst
 
 - **WHEN** a schedule is edited without changing its channel
 - **THEN** its grant is unchanged
+
+#### Scenario: Legacy schedule grants
+
+- **WHEN** a schedule persisted with a list of granted channel ids is loaded
+- **THEN** each id reads as a conversation grant with no recorded grantor
 
 ### Requirement: Message-reading tools enforce the check
 

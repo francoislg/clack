@@ -1,4 +1,5 @@
 import type { FilesInfoResponse } from "@slack/web-api";
+import type { AccessGrant } from "../accessGrants.js";
 import type { SessionContext } from "../sessions.js";
 import type { AccessRequest } from "./requesterAccess.js";
 import type { MockSlackClient } from "./testSlackClient.js";
@@ -58,7 +59,7 @@ export function setConversations(client: MockSlackClient, dmUser?: string): void
   });
 }
 
-export function makeSession(accessGranted?: string[]): SessionContext {
+export function makeSession(accessGrants?: AccessGrant[]): SessionContext {
   return {
     sessionId: "SID",
     channelId: "C_THREAD",
@@ -71,7 +72,7 @@ export function makeSession(accessGranted?: string[]): SessionContext {
     errors: [],
     lastActivity: 0,
     createdAt: 0,
-    ...(accessGranted ? { accessGranted } : {}),
+    ...(accessGrants ? { accessGrants } : {}),
   };
 }
 

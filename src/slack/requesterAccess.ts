@@ -3,7 +3,8 @@ import { z } from "zod";
 import { getSlackAccessMode } from "../config.js";
 import { logger } from "../logger.js";
 import type { UserRole } from "../roles.js";
-import { addAccessGrant, type SessionContext } from "../sessions.js";
+import { recordSessionAccessGrant, type SessionContext } from "../sessions.js";
+import { addAccessGrant, hasSlackGrant, slackGrant, type SlackGrantKind } from "../accessGrants.js";
 import { getBotIdentity } from "./botIdentity.js";
 
 /**
@@ -179,29 +180,34 @@ function hasRequester(req: AccessRequest): boolean {
   return req.noRequester !== true && req.role !== "system";
 }
 
-function isSessionGranted(req: AccessRequest, targetId: string): boolean {
-  return req.session?.accessGranted?.includes(targetId) === true;
+function isSessionGranted(req: AccessRequest, kind: SlackGrantKind, targetId: string): boolean {
+  return hasSlackGrant(req.session?.accessGrants ?? [], kind, targetId);
 }
 
 /** Record an allowance for a conversation or file on the request's session. The persisted list
  *  is the source of truth; when the grant can't be persisted it is kept in memory only, and the
  *  verdict is left as is. */
-export async function recordGrant(req: AccessRequest, targetId: string): Promise<void> {
+export async function recordGrant(
+  req: AccessRequest,
+  kind: SlackGrantKind,
+  targetId: string,
+): Promise<void> {
   const session = req.session;
-  if (!session || session.accessGranted?.includes(targetId)) return;
-  const inMemory = [...(session.accessGranted ?? []), targetId];
+  if (!session || isSessionGranted(req, kind, targetId)) return;
+  const grant = slackGrant(kind, targetId, req.userId);
+  const inMemory = addAccessGrant(session.accessGrants ?? [], grant);
   try {
-    const persisted = await addAccessGrant(session.sessionId, targetId);
+    const persisted = await recordSessionAccessGrant(session.sessionId, grant);
     if (persisted) {
-      session.accessGranted = persisted.accessGranted;
+      session.accessGrants = persisted.accessGrants;
       return;
     }
-    session.accessGranted = inMemory;
+    session.accessGrants = inMemory;
     logger.warn(
       `requesterAccess: session ${session.sessionId} not found, grant kept in memory only`,
     );
   } catch (error) {
-    session.accessGranted = inMemory;
+    session.accessGrants = inMemory;
     logger.warn(
       `requesterAccess: failed to persist a grant on session ${session.sessionId}: ${String(error)}`,
     );
@@ -366,7 +372,7 @@ async function conversationVerdict(
   req: AccessRequest,
   channelId: string,
 ): Promise<ConversationAccess> {
-  if (isSessionGranted(req, channelId)) return ALLOWED;
+  if (isSessionGranted(req, "slackConversation", channelId)) return ALLOWED;
   try {
     return hasRequester(req)
       ? await requesterVerdict(req.client, channelId, req.userId)
@@ -387,7 +393,7 @@ export async function checkConversationAccess(
 ): Promise<ConversationAccess> {
   if (getSlackAccessMode() === "bot") return ALLOWED;
   const verdict = await conversationVerdict(req, channelId);
-  if (verdict.allowed) await recordGrant(req, channelId);
+  if (verdict.allowed) await recordGrant(req, "slackConversation", channelId);
   return verdict;
 }
 
@@ -443,7 +449,7 @@ export async function checkFileAccess(req: AccessRequest, fileId: string): Promi
     creator: file.user,
     facts: factsOf(file),
   };
-  if (getSlackAccessMode() === "bot" || isSessionGranted(req, fileId)) return allowed;
+  if (getSlackAccessMode() === "bot" || isSessionGranted(req, "slackFile", fileId)) return allowed;
   try {
     if (!isNamedOnFile(req, file) && !(await isSharedWithRequester(req, file))) {
       return deny(hasRequester(req) ? "no_evidence" : "no_requester");
@@ -452,7 +458,7 @@ export async function checkFileAccess(req: AccessRequest, fileId: string): Promi
     logger.warn(`requesterAccess: file check failed for ${fileId}: ${String(error)}`);
     return deny("lookup_failed");
   }
-  await recordGrant(req, fileId);
+  await recordGrant(req, "slackFile", fileId);
   return allowed;
 }
 

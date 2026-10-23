@@ -801,6 +801,32 @@ describe("ClaudeMessageParser", () => {
     });
   });
 
+  describe("connection-gated calls", () => {
+    it("stamps connection: true on a call to a connection-gated tool only", async () => {
+      const stamping = new ClaudeMessageParser(
+        undefined,
+        new Map(),
+        new Set(["mcp__google__read_doc"]),
+      );
+      await stamping.process(
+        assistantMsg([
+          { type: "tool_use", id: "tu_doc", name: "mcp__google__read_doc", input: { doc: "d" } },
+          { type: "tool_use", id: "tu_log", name: "mcp__clack__git_log", input: {} },
+        ]),
+      );
+
+      const parsed = await stamping.process(
+        userMsg([
+          { type: "tool_result", tool_use_id: "tu_doc", content: "text" },
+          { type: "tool_result", tool_use_id: "tu_log", content: "log" },
+        ]),
+      );
+
+      assert.equal(parsed.completedToolCalls[0].connection, true);
+      assert.equal("connection" in parsed.completedToolCalls[1], false);
+    });
+  });
+
   describe("redaction", () => {
     const SECRET = "tok_parserTestSecret_0123456789abcdef";
 

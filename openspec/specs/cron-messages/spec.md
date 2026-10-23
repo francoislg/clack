@@ -217,7 +217,7 @@ The system SHALL provide a `run_scheduled_message_now` tool that fires an existi
 
 - **GIVEN** a dynamic cron job `J` owned by user `U`
 - **WHEN** `U` invokes `run_scheduled_message_now` with `{ id: J.id }` and no other arguments
-- **THEN** the system SHALL invoke the same dynamic-execution path used by the scheduler (`executeDynamicJob`) with the job's prompt, `U` as the actor, the job's stored `accessGranted`, the channel (when set), and `triggerType: "scheduled"`
+- **THEN** the system SHALL invoke the same dynamic-execution path used by the scheduler (`executeDynamicJob`) with the job's prompt, `U` as the actor, the job's stored `accessGrants`, the channel (when set), and `triggerType: "scheduled"`
 - **AND** when the job has a channel, the resulting response SHALL be posted to the job's `channel`
 - **AND** when the job is channelless, no automatic top-level posting occurs — delivery is exclusively via Claude's `post_to` actions
 - **AND** a new entry SHALL be appended to `job.runs[]` with `executedAt = current time`, `status` reflecting the outcome (`"success"` / `"error"` / `"skipped"`), and `responseTs` set when delivery succeeded
@@ -229,7 +229,7 @@ The system SHALL provide a `run_scheduled_message_now` tool that fires an existi
 - **GIVEN** a dynamic cron job `J` with `createdBy = A` and a channel
 - **WHEN** user `B`, allowed by the permission scenarios below, invokes run-now on `J`
 - **THEN** the run's actor and role are `B`'s
-- **AND** the job's stored `accessGranted` is NOT used; `B`'s own access to `J`'s channel is checked
+- **AND** the job's stored `accessGrants` is NOT used; `B`'s own access to `J`'s channel is checked
 - **AND** when `B` can see the channel, that channel is the run's only grant
 - **AND** when `B` is denied, the tool returns an error and no run is fired
 
@@ -237,7 +237,7 @@ The system SHALL provide a `run_scheduled_message_now` tool that fires an existi
 
 - **GIVEN** a dynamic cron job `J` with `createdBy: null` (a system or plugin-managed job)
 - **WHEN** an admin invokes run-now on `J`
-- **THEN** the run keeps the job's system actor and its stored `accessGranted`
+- **THEN** the run keeps the job's system actor and its stored `accessGrants`
 
 #### Scenario: Run with asOf injects replay-date context
 
@@ -1104,13 +1104,13 @@ The Home Tab Scheduled Messages section SHALL list all jobs visible to the viewe
 
 ### Requirement: Job identity follows its last definer
 
-When anyone other than a job's `createdBy` changes its prompt or target channel (through `update_scheduled_message` or the Home Tab edit modal), `createdBy` SHALL become that user and `accessGranted` SHALL be recomputed from that user's access to the job's resulting channel. The update SHALL be refused when that user is denied. Other edits SHALL leave `createdBy` unchanged.
+When anyone other than a job's `createdBy` changes its prompt or target channel (through `update_scheduled_message` or the Home Tab edit modal), `createdBy` SHALL become that user and `accessGrants` SHALL be recomputed from that user's access to the job's resulting channel. The update SHALL be refused when that user is denied. Other edits SHALL leave `createdBy` unchanged.
 
 #### Scenario: Another user rewrites a shared job's prompt
 
 - **WHEN** user `B` edits the prompt of user `A`'s shared job and can see its channel
 - **THEN** the job's `createdBy` becomes `B` and later fires run as `B`
-- **AND** the job's `accessGranted` holds `B`'s grant for the channel
+- **AND** the job's `accessGrants` holds `B`'s grant for the channel
 - **AND** `B` is told they now own the job
 
 #### Scenario: Editor cannot see the job's channel
@@ -1122,7 +1122,7 @@ When anyone other than a job's `createdBy` changes its prompt or target channel 
 #### Scenario: Another user moves a shared job to another channel
 
 - **WHEN** user `B` changes only the channel of `A`'s shared job
-- **THEN** when `B` can see the new channel, `createdBy` becomes `B` and `accessGranted` holds `B`'s grant for the new channel
+- **THEN** when `B` can see the new channel, `createdBy` becomes `B` and `accessGrants` holds `B`'s grant for the new channel
 - **AND** when `B` cannot see it, the update is refused and the job keeps its channel and owner
 
 #### Scenario: Another user only changes the schedule
@@ -1144,7 +1144,7 @@ When anyone other than a job's `createdBy` changes its prompt or target channel 
 #### Scenario: Owner edits their own job
 
 - **WHEN** `A` edits the prompt of `A`'s own job
-- **THEN** `createdBy` stays `A` and `accessGranted` is recomputed only when the channel changes
+- **THEN** `createdBy` stays `A` and `accessGrants` is recomputed only when the channel changes
 
 ### Requirement: Home Tab job actions check permissions
 

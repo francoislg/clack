@@ -40,6 +40,7 @@ import {
 } from "../../sessions.js";
 import { appendSessionToEphemeralRule } from "../../ephemeralRules.js";
 import type { SessionAssistantMessage, DeliveryMode } from "../../sessions.js";
+import type { TurnConnectionRecord } from "../../tools/pluginConnectionGate.js";
 import { askClaude } from "../../claude/index.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
 import { analyzeError } from "../../claude/utilities.js";
@@ -160,6 +161,10 @@ export interface ExecuteAndDeliverParams {
   /** Pre-analysis verdict from the autoRespond gate for THIS turn. Stamped onto the appended
    *  `SessionAssistantMessage` so the per-turn decision trail is preserved on disk. */
   preAnalysis?: string;
+  /** The turn's requester, when it has one. Stamped onto the appended `SessionAssistantMessage`. */
+  requesterId?: string;
+  /** The turn's connection decisions, when any. Stamped onto the appended `SessionAssistantMessage`. */
+  connections?: TurnConnectionRecord;
   deps?: HandlerResponseDeps;
 }
 
@@ -180,6 +185,8 @@ interface DeliveryContext {
   /** When true, suppress all Slack output (primary delivery + auto-executed change posts). */
   silent: boolean;
   preAnalysis?: string;
+  requesterId?: string;
+  connections?: TurnConnectionRecord;
   deps: HandlerResponseDeps;
 }
 
@@ -199,6 +206,8 @@ export async function executeAndDeliver(params: ExecuteAndDeliverParams): Promis
     silent = false,
     deferProgress = false,
     preAnalysis,
+    requesterId,
+    connections,
     deps = defaultHandlerResponseDeps,
   } = params;
 
@@ -256,6 +265,8 @@ export async function executeAndDeliver(params: ExecuteAndDeliverParams): Promis
     silentThinking,
     silent,
     preAnalysis,
+    ...(requesterId !== undefined && { requesterId }),
+    ...(connections !== undefined && { connections }),
     deps,
   };
 
@@ -587,6 +598,8 @@ async function handleSkip(
       skippedMessage.toolCalls = response.toolCallHistory;
     }
     if (ctx.preAnalysis) skippedMessage.preAnalysis = ctx.preAnalysis;
+    if (ctx.requesterId) skippedMessage.requesterId = ctx.requesterId;
+    if (ctx.connections) skippedMessage.connections = ctx.connections;
     const existing = ctx.session.messages ?? [];
     const updates: Partial<SessionContext> = {
       messages: [...existing, skippedMessage],
@@ -723,6 +736,8 @@ async function handleError(ctx: DeliveryContext, response: ClaudeResponse): Prom
       errorAssistantMessage.toolCalls = response.toolCallHistory;
     }
     if (ctx.preAnalysis) errorAssistantMessage.preAnalysis = ctx.preAnalysis;
+    if (ctx.requesterId) errorAssistantMessage.requesterId = ctx.requesterId;
+    if (ctx.connections) errorAssistantMessage.connections = ctx.connections;
     await append(ctx.session.sessionId, errorAssistantMessage);
   } catch (err) {
     logger.error("Failed to append error turn to conversation log:", err);
@@ -900,6 +915,8 @@ async function persistResponseState(
   }
   if (response.postedTopLevel) assistantMessage.postedTopLevel = true;
   if (ctx.preAnalysis) assistantMessage.preAnalysis = ctx.preAnalysis;
+  if (ctx.requesterId) assistantMessage.requesterId = ctx.requesterId;
+  if (ctx.connections) assistantMessage.connections = ctx.connections;
   const append = ctx.deps.appendAssistantMessage ?? appendAssistantMessage;
   await append(session.sessionId, assistantMessage);
 

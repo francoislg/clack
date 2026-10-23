@@ -18,7 +18,8 @@ const connectionGrantZod = z.object({
   account: z.string(),
   scopes: z.array(z.string()),
   features: z.array(z.string()),
-  contexts: z.array(z.enum(["dm"])),
+  /** Not read by any gate; kept so a stored value round-trips unchanged. */
+  contexts: z.array(z.string()).optional(),
   status: z.enum(["active", "expired"]),
   connectedAt: z.string(),
   lastUsedAt: z.string().optional(),

@@ -14,6 +14,8 @@ export interface CallContextEntry {
   pluginName: string;
   /** Registered feature id (`<plugin>:<key>`) of the calling tool, when it requires a connection. */
   feature?: string;
+  /** Whose connection `connections.fetch` uses; defaults to `requesterId`. */
+  grantUserId?: string;
 }
 
 const turnContextZod = z.object({

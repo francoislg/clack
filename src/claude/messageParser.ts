@@ -192,17 +192,22 @@ export class ClaudeMessageParser {
   private onEvent?: (event: StreamEvent) => void | Promise<void>;
   private pendingToolUses = new Map<string, PendingToolUse>();
   private toolRedactions: ReadonlyMap<string, ToolRedaction>;
+  private connectionTools: ReadonlySet<string>;
 
   /**
    * @param toolRedactions Declared redactions keyed by full tool name; applied to the
    *   recorded `completedToolCalls` and to the task-card `tool_start` args and `tool_end` error.
+   * @param connectionTools Full names of the turn's connection-gated tools; their recorded
+   *   calls carry `connection: true`.
    */
   constructor(
     onEvent: ((event: StreamEvent) => void | Promise<void>) | undefined,
     toolRedactions: ReadonlyMap<string, ToolRedaction>,
+    connectionTools: ReadonlySet<string> = new Set(),
   ) {
     this.onEvent = onEvent;
     this.toolRedactions = toolRedactions;
+    this.connectionTools = connectionTools;
   }
 
   get lastAssistantText(): string {
@@ -329,6 +334,7 @@ export class ClaudeMessageParser {
         args: redactArgs(pending.args, redaction),
         result: isError ? { error: resultText } : { content: resultText },
         timestamp: pending.startedAt,
+        ...(this.connectionTools.has(pending.name) && { connection: true as const }),
       });
     }
 

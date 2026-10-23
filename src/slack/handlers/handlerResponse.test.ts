@@ -14,6 +14,7 @@ import {
 } from "./handlerResponse.js";
 import { stub } from "../../testStubs.js";
 import { scrub } from "../../secretRedaction.js";
+import type { TurnConnectionRecord } from "../../tools/pluginConnectionGate.js";
 
 vi.mock("../../secretRedaction.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../secretRedaction.js")>()),
@@ -2940,5 +2941,147 @@ describe("executeAndDeliver — queued-ack retraction", () => {
 
     assert.equal(mockTakeQueuedAcks.mock.calls.length, 1);
     assert.equal(mockRemoveDeliveryReaction.mock.calls.length, 0);
+  });
+});
+
+describe("executeAndDeliver — requesterId on the turn's assistant message", () => {
+  it("stamps the requester on an answered turn", async () => {
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      requesterId: "U001",
+      deps,
+    });
+
+    assert.equal(mockAppendAssistantMessage.mock.calls[0][1].requesterId, "U001");
+  });
+
+  it("omits requesterId when the turn has no requester", async () => {
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.equal("requesterId" in mockAppendAssistantMessage.mock.calls[0][1], false);
+  });
+
+  it("stamps the requester on a skipped turn", async () => {
+    mockAskClaude.mockImplementationOnce(async () => ({
+      success: true,
+      skipped: true,
+      answer: "",
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      requesterId: "U001",
+      deps,
+    });
+
+    const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+    const last = updates.messages![updates.messages!.length - 1];
+    assert.equal(last.role === "assistant" && last.requesterId, "U001");
+  });
+
+  it("stamps the requester on a failed turn", async () => {
+    mockAskClaude.mockImplementation(async () => ({
+      success: false,
+      answer: "",
+      error: "boom",
+      conversationTrace: [],
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      requesterId: "U001",
+      deps,
+    });
+
+    assert.equal(mockAppendAssistantMessage.mock.calls[0][1].requesterId, "U001");
+  });
+});
+
+describe("executeAndDeliver — connection record on the turn's assistant message", () => {
+  const RECORD: TurnConnectionRecord = {
+    addressed: true,
+    features: [{ feature: "google:docs", status: "expired" }],
+    shared: [{ feature: "google:docs", id: "doc-1", grantedBy: "U_A", usable: false }],
+  };
+
+  it("stamps the record on an answered turn", async () => {
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      connections: RECORD,
+      deps,
+    });
+
+    assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].connections, RECORD);
+  });
+
+  it("omits the record when the turn has none", async () => {
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.equal("connections" in mockAppendAssistantMessage.mock.calls[0][1], false);
+  });
+
+  it("stamps the record on a skipped turn", async () => {
+    mockAskClaude.mockImplementationOnce(async () => ({
+      success: true,
+      skipped: true,
+      answer: "",
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      connections: RECORD,
+      deps,
+    });
+
+    const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+    const last = updates.messages![updates.messages!.length - 1];
+    assert.deepEqual(last.role === "assistant" && last.connections, RECORD);
+  });
+
+  it("stamps the record on a failed turn", async () => {
+    mockAskClaude.mockImplementation(async () => ({
+      success: false,
+      answer: "",
+      error: "boom",
+      conversationTrace: [],
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      connections: RECORD,
+      deps,
+    });
+
+    assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].connections, RECORD);
   });
 });

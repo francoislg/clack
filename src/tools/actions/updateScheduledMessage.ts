@@ -25,6 +25,7 @@ import {
   scheduleRebind,
 } from "../cronJobAccess.js";
 import type { Viewer } from "../cronJobAccess.js";
+import { slackGrant, type AccessGrant } from "../../accessGrants.js";
 
 export interface UpdateScheduledMessageDeps {
   collectKnownTopics: typeof collectKnownTopics;
@@ -267,7 +268,7 @@ export function createUpdateScheduledMessageTool(
         channel: channelId,
       });
       const previousOwner = job.createdBy;
-      let accessGranted: string[] | undefined;
+      let accessGrants: AccessGrant[] | undefined;
       if (accessCheckChannel !== undefined && ctx.slackClient) {
         // A re-bind stores the grant on the job, so it must come from the editor's own access,
         // never from grants recorded on the calling session.
@@ -280,10 +281,10 @@ export function createUpdateScheduledMessageTool(
           accessCheckChannel,
         );
         if (!access.allowed) return errorResult(ACCESS_DENIED_MESSAGE);
-        accessGranted = [accessCheckChannel];
+        accessGrants = [slackGrant("slackConversation", accessCheckChannel, ctx.userId)];
       } else if (accessCheckChannel !== undefined || rebind) {
         // A channel set or a re-bind without a check carries no grant, and must not keep the old one.
-        accessGranted = [];
+        accessGrants = [];
       }
 
       try {
@@ -293,7 +294,7 @@ export function createUpdateScheduledMessageTool(
           ...(args.timezone !== undefined && { timezone: args.timezone }),
           ...(args.jitterMinutes !== undefined && { jitterMinutes: args.jitterMinutes }),
           ...(channelId && { channel: channelId }),
-          ...(accessGranted && { accessGranted }),
+          ...(accessGrants && { accessGrants }),
           ...(args.prompt !== undefined && { prompt: args.prompt }),
           ...(args.requiredTools !== undefined && { requiredTools: args.requiredTools }),
           ...(args.plugin !== undefined && { plugin: args.plugin }),

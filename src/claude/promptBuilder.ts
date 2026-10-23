@@ -176,8 +176,15 @@ export interface PromptOptions {
    * then shows Slack identity only.
    */
   requester?: RequesterIdentity;
-  /** Connection features usable only in a DM with Clack, one line each (from tool assembly). */
+  /** Connection features this turn can't fully use, one line each (from tool assembly). */
   connectionNotes?: readonly string[];
+  /**
+   * Resume state of the Claude conversation this turn runs in (see `selectConversation`): the
+   * SDK session it resumes or forks, and the last thread message that conversation saw. With
+   * both set, only newer thread messages are injected. Absent reads as the shared conversation
+   * (`session.sdkSessionId` / `session.lastSeenThreadTs`).
+   */
+  conversationResume?: { resumeId?: string; lastSeenThreadTs?: string };
 }
 
 /** The current turn's speaker identity, for the `QUESTION:` attribution. See
@@ -611,10 +618,16 @@ export function buildPrompt(session: SessionContext, options?: PromptOptions): s
   const parts: string[] = [];
 
   // Thread context — when resuming an SDK session, only inject messages Claude hasn't seen (delta).
-  const isResuming = !!session.sdkSessionId && !!session.lastSeenThreadTs;
-  const threadMessages = isResuming
-    ? session.threadContext.filter((m) => m.ts > session.lastSeenThreadTs!)
-    : session.threadContext;
+  const resume = options?.conversationResume ?? {
+    resumeId: session.sdkSessionId,
+    lastSeenThreadTs: session.lastSeenThreadTs,
+  };
+  const lastSeenThreadTs = resume.lastSeenThreadTs;
+  const isResuming = !!resume.resumeId && !!lastSeenThreadTs;
+  const threadMessages =
+    isResuming && lastSeenThreadTs
+      ? session.threadContext.filter((m) => m.ts > lastSeenThreadTs)
+      : session.threadContext;
 
   if (threadMessages.length > 0) {
     const contextIntro = isResuming

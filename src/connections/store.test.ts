@@ -21,10 +21,9 @@ vi.mock("../secureDir.js", async (importOriginal) => ({
 const PATH = "/secure/secrets/connections.json";
 
 /** An entry as it sits on disk, where any context string may appear. */
-type StoredEntry = Omit<ConnectionGrant, "contexts"> & { contexts: string[] };
 
 interface StoredFile {
-  entries: { [key: string]: StoredEntry };
+  entries: { [key: string]: ConnectionGrant };
 }
 
 function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
@@ -177,11 +176,24 @@ describe("connection store", () => {
     expect(writeFile).not.toHaveBeenCalled();
   });
 
-  it("does not load an entry with an unknown context", async () => {
-    seed({
+  it("loads entries with a dm context, several contexts, or none", async () => {
+    const withoutContexts: ConnectionGrant = {
+      userId: "U3",
+      provider: "google",
+      account: "u3@example.com",
+      scopes: ["openid"],
+      features: ["google:calendar"],
+      status: "active",
+      connectedAt: "2026-10-01T00:00:00.000Z",
+      secret: { iv: "aXY=", ciphertext: "Y3Q=", tag: "dGFn" },
+    };
+    const entries = {
       "U1|google": grant(),
-      "U2|google": { ...grant({ userId: "U2" }), contexts: ["channel"] },
-    });
-    expect(await listAllConnections()).toEqual([grant()]);
+      "U2|google": grant({ userId: "U2", contexts: ["dm", "channel"] }),
+      "U3|google": withoutContexts,
+    };
+    seed(entries);
+    expect(await listAllConnections()).toEqual(Object.values(entries));
+    expect(writeFile).not.toHaveBeenCalled();
   });
 });

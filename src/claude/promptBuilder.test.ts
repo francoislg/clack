@@ -1026,6 +1026,38 @@ describe("buildPrompt", () => {
     assert.ok(!prompt.includes("NEW THREAD MESSAGES"));
   });
 
+  it("filters the delta by the chosen conversation's lastSeenThreadTs, not the shared one", () => {
+    const session = makeSession({
+      sdkSessionId: "shared-sdk",
+      lastSeenThreadTs: "1234567890.000100",
+      threadContext: [
+        { userId: "U1", text: "seen by shared only", isBot: false, ts: "1234567890.000200" },
+        { userId: "U2", text: "seen by nobody", isBot: false, ts: "1234567890.000300" },
+      ],
+    });
+    const prompt = buildPrompt(session, {
+      conversationResume: { resumeId: "private-sdk", lastSeenThreadTs: "1234567890.000200" },
+    });
+    assert.ok(prompt.includes("NEW THREAD MESSAGES"));
+    assert.ok(prompt.includes("seen by nobody"));
+    assert.ok(!prompt.includes("seen by shared only"));
+  });
+
+  it("injects the full thread context when the chosen conversation has nothing to resume", () => {
+    const session = makeSession({
+      sdkSessionId: "shared-sdk",
+      lastSeenThreadTs: "1234567890.000200",
+      threadContext: [
+        { userId: "U1", text: "first message", isBot: false, ts: "1234567890.000100" },
+        { userId: "U2", text: "second message", isBot: false, ts: "1234567890.000200" },
+      ],
+    });
+    const prompt = buildPrompt(session, { conversationResume: {} });
+    assert.ok(prompt.includes("THREAD CONTEXT (previous"));
+    assert.ok(prompt.includes("first message"));
+    assert.ok(prompt.includes("second message"));
+  });
+
   // ---- skip evaluation section for scheduled runs ----
   describe("skip evaluation section", () => {
     const SAFEGUARD_ACK =

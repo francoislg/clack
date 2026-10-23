@@ -8,25 +8,40 @@ Query tool that provides paginated full conversation transcripts for a given ses
 
 ### Requirement: Session Transcript Query Tool
 
-The system SHALL provide a `find_session_transcript` query tool that returns the paginated full conversation transcript for a given `sessionId`, including per-turn payload, tool calls, outcome flags, and errors. Results include the session's structured `trigger` alongside the `messages` array so callers see both the session-creating event and the subsequent conversation. Tool-call args and results SHALL be returned to the session owner only.
+The system SHALL provide a `find_session_transcript` query tool that returns the paginated full conversation transcript for a given `sessionId`, including per-turn payload, tool calls, outcome flags, and errors. Results include the session's structured `trigger` alongside the `messages` array. Tool-call args and results SHALL be returned to the session owner only, except a connection-gated tool call, whose args and result SHALL be returned only to the requester recorded on its turn.
 
 #### Scenario: Returns paginated messages for a session
 
 - **WHEN** Claude calls `find_session_transcript` with a `sessionId` and optional `offset` and `limit`
 - **THEN** the system loads the session's persisted `messages` array
-- **AND** returns `messages.slice(offset, offset + limit)` with full shape preserved, except for the non-owner tool-call reduction below
+- **AND** returns `messages.slice(offset, offset + limit)` with full shape preserved, except for the tool-call reductions below
 - **AND** each `SessionUserMessage` includes `role`, `source` (`"reply" | "choice" | "followup"`), `text`, `ts`, and optionally `value` (for choice)
-- **AND** each `SessionAssistantMessage` includes `role`, `ts`, and optionally `text`, `payload`, `toolCalls`, `error`, `skipped`, `disengaged`, `postedTopLevel`, `preAnalysis`
+- **AND** each `SessionAssistantMessage` includes `role`, `ts`, and optionally `text`, `payload`, `toolCalls`, `error`, `skipped`, `disengaged`, `postedTopLevel`, `preAnalysis`, `requesterId`
 
 #### Scenario: Owner reads their own tool calls
 
 - **WHEN** the session owner fetches the transcript
-- **THEN** each tool call carries its args and result as stored (already passed through secret redaction when written)
+- **THEN** each tool call that is not connection-gated carries its args and result as stored (already passed through secret redaction when written)
 
 #### Scenario: Non-owner sees tool names only
 
 - **WHEN** a member fetches the transcript of another user's session that is visible to them
-- **THEN** each message's `toolCalls` lists only `tool` and `timestamp`, with no args and no result
+- **THEN** each message's `toolCalls` lists only `tool` and `timestamp`, with no args and no result, except connection-gated calls of turns they requested
+
+#### Scenario: Session owner reads another user's connected turn
+
+- **WHEN** the session owner fetches the transcript after another user's turn called a connection-gated tool (e.g. `read_doc` with redaction turned off)
+- **THEN** that call shows only its tool name and timestamp
+
+#### Scenario: Requester reads their own connected turn
+
+- **WHEN** the requester recorded on a turn fetches the transcript, whether or not they own the session
+- **THEN** that turn's connection-gated calls show as recorded
+
+#### Scenario: Legacy turn without a requester
+
+- **WHEN** a persisted assistant turn has no recorded requester
+- **THEN** its connection-gated tool calls show as recorded to the session owner only, and as name and timestamp to everyone else
 
 #### Scenario: Default and maximum pagination
 

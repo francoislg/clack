@@ -11,6 +11,7 @@ import {
   checkConversationAccess,
 } from "../../slack/requesterAccess.js";
 import { createJob, MAX_JITTER_MINUTES, type CronJob } from "../../cronJobs.js";
+import { slackGrant } from "../../accessGrants.js";
 import { isValidTimezone } from "../../timezone.js";
 import { logger } from "../../logger.js";
 import { errorMessage } from "../../errors.js";
@@ -276,7 +277,7 @@ export function createCreateScheduledMessageTool(
           submitResponseMode: args.submitResponseMode,
           attentionLevel: args.attentionLevel,
           attachedTopics,
-          accessGranted: [channelId],
+          accessGrants: [slackGrant("slackConversation", channelId, ctx.userId)],
           editableByAnyone: args.editable_by_anyone,
         });
 

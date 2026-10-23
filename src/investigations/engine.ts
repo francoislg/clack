@@ -20,6 +20,7 @@ import {
   updateSession,
   type SessionContext,
 } from "../sessions.js";
+import type { AccessGrant } from "../accessGrants.js";
 import { processMessage, setInvestigationSessionRefresher } from "../slack/handlers/core.js";
 import { runInvestigationPreAnalysis } from "../claude/preAnalysis.js";
 import { isBotMessage } from "../slack/isBotMessage.js";
@@ -74,10 +75,11 @@ async function renderRequesterLabel(client: SlackClient, requester: string): Pro
 
 /** The requester-access grants held by the session of the origin thread, copied so the forked
  *  session owns its own list. No origin session, no grants, or a failed lookup → none. */
-async function originAccessGrants(channel: string, threadTs: string): Promise<string[]> {
+async function originAccessGrants(channel: string, threadTs: string): Promise<AccessGrant[]> {
   try {
     const origin = await findSessionByThread(channel, threadTs);
-    return [...(origin?.accessGranted ?? [])];
+    // Shared connection resources stay in their own thread; only Slack grants follow the fork.
+    return (origin?.accessGrants ?? []).filter((grant) => grant.kind !== "connectionResource");
   } catch (err) {
     logger.warn(
       `investigations: origin session lookup failed for ${channel}/${threadTs}: ${String(err)}`,
@@ -156,6 +158,7 @@ export async function runInvestigationRound(
     triggerType: "mentions",
     resumeSessionId: sessionId,
     deferProgress,
+    addressed: false,
   });
 }
 
@@ -247,10 +250,10 @@ export async function bootstrapInvestigation(params: BootstrapParams): Promise<B
       messageText: params.subject ?? "Investigation",
     },
   });
-  const accessGranted = await originAccessGrants(originChannel, originThreadTs);
+  const accessGrants = await originAccessGrants(originChannel, originThreadTs);
   await updateSession(session.sessionId, {
     followedThreads: [originThread],
-    ...(accessGranted.length > 0 ? { accessGranted } : {}),
+    ...(accessGrants.length > 0 ? { accessGrants } : {}),
   });
 
   await openInvestigation({

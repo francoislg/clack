@@ -86,6 +86,7 @@ describe("create_list", () => {
     expect(api.shareListWithChannel).toHaveBeenCalledWith(client, LIST_ID, "C1");
     expect(recordGrant).toHaveBeenCalledWith(
       { client, userId: "U1", role: "member", session: ctx.session },
+      "slackFile",
       LIST_ID,
     );
     expect(api.getListInfo).toHaveBeenCalledWith(client, LIST_ID);
@@ -116,7 +117,7 @@ describe("create_list", () => {
     const result = await createCreateListTool(ctx, api).handler(input, extra);
 
     expect(api.shareListWithChannel).not.toHaveBeenCalled();
-    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), LIST_ID);
+    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "slackFile", LIST_ID);
     expect(parseToolResult(result)).toEqual({ list_id: LIST_ID, permalink: PERMALINK });
   });
 
@@ -140,7 +141,7 @@ describe("create_list", () => {
       warning:
         "Slack did not permit Clack to share. The List must be shared with a channel Clack is in, with edit access for changes.",
     });
-    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), LIST_ID);
+    expect(recordGrant).toHaveBeenCalledWith(expect.anything(), "slackFile", LIST_ID);
   });
 
   it("maps a Slack error from the creation and neither shares nor records a grant", async () => {

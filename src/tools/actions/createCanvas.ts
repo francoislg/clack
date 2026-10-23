@@ -40,6 +40,7 @@ export function createCreateCanvasTool(ctx: QueryToolContext, api: CanvasApi = d
 
       await recordGrant(
         { client, userId: ctx.userId, role: ctx.role, session: ctx.session },
+        "slackFile",
         canvasId,
       );
 
