@@ -6,7 +6,7 @@ The bundled google plugin: its config file and reload, the Google connection pro
 ## Requirements
 
 ### Requirement: Plugin config
-The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, workspaceDomain, features: { docs, calendar, calendarEdit } }`; `docs` defaults to on, the Calendar flags to off), seeding `enabled: false` when absent. Disabled, it SHALL register nothing; each feature flag SHALL register its feature and tools independently. A config that can't load, or an empty `workspaceDomain`, SHALL leave it inert with a load error. A valid change SHALL soft-restart the plugins.
+The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, workspaceDomain, features: { docs, calendar, calendarEdit, gmail } }`; `docs` defaults on, the others off), seeding `enabled: false` when absent. Disabled, it SHALL register nothing; each feature flag SHALL register its feature and tools independently. A config that can't load, or an empty `workspaceDomain`, SHALL leave it inert with a load error. A valid change SHALL soft-restart the plugins.
 
 #### Scenario: Seeded default
 - **WHEN** the plugin starts with no config file
@@ -20,6 +20,14 @@ The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, work
 - **WHEN** `features.docs` is false and `features.calendar` is true
 - **THEN** the Calendar read feature and its tools are registered and nothing of Docs is
 
+#### Scenario: Gmail alone
+- **WHEN** `features.gmail` is true and every other feature flag is false
+- **THEN** only the Gmail feature and its tools are registered
+
+#### Scenario: Config without the Gmail flag
+- **WHEN** an existing config has no `features.gmail`
+- **THEN** it loads with Gmail off and its other flags unchanged
+
 #### Scenario: Empty workspace domain
 - **WHEN** the plugin is enabled with an empty `workspaceDomain`
 - **THEN** no provider, feature, tool or reference kind is registered and a load error naming the empty domain is shown in the Home Tab's plugin status
@@ -29,7 +37,7 @@ The google plugin SHALL read `data/plugins/google/config.json` (`{ enabled, work
 - **THEN** no restart is requested, the loaded config keeps running, and the owner is DMed
 
 ### Requirement: Google provider declaration
-When enabled, the plugin SHALL register provider `google` with Google's authorize, token and revoke endpoints, client key names `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, base scopes `openid` and `email`, authorize parameters `access_type=offline`, `prompt=consent`, `include_granted_scopes=true` and `hd=<workspaceDomain>`, account checks `hd` equals `workspaceDomain` and `email_verified` equals true, and `apiHosts` `["www.googleapis.com", "docs.googleapis.com"]`.
+When enabled, the plugin SHALL register provider `google` with Google's authorize, token and revoke endpoints, client key names `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, base scopes `openid` and `email`, authorize parameters `access_type=offline`, `prompt=consent`, `include_granted_scopes=true` and `hd=<workspaceDomain>`, account checks `hd` equals `workspaceDomain` and `email_verified` true, and `apiHosts` `www.googleapis.com`, `docs.googleapis.com` and `gmail.googleapis.com`.
 
 #### Scenario: Account outside the workspace
 - **WHEN** a user connects with an account whose `hd` differs from `workspaceDomain`
@@ -41,6 +49,10 @@ When enabled, the plugin SHALL register provider `google` with Google's authoriz
 
 #### Scenario: Docs API host
 - **WHEN** `read_doc` fetches a Doc's content from `docs.googleapis.com`
+- **THEN** core allows the request with the connection's token
+
+#### Scenario: Gmail API host
+- **WHEN** `search_gmail` fetches from `gmail.googleapis.com`
 - **THEN** core allows the request with the connection's token
 
 ### Requirement: Google Docs feature

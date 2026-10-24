@@ -3,10 +3,11 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
 import { describeMimeType } from "./driveFileTypes.js";
-import { fetchGoogle, parseGoogleJson, type GoogleResult } from "../googleApi.js";
+import { readGoogleJson, type GoogleResult } from "../googleApi.js";
 import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
-import { buildOutline, PAGE_CHARS, pageOf, parseDocTab, selectPart } from "./docParts.js";
+import { buildOutline, parseDocTab, selectPart } from "./docParts.js";
+import { PAGE_CHARS, pageFields, pageOf } from "../paging.js";
 
 /** Matches a Google Docs link; group 1 is the file id. */
 export const GOOGLE_DOC_URL_PATTERN =
@@ -37,14 +38,13 @@ async function fetchDocMetadata(
   ctx: unknown,
   id: string,
 ): Promise<GoogleResult<{ name: string | undefined; docId: string }>> {
-  const fetched = await fetchGoogle(
+  const parsed = await readGoogleJson(
     sdk,
     ctx,
     `${DRIVE_FILES_URL}/${encodeURIComponent(id)}?fields=id,name,mimeType,shortcutDetails(targetId,targetMimeType)&supportsAllDrives=true`,
+    metadataZod,
     { hideMissing: true },
   );
-  if (!fetched.ok) return fetched;
-  const parsed = parseGoogleJson(fetched.value, metadataZod);
   if (!parsed.ok) return parsed;
   const { name, mimeType, shortcutDetails } = parsed.value;
   const targetId = shortcutDetails?.targetId;
@@ -101,7 +101,7 @@ function readWholeOrOutline(doc: DocRef, tabs: readonly RenderedTab[]): ToolResu
   const page = pageOf(first?.markdown ?? "", 0);
   if (!page.ok) return errorResult(page.error);
   const { outline, note: outlineNote } = buildOutline(tabs);
-  const { markdown, nextOffset, totalChars } = page.value;
+  const { text: markdown, nextOffset, totalChars } = page.value;
   return textResult({
     ...doc,
     outline,
@@ -118,14 +118,11 @@ function readWholeOrOutline(doc: DocRef, tabs: readonly RenderedTab[]): ToolResu
 function readPart(doc: DocRef, part: PartInput, offset: number): ToolResult {
   const page = pageOf(part.markdown, offset);
   if (!page.ok) return errorResult(page.error);
-  const { markdown, nextOffset, totalChars } = page.value;
   return textResult({
     ...doc,
     part: { tab: part.tab.path, ...(part.section && { section: part.section.text }) },
-    markdown,
-    offset,
-    ...(nextOffset !== undefined && { nextOffset }),
-    totalChars,
+    markdown: page.value.text,
+    ...pageFields(page.value),
   });
 }
 

@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RenderedHeading, RenderedTab } from "./docsMarkdown.js";
-import {
-  MAX_OUTLINE_HEADINGS,
-  PAGE_CHARS,
-  buildOutline,
-  pageOf,
-  parseDocTab,
-  selectPart,
-} from "./docParts.js";
-import type { Page } from "./docParts.js";
+import { MAX_OUTLINE_HEADINGS, buildOutline, parseDocTab, selectPart } from "./docParts.js";
 
 /** A heading whose section runs from `# text` to `endBefore` (or the end of the markdown). */
 function heading(
@@ -170,74 +162,6 @@ describe("selectPart: sections", () => {
     expect(expectError(selectPart([roll, plan], { section: "Missing" }))).toBe(
       'No section "Missing". Headings: Roll tab › Roll, Roll tab › Rollout, Plan tab › Rollout plan, Plan tab › Next',
     );
-  });
-});
-
-describe("pageOf", () => {
-  it("returns short text whole", () => {
-    expect(expectValue(pageOf("short", 0))).toEqual({
-      markdown: "short",
-      offset: 0,
-      totalChars: 5,
-    });
-  });
-
-  it("returns exactly one page with no next offset", () => {
-    const text = "a".repeat(PAGE_CHARS);
-    const page = expectValue(pageOf(text, 0));
-    expect(page.markdown).toHaveLength(PAGE_CHARS);
-    expect(page.nextOffset).toBeUndefined();
-  });
-
-  it("cuts one character over a page at the page limit", () => {
-    const page = expectValue(pageOf("a".repeat(PAGE_CHARS + 1), 0));
-    expect(page.markdown).toHaveLength(PAGE_CHARS);
-    expect(page.nextOffset).toBe(PAGE_CHARS);
-  });
-
-  it("cuts after the last newline before the limit", () => {
-    const first = `${"a".repeat(30_000)}\n`;
-    const text = `${first}${"b".repeat(40_000)}`;
-    const page = expectValue(pageOf(text, 0));
-    expect(page.markdown).toBe(first);
-    expect(page.nextOffset).toBe(first.length);
-    expect(text[page.nextOffset ?? 0]).toBe("b");
-  });
-
-  it("cuts a single long line at the page limit", () => {
-    const text = "x".repeat(70_000);
-    const page = expectValue(pageOf(text, 0));
-    expect(page.markdown).toHaveLength(PAGE_CHARS);
-    expect(page.nextOffset).toBe(PAGE_CHARS);
-    const rest = expectValue(pageOf(text, PAGE_CHARS));
-    expect(rest.markdown).toHaveLength(20_000);
-    expect(rest.nextOffset).toBeUndefined();
-  });
-
-  it("pages a long text to the end", () => {
-    const text = "y".repeat(120_000);
-    const pages: string[] = [];
-    let offset: number | undefined = 0;
-    while (offset !== undefined) {
-      const page: Page = expectValue(pageOf(text, offset));
-      pages.push(page.markdown);
-      offset = page.nextOffset;
-    }
-    expect(pages.map((p) => p.length)).toEqual([50_000, 50_000, 20_000]);
-    expect(pages.join("")).toBe(text);
-  });
-
-  it("refuses an offset past the end", () => {
-    expect(expectError(pageOf("abc", 3))).toBe(
-      "Offset 3 is past the end of this part (3 characters).",
-    );
-    expect(expectError(pageOf("abc", 10))).toBe(
-      "Offset 10 is past the end of this part (3 characters).",
-    );
-  });
-
-  it("returns an empty part at offset 0", () => {
-    expect(expectValue(pageOf("", 0))).toEqual({ markdown: "", offset: 0, totalChars: 0 });
   });
 });
 

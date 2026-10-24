@@ -2,7 +2,7 @@ import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DRIVE_FILES_URL, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
-import { fetchGoogle, parseGoogleJson } from "../googleApi.js";
+import { readGoogleJson } from "../googleApi.js";
 import { DRIVE_FILE_TYPES, classifyMimeType } from "./driveFileTypes.js";
 import { DRIVE_ORDER_BY, buildDriveQuery } from "./driveQuery.js";
 
@@ -116,11 +116,13 @@ export function createSearchDriveTool(sdk: Pick<ClackSdk, "connections">) {
         fields: SEARCH_FIELDS,
       });
       if (built.value.orderBy !== undefined) params.set("orderBy", built.value.orderBy);
-      const fetched = await fetchGoogle(sdk, ctx, `${DRIVE_FILES_URL}?${params.toString()}`, {
-        hideMissing: false,
-      });
-      if (!fetched.ok) return errorResult(fetched.error);
-      const parsed = parseGoogleJson(fetched.value, searchResponseZod);
+      const parsed = await readGoogleJson(
+        sdk,
+        ctx,
+        `${DRIVE_FILES_URL}?${params.toString()}`,
+        searchResponseZod,
+        { hideMissing: false },
+      );
       if (!parsed.ok) return errorResult(parsed.error);
 
       const files = (parsed.value.files ?? []).map(mapFile);

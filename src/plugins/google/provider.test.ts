@@ -14,6 +14,7 @@ import {
   buildCalendarEditFeature,
   buildCalendarFeature,
   buildDocsFeature,
+  buildGmailFeature,
   buildGoogleProvider,
 } from "./provider.js";
 
@@ -41,7 +42,7 @@ describe("buildGoogleProvider", () => {
           { claim: "email_verified", equals: true },
         ],
       },
-      apiHosts: ["www.googleapis.com", "docs.googleapis.com"],
+      apiHosts: ["www.googleapis.com", "docs.googleapis.com", "gmail.googleapis.com"],
     });
   });
 
@@ -85,6 +86,17 @@ describe("buildCalendarEditFeature", () => {
       key: CALENDAR_EDIT_FEATURE_KEY,
       label: "Google Calendar (edit)",
       scopes: [CALENDAR_EVENTS_SCOPE],
+    });
+  });
+});
+
+describe("buildGmailFeature", () => {
+  it("builds the Gmail read feature with the given label", () => {
+    expect(buildGmailFeature("Gmail (read)")).toEqual({
+      provider: GOOGLE_PROVIDER_KEY,
+      key: "gmail",
+      label: "Gmail (read)",
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
     });
   });
 });

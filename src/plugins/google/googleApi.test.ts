@@ -7,6 +7,7 @@ import {
   isApiDisabled,
   NO_ACCESS_MESSAGE,
   parseGoogleJson,
+  readGoogleJson,
   UNEXPECTED_RESPONSE,
 } from "./googleApi.js";
 
@@ -118,6 +119,61 @@ describe("parseGoogleJson", () => {
       ok: false,
       error: UNEXPECTED_RESPONSE,
     });
+  });
+});
+
+describe("readGoogleJson", () => {
+  const schema = z.object({ name: z.string() });
+  let fetch: ReturnType<typeof vi.fn<ClackSdk["connections"]["fetch"]>>;
+  let sdk: Pick<ClackSdk, "connections">;
+
+  beforeEach(() => {
+    fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
+    sdk = { connections: { fetch } };
+  });
+
+  it("parses the body of a 200", async () => {
+    fetch.mockResolvedValueOnce(response('{"name":"Roadmap"}', 200));
+    const result = await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: true });
+    expect(result).toEqual({ ok: true, value: { name: "Roadmap" } });
+    expect(fetch).toHaveBeenCalledWith(CTX, "google", FILE_URL);
+  });
+
+  it("returns a fetch error as is", async () => {
+    fetch.mockResolvedValueOnce({ ok: false, error: "not connected" });
+    const result = await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: true });
+    expect(result).toEqual({ ok: false, error: "not connected" });
+  });
+
+  it("reports a body of the wrong shape as an unexpected response", async () => {
+    fetch.mockResolvedValueOnce(response('{"name":1}', 200));
+    const result = await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: true });
+    expect(result).toEqual({ ok: false, error: UNEXPECTED_RESPONSE });
+  });
+
+  it("forwards hideMissing to the fetch", async () => {
+    fetch.mockResolvedValueOnce(response("", 404));
+    const hidden = await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: true });
+    expect(hidden).toEqual({ ok: false, error: NO_ACCESS_MESSAGE });
+    fetch.mockResolvedValueOnce(response("", 404));
+    const shown = await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: false });
+    expect(shown).toEqual({ ok: false, error: googleStatusError(404) });
+  });
+
+  it("forwards forbidden to the fetch", async () => {
+    fetch.mockResolvedValueOnce(response("disabled", 403));
+    const result = await readGoogleJson(sdk, CTX, FILE_URL, schema, {
+      hideMissing: true,
+      forbidden: (body) => (body === "disabled" ? "API disabled" : undefined),
+    });
+    expect(result).toEqual({ ok: false, error: "API disabled" });
+  });
+
+  it("forwards init to the connection fetch", async () => {
+    fetch.mockResolvedValueOnce(response('{"name":"Roadmap"}', 200));
+    const init = { method: "POST" };
+    await readGoogleJson(sdk, CTX, FILE_URL, schema, { hideMissing: false, init });
+    expect(fetch).toHaveBeenCalledWith(CTX, "google", FILE_URL, init);
   });
 });
 

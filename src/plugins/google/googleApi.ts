@@ -58,6 +58,19 @@ export function parseGoogleJson<T>(body: string, schema: z.ZodType<T>): GoogleRe
   return { ok: true, value: parsed.data };
 }
 
+/** Fetch a Google API URL as the call's grant and parse its JSON body against `schema`. */
+export async function readGoogleJson<T>(
+  sdk: Pick<ClackSdk, "connections">,
+  ctx: unknown,
+  url: string,
+  schema: z.ZodType<T>,
+  options: Parameters<typeof fetchGoogle>[3],
+): Promise<GoogleResult<T>> {
+  const res = await fetchGoogle(sdk, ctx, url, options);
+  if (!res.ok) return res;
+  return parseGoogleJson(res.value, schema);
+}
+
 const DISABLED_REASONS = new Set(["SERVICE_DISABLED", "accessNotConfigured"]);
 
 const reasonsZod = z.array(z.object({ reason: z.string().optional() })).optional();

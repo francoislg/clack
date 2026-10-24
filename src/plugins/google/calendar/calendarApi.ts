@@ -1,7 +1,6 @@
-import type { z } from "zod";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { CALENDAR_API_URL } from "../constants.js";
-import { fetchGoogle, isApiDisabled, parseGoogleJson, type GoogleResult } from "../googleApi.js";
+import { fetchGoogle, isApiDisabled, readGoogleJson, type GoogleResult } from "../googleApi.js";
 import {
   calendarEventZod,
   calendarListEntryZod,
@@ -40,6 +39,8 @@ type FetchInit = Parameters<ClackSdk["connections"]["fetch"]>[3];
 const readForbidden = (body: string): string | undefined =>
   isApiDisabled(body) ? CALENDAR_API_DISABLED_MESSAGE : undefined;
 
+const READ_OPTIONS = { hideMissing: true, forbidden: readForbidden };
+
 const editForbidden = (body: string): string =>
   isApiDisabled(body) ? CALENDAR_API_DISABLED_MESSAGE : EVENT_PERMISSION_MESSAGE;
 
@@ -59,30 +60,17 @@ function jsonInit(method: string, body: unknown): FetchInit {
   };
 }
 
-async function readJson<T>(
-  sdk: Sdk,
-  ctx: unknown,
-  url: string,
-  schema: z.ZodType<T>,
-): Promise<GoogleResult<T>> {
-  const res = await fetchGoogle(sdk, ctx, url, { hideMissing: true, forbidden: readForbidden });
-  if (!res.ok) return res;
-  return parseGoogleJson(res.value, schema);
-}
-
 async function editJson(
   sdk: Sdk,
   ctx: unknown,
   url: string,
   init: FetchInit,
 ): Promise<GoogleResult<CalendarEvent>> {
-  const res = await fetchGoogle(sdk, ctx, url, {
+  return readGoogleJson(sdk, ctx, url, calendarEventZod, {
     hideMissing: true,
     forbidden: editForbidden,
     init,
   });
-  if (!res.ok) return res;
-  return parseGoogleJson(res.value, calendarEventZod);
 }
 
 /** The requester's calendar list (up to 250 entries). */
@@ -90,11 +78,12 @@ export async function listCalendars(
   sdk: Sdk,
   ctx: unknown,
 ): Promise<GoogleResult<{ calendars: CalendarListEntry[]; more: boolean }>> {
-  const res = await readJson(
+  const res = await readGoogleJson(
     sdk,
     ctx,
     `${CALENDAR_API_URL}/users/me/calendarList?maxResults=250`,
     calendarListZod,
+    READ_OPTIONS,
   );
   if (!res.ok) return res;
   return {
@@ -108,11 +97,12 @@ export async function getPrimaryTimeZone(
   sdk: Sdk,
   ctx: unknown,
 ): Promise<GoogleResult<string | undefined>> {
-  const res = await readJson(
+  const res = await readGoogleJson(
     sdk,
     ctx,
     `${CALENDAR_API_URL}/users/me/calendarList/primary`,
     calendarListEntryZod,
+    READ_OPTIONS,
   );
   if (!res.ok) return res;
   return { ok: true, value: res.value.timeZone };
@@ -125,7 +115,13 @@ export async function searchEvents(
   calendarId: string,
   params: URLSearchParams,
 ): Promise<GoogleResult<EventsList>> {
-  return readJson(sdk, ctx, `${calendarPath(calendarId)}/events?${params}`, eventsListZod);
+  return readGoogleJson(
+    sdk,
+    ctx,
+    `${calendarPath(calendarId)}/events?${params}`,
+    eventsListZod,
+    READ_OPTIONS,
+  );
 }
 
 /** One event of a calendar. */
@@ -135,7 +131,7 @@ export async function getEvent(
   calendarId: string,
   eventId: string,
 ): Promise<GoogleResult<CalendarEvent>> {
-  return readJson(sdk, ctx, eventPath(calendarId, eventId), calendarEventZod);
+  return readGoogleJson(sdk, ctx, eventPath(calendarId, eventId), calendarEventZod, READ_OPTIONS);
 }
 
 /** Busy intervals of the calendars `ids` between `timeMin` and `timeMax`. */
@@ -144,13 +140,11 @@ export async function queryFreeBusy(
   ctx: unknown,
   { timeMin, timeMax, ids }: { timeMin: string; timeMax: string; ids: string[] },
 ): Promise<GoogleResult<FreeBusy>> {
-  const res = await fetchGoogle(sdk, ctx, `${CALENDAR_API_URL}/freeBusy`, {
+  return readGoogleJson(sdk, ctx, `${CALENDAR_API_URL}/freeBusy`, freeBusyZod, {
     hideMissing: false,
     forbidden: readForbidden,
     init: jsonInit("POST", { timeMin, timeMax, items: ids.map((id) => ({ id })) }),
   });
-  if (!res.ok) return res;
-  return parseGoogleJson(res.value, freeBusyZod);
 }
 
 /** Create an event on a calendar. */

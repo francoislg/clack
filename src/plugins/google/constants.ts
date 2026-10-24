@@ -30,3 +30,11 @@ export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.e
 
 /** The Google Calendar API v3 base URL. */
 export const CALENDAR_API_URL = "https://www.googleapis.com/calendar/v3";
+
+/** The Gmail read feature key; core stores it as `google:gmail`. */
+export const GMAIL_FEATURE_KEY = "gmail";
+
+export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+
+/** The Gmail API v1 base URL for the requester's own mailbox. */
+export const GMAIL_API_URL = "https://gmail.googleapis.com/gmail/v1/users/me";

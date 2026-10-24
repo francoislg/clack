@@ -12,6 +12,11 @@ export const GOOGLE_DICTIONARY = {
     "label.create_event": "Creating calendar event {title}",
     "label.update_event": "Updating calendar event {title|eventId}",
     "label.delete_event": "Deleting calendar event {eventId}",
+    "feature.gmail": "Gmail (read)",
+    "label.search_gmail": "Searching Gmail for {query|from|messages}",
+    "label.get_email": "Reading email {messageId}",
+    "label.get_email_thread": "Reading email thread {threadId}",
+    "label.list_gmail_labels": "Listing Gmail labels",
     "owner.empty_domain":
       "The google plugin is enabled but `workspaceDomain` is empty in data/plugins/google/config.json, so it stays off.",
     "owner.invalid_config":
@@ -26,6 +31,7 @@ export const GOOGLE_DICTIONARY = {
     "what.ref_kind": "Google Docs link reference",
     "what.calendar_feature": "Google Calendar read connection feature",
     "what.calendar_edit_feature": "Google Calendar edit connection feature",
+    "what.gmail_feature": "Gmail read connection feature",
   },
   fr: {
     "feature.docs": "Google Docs (lecture)",
@@ -40,6 +46,11 @@ export const GOOGLE_DICTIONARY = {
     "label.create_event": "Création de l'événement {title}",
     "label.update_event": "Modification de l'événement {title|eventId}",
     "label.delete_event": "Suppression de l'événement {eventId}",
+    "feature.gmail": "Gmail (lecture)",
+    "label.search_gmail": "Recherche dans Gmail : {query|from|courriels}",
+    "label.get_email": "Lecture du courriel {messageId}",
+    "label.get_email_thread": "Lecture du fil de courriels {threadId}",
+    "label.list_gmail_labels": "Liste des libellés Gmail",
     "owner.empty_domain":
       "Le plugin google est activé, mais `workspaceDomain` est vide dans data/plugins/google/config.json : il reste désactivé.",
     "owner.invalid_config":
@@ -54,5 +65,6 @@ export const GOOGLE_DICTIONARY = {
     "what.ref_kind": "la référence de lien Google Docs",
     "what.calendar_feature": "la fonctionnalité de connexion Google Agenda (lecture)",
     "what.calendar_edit_feature": "la fonctionnalité de connexion Google Agenda (modification)",
+    "what.gmail_feature": "la fonctionnalité de connexion Gmail (lecture)",
   },
 };

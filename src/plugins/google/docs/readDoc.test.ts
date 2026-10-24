@@ -5,7 +5,8 @@ import { DRIVE_FILES_URL, GOOGLE_DOC_MIME_TYPE, GOOGLE_SHORTCUT_MIME_TYPE } from
 import { fetchDocumentTabs } from "./docsApi.js";
 import { renderTabs, renderWholeDoc, type RenderedTab } from "./docsMarkdown.js";
 import type { DocsTab } from "./docsSchema.js";
-import { buildOutline, PAGE_CHARS, pageOf, parseDocTab, selectPart } from "./docParts.js";
+import { buildOutline, parseDocTab, selectPart } from "./docParts.js";
+import { PAGE_CHARS, pageOf } from "../paging.js";
 import { NO_ACCESS_MESSAGE } from "../googleApi.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./readDoc.js";
 import { readArgs } from "./testHelpers.readArgs.js";
@@ -16,8 +17,11 @@ vi.mock("./docParts.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./docParts.js")>()),
   parseDocTab: vi.fn(),
   selectPart: vi.fn(),
-  pageOf: vi.fn(),
   buildOutline: vi.fn(),
+}));
+vi.mock("../paging.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../paging.js")>()),
+  pageOf: vi.fn(),
 }));
 
 const CTX = { sentinel: "turn-context" };
@@ -233,7 +237,7 @@ describe("read_doc", () => {
     vi.mocked(buildOutline).mockReturnValueOnce({ outline, note: "Outline note" });
     vi.mocked(pageOf).mockReturnValueOnce({
       ok: true,
-      value: { markdown: "page one", offset: 0, nextOffset: 8, totalChars: 13 },
+      value: { text: "page one", offset: 0, nextOffset: 8, totalChars: 13 },
     });
     const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
     expect(pageOf).toHaveBeenCalledWith(OVERVIEW.markdown, 0);
@@ -262,7 +266,7 @@ describe("read_doc", () => {
   it("pages the first tab when only an offset is given", async () => {
     vi.mocked(pageOf).mockReturnValueOnce({
       ok: true,
-      value: { markdown: "text", offset: 9, totalChars: 13 },
+      value: { text: "text", offset: 9, totalChars: 13 },
     });
     const result = await tool.handler(readArgs({ doc: DOC_ID, offset: 9 }), CTX);
     expect(pageOf).toHaveBeenCalledWith(OVERVIEW.markdown, 9);
@@ -286,7 +290,7 @@ describe("read_doc", () => {
     });
     vi.mocked(pageOf).mockReturnValueOnce({
       ok: true,
-      value: { markdown: GUIDE.markdown, offset: 0, totalChars: GUIDE.markdown.length },
+      value: { text: GUIDE.markdown, offset: 0, totalChars: GUIDE.markdown.length },
     });
     const result = await tool.handler(readArgs({ doc: DOC_LINK }), CTX);
     expect(parseDocTab).toHaveBeenCalledWith(DOC_LINK);
@@ -310,7 +314,7 @@ describe("read_doc", () => {
     });
     vi.mocked(pageOf).mockReturnValueOnce({
       ok: true,
-      value: { markdown: "page", offset: 5, nextOffset: 9, totalChars: 17 },
+      value: { text: "page", offset: 5, nextOffset: 9, totalChars: 17 },
     });
     const result = await tool.handler(readArgs({ doc: DOC_LINK, tab: "Guide", offset: 5 }), CTX);
     expect(selectPart).toHaveBeenCalledWith(TABS, { tab: "Guide", section: undefined });
@@ -334,7 +338,7 @@ describe("read_doc", () => {
     });
     vi.mocked(pageOf).mockReturnValueOnce({
       ok: true,
-      value: { markdown: "## Rollout", offset: 0, totalChars: 10 },
+      value: { text: "## Rollout", offset: 0, totalChars: 10 },
     });
     const result = await tool.handler(readArgs({ doc: DOC_ID, section: "Rollout" }), CTX);
     expect(selectPart).toHaveBeenCalledWith(TABS, { tab: undefined, section: "Rollout" });

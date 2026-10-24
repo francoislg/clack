@@ -11,7 +11,7 @@ import {
 const base: GoogleConfig = {
   enabled: true,
   workspaceDomain: "example.com",
-  features: { docs: true, calendar: false, calendarEdit: false },
+  features: { docs: true, calendar: false, calendarEdit: false, gmail: false },
 };
 
 describe("parseConfig", () => {
@@ -26,7 +26,7 @@ describe("parseConfig", () => {
       config: {
         enabled: true,
         workspaceDomain: "example.com",
-        features: { docs: false, calendar: false, calendarEdit: false },
+        features: { docs: false, calendar: false, calendarEdit: false, gmail: false },
       },
     });
   });
@@ -38,7 +38,7 @@ describe("parseConfig", () => {
       config: {
         enabled: false,
         workspaceDomain: "",
-        features: { docs: true, calendar: false, calendarEdit: false },
+        features: { docs: true, calendar: false, calendarEdit: false, gmail: false },
       },
     });
   });
@@ -49,7 +49,25 @@ describe("parseConfig", () => {
       docs: true,
       calendar: false,
       calendarEdit: false,
+      gmail: false,
     });
+  });
+
+  it("defaults features.gmail to false and keeps the other flags when omitted", () => {
+    const result = parseConfig(
+      JSON.stringify({ enabled: true, features: { docs: false, calendar: true } }),
+    );
+    expect(result.ok && result.config.features).toEqual({
+      docs: false,
+      calendar: true,
+      calendarEdit: false,
+      gmail: false,
+    });
+  });
+
+  it("parses features.gmail true", () => {
+    const result = parseConfig(JSON.stringify({ enabled: true, features: { gmail: true } }));
+    expect(result.ok && result.config.features.gmail).toBe(true);
   });
 
   it("parses features.calendar true", () => {
@@ -96,7 +114,7 @@ describe("loadConfig", () => {
       config: {
         enabled: true,
         workspaceDomain: "acme.io",
-        features: { docs: true, calendar: false, calendarEdit: false },
+        features: { docs: true, calendar: false, calendarEdit: false, gmail: false },
       },
     });
   });
@@ -129,5 +147,9 @@ describe("sameConfig", () => {
     expect(sameConfig(base, { ...base, features: { ...base.features, calendarEdit: true } })).toBe(
       false,
     );
+  });
+
+  it("returns false when features.gmail differs", () => {
+    expect(sameConfig(base, { ...base, features: { ...base.features, gmail: true } })).toBe(false);
   });
 });

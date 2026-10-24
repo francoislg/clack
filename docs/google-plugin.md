@@ -5,9 +5,9 @@ The bundled `google` plugin lets each user connect their own Google account so C
 ## Google Cloud setup
 
 1. Create or pick a Google Cloud project (`<project>`).
-2. Enable the Google Drive API and the Google Docs API, and the Google Calendar API when a Calendar feature is on.
+2. Enable the Google Drive API and the Google Docs API, the Google Calendar API when a Calendar feature is on, and the Gmail API when the Gmail feature is on.
 3. Configure the OAuth consent screen as **Internal**. An internal app needs no Google verification for the restricted `drive.readonly` scope.
-4. Add the scopes `openid`, `email` and `https://www.googleapis.com/auth/drive.readonly`. For Calendar, add the read scopes `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.freebusy`, and the edit scope `https://www.googleapis.com/auth/calendar.events`.
+4. Add the scopes `openid`, `email` and `https://www.googleapis.com/auth/drive.readonly`. For Calendar, add the read scopes `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.freebusy`, and the edit scope `https://www.googleapis.com/auth/calendar.events`. For Gmail, add `https://www.googleapis.com/auth/gmail.readonly`. `gmail.readonly` is a Google restricted scope: an Internal app (Workspace users only) needs no verification, while an External app needs Google's security assessment.
 5. Create an OAuth client of type **Desktop app**. A Desktop app client accepts the `http://127.0.0.1` loopback redirect Clack uses.
 
 ## Workspace admin
@@ -33,13 +33,13 @@ Add `"google"` to `plugins` in `data/config.json`. On first load the plugin seed
 {
   "enabled": false,
   "workspaceDomain": "",
-  "features": { "docs": true, "calendar": false, "calendarEdit": false }
+  "features": { "docs": true, "calendar": false, "calendarEdit": false, "gmail": false }
 }
 ```
 
 Set `enabled` to `true` and `workspaceDomain` to your Workspace domain, for example `"example.com"`. Saving the file soft-restarts the plugins.
 
-Each feature registers on its own: `docs` (Google Docs (read)), `calendar` (Google Calendar (read)) and `calendarEdit` (Google Calendar (edit)). Users then tick the ones they want when they connect.
+Each feature registers on its own: `docs` (Google Docs (read)), `calendar` (Google Calendar (read)), `calendarEdit` (Google Calendar (edit)) and `gmail` (Gmail (read)); `calendar`, `calendarEdit` and `gmail` are off by default. Users then tick the ones they want when they connect.
 
 - An empty `workspaceDomain`, or a file that can't load, keeps the plugin off and shows the error under Status > Plugins in the Home Tab.
 - An invalid file is ignored, the loaded config keeps running, and the owner gets a DM.
@@ -86,7 +86,26 @@ With Google Calendar (edit), `create_event`, `update_event` and `delete_event` c
 - **Attendees** are given as emails or Slack users, resolved by Slack profile email; anyone unresolved is refused, never guessed.
 - **Invitations:** Google emails attendees only when the call passes `notify: true`, which Claude sets only when the user asks to send invitations or updates. Every result says whether guests were notified.
 
-A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches and Calendar data are never shared: every Calendar call uses the asking user's own connection. When Clack replies without being asked directly (auto-respond, scheduled runs), it says the feature works when the person asks Clack directly. Results are not stored in sessions or transcripts, and anything Clack posts from a Doc is visible where it posts. Disconnect, in the Edit modal, revokes the token at Google after a confirmation.
+With Gmail (read):
+
+- `search_gmail` searches the user's mailbox, newest first, up to 25 messages (default 10). Its filters:
+  - `query`: Gmail search syntax, for example `invoice OR receipt`;
+  - `from`, `to`, `subject`;
+  - `after` / `before`: RFC 3339 with an offset, or `YYYY-MM-DD` read as midnight UTC;
+  - `label`: a label name or id from `list_gmail_labels`;
+  - `unread`, `hasAttachment`, `inInbox`;
+  - `includeSpamTrash`: Spam and Trash are left out unless asked.
+
+  Each hit has its id, thread id, from, to, cc, subject, date, snippet, label names and whether it is unread.
+- `get_email` reads one message: headers, labels, its body as text (the text part, or the HTML part converted to text), and each attachment's name, type and size. Attachment content is never read. A long body comes in 50,000-character pages: pass the returned `nextOffset` as `offset`.
+- `get_email_thread` reads a conversation oldest first, each message under a header line, with quoted earlier messages removed from each reply; paged the same way.
+- `list_gmail_labels` lists the user's labels, each with its id, name and whether it is a system or user label.
+
+Gmail is read-only: nothing sends, drafts, labels, archives or deletes mail.
+
+**Prompt injection:** anyone can send mail, so a message can contain text written to steer Claude. Every Gmail result marks senders, subjects, snippets, bodies and attachment names as the senders' text, to be treated as data, and the Gmail tools can't write. Other tools available in the same turn (for example Calendar edit or posting to a channel) stay reachable, so this marking is advisory, not a sandbox.
+
+A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches, Calendar and Gmail data are never shared: every Calendar or Gmail call uses the asking user's own connection. When Clack replies without being asked directly (auto-respond, scheduled runs), it says the feature works when the person asks Clack directly. Results are not stored in sessions or transcripts, and anything Clack posts from a Doc is visible where it posts. Disconnect, in the Edit modal, revokes the token at Google after a confirmation.
 
 ## Troubleshooting
 
@@ -95,5 +114,6 @@ A Doc read with `read_doc` stays readable in that thread: later turns, whoever a
 - "not found or you don't have access": the user can't open that Doc.
 - "The Google Docs API is not enabled for this deployment's Google Cloud project": enable the Google Docs API in the project that owns the OAuth client (see [Google Cloud setup](#google-cloud-setup), step 2).
 - "The Google Calendar API is not enabled for this deployment's Google Cloud project": enable the Google Calendar API in the same project.
+- "The Gmail API is not enabled for this deployment's Google Cloud project": enable the Gmail API in the same project.
 - "You don't have permission to change this event": the user can see the event but not edit it (for example, someone else's meeting).
 - `read_doc` reads only Google Docs, not Sheets, Slides or PDFs; search finds those and returns their links.

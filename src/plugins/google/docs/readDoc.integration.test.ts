@@ -10,7 +10,7 @@ import {
 import { DOCS_API_DISABLED_MESSAGE } from "./docsApi.js";
 import { renderTabs } from "./docsMarkdown.js";
 import type { DocsTab, StructuralElement } from "./docsSchema.js";
-import { PAGE_CHARS } from "./docParts.js";
+import { PAGE_CHARS } from "../paging.js";
 import { createReadDocTool } from "./readDoc.js";
 import { readArgs } from "./testHelpers.readArgs.js";
 

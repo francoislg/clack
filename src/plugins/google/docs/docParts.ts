@@ -1,6 +1,5 @@
 import type { RenderedHeading, RenderedTab } from "./docsMarkdown.js";
 
-export const PAGE_CHARS = 50_000;
 export const MAX_OUTLINE_HEADINGS = 300;
 const MAX_LISTED_HEADINGS = 50;
 
@@ -115,33 +114,6 @@ export function selectPart(
   return {
     ok: true,
     value: { tab, section: heading, markdown: tab.markdown.slice(heading.start, heading.end) },
-  };
-}
-
-export interface Page {
-  markdown: string;
-  offset: number;
-  nextOffset?: number;
-  totalChars: number;
-}
-
-export function pageOf(markdown: string, offset: number): PartResult<Page> {
-  const totalChars = markdown.length;
-  if (offset > totalChars || (offset === totalChars && totalChars > 0)) {
-    return {
-      ok: false,
-      error: `Offset ${offset} is past the end of this part (${totalChars} characters).`,
-    };
-  }
-  if (offset + PAGE_CHARS >= totalChars) {
-    return { ok: true, value: { markdown: markdown.slice(offset), offset, totalChars } };
-  }
-  const limit = offset + PAGE_CHARS;
-  const cut = markdown.lastIndexOf("\n", limit - 1);
-  const end = cut > offset ? cut + 1 : limit;
-  return {
-    ok: true,
-    value: { markdown: markdown.slice(offset, end), offset, nextOffset: end, totalChars },
   };
 }
 

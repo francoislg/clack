@@ -11,19 +11,25 @@ import {
   CALENDAR_EDIT_FEATURE_KEY,
   CALENDAR_FEATURE_KEY,
   DOCS_FEATURE_KEY,
+  GMAIL_FEATURE_KEY,
   GOOGLE_PROVIDER_KEY,
 } from "./constants.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./docs/readDoc.js";
 import { createSearchDriveTool } from "./docs/searchDrive.js";
+import { createGetEmailTool } from "./gmail/tools/getEmail.js";
+import { createGetEmailThreadTool } from "./gmail/tools/getEmailThread.js";
+import { createListGmailLabelsTool } from "./gmail/tools/listGmailLabels.js";
+import { createSearchGmailTool } from "./gmail/tools/searchGmail.js";
 import { GOOGLE_DICTIONARY } from "./i18n.js";
 import {
   buildCalendarEditFeature,
   buildCalendarFeature,
   buildDocsFeature,
+  buildGmailFeature,
   buildGoogleProvider,
 } from "./provider.js";
 
-/** Lets users connect their Google account to search Drive, read Google Docs, and read and edit their Google Calendar. */
+/** Lets users connect their Google account to search Drive, read Google Docs, read and edit their Google Calendar, and read their Gmail. */
 export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary(GOOGLE_DICTIONARY);
   const loaded = await loadConfig(sdk);
@@ -46,6 +52,7 @@ export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
   if (config.features.docs) registerDocs(sdk);
   if (config.features.calendar) registerCalendar(sdk);
   if (config.features.calendarEdit) registerCalendarEdit(sdk);
+  if (config.features.gmail) registerGmail(sdk);
 };
 
 function registerDocs(sdk: ClackSdk): void {
@@ -114,6 +121,25 @@ function registerCalendarEdit(sdk: ClackSdk): void {
   });
 }
 
+function registerGmail(sdk: ClackSdk): void {
+  const feature = sdk.registerConnectionFeature(buildGmailFeature(sdk.t("feature.gmail")));
+  if (!feature.ok) {
+    reportRefused(sdk, "what.gmail_feature", feature.error);
+    return;
+  }
+  const requires = { connection: { provider: GOOGLE_PROVIDER_KEY, feature: GMAIL_FEATURE_KEY } };
+  sdk.registerTool("member", createListGmailLabelsTool(sdk), sdk.t("label.list_gmail_labels"), {
+    requires,
+  });
+  sdk.registerTool("member", createSearchGmailTool(sdk), sdk.t("label.search_gmail"), {
+    requires,
+  });
+  sdk.registerTool("member", createGetEmailTool(sdk), sdk.t("label.get_email"), { requires });
+  sdk.registerTool("member", createGetEmailThreadTool(sdk), sdk.t("label.get_email_thread"), {
+    requires,
+  });
+}
+
 function reportRefused(
   sdk: ClackSdk,
   what:
@@ -121,7 +147,8 @@ function reportRefused(
     | "what.feature"
     | "what.ref_kind"
     | "what.calendar_feature"
-    | "what.calendar_edit_feature",
+    | "what.calendar_edit_feature"
+    | "what.gmail_feature",
   error: string,
 ): void {
   sdk.error(sdk.t("owner.registration_refused", { what: sdk.t(what), error }));

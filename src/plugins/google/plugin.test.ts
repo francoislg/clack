@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestClackSdk, NoopFileWatcher } from "../../plugins-sdk/testHelpers.js";
 import { GOOGLE_DOC_URL_PATTERN } from "./docs/readDoc.js";
 import { googlePlugin } from "./index.js";
-import { buildCalendarEditFeature, buildCalendarFeature, buildGoogleProvider } from "./provider.js";
+import {
+  buildCalendarEditFeature,
+  buildCalendarFeature,
+  buildGmailFeature,
+  buildGoogleProvider,
+} from "./provider.js";
 
 function configText(config: unknown): string {
   return JSON.stringify(config);
@@ -181,6 +186,18 @@ describe("google plugin load", () => {
       expect(ctx.harvest().tools).toEqual([]);
     });
 
+    it("records the error and registers no tools when the gmail feature is refused", async () => {
+      ctx = setup(configText({ ...ENABLED, features: { docs: false, gmail: true } }));
+      ctx.spies.registerConnectionFeature.mockReturnValue({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not register its Gmail read connection feature: bad feature",
+      );
+      expect(ctx.harvest().tools).toEqual([]);
+    });
+
     it("records the error and keeps the tools when the ref kind is refused", async () => {
       ctx.spies.registerRefKind.mockReturnValue({ ok: false, error: "bad kind" });
 
@@ -284,17 +301,62 @@ describe("google plugin load", () => {
     });
   });
 
+  describe("enabled with only gmail on", () => {
+    beforeEach(() => {
+      ctx = setup(
+        configText({
+          ...ENABLED,
+          features: { docs: false, calendar: false, calendarEdit: false, gmail: true },
+        }),
+      );
+    });
+
+    it("registers the gmail feature and its tools without sharing or a ref kind", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(1);
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(
+        buildGmailFeature("Gmail (read)"),
+      );
+      const tools = ctx.harvest().tools;
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "list_gmail_labels",
+        "search_gmail",
+        "get_email",
+        "get_email_thread",
+      ]);
+      for (const tool of tools) {
+        expect(tool.requiresConnection).toEqual(
+          expect.objectContaining({ provider: "google", feature: "google:gmail" }),
+        );
+        expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+      }
+      expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
+    });
+
+    it("maps search_gmail to its label", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().toolMappings.get("search_gmail")).toBe(
+        "Searching Gmail for {query|from|messages}",
+      );
+    });
+  });
+
   describe("enabled with every feature on", () => {
     beforeEach(() => {
       ctx = setup(
-        configText({ ...ENABLED, features: { docs: true, calendar: true, calendarEdit: true } }),
+        configText({
+          ...ENABLED,
+          features: { docs: true, calendar: true, calendarEdit: true, gmail: true },
+        }),
       );
     });
 
     it("registers every tool, docs first", async () => {
       await googlePlugin(ctx.sdk);
 
-      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(3);
+      expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(4);
       expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual([
         "search_drive",
         "read_doc",
@@ -305,6 +367,10 @@ describe("google plugin load", () => {
         "create_event",
         "update_event",
         "delete_event",
+        "list_gmail_labels",
+        "search_gmail",
+        "get_email",
+        "get_email_thread",
       ]);
     });
   });
@@ -312,7 +378,10 @@ describe("google plugin load", () => {
   describe("enabled with every feature off", () => {
     beforeEach(() => {
       ctx = setup(
-        configText({ ...ENABLED, features: { docs: false, calendar: false, calendarEdit: false } }),
+        configText({
+          ...ENABLED,
+          features: { docs: false, calendar: false, calendarEdit: false, gmail: false },
+        }),
       );
     });
 

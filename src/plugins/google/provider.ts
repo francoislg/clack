@@ -8,6 +8,8 @@ import {
   CALENDAR_FREEBUSY_SCOPE,
   DOCS_FEATURE_KEY,
   DRIVE_READONLY_SCOPE,
+  GMAIL_FEATURE_KEY,
+  GMAIL_READONLY_SCOPE,
   GOOGLE_PROVIDER_KEY,
 } from "./constants.js";
 
@@ -38,7 +40,7 @@ export function buildGoogleProvider(workspaceDomain: string): ProviderSpec {
         { claim: "email_verified", equals: true },
       ],
     },
-    apiHosts: ["www.googleapis.com", "docs.googleapis.com"],
+    apiHosts: ["www.googleapis.com", "docs.googleapis.com", "gmail.googleapis.com"],
   };
 }
 
@@ -73,5 +75,15 @@ export function buildCalendarEditFeature(label: string): FeatureSpec {
     key: CALENDAR_EDIT_FEATURE_KEY,
     label,
     scopes: [CALENDAR_EVENTS_SCOPE],
+  };
+}
+
+/** Builds the Gmail read feature with the given label. */
+export function buildGmailFeature(label: string): FeatureSpec {
+  return {
+    provider: GOOGLE_PROVIDER_KEY,
+    key: GMAIL_FEATURE_KEY,
+    label,
+    scopes: [GMAIL_READONLY_SCOPE],
   };
 }
