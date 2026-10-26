@@ -1407,15 +1407,12 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
       // --- Normal response path ---
       const blocks: Block[] | undefined =
         "blocks" in args && Array.isArray(args.blocks) ? (args.blocks as Block[]) : undefined;
-      const actions = "actions" in args ? args.actions : undefined;
+      // Skip-enabled schemas serve `actions` as optional, so an answer without it is valid:
+      // rejecting it would cost a full retry turn for the same blocks plus `actions: []`.
+      const actions = ("actions" in args ? args.actions : undefined) ?? [];
       if (!blocks || blocks.length === 0) {
         return recordError(recorder, args, {
           error: "blocks is required with at least 1 item when not skipping.",
-        });
-      }
-      if (!actions) {
-        return recordError(recorder, args, {
-          error: "actions is required when not skipping.",
         });
       }
 

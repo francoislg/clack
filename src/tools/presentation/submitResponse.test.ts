@@ -1933,6 +1933,20 @@ describe("createSubmitResponseTool", () => {
       assert.equal(deliver.mock.calls.length, 0);
     });
 
+    it("delivers an answer that omits the optional `actions` as one with no actions", async () => {
+      const deliver = vi.fn(async () => ({ ok: true as const }));
+      const deps = makeDeps({ deliver, allowSkip: true });
+      const result = await callToolRaw(deps, {
+        blocks: [{ type: "section", text: { type: "mrkdwn", text: "The build is green." } }],
+      });
+
+      assert.notEqual(result.isError, true);
+      const parsed = parseToolResult(result);
+      assert.equal(parsed.success, true);
+      assert.equal(parsed.actionsCount, 0);
+      assert.equal(deliver.mock.calls.length, 1);
+    });
+
     it("rejects skip with wrong message", async () => {
       const deps = makeDeps({ allowSkip: true });
       const result = await callToolRaw(deps, {
