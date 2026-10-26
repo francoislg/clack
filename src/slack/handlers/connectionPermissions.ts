@@ -15,7 +15,6 @@ import {
   CALLBACK_CONNECTION_PERMISSIONS,
   buildPermissionsModal,
   parsePermissionsSubmission,
-  permissionBlockId,
   readPermissionsMetadata,
   type FeatureSection,
   type PermissionRow,
@@ -107,15 +106,18 @@ export function registerConnectionPermissionHandlers(
 
   app.view<ViewSubmitAction>(CALLBACK_CONNECTION_PERMISSIONS, async ({ ack, body, client }) => {
     let acked = false;
-    let firstBlockId = "";
     const ackOnce = async (...args: Parameters<typeof ack>): Promise<void> => {
       acked = true;
       await ack(...args);
     };
+    // Slack shows a submission error only on a block of the submitted view.
+    const errorBlockId = body.view.blocks.find((block) => block.type === "input")?.block_id;
+    const failWith = (message: string) =>
+      errorBlockId
+        ? ackOnce({ response_action: "errors", errors: { [errorBlockId]: message } })
+        : ackOnce();
     try {
       const userId = body.user.id;
-      const failWith = (message: string) =>
-        ackOnce({ response_action: "errors", errors: { [firstBlockId]: message } });
       const metadata = readPermissionsMetadata(body.view.private_metadata);
       if (!metadata) {
         logger.warn("connections: permissions modal submitted with unreadable metadata");
@@ -128,7 +130,6 @@ export function registerConnectionPermissionHandlers(
         ...row,
         stored: metadata.opened[row.permission.id],
       }));
-      firstBlockId = rows[0] ? permissionBlockId(rows[0].permission.id) : "";
 
       if (!(await deps.isAdmin(userId))) {
         logger.warn(`connections: ${userId} attempted to save permissions without admin rights`);
@@ -158,12 +159,7 @@ export function registerConnectionPermissionHandlers(
       }
     } catch (error) {
       logger.error(`Error saving connection permissions: ${errorMessage(error)}`);
-      if (!acked) {
-        await ackOnce({
-          response_action: "errors",
-          errors: { [firstBlockId]: t("connections.permissions.save_failed") },
-        });
-      }
+      if (!acked) await failWith(t("connections.permissions.save_failed"));
     }
   });
 }

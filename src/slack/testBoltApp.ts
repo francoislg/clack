@@ -101,13 +101,14 @@ export function createBlockActionArgs(
 
 /**
  * A complete set of listener arguments for a view-submission handler, typed as Bolt types them.
- * `values` supplies the block/action state a test cares about; every other Bolt-required field
- * on the view and body gets a plausible literal.
+ * `values` supplies the block/action state and `blocks` the view's blocks a test cares about;
+ * every other Bolt-required field on the view and body gets a plausible literal.
  */
 export function createViewSubmitArgs(
   opts: {
     callbackId?: string;
     values?: ViewOutput["state"]["values"];
+    blocks?: ViewOutput["blocks"];
     privateMetadata?: string;
     userId?: string;
     client?: MockSlackClient;
@@ -121,7 +122,7 @@ export function createViewSubmitArgs(
     bot_id: "B_TEST",
     title: { type: "plain_text", text: "Test" },
     type: "modal",
-    blocks: [],
+    blocks: opts.blocks ?? [],
     close: null,
     submit: null,
     state: { values: opts.values ?? {} },

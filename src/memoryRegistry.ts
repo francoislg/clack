@@ -5,6 +5,7 @@ import { logger } from "./logger.js";
 import { fileExists } from "./fs.js";
 import type { JsonObject, JsonValue } from "./config.js";
 import { createRecordStore } from "./state/resilientStore.js";
+import { createWriteChain } from "./state/writeChain.js";
 
 // ============================================================================
 // Dependency Injection
@@ -243,7 +244,7 @@ export function clearBeforeExpireHooks(): void {
 // (remember/recall tools) and plugins (namespace merges) can't lose updates. The archive store
 // shares this chain (it lives in this module) so an `archive` op's active-removal and
 // archive-write happen in one serialized closure — that is what makes the cross-store move atomic.
-let writeChain: Promise<void> = Promise.resolve();
+let serialize = createWriteChain();
 
 function getStateDir(): string {
   return resolve(process.cwd(), "data", "state");
@@ -297,15 +298,6 @@ export async function loadArchiveStore(): Promise<ArchiveStore> {
 
 async function persistArchive(store: ArchiveStore): Promise<void> {
   await archStore.save(store);
-}
-
-function serialize<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writeChain.then(fn, fn);
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
 }
 
 function nowIso(): string {
@@ -640,5 +632,5 @@ export async function pruneExpired(now: Date = deps.now()): Promise<string[]> {
 export function clearMemoryCache(): void {
   memStore.clearCache();
   archStore.clearCache();
-  writeChain = Promise.resolve();
+  serialize = createWriteChain();
 }

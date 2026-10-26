@@ -107,11 +107,23 @@ function viewHandler(id: string = CALLBACK_CONNECTION_PERMISSIONS) {
 
 const OPENED_EMPTY = JSON.stringify({ provider: "google", opened: {} });
 
-function submitArgs(whereValue: string) {
+const SUBMITTED_BLOCKS = [
+  "perm:google:calendar/where",
+  "perm:google:min-role",
+  "perm:google:calendar-edit/where",
+].map((blockId) => ({
+  type: "input",
+  block_id: blockId,
+  label: { type: "plain_text", text: blockId },
+  element: { type: "static_select", action_id: "value" },
+}));
+
+function submitArgs(whereValue: string, blocks: typeof SUBMITTED_BLOCKS = SUBMITTED_BLOCKS) {
   return createViewSubmitArgs({
     callbackId: CALLBACK_CONNECTION_PERMISSIONS,
     privateMetadata: OPENED_EMPTY,
     userId: "U_ADMIN",
+    blocks,
     values: {
       "perm:google:calendar-edit/where": {
         value: {
@@ -274,10 +286,33 @@ describe("permissions modal submission", () => {
     expect(args.ack).toHaveBeenCalledTimes(1);
     expect(args.ack).toHaveBeenCalledWith({
       response_action: "errors",
-      errors: { "": t("connections.permissions.save_failed") },
+      errors: { "perm:google:calendar/where": t("connections.permissions.save_failed") },
     });
     expect(error).toHaveBeenCalledWith("Error saving connection permissions: unreadable");
     expect(deps.savePermissionChanges).not.toHaveBeenCalled();
+  });
+
+  it("attaches a failure to the submitted view's first input, whatever the registry now holds", async () => {
+    deps.listFeatures.mockReturnValue([]);
+    deps.isAdmin.mockResolvedValue(false);
+    const args = submitArgs("dm");
+
+    await viewHandler()(args);
+
+    expect(args.ack).toHaveBeenCalledWith({
+      response_action: "errors",
+      errors: { "perm:google:calendar/where": t("connections.permissions.not_admin") },
+    });
+  });
+
+  it("acks plainly when the submitted view has no input to attach a failure to", async () => {
+    deps.isAdmin.mockResolvedValue(false);
+    const args = submitArgs("dm", []);
+
+    await viewHandler()(args);
+
+    expect(args.ack).toHaveBeenCalledTimes(1);
+    expect(args.ack).toHaveBeenCalledWith();
   });
 
   it("diffs against the values the modal opened with, not a concurrent edit", async () => {

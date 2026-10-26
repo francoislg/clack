@@ -489,12 +489,13 @@ export function connectionToolVerdict(
   if (!feature || !deps.connectionsEnabled()) return { kind: "absent" };
   const providerLabel = providerLabelFor(feature, deps);
   if (access.requesterId === null) return { kind: "absent" };
+  const stubName = `connect_${feature.provider}_${feature.key}`;
   const denial = access.deniedFeatures.get(featureId);
   if (denial) {
     if (access.addressed) {
       return {
         kind: "stub",
-        stubName: `connect_${feature.provider}_${feature.key}`,
+        stubName,
         message: `${denial.reason} Tell the user; connecting or reconnecting won't change this, but an admin can change ${feature.label}'s permissions from the Connected accounts section of Clack's Home Tab.`,
       };
     }
@@ -509,7 +510,7 @@ export function connectionToolVerdict(
     );
     return {
       kind: "stub",
-      stubName: `connect_${feature.provider}_${feature.key}`,
+      stubName,
       message: `${reason} Tell them they can connect, reconnect or add ${feature.label} from the Connected accounts section of Clack's Home Tab, then ask again.${sharedSuffix}`,
     };
   }

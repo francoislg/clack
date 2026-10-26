@@ -49,6 +49,8 @@ interface CommonOptions<T> {
   deps?: ResilientStoreDeps;
   /** Write the corrupt-file snapshot with `deps.writeFile` instead of `node:fs` (e.g. to keep a file mode). */
   snapshotWithDepsWriter?: boolean;
+  /** Keep the previous entries in memory when a frozen file refuses a write. */
+  rollbackRefusedSave?: boolean;
 }
 
 export interface ArrayStoreHandle<T> {
@@ -94,6 +96,20 @@ export function createArrayStore<T>(
     });
   }
 
+  /** Caches `next` and writes it, restoring the previous cache when the write fails. */
+  async function commit(next: { valid: T[]; quarantine: QuarantineItem[] }): Promise<boolean> {
+    const previous = cache;
+    cache = next;
+    try {
+      const written = await persist(next.valid, next.quarantine);
+      if (!written && opts.rollbackRefusedSave) cache = previous;
+      return written;
+    } catch (err) {
+      cache = previous;
+      throw err;
+    }
+  }
+
   async function ensureLoaded(): Promise<{ valid: T[]; quarantine: QuarantineItem[] }> {
     if (cache) return cache;
     const result = await loadResilientCollection<T>({
@@ -128,16 +144,14 @@ export function createArrayStore<T>(
       if (!outcome.ok || outcome.entry === undefined || outcome.remaining === undefined) {
         return { ok: false, error: outcome.error };
       }
-      cache = { valid: [...state.valid, outcome.entry], quarantine: outcome.remaining };
-      await persist(cache.valid, cache.quarantine);
+      await commit({ valid: [...state.valid, outcome.entry], quarantine: outcome.remaining });
       return { ok: true };
     },
     remove: async (key) => {
       const state = await ensureLoaded();
       const remaining = deleteQuarantinedEntry(state.quarantine, key);
       if (remaining === null) return false;
-      cache = { valid: state.valid, quarantine: remaining };
-      await persist(cache.valid, cache.quarantine);
+      await commit({ valid: state.valid, quarantine: remaining });
       return true;
     },
     isFrozen: () => isFrozen(opts.getPath()),
@@ -147,8 +161,7 @@ export function createArrayStore<T>(
     load: async () => (await ensureLoaded()).valid,
     save: async (items) => {
       const state = await ensureLoaded();
-      cache = { valid: items, quarantine: state.quarantine };
-      return persist(items, state.quarantine);
+      return commit({ valid: items, quarantine: state.quarantine });
     },
     clearCache: () => {
       cache = null;
@@ -170,6 +183,23 @@ export function createRecordStore<T>(opts: CommonOptions<T>): RecordStoreHandle<
       fileExists: deps.fileExists,
       mkdir: deps.mkdir,
     });
+  }
+
+  /** Caches `next` and writes it, restoring the previous cache when the write fails. */
+  async function commit(next: {
+    valid: Record<string, T>;
+    quarantine: QuarantineItem[];
+  }): Promise<boolean> {
+    const previous = cache;
+    cache = next;
+    try {
+      const written = await persist(next.valid, next.quarantine);
+      if (!written && opts.rollbackRefusedSave) cache = previous;
+      return written;
+    } catch (err) {
+      cache = previous;
+      throw err;
+    }
   }
 
   async function ensureLoaded(): Promise<{
@@ -206,16 +236,17 @@ export function createRecordStore<T>(opts: CommonOptions<T>): RecordStoreHandle<
       if (!outcome.ok || outcome.entry === undefined || outcome.remaining === undefined) {
         return { ok: false, error: outcome.error };
       }
-      cache = { valid: { ...state.valid, [key]: outcome.entry }, quarantine: outcome.remaining };
-      await persist(cache.valid, cache.quarantine);
+      await commit({
+        valid: { ...state.valid, [key]: outcome.entry },
+        quarantine: outcome.remaining,
+      });
       return { ok: true };
     },
     remove: async (key) => {
       const state = await ensureLoaded();
       const remaining = deleteQuarantinedEntry(state.quarantine, key);
       if (remaining === null) return false;
-      cache = { valid: state.valid, quarantine: remaining };
-      await persist(cache.valid, cache.quarantine);
+      await commit({ valid: state.valid, quarantine: remaining });
       return true;
     },
     isFrozen: () => isFrozen(opts.getPath()),
@@ -225,8 +256,7 @@ export function createRecordStore<T>(opts: CommonOptions<T>): RecordStoreHandle<
     load: async () => (await ensureLoaded()).valid,
     save: async (entries) => {
       const state = await ensureLoaded();
-      cache = { valid: entries, quarantine: state.quarantine };
-      return persist(entries, state.quarantine);
+      return commit({ valid: entries, quarantine: state.quarantine });
     },
     clearCache: () => {
       cache = null;

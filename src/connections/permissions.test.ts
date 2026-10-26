@@ -183,6 +183,20 @@ describe("connection permissions", () => {
     ]);
   });
 
+  it("registers a plugin conversation permission evaluated like the built-in Where", () => {
+    const permission = registeredSecond({
+      type: "conversation",
+      key: "extra-where",
+      label: "Extra where",
+      features: ["calendar-edit"],
+      default: "dm",
+    });
+    expect(permission).toMatchObject({ id: "google:extra-where", defaultValue: "dm" });
+    expect(evaluatePermission(permission, "dm", facts({ conversation: "channel" }), "Cal")).toEqual(
+      { allowed: false, reason: "Cal only works in a DM with Clack." },
+    );
+  });
+
   it("returns no permissions for an unregistered feature", () => {
     expect(permissionsForFeature("google:nope", deps)).toEqual([]);
   });
@@ -352,6 +366,19 @@ describe("connection permissions", () => {
       );
     });
 
+    it("denies an async evaluator and absorbs its rejection", async () => {
+      const rejection = Promise.reject(new Error("late boom"));
+      const permission: RegisteredPermission = {
+        ...registeredSecond(booleanSpec(() => ({ allowed: true }))),
+        evaluate: () => rejection,
+      };
+      expect(evaluatePermission(permission, true, facts(), "Cal")).toEqual({ allowed: false });
+      expect(logger.warn).toHaveBeenCalledWith(
+        '[connections] Permission "google:external" evaluator failed: returned a promise; it must be synchronous',
+      );
+      await expect(rejection).rejects.toThrow("late boom");
+    });
+
     it("denies when the evaluator returns garbage", () => {
       const permission: RegisteredPermission = {
         ...registeredSecond(booleanSpec(() => ({ allowed: true }))),
@@ -416,6 +443,16 @@ describe("connection permissions", () => {
         "google:flag": true,
         "google:channels": ["C1", "C2"],
       });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(
+        '[connections] Ignoring stored value of permission "google:number": not a permission value; using its default',
+      );
+    });
+
+    it("warns once for the same dropped value", () => {
+      toStoredPermissionValues({ "google:number": { value: 3 } });
+      toStoredPermissionValues({ "google:number": { value: 3 } });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
   });
 });

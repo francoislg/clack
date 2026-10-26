@@ -97,6 +97,26 @@ describe("createArrayStore", () => {
     expect(await descriptor.remove("bad")).toBe(true);
     expect(await descriptor.getSummaries()).toHaveLength(0);
   });
+
+  it("keeps the previous entries in memory when a save's write throws", async () => {
+    const { deps } = makeFakeFs({ [PATH]: JSON.stringify({ rules: [good("a")] }) });
+    const store = createArrayStore<Entry>({
+      storeId: "s3",
+      label: "store three",
+      getPath: () => PATH,
+      collectionKey: "rules",
+      entrySchema: entryZod,
+      deps: {
+        ...deps,
+        writeFile: async () => {
+          throw new Error("disk full");
+        },
+      },
+    });
+
+    await expect(store.save([good("a"), good("b")])).rejects.toThrow("disk full");
+    expect((await store.load()).map((e) => e.id)).toEqual(["a"]);
+  });
 });
 
 describe("createRecordStore", () => {
@@ -136,4 +156,47 @@ describe("createRecordStore", () => {
     expect(Object.keys(onDisk.entries).sort()).toEqual(["U1", "U2", "U3"]);
     expect(onDisk).not.toHaveProperty("U1");
   });
+
+  it("keeps the previous entries in memory when a save's write throws", async () => {
+    const { deps } = makeFakeFs({ [PATH]: JSON.stringify({ U1: good("a") }) });
+    const store = createRecordStore<Entry>({
+      storeId: "r3",
+      label: "record store 3",
+      getPath: () => PATH,
+      entrySchema: entryZod,
+      deps: {
+        ...deps,
+        writeFile: async () => {
+          throw new Error("disk full");
+        },
+      },
+    });
+
+    await expect(store.save({ U1: good("a"), U2: good("b") })).rejects.toThrow("disk full");
+    expect(Object.keys(await store.load())).toEqual(["U1"]);
+  });
+
+  it.each([
+    [true, []],
+    [false, ["U1"]],
+  ])(
+    "with rollbackRefusedSave %s, a save a frozen file refuses leaves %j in memory",
+    async (rollbackRefusedSave, expected) => {
+      const { deps } = makeFakeFs({ [PATH]: "{not json" });
+      const store = createRecordStore<Entry>({
+        storeId: `r4-${rollbackRefusedSave}`,
+        label: "record store 4",
+        getPath: () => PATH,
+        entrySchema: entryZod,
+        rollbackRefusedSave,
+        snapshotWithDepsWriter: true,
+        deps,
+      });
+      await store.load();
+      expect(store.isFrozen()).toBe(true);
+
+      expect(await store.save({ U1: good("a") })).toBe(false);
+      expect(Object.keys(await store.load())).toEqual(expected);
+    },
+  );
 });

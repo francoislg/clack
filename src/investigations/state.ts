@@ -13,6 +13,7 @@ import { z } from "zod";
 import { logger } from "../logger.js";
 import { fileExists } from "../fs.js";
 import { getStateDir } from "../config.js";
+import { createWriteChain } from "../state/writeChain.js";
 import {
   followedThreadKey,
   type InvestigationsState,
@@ -65,16 +66,7 @@ function getStatePath(): string {
 }
 
 /** Serialize read-modify-write cycles so concurrent mutations can't clobber the file. */
-let writeChain: Promise<void> = Promise.resolve();
-
-function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writeChain.then(fn, fn);
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
+const withWriteLock = createWriteChain();
 
 /**
  * Load the state file from disk into the in-memory cache. Call once at boot before any Slack

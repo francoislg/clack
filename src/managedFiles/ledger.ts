@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getFileLedgerPath, type ManagedRootName } from "../config.js";
 import { createArrayStore } from "../state/resilientStore.js";
+import { createWriteChain } from "../state/writeChain.js";
 
 // Graceful (permissive) reader: persisted state, so no `.strict()` and no date coercion.
 export const fileLedgerEntryZod = z.object({
@@ -25,16 +26,7 @@ const ledgerStore = createArrayStore<FileLedgerEntry>({
   collectionKey: "files",
 });
 
-let writeChain: Promise<void> = Promise.resolve();
-
-function serialize<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writeChain.then(fn, fn);
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
+const serialize = createWriteChain();
 
 export async function loadLedger(): Promise<FileLedgerEntry[]> {
   return ledgerStore.load();

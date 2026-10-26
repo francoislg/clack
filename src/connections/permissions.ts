@@ -67,7 +67,13 @@ export function toStoredPermissionValues(
   return Object.fromEntries(
     Object.entries(entries).flatMap(([id, entry]) => {
       const parsed = permissionValueShapeZod.safeParse(entry.value);
-      return parsed.success ? [[id, parsed.data]] : [];
+      if (parsed.success) return [[id, parsed.data]];
+      if (entry.value === undefined) return [];
+      warnOnce(
+        `${id}|${JSON.stringify(entry.value)}`,
+        `[connections] Ignoring stored value of permission "${id}": not a permission value; using its default`,
+      );
+      return [];
     }),
   );
 }
@@ -285,14 +291,17 @@ export function effectiveValue(permission: RegisteredPermission, stored: unknown
   if (stored === undefined) return permission.defaultValue;
   const parsed = permissionValueZod(permission).safeParse(stored);
   if (parsed.success) return parsed.data;
-  const warnKey = `${permission.id}|${JSON.stringify(stored)}`;
-  if (!warnedStoredValues.has(warnKey)) {
-    warnedStoredValues.add(warnKey);
-    logger.warn(
-      `[connections] Ignoring stored value of permission "${permission.id}": ${zodErrorToResult(parsed.error, "value").error}; using its default`,
-    );
-  }
+  warnOnce(
+    `${permission.id}|${JSON.stringify(stored)}`,
+    `[connections] Ignoring stored value of permission "${permission.id}": ${zodErrorToResult(parsed.error, "value").error}; using its default`,
+  );
   return permission.defaultValue;
+}
+
+function warnOnce(key: string, message: string): void {
+  if (warnedStoredValues.has(key)) return;
+  warnedStoredValues.add(key);
+  logger.warn(message);
 }
 
 export type FeatureVerdict =
@@ -403,6 +412,13 @@ function runPluginEvaluator(
   } catch (err) {
     logger.warn(
       `[connections] Permission "${permission.id}" evaluator failed: ${errorMessage(err)}`,
+    );
+    return deny();
+  }
+  if (result instanceof Promise) {
+    result.catch(() => undefined);
+    logger.warn(
+      `[connections] Permission "${permission.id}" evaluator failed: returned a promise; it must be synchronous`,
     );
     return deny();
   }

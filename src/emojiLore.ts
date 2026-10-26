@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { fileExists } from "./fs.js";
 import { createRecordStore } from "./state/resilientStore.js";
+import { createWriteChain } from "./state/writeChain.js";
 import type { EmojiCache } from "./slack/emojiCache.js";
 
 // ============================================================================
@@ -122,7 +123,7 @@ export const MAX_LORE_EXAMPLES = 3;
 // Load / persist
 // ============================================================================
 
-let writeChain: Promise<void> = Promise.resolve();
+const serialize = createWriteChain();
 
 function getStorePath(): string {
   return resolve(process.cwd(), "data", "state", "emoji-lore.json");
@@ -150,15 +151,6 @@ export async function loadEmojiLoreStore(): Promise<EmojiLoreStore> {
 
 export function clearEmojiLoreCache(): void {
   loreStore.clearCache();
-}
-
-function serialize<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writeChain.then(fn, fn);
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
 }
 
 // ============================================================================

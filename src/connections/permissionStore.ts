@@ -8,6 +8,7 @@ import { getStateDir } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { createRecordStore, type ResilientStoreDeps } from "../state/resilientStore.js";
+import { createWriteChain } from "../state/writeChain.js";
 
 /**
  * One stored permission value. `toolOverrides` is reserved for per-tool permissions; it is read
@@ -39,20 +40,12 @@ export function createPermissionStore(deps?: ResilientStoreDeps): PermissionStor
     label: "connection permissions",
     getPath: () => resolve(getStateDir(), "connection-permissions.json"),
     entrySchema: storedPermissionZod,
+    rollbackRefusedSave: true,
     ...(deps ? { deps } : {}),
   });
 
   // Each saveChanges runs its load→apply→save only after the previous one settled.
-  let writeChain: Promise<void> = Promise.resolve();
-
-  function serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = writeChain.then(fn, fn);
-    writeChain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
+  const serialize = createWriteChain();
 
   async function load(): Promise<Record<string, StoredPermission>> {
     try {

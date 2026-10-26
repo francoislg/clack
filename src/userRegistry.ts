@@ -5,6 +5,7 @@ import { logger } from "./logger.js";
 import { fileExists } from "./fs.js";
 import type { JsonObject, JsonValue } from "./config.js";
 import { zodErrorToResult } from "./plugins-sdk/zodResult.js";
+import { createWriteChain } from "./state/writeChain.js";
 
 // ============================================================================
 // Dependency Injection
@@ -134,7 +135,7 @@ let cached: RegistryMap | null = null;
 // All mutations funnel through this promise chain so concurrent read-modify-write from
 // core + multiple plugins can't lose updates (the registry is the single writer; plugins
 // reach it only through the SDK).
-let writeChain: Promise<void> = Promise.resolve();
+let serialize = createWriteChain();
 
 function getStateDir(): string {
   return resolve(process.cwd(), "data", "state");
@@ -182,15 +183,6 @@ async function persist(map: RegistryMap): Promise<void> {
   }
   await deps.writeFile(getRegistryPath(), JSON.stringify(map, null, 2));
   cached = map;
-}
-
-function serialize<T>(fn: () => Promise<T>): Promise<T> {
-  const run = writeChain.then(fn, fn);
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
 }
 
 // ============================================================================
@@ -395,5 +387,5 @@ export function setUserDisplayName(userId: string, displayName: string): Promise
 // Clear cache (useful for testing).
 export function clearRegistryCache(): void {
   cached = null;
-  writeChain = Promise.resolve();
+  serialize = createWriteChain();
 }
