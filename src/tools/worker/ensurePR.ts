@@ -8,6 +8,7 @@ import { updateActiveChangePrUrl, updateActiveChangeStatus } from "../../changes
 import { appendExecutionLog } from "../../changes/persistence.js";
 import { findRepoByName, type Config, type RepositoryConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
+import { scrub } from "../../secretRedaction.js";
 import type { ChangeStatus } from "../../changes/types.js";
 
 export interface EnsurePRDeps {
@@ -131,8 +132,8 @@ export function createEnsurePRTool(
             owner,
             repo: repoName,
             pull_number: existingPR.number,
-            title: args.title,
-            body: args.summary,
+            title: scrub(args.title),
+            body: scrub(args.summary),
           });
           deps.appendExecutionLog(ctx.branchName, `ensure_pr: updated PR ${existingPR.html_url}`);
           deps.updateActiveChangePrUrl(ctx.sessionId, existingPR.html_url);
@@ -167,8 +168,8 @@ export function createEnsurePRTool(
           const pr = await octokit.pulls.create({
             owner,
             repo: repoName,
-            title: args.title,
-            body: args.summary,
+            title: scrub(args.title),
+            body: scrub(args.summary),
             head: ctx.branchName,
             base: defaultBranch,
           });
@@ -222,7 +223,7 @@ export function createEnsurePRTool(
           ...(warning && { warning }),
         });
       } catch (error) {
-        return errorResult(`Failed to ensure PR: ${errorMessage(error)}`);
+        return errorResult(scrub(`Failed to ensure PR: ${errorMessage(error)}`));
       }
     },
   );

@@ -5,11 +5,12 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -24,6 +25,7 @@ import {
   type ReplacedFile,
 } from "../gceSync/remoteCommands.js";
 import { localStamp } from "../gceSync/report.js";
+import { shellQuote } from "../gceSync/shell.js";
 import { pushArchive, runSsh, vmTargetFromEnv, type VmTarget } from "../gceSync/vm.js";
 import { resolvePluginName } from "./name.js";
 import { formatDeployPlan, planDeploy, type DeployPlanInput } from "./plan.js";
@@ -37,6 +39,8 @@ export interface DeployOptions {
   commit: string;
   name?: string;
   redeploy: boolean;
+  /** Overwrite a VM plugin folder that has no deploy record. */
+  replace: boolean;
   dryRun: boolean;
 }
 
@@ -81,8 +85,23 @@ function stagePluginBuild(
   pluginDir: string,
   entryPath: string,
 ): string | undefined {
+  let realEntry: string;
+  let realBuilt: string;
+  try {
+    realEntry = realpathSync(join(opts.built, opts.entry));
+    realBuilt = realpathSync(opts.built);
+  } catch {
+    fail(`✗ The build produced no entry file: ${opts.entry}`);
+    return undefined;
+  }
+  const fromBuilt = relative(realBuilt, realEntry);
+  if (fromBuilt.startsWith("..") || isAbsolute(fromBuilt)) {
+    fail(`✗ The entry file must be inside the plugin build: ${opts.entry}`);
+    return undefined;
+  }
+
   mkdirSync(join(stage, pluginDir), { recursive: true });
-  copyFileSync(join(opts.built, opts.entry), join(stage, entryPath));
+  copyFileSync(realEntry, join(stage, entryPath));
 
   const violations = scanLocalPluginFolder(join(stage, pluginDir));
   if (violations.length > 0) {
@@ -115,6 +134,33 @@ async function fetchRemoteDeployState(
   ]);
   const { inventory } = parseSha256sum(inventoryText);
   return { inventory, recordText, configText };
+}
+
+/**
+ * Prints each path on the way to the plugin's files that is a symlink on the VM, one per
+ * line. Runs as root so owner-only folders are checked too.
+ */
+export function symlinkCheckCommand(mount: string, pluginDir: string): string {
+  const paths = [
+    "data",
+    "data/plugins",
+    pluginDir,
+    `${pluginDir}/index.js`,
+    `${pluginDir}/.deployed.json`,
+  ];
+  const checks = paths.map(
+    (path) => `[ -L ${shellQuote(`${mount}/${path}`)} ] && echo ${shellQuote(path)}`,
+  );
+  return `sudo sh -c ${shellQuote(`${checks.join("; ")}; true`)}`;
+}
+
+/** The VM paths `symlinkCheckCommand` reported as symlinks. */
+async function findVmSymlinks(target: VmTarget, pluginDir: string): Promise<string[]> {
+  const output = await runSsh(target, symlinkCheckCommand(target.mount, pluginDir));
+  return output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
 }
 
 async function pushPluginFiles(
@@ -192,6 +238,11 @@ export async function runDeploy(opts: DeployOptions): Promise<void> {
       pluginDir,
       recordPath,
     );
+    const symlinks = await findVmSymlinks(target, pluginDir);
+    if (symlinks.length > 0) {
+      fail(`✗ Refusing to write through a symlink on the VM: ${symlinks.join(", ")}`);
+      return;
+    }
 
     const input: DeployPlanInput = {
       name,
@@ -201,6 +252,8 @@ export async function runDeploy(opts: DeployOptions): Promise<void> {
       vmRecord: parseDeployRecord(nonEmpty(recordText)),
       vmConfigText: nonEmpty(configText),
       redeploy: opts.redeploy,
+      replace: opts.replace,
+      vmFolderHasFiles: inventory.size > 0,
     };
     const plan = planDeploy(input);
     if (!plan.ok) {
@@ -248,12 +301,13 @@ async function main(): Promise<void> {
       commit: { type: "string" },
       name: { type: "string" },
       redeploy: { type: "boolean" },
+      replace: { type: "boolean" },
       "dry-run": { type: "boolean" },
     },
   });
   if (!values.built || !values.entry || !values.commit) {
     fail(
-      "Usage: npx tsx scripts/pluginDeploy/deploy.ts --built <dir> --entry <path> --commit <sha> [--name <name>] [--redeploy] [--dry-run]",
+      "Usage: npx tsx scripts/pluginDeploy/deploy.ts --built <dir> --entry <path> --commit <sha> [--name <name>] [--redeploy] [--replace] [--dry-run]",
     );
     return;
   }
@@ -263,6 +317,7 @@ async function main(): Promise<void> {
     commit: values.commit,
     name: values.name,
     redeploy: Boolean(values.redeploy),
+    replace: Boolean(values.replace),
     dryRun: Boolean(values["dry-run"]),
   });
 }

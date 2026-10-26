@@ -24,7 +24,7 @@ const PROVIDER: RegisteredProvider = {
     clientIdKey: "CLIENT_ID",
     clientSecretKey: "CLIENT_SECRET",
     baseScopes: ["openid"],
-    account: { emailClaim: "email", require: [] },
+    account: { issuers: ["https://issuer.example.com"], emailClaim: "email", require: [] },
     apiHosts: ["api.example.com"],
   },
 };

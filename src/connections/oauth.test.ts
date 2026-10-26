@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
+import { checkIdTokenAccount } from "./idToken.js";
 import {
   completeConnect,
+  matchesRedirectUri,
   parseRedirect,
   redirectUri,
   resetPendingConnectsForTesting,
@@ -45,6 +47,7 @@ vi.mock("./crypto.js", async (importOriginal) => ({
   decryptSecret: vi.fn(),
 }));
 vi.mock("./secretsKey.js", () => ({ readSecretsKey: vi.fn() }));
+vi.mock("./idToken.js", () => ({ checkIdTokenAccount: vi.fn() }));
 vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./tokenEndpoint.js")>()),
   postTokenEndpoint: vi.fn(),
@@ -72,7 +75,11 @@ const PROVIDER: RegisteredProvider = {
     clientSecretKey: "CLIENT_SECRET",
     baseScopes: ["openid", "email"],
     authorizeParams: [["access_type", "offline"]],
-    account: { emailClaim: "email", require: [{ claim: "hd", equals: "example.com" }] },
+    account: {
+      issuers: ["https://accounts.example.com"],
+      emailClaim: "email",
+      require: [{ claim: "hd", equals: "example.com" }],
+    },
     apiHosts: ["api.example.com"],
   },
 };
@@ -164,6 +171,7 @@ describe("oauth", () => {
     vi.mocked(decryptSecret).mockReturnValue("old-refresh");
     vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid", clientSecret: "csecret" });
     vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse());
+    vi.mocked(checkIdTokenAccount).mockReturnValue("u1@example.com");
   });
 
   afterEach(() => {
@@ -239,6 +247,19 @@ describe("oauth", () => {
       ).resolves.toMatchObject({ ok: true });
     });
 
+    it("keeps the earlier state when the client credentials are missing", async () => {
+      const first = await start();
+      vi.mocked(clientCredentials).mockImplementationOnce(() => {
+        throw new Error("missing client id");
+      });
+      await expect(startConnect("U1", "google", ["google:docs"])).rejects.toThrow(
+        /missing client id/,
+      );
+      await expect(
+        completeConnect("U1", redirect(first.state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
     it("refuses an unknown feature", async () => {
       await expect(startConnect("U1", "google", ["google:mail"])).rejects.toThrow(/google:mail/);
     });
@@ -251,6 +272,24 @@ describe("oauth", () => {
 
     it("appends the provider's redirect path", () => {
       expect(redirectUri(CALLBACK_PROVIDER.spec)).toBe("http://127.0.0.1/callback");
+    });
+  });
+
+  describe("matchesRedirectUri", () => {
+    it("accepts the loopback origin on any path, bare or in Slack markup", () => {
+      expect(matchesRedirectUri("http://127.0.0.1/?code=c&state=s", PROVIDER.spec)).toBe(true);
+      expect(
+        matchesRedirectUri("<http://127.0.0.1/callback?code=c&state=s|x>", CALLBACK_PROVIDER.spec),
+      ).toBe(true);
+      expect(matchesRedirectUri("http://127.0.0.1/other?code=c", CALLBACK_PROVIDER.spec)).toBe(
+        true,
+      );
+    });
+
+    it("refuses another origin or non-URL text", () => {
+      expect(matchesRedirectUri("https://evil.example.com/?code=c", PROVIDER.spec)).toBe(false);
+      expect(matchesRedirectUri("http://127.0.0.1:8080/?code=c", PROVIDER.spec)).toBe(false);
+      expect(matchesRedirectUri("not a url", PROVIDER.spec)).toBe(false);
     });
   });
 
@@ -308,16 +347,25 @@ describe("oauth", () => {
       expect(postTokenEndpoint).not.toHaveBeenCalled();
     });
 
-    it("refuses another user's state and invalidates it", async () => {
+    it("refuses another user's paste and keeps the state for its owner", async () => {
       const { state } = await start();
       await expect(completeConnect("U2", redirect(state), { fetch: fetchMock })).resolves.toEqual({
         ok: false,
         reason: "wrong_user",
       });
-      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
-        ok: false,
-        reason: "unknown_state",
-      });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+      await expect(
+        completeConnect("U1", redirect(state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
+    it("refuses a redirect on another origin without calling the token endpoint", async () => {
+      const { state } = await start();
+      await expect(
+        completeConnect("U1", `https://evil.example.com/?state=${state}&code=c`, {
+          fetch: fetchMock,
+        }),
+      ).resolves.toEqual({ ok: false, reason: "not_redirect" });
       expect(postTokenEndpoint).not.toHaveBeenCalled();
     });
 
@@ -345,14 +393,20 @@ describe("oauth", () => {
 
     it("revokes the token and refuses when an account check fails", async () => {
       const { state } = await start();
-      vi.mocked(postTokenEndpoint).mockResolvedValue(
-        tokenResponse({ id_token: idToken({ email: "me@gmail.com", hd: "gmail.com" }) }),
-      );
+      const response = tokenResponse({ id_token: idToken({ email: "me@gmail.com" }) });
+      vi.mocked(postTokenEndpoint).mockResolvedValue(response);
+      vi.mocked(checkIdTokenAccount).mockReturnValue(null);
       fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
       await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
         ok: false,
         reason: "account_check_failed",
       });
+      expect(checkIdTokenAccount).toHaveBeenCalledWith(
+        PROVIDER.spec,
+        "cid",
+        response.id_token,
+        START.getTime(),
+      );
       const [url, init] = fetchMock.mock.calls[0] ?? [];
       expect(url).toBe("https://oauth.example.com/revoke");
       expect(new URLSearchParams(String(init?.body)).get("token")).toBe("refresh-1");
@@ -364,6 +418,7 @@ describe("oauth", () => {
     it("refuses when the response has no id token", async () => {
       const { state } = await start();
       vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      vi.mocked(checkIdTokenAccount).mockReturnValue(null);
       fetchMock.mockRejectedValue(new Error("network down"));
       await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
         ok: false,
@@ -375,6 +430,7 @@ describe("oauth", () => {
       vi.mocked(getProvider).mockReturnValue(PUBLIC_PROVIDER);
       vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid" });
       vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      vi.mocked(checkIdTokenAccount).mockReturnValue(undefined);
       const { state } = await start();
       const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
       expect(result).toMatchObject({ ok: true });
@@ -387,6 +443,7 @@ describe("oauth", () => {
     it("revokes and refuses when a provider declaring an account check returns no id token", async () => {
       const { state } = await start();
       vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ id_token: undefined }));
+      vi.mocked(checkIdTokenAccount).mockReturnValue(null);
       fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
       await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
         ok: false,
@@ -506,6 +563,22 @@ describe("oauth", () => {
       const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
       expect(result).toMatchObject({ ok: true, grant: { secret: OLD_SEALED } });
       expect(encryptSecret).not.toHaveBeenCalled();
+    });
+
+    it("refuses another account without a refresh token and revokes its access token", async () => {
+      vi.mocked(getConnection).mockResolvedValue(existingGrant());
+      const { state } = await start(["google:docs"]);
+      vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse({ refresh_token: undefined }));
+      vi.mocked(checkIdTokenAccount).mockReturnValue("u2@example.com");
+      fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "account_changed",
+      });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(url).toBe("https://oauth.example.com/revoke");
+      expect(new URLSearchParams(String(init?.body)).get("token")).toBe("access-1");
+      expect(upsertConnection).not.toHaveBeenCalled();
     });
   });
 

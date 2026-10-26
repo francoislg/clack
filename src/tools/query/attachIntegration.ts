@@ -16,6 +16,7 @@ import {
 import type { McpAttachHistoryEntry } from "../../sessions.js";
 import type { AttachResult, McpServerManager } from "../../claude/mcpServerManager.js";
 import { logger } from "../../logger.js";
+import { scrub } from "../../secretRedaction.js";
 import { buildVirtualDefaults as defaultBuildVirtualDefaults } from "../../instructions.js";
 import {
   connectionServerConfig as defaultConnectionServerConfig,
@@ -36,7 +37,9 @@ async function appendAttachHistory(
   try {
     await recordMcpAttach(sessionId, entry);
   } catch (error) {
-    logger.warn(`Failed to append mcpAttachHistory for '${entry.name}': ${errorMessage(error)}`);
+    logger.warn(
+      `Failed to append mcpAttachHistory for '${entry.name}': ${scrub(errorMessage(error))}`,
+    );
   }
 }
 
@@ -90,7 +93,9 @@ function createAttachRun(
   const sessionId = ctx.session.sessionId;
 
   const reportAttachFailure = async (error: string, retryable: boolean) => {
-    logger.warn(`mcp.attach sessionId=${sessionId} name=${name} outcome=failed error="${error}"`);
+    logger.warn(
+      `mcp.attach sessionId=${sessionId} name=${name} outcome=failed error="${scrub(error)}"`,
+    );
     await appendAttachHistory(sessionId, deps.recordMcpAttach, {
       name,
       outcome: "failed",
@@ -123,7 +128,7 @@ function createAttachRun(
     try {
       await deps.recordMcpAttach(sessionId, { name, outcome, timestamp: Date.now() }, name);
     } catch (error) {
-      logger.warn(`Failed to persist attach state for '${name}': ${errorMessage(error)}`);
+      logger.warn(`Failed to persist attach state for '${name}': ${scrub(errorMessage(error))}`);
     }
   };
 
@@ -325,7 +330,7 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
   try {
     await deps.addPrivateAttachedServer(sessionId, requesterId, name);
   } catch (error) {
-    logger.warn(`Failed to record private attach of '${name}': ${errorMessage(error)}`);
+    logger.warn(`Failed to record private attach of '${name}': ${scrub(errorMessage(error))}`);
   }
   return plainTextResult(run.attachedText(true, run.resolveInstructions()));
 }

@@ -7,6 +7,7 @@ import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { McpServerRegistry } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
+import { scrub } from "../secretRedaction.js";
 import { getConnectionMcpServers, withConnectionToken, type ConnectionMcpServer } from "../mcp.js";
 import { isApiHostUrl } from "./apiHosts.js";
 import { getFeature, getProvider } from "./registry.js";
@@ -31,7 +32,7 @@ const reported = new WeakSet<ConnectionMcpServer>();
 function reportUnavailable(name: string, server: ConnectionMcpServer, reason: string): void {
   if (reported.has(server)) return;
   reported.add(server);
-  logger.warn(`[connections] MCP server "${name}" is unavailable: ${reason}`);
+  logger.warn(scrub(`[connections] MCP server "${name}" is unavailable: ${reason}`));
 }
 
 function checkTarget(name: string, server: ConnectionMcpServer): ConnectionServer | undefined {
@@ -45,7 +46,7 @@ function checkTarget(name: string, server: ConnectionMcpServer): ConnectionServe
     reportUnavailable(
       name,
       server,
-      `its URL must be https on one of provider "${feature.provider}" apiHosts`,
+      `its URL must be https on the default port (no explicit port) and its host one of provider "${feature.provider}" apiHosts`,
     );
     return undefined;
   }

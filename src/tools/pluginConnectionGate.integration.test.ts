@@ -56,7 +56,7 @@ describe("resolveTurnConnections with the real registry and gate", () => {
       clientIdKey: "CLIENT_ID",
       clientSecretKey: "CLIENT_SECRET",
       baseScopes: ["openid"],
-      account: { emailClaim: "email", require: [] },
+      account: { issuers: ["https://issuer.example.com"], emailClaim: "email", require: [] },
       apiHosts: ["docs.example.com"],
     });
     registerConnectionFeature("google", {

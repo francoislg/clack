@@ -6,7 +6,7 @@ import { googleStatusError, NO_ACCESS_MESSAGE, UNEXPECTED_RESPONSE } from "../go
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1AbC-def/GHI";
-const DOC_URL = `${DOCS_DOCUMENTS_URL}/${encodeURIComponent(DOC_ID)}?includeTabsContent=true`;
+const DOC_URL = `${DOCS_DOCUMENTS_URL}/${encodeURIComponent(DOC_ID)}?includeTabsContent=true&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`;
 
 function response(body: string, status: number) {
   return { ok: true as const, status, headers: [], body };

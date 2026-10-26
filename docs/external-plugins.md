@@ -113,11 +113,13 @@ scripts/gce-plugin-deploy.sh ../acme-notes
 The script:
 
 1. Exports the plugin repository's committed HEAD into a temporary folder. Uncommitted changes never ship; the script says so when the working tree is dirty.
-2. Installs from `pnpm-lock.yaml` (`pnpm install --frozen-lockfile`) or `package-lock.json` (`npm ci`), and refuses a repository with neither. It then runs `build`.
-3. Resolves the plugin name (`--name`, or the package name without its scope) and scans the entry file (`--entry`, default `dist/index.js`) with the rules above.
-4. Reads the VM's copy of the entry, its deploy record and `data/config.json`, without changing them, and prints the plan. `--dry-run` stops here.
+2. Installs from `pnpm-lock.yaml` (`pnpm install --frozen-lockfile --ignore-scripts`) or `package-lock.json` (`npm ci --ignore-scripts`), and refuses a repository with neither. Dependencies install with their lifecycle scripts disabled. It then runs `build`.
+3. Resolves the plugin name (`--name`, or the package name without its scope) and scans the entry file (`--entry`, default `dist/index.js`) with the rules above. The entry must resolve, symlinks followed, to a file inside the build folder.
+4. Reads the VM's copy of the entry, its deploy record and `data/config.json`, without changing them, and prints the plan. It refuses when `data`, `data/plugins`, the plugin folder, its entry or its deploy record is a symlink on the VM. The plan warns when the VM's entry hash differs from the one its deploy record names, which means the entry was changed outside a deploy. `--dry-run` stops here.
 5. Uploads the entry and `data/plugins/<name>/.deployed.json` (commit, entry hash, time) in one step. It refuses when the VM's entry changed after the plan was made, backs up a replaced entry under the sync backup folder, gives the files to the container user with owner-only permissions, and checks that the running container can read them.
 
-It refuses to deploy the commit the VM's record already names unless you pass `--redeploy`. When `data/config.json` doesn't list the plugin yet, the upload still happens and the script warns that the plugin loads only once the entry is added (with `scripts/gce-push.sh`).
+It refuses to deploy the commit the VM's record already names unless you pass `--redeploy`, and refuses a VM plugin folder that holds files but no deploy record unless you pass `--replace`. When `data/config.json` doesn't list the plugin yet, the upload still happens and the script warns that the plugin loads only once the entry is added (with `scripts/gce-push.sh`).
+
+The source scan catches mistakes; it is a lint, not a security boundary. A deployed plugin is trusted code: it runs inside Clack's process with Clack's access, so deploy only plugins you trust.
 
 The deployed entry is written only by this script: keep it out of `data/.deploy-include`. The plugin's own data files (`data/plugins/<name>/config.json`, …) still go through `gce-push` / `gce-pull`. VM connection settings come from the same environment variables and gitignored `data/gce.env` as the other GCE scripts.

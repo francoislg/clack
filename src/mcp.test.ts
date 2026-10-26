@@ -1078,6 +1078,9 @@ describe("credential guard on mcp.json load", () => {
 
 describe("connection-bound servers", () => {
   beforeEach(resetMocks);
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
 
   function loadMcpJson(mcpServers: Record<string, unknown>): McpDeps {
     setExistingPaths([mcpConfigPath()]);
@@ -1106,6 +1109,23 @@ describe("connection-bound servers", () => {
         redactResults: true,
       },
     });
+  });
+
+  it("refuses an environment placeholder in a connection-bound entry and never reads it", () => {
+    vi.stubEnv("GITHUB_TOKEN", "ghs-secret-env-value");
+    const deps = loadMcpJson({
+      acme: { ...ACME, headers: { Authorization: "Bearer ${GITHUB_TOKEN}" } },
+    });
+
+    expect(() => getConfiguredMcpServerNames(deps)).toThrow(/'acme'.*\$\{GITHUB_TOKEN\}/);
+    let thrown: unknown;
+    try {
+      getConnectionMcpServers(deps);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect(String(thrown)).not.toContain("ghs-secret-env-value");
   });
 
   it("honors an explicit redactResults: false", () => {

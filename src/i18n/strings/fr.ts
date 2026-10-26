@@ -574,6 +574,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.errors.wrong_user": "Ce lien de consentement a été créé pour quelqu'un d'autre.",
   "connections.errors.exchange_failed": "Le fournisseur a refusé la connexion. Réessayez.",
   "connections.errors.account_check_failed": "Ce compte n'est pas autorisé pour cette connexion.",
+  "connections.errors.account_changed":
+    "Ce compte est différent de celui déjà connecté. Déconnectez-vous d'abord, puis connectez l'autre compte.",
   "connections.errors.no_key": "Les connexions sont désactivées sur ce Clack.",
   "connections.errors.failed": "La connexion a échoué. Réessayez.",
   "connections.errors.not_active":

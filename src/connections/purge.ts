@@ -1,19 +1,25 @@
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { revokeConnection } from "./oauth.js";
+import { purgePrivateConversations } from "./privateTranscripts.js";
 import { listConnections } from "./store.js";
 
 export interface PurgeConnectionsDeps {
   listConnections: typeof listConnections;
   revokeConnection: (userId: string, provider: string) => Promise<void>;
+  purgePrivateConversations: (userId: string) => Promise<number>;
 }
 
 const defaultPurgeConnectionsDeps: PurgeConnectionsDeps = {
   listConnections,
   revokeConnection: (userId, provider) => revokeConnection(userId, provider),
+  purgePrivateConversations: (userId) => purgePrivateConversations(userId),
 };
 
-/** Revoke every connection of each deactivated workspace member. Never throws. */
+/**
+ * Revoke every connection of each deactivated workspace member, then purge their private
+ * conversations. Never throws.
+ */
 export async function revokeDeletedMembersConnections(
   userIds: readonly string[],
   deps: PurgeConnectionsDeps = defaultPurgeConnectionsDeps,
@@ -36,6 +42,13 @@ export async function revokeDeletedMembersConnections(
           `[connections] Could not purge the ${grant.provider} connection of deactivated member ${userId}: ${errorMessage(error)}`,
         );
       }
+    }
+    try {
+      await deps.purgePrivateConversations(userId);
+    } catch (error) {
+      logger.warn(
+        `[connections] Could not purge the private conversations of deactivated member ${userId}: ${errorMessage(error)}`,
+      );
     }
   }
 }

@@ -26,7 +26,12 @@ describe("isApiHostUrl", () => {
     expect(isApiHostUrl("not a url", HOSTS)).toBe(false);
   });
 
-  it("ignores the port when matching the host", () => {
-    expect(isApiHostUrl("https://api.example.com:8443/", HOSTS)).toBe(true);
+  it("refuses an explicit non-default port", () => {
+    expect(isApiHostUrl("https://www.googleapis.com:8443/x", ["www.googleapis.com"])).toBe(false);
+  });
+
+  it("allows the default port, written or not", () => {
+    expect(isApiHostUrl("https://www.googleapis.com:443/x", ["www.googleapis.com"])).toBe(true);
+    expect(isApiHostUrl("https://www.googleapis.com/x", ["www.googleapis.com"])).toBe(true);
   });
 });

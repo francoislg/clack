@@ -17,12 +17,15 @@ import {
   getSessionPath,
   addSessionUsage,
   recordSessionAccessGrant,
+  removeSessionConnectionGrant,
   recordMcpAttach,
   findSessionByThread,
   deleteSession,
   isReactionSession,
   updatePrivateConversation,
   addPrivateAttachedServer,
+  removePrivateConversation,
+  listSessionIds,
 } from "./sessions.js";
 import type { SessionContext, SessionAssistantMessage } from "./sessions.js";
 import type { SessionUsage } from "./claude/usage.js";
@@ -1073,6 +1076,52 @@ describe("privateConversations persistence", () => {
       assert.equal(await addPrivateAttachedServer("C999-0-0-UX-0", "U1", "gmail"), null);
     });
   });
+
+  describe("removePrivateConversation", () => {
+    it("removes the user's entry, keeps others, and returns the removed entry", async () => {
+      const session = await newSession();
+      await updateSession(session.sessionId, {
+        privateConversations: [
+          { userId: "U1", sdkSessionId: "sdk-u1" },
+          { userId: "U2", sdkSessionId: "sdk-u2" },
+        ],
+      });
+      const removed = await removePrivateConversation(session.sessionId, "U1");
+      assert.deepEqual(removed, { userId: "U1", sdkSessionId: "sdk-u1" });
+      const loaded = await getSession(session.sessionId);
+      assert.deepEqual(loaded?.privateConversations, [{ userId: "U2", sdkSessionId: "sdk-u2" }]);
+    });
+
+    it("returns null and changes nothing when the user has no entry", async () => {
+      const session = await newSession();
+      await updateSession(session.sessionId, {
+        privateConversations: [{ userId: "U2", sdkSessionId: "sdk-u2" }],
+      });
+      assert.equal(await removePrivateConversation(session.sessionId, "U1"), null);
+      const loaded = await getSession(session.sessionId);
+      assert.deepEqual(loaded?.privateConversations, [{ userId: "U2", sdkSessionId: "sdk-u2" }]);
+    });
+
+    it("returns null for a missing session", async () => {
+      assert.equal(await removePrivateConversation("C999-0-0-UX-0", "U1"), null);
+    });
+  });
+
+  describe("listSessionIds", () => {
+    it("lists the session directory names", async () => {
+      writeColdSession("C724-7200-0005-UOWN-7200000000005", undefined);
+      writeColdSession("C725-7200-0006-UOWN-7200000000006", undefined);
+      assert.deepEqual((await listSessionIds()).sort(), [
+        "C724-7200-0005-UOWN-7200000000005",
+        "C725-7200-0006-UOWN-7200000000006",
+      ]);
+    });
+
+    it("returns an empty list when the sessions dir is missing", async () => {
+      rmSync(sessionsDir, { recursive: true });
+      assert.deepEqual(await listSessionIds(), []);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1304,6 +1353,72 @@ describe("accessGrants persistence", () => {
 
     it("returns null for a missing session without throwing", async () => {
       const result = await recordSessionAccessGrant("C000-0-0-U000-0", CPRIV);
+      assert.equal(result, null);
+    });
+  });
+
+  describe("removeSessionConnectionGrant", () => {
+    const DOC: AccessGrant = {
+      kind: "connectionResource",
+      feature: "google:docs",
+      id: "DOC1",
+      grantedBy: "UGRANT",
+      grantedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    it("removes the grant when the caller is its grantor", async () => {
+      const session = await freshSession("8200.0201");
+      await recordSessionAccessGrant(session.sessionId, CPRIV);
+      await recordSessionAccessGrant(session.sessionId, DOC);
+
+      const result = await removeSessionConnectionGrant(
+        session.sessionId,
+        "google:docs",
+        "DOC1",
+        "UGRANT",
+      );
+
+      assert.equal(result, "removed");
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [CPRIV]);
+    });
+
+    it("refuses without writing when someone else granted it", async () => {
+      const session = await freshSession("8200.0202");
+      await recordSessionAccessGrant(session.sessionId, DOC);
+
+      const result = await removeSessionConnectionGrant(
+        session.sessionId,
+        "google:docs",
+        "DOC1",
+        "UOTHER",
+      );
+
+      assert.equal(result, "not_grantor");
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [DOC]);
+    });
+
+    it("reports not_found when no grant matches the feature and id", async () => {
+      const session = await freshSession("8200.0203");
+      await recordSessionAccessGrant(session.sessionId, DOC);
+
+      const result = await removeSessionConnectionGrant(
+        session.sessionId,
+        "google:docs",
+        "DOC2",
+        "UGRANT",
+      );
+
+      assert.equal(result, "not_found");
+      assert.deepEqual(readGrantsOnDisk(session.sessionId), [DOC]);
+    });
+
+    it("returns null for a missing session", async () => {
+      const result = await removeSessionConnectionGrant(
+        "C000-0-0-U000-0",
+        "google:docs",
+        "DOC1",
+        "UGRANT",
+      );
       assert.equal(result, null);
     });
   });

@@ -13,7 +13,7 @@ export async function fetchDocumentTabs(
   ctx: unknown,
   id: string,
 ): Promise<GoogleResult<DocsTab[]>> {
-  const url = `${DOCS_DOCUMENTS_URL}/${encodeURIComponent(id)}?includeTabsContent=true`;
+  const url = `${DOCS_DOCUMENTS_URL}/${encodeURIComponent(id)}?includeTabsContent=true&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`;
   const parsed = await readGoogleJson(sdk, ctx, url, documentZod, {
     hideMissing: true,
     forbidden: (body) => (isApiDisabled(body) ? DOCS_API_DISABLED_MESSAGE : undefined),

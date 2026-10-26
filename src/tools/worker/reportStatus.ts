@@ -6,6 +6,7 @@ import { textResult, errorResult } from "../helpers.js";
 import { getSlackClient } from "../../slack/app.js";
 import { unfurlOptions } from "../../slack/unfurlOptions.js";
 import { errorMessage } from "../../errors.js";
+import { scrub } from "../../secretRedaction.js";
 
 export interface ReportStatusDeps {
   getSlackClient: () => App["client"] | null;
@@ -49,13 +50,13 @@ export function createReportStatusTool(
         await client.chat.postMessage({
           channel: ctx.channelId,
           thread_ts: ctx.threadTs,
-          text: args.message,
+          text: scrub(args.message),
           ...unfurlOptions(args.suppress_unfurls),
         });
 
         return textResult({ success: true });
       } catch (error) {
-        return errorResult(`slack error: ${errorMessage(error)}`);
+        return errorResult(scrub(`slack error: ${errorMessage(error)}`));
       }
     },
   );

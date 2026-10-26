@@ -12,6 +12,7 @@ import {
   type ConnectionGrant,
 } from "../../connections/store.js";
 import { forgetAccessToken } from "../../connections/tokens.js";
+import { purgePrivateConversations } from "../../connections/privateTranscripts.js";
 import {
   completeConnect,
   parseRedirect,
@@ -43,6 +44,7 @@ const FAILURE_MESSAGE_KEYS = {
   wrong_user: "connections.errors.wrong_user",
   exchange_failed: "connections.errors.exchange_failed",
   account_check_failed: "connections.errors.account_check_failed",
+  account_changed: "connections.errors.account_changed",
   no_key: "connections.errors.no_key",
 } as const satisfies Record<FailureReason, StringKey>;
 
@@ -197,9 +199,7 @@ export function registerConnectionHandlers(app: App): void {
     }
     const selected = selectedProviderFeatures(values, providerKey);
     const state = await loadModalState(userId, providerKey, selected);
-    const view = buildConnectModal(
-      await withConsentLink(userId, { ...state, pastedUrl, errorKey }),
-    );
+    const view = buildConnectModal(await withConsentLink(userId, { ...state, errorKey }));
     await updateModal(client, body.view.id, providerKey, view);
   });
 
@@ -210,6 +210,7 @@ export function registerConnectionHandlers(app: App): void {
     const userId = body.user.id;
     try {
       await revokeConnection(userId, providerKey);
+      await purgePrivateConversations(userId);
     } catch (err) {
       logger.warn(`Failed to disconnect ${providerKey} for ${userId}: ${errorMessage(err)}`);
     }

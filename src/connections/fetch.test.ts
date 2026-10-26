@@ -6,7 +6,11 @@ import {
   type CallContextEntry,
 } from "./callContext.js";
 import type { TurnContext } from "../plugins-sdk/sdk.js";
-import { connectionsFetch, type ConnectionsFetchInit } from "./fetch.js";
+import {
+  connectionsFetch,
+  MAX_CONNECTION_RESPONSE_BYTES,
+  type ConnectionsFetchInit,
+} from "./fetch.js";
 import {
   getFeature,
   getProvider,
@@ -42,7 +46,7 @@ const PROVIDER: RegisteredProvider = {
     clientIdKey: "GOOGLE_CLIENT_ID",
     clientSecretKey: "GOOGLE_CLIENT_SECRET",
     baseScopes: ["openid"],
-    account: { emailClaim: "email", require: [] },
+    account: { issuers: ["https://issuer.example.com"], emailClaim: "email", require: [] },
     apiHosts: ["www.googleapis.com"],
   },
 };
@@ -226,6 +230,93 @@ describe("connectionsFetch", () => {
     expect(
       refusalError(await run(issueCallContext(ENTRY), { url: "https://evil.example.com/x" })),
     ).toContain("must be https");
+  });
+
+  it("refuses a URL with a non-default port", async () => {
+    expect(
+      refusalError(
+        await run(issueCallContext(ENTRY), { url: "https://www.googleapis.com:8443/x" }),
+      ),
+    ).toContain("default port");
+  });
+
+  it("refuses a response body larger than the limit", async () => {
+    const chunkSize = MAX_CONNECTION_RESPONSE_BYTES / 2 + 1;
+    let sent = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      cancel,
+      pull(controller) {
+        if (sent === 3) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(chunkSize));
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(stream, { status: 200 }));
+    const result = await run(issueCallContext(ENTRY));
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("25 MB") });
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("returns a body of exactly the limit", async () => {
+    const chunkSize = MAX_CONNECTION_RESPONSE_BYTES / 2;
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === 2) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(chunkSize));
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(stream, { status: 200 }));
+    const result = await run(issueCallContext(ENTRY));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.body).toHaveLength(MAX_CONNECTION_RESPONSE_BYTES);
+  });
+
+  it("refuses a body one byte over the limit", async () => {
+    const chunks = [MAX_CONNECTION_RESPONSE_BYTES / 2, MAX_CONNECTION_RESPONSE_BYTES / 2 + 1];
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const size = chunks[sent];
+        if (size === undefined) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(size));
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(stream, { status: 200 }));
+    const result = await run(issueCallContext(ENTRY));
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("25 MB") });
+  });
+
+  it("returns a multi-chunk body intact", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("héllo "));
+        controller.enqueue(encoder.encode("wörld"));
+        controller.close();
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(stream, { status: 200 }));
+    const result = await run(issueCallContext(ENTRY));
+    expect(result).toEqual({
+      ok: true,
+      status: 200,
+      headers: expect.any(Array),
+      body: "héllo wörld",
+    });
   });
 
   it("matches apiHosts case-insensitively", async () => {

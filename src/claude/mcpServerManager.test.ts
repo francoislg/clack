@@ -1113,6 +1113,135 @@ describe("McpServerManager", () => {
       assert.deepEqual(manager.attachedNames(), ["gmail"]);
       manager.dispose();
     });
+
+    describe("dropServers", () => {
+      it("drops the attached names and sends the remaining set", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.seedAttached("gmail", tokenConfig(TOKEN));
+        manager.seedAttached("metabase", METABASE_CFG);
+        manager.bind(setMcpServers);
+
+        await manager.dropServers(["gmail"]);
+
+        expect(setMcpServers).toHaveBeenCalledTimes(1);
+        expect(setMcpServers).toHaveBeenCalledWith({
+          clack: BASELINE_CLACK,
+          metabase: METABASE_CFG,
+        });
+        assert.deepEqual(manager.attachedNames(), ["metabase"]);
+      });
+
+      it("never drops a session-start server", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.bind(setMcpServers);
+
+        await manager.dropServers(["clack"]);
+
+        expect(setMcpServers).toHaveBeenCalledWith({ clack: BASELINE_CLACK });
+      });
+
+      it("clears a pending token refresh", async () => {
+        const setMcpServers = okSetMcpServers();
+        const status = vi.fn<McpServerStatusFn>();
+        status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+        const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+        getConfig.mockResolvedValue({
+          ok: true,
+          config: tokenConfig(TOKEN),
+          expiresAt: NOW + EXPIRES_IN,
+        });
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.bind(setMcpServers, status);
+
+        await manager.attachConnectionServer("gmail", getConfig);
+        assert.equal(vi.getTimerCount(), 1);
+        await manager.dropServers(["gmail"]);
+        assert.equal(vi.getTimerCount(), 0);
+        await vi.advanceTimersByTimeAsync(2 * EXPIRES_IN);
+
+        expect(getConfig).toHaveBeenCalledTimes(1);
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        manager.dispose();
+      });
+
+      it("keeps a server dropped while its token refresh is in flight", async () => {
+        const setMcpServers = okSetMcpServers();
+        const status = vi.fn<McpServerStatusFn>();
+        status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+        let releaseRefresh: (value: ConnectionServerConfig) => void = () => {};
+        const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+        getConfig
+          .mockResolvedValueOnce({
+            ok: true,
+            config: tokenConfig(TOKEN),
+            expiresAt: NOW + EXPIRES_IN,
+          })
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseRefresh = resolve;
+              }),
+          );
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.bind(setMcpServers, status);
+
+        await manager.attachConnectionServer("gmail", getConfig);
+        await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+        expect(getConfig).toHaveBeenCalledTimes(2);
+        await manager.dropServers(["gmail"]);
+        releaseRefresh({
+          ok: true,
+          config: tokenConfig("tok-new"),
+          expiresAt: NOW + 2 * EXPIRES_IN,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        assert.deepEqual(manager.attachedNames(), []);
+        assert.equal(vi.getTimerCount(), 0);
+        manager.dispose();
+      });
+
+      it("does nothing once disposed", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.seedAttached("gmail", tokenConfig(TOKEN));
+        manager.bind(setMcpServers);
+        manager.dispose();
+
+        await manager.dropServers(["gmail"]);
+
+        expect(setMcpServers).not.toHaveBeenCalled();
+        assert.deepEqual(manager.attachedNames(), ["gmail"]);
+      });
+
+      it("makes no SDK call for an empty list", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.seedAttached("gmail", tokenConfig(TOKEN));
+        manager.bind(setMcpServers);
+
+        await manager.dropServers([]);
+
+        expect(setMcpServers).not.toHaveBeenCalled();
+        assert.deepEqual(manager.attachedNames(), ["gmail"]);
+      });
+
+      it("logs a scrubbed warning when the SDK call throws", async () => {
+        const setMcpServers = vi.fn<SetMcpServersFn>();
+        setMcpServers.mockRejectedValue(new Error("boom"));
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.seedAttached("gmail", tokenConfig(TOKEN));
+        manager.bind(setMcpServers);
+
+        await manager.dropServers(["gmail"]);
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("boom"));
+        assert.deepEqual(manager.attachedNames(), []);
+      });
+    });
   });
 
   describe("registry queries", () => {

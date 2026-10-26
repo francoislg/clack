@@ -315,6 +315,7 @@ export async function buildQuerySetup(
     session,
     connectionAccess.requesterId,
     connectionAccess.usableFeatures.size > 0,
+    connectionAccess.addressed,
   );
 
   const skillsManager = prepareSkillsSession(

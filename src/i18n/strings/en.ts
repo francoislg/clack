@@ -551,6 +551,8 @@ export const en = {
   "connections.errors.wrong_user": "This consent link was made for someone else.",
   "connections.errors.exchange_failed": "The provider refused the connection. Try again.",
   "connections.errors.account_check_failed": "This account is not allowed for this connection.",
+  "connections.errors.account_changed":
+    "This is a different account from the one already connected. Disconnect first, then connect the other account.",
   "connections.errors.no_key": "Connections are disabled on this Clack.",
   "connections.errors.failed": "The connection failed. Try again.",
   "connections.errors.not_active":

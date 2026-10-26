@@ -877,6 +877,32 @@ describe("ClaudeMessageParser", () => {
       assert.deepEqual(call.result, { content: "issue body" });
     });
 
+    it("emits tool_start with no args for the server's tool, keeping other tools' args", async () => {
+      const events: StreamEvent[] = [];
+      const parser = new ClaudeMessageParser(
+        (event) => {
+          events.push(event);
+        },
+        new Map(),
+        new Set(),
+        new Map([["acme", { redactResults: true }]]),
+      );
+      await parser.process(
+        assistantMsg([
+          { type: "tool_use", id: "tu_1", name: "mcp__acme__search", input: { query: "secret" } },
+          { type: "tool_use", id: "tu_2", name: "search", input: { query: "hello" } },
+        ]),
+      );
+
+      assert.deepEqual(
+        events.filter((e) => e.type === "tool_start"),
+        [
+          { type: "tool_start", taskId: "tu_1", toolName: "mcp__acme__search", toolArgs: {} },
+          { type: "tool_start", taskId: "tu_2", toolName: "search", toolArgs: { query: "hello" } },
+        ],
+      );
+    });
+
     it("leaves calls to servers not in the map untouched", async () => {
       const [call] = await recordCalls(new Map([["acme", { redactResults: true }]]), [
         "mcp__other__get_issue",

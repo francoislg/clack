@@ -298,7 +298,9 @@ export class ClaudeMessageParser {
           }
 
           if (this.onEvent && taskId) {
-            const shownArgs = redactArgs(toolArgs, this.toolRedactions.get(toolName));
+            const shownArgs = this.connectionServerFor(toolName)
+              ? {}
+              : redactArgs(toolArgs, this.toolRedactions.get(toolName));
             if (!this.emittedToolIds.has(taskId)) {
               this.emittedToolIds.add(taskId);
               await this.onEvent({ type: "tool_start", taskId, toolName, toolArgs: shownArgs });

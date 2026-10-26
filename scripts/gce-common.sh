@@ -48,6 +48,11 @@ SSH_SOURCE_RANGES="${GCE_SSH_SOURCE_RANGES:-}"
 # applies only when config.tester.enabled (Chromium peaked ~704 MiB in live runs).
 HOST_RESERVE_MB=384
 SIDECAR_MEM_MB=896
+# Pinned Playwright MCP sidecar image; docker-compose.tester.yml uses the same default.
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright/mcp:v0.0.83"
+# DOCKER-USER rule keeping containers off the metadata server (it hands out the VM's
+# service-account token). The same address is the VM's DNS resolver, so port 53 stays open.
+METADATA_BLOCK_RULE="-d 169.254.169.254/32 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset"
 
 # Tester-services control plane: a restricted docker-socket-proxy that lets Clack
 # provision per-repo service containers (mysql, redis, ...) for tester runs. Deployed

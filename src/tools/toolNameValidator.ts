@@ -21,6 +21,7 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "fetch_channel_messages",
   "upload_file",
   "stop_tracking",
+  "unshare_connection_resource",
   "add_reaction",
   "remove_reaction",
   "find_channel",

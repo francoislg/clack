@@ -6,6 +6,7 @@ import type * as registryModule from "../../connections/registry.js";
 import type * as storeModule from "../../connections/store.js";
 import type * as tokensModule from "../../connections/tokens.js";
 import type * as oauthModule from "../../connections/oauth.js";
+import type * as privateTranscriptsModule from "../../connections/privateTranscripts.js";
 import type * as homeTabHandlersModule from "./homeTab.js";
 import {
   createBlockActionArgs,
@@ -40,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   parseRedirect: vi.fn<typeof oauthModule.parseRedirect>(),
   revokeConnection: vi.fn<typeof oauthModule.revokeConnection>(),
   publishHomeView: vi.fn<typeof homeTabHandlersModule.publishHomeView>(),
+  purgePrivateConversations: vi.fn<typeof privateTranscriptsModule.purgePrivateConversations>(),
 }));
 
 vi.mock("../../connections/registry.js", async (importOriginal) => ({
@@ -58,6 +60,9 @@ vi.mock("../../connections/oauth.js", () => ({
   parseRedirect: mocks.parseRedirect,
   revokeConnection: mocks.revokeConnection,
 }));
+vi.mock("../../connections/privateTranscripts.js", () => ({
+  purgePrivateConversations: mocks.purgePrivateConversations,
+}));
 vi.mock("./homeTab.js", async (importOriginal) => ({
   ...(await importOriginal<typeof homeTabHandlersModule>()),
   publishHomeView: mocks.publishHomeView,
@@ -73,7 +78,7 @@ const provider: registryModule.RegisteredProvider = {
     clientIdKey: "CLIENT_ID",
     clientSecretKey: "CLIENT_SECRET",
     baseScopes: ["openid"],
-    account: { emailClaim: "email", require: [] },
+    account: { issuers: ["https://issuer.example.com"], emailClaim: "email", require: [] },
     apiHosts: ["api.example.com"],
   },
 };
@@ -233,6 +238,7 @@ beforeEach(() => {
   mocks.parseRedirect.mockReturnValue({ code: "c", state: "s" });
   mocks.revokeConnection.mockResolvedValue(undefined);
   mocks.publishHomeView.mockResolvedValue(undefined);
+  mocks.purgePrivateConversations.mockResolvedValue(0);
   app = createSlackAppMock();
   registerConnectionHandlers(app);
 });
@@ -457,7 +463,7 @@ describe("connect submission", () => {
     expect(args.client.views.update).not.toHaveBeenCalled();
   });
 
-  it("puts the input modal back with the localized error when the connect fails", async () => {
+  it("puts the input modal back with the localized error and no pasted URL when the connect fails", async () => {
     mocks.completeConnect.mockResolvedValue({ ok: false, reason: "expired_state" });
     const args = submitArgs("U_A");
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
@@ -468,10 +474,17 @@ describe("connect submission", () => {
     if (!input || !isInputBlock(input) || input.element.type !== "plain_text_input") {
       throw new Error("no URL input");
     }
-    expect(input.element.initial_value).toBe(PASTED);
+    expect(input.element.initial_value).toBeUndefined();
     expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", ["google:drive"]);
     expect(consentButton(view)?.url).toBe(CONSENT_URL);
     expect(mocks.publishHomeView).not.toHaveBeenCalled();
+  });
+
+  it("shows the account-changed error when the connect returns another account", async () => {
+    mocks.completeConnect.mockResolvedValue({ ok: false, reason: "account_changed" });
+    const args = submitArgs("U_A");
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    expect(blocksText(updatedModal(args))).toContain(t("connections.errors.account_changed"));
   });
 
   it("shows the connect error and the link-failed notice when the rebuilt link also fails", async () => {
@@ -544,6 +557,10 @@ describe("connect submission", () => {
     const args = modalActionArgs(ACTION_CONNECTIONS_MODAL_DISCONNECT, "U_B", "none");
     await actionHandler(ACTION_CONNECTIONS_MODAL_DISCONNECT)(args);
     expect(mocks.revokeConnection.mock.calls).toEqual([["U_B", "google"]]);
+    expect(mocks.purgePrivateConversations.mock.calls).toEqual([["U_B"]]);
+    expect(mocks.revokeConnection.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.purgePrivateConversations.mock.invocationCallOrder[0] ?? 0,
+    );
     const disconnected = t("connections.modal.disconnected", { provider: "Google" });
     expect(blocksText(updatedModal(args))).toContain(disconnected);
     expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_B");

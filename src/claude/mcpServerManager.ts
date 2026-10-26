@@ -4,6 +4,7 @@ import { getDownloadsDir, type Config, type McpServerRegistry } from "../config.
 import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from "../tools/types.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
+import { scrub } from "../secretRedaction.js";
 import type { ConnectionServerConfig } from "../connections/mcpServers.js";
 import {
   getConnectionMcpServers,
@@ -454,6 +455,40 @@ export class McpServerManager {
     return result;
   }
 
+  /**
+   * Drop `names` from the attached set (never the session-start baseline), cancel their pending
+   * token refreshes, and send the remaining set to the SDK so their tools leave the run. Runs on
+   * the attach queue.
+   */
+  dropServers(names: readonly string[]): Promise<void> {
+    return this.enqueue(() => this.dropServersNow(names));
+  }
+
+  private async dropServersNow(names: readonly string[]): Promise<void> {
+    if (names.length === 0 || this.disposed) return;
+    for (const name of names) {
+      const timer = this.refreshTimers.get(name);
+      if (timer) clearTimeout(timer);
+      this.refreshTimers.delete(name);
+      delete this.attached[name];
+    }
+    const fn = this.setMcpServersFn;
+    if (!fn) {
+      logger.warn(`setMcpServers not bound; cannot drop MCP servers ${names.join(", ")}`);
+      return;
+    }
+    try {
+      const result = await fn({ ...this.sessionStart, ...this.attached });
+      for (const [name, err] of Object.entries(result.errors ?? {})) {
+        logger.warn(
+          `setMcpServers reported an error for '${name}' while dropping MCP servers: ${scrub(err)}`,
+        );
+      }
+    } catch (error) {
+      logger.warn(`Dropping MCP servers ${names.join(", ")} failed: ${scrub(errorMessage(error))}`);
+    }
+  }
+
   /** Stop every pending token refresh; called when the run ends. */
   dispose(): void {
     this.disposed = true;
@@ -504,11 +539,13 @@ export class McpServerManager {
     if (this.disposed) return;
     if (!built.ok) {
       logger.warn(
-        `Token refresh for MCP server '${name}' failed; keeping its current config: ${built.error}`,
+        `Token refresh for MCP server '${name}' failed; keeping its current config: ${scrub(built.error)}`,
       );
       return;
     }
     const sent = await this.queueRefreshedSend(name, this.resolveConfig(built.config));
+    // Dropped while the refresh ran: it stays dropped.
+    if (!(name in this.attached)) return;
     this.armRefresh(name, getConfig, sent ? built.expiresAt : null);
   }
 
@@ -517,9 +554,12 @@ export class McpServerManager {
     return this.enqueue(() => this.sendRefreshed(name, config));
   }
 
-  /** True when `setMcpServers` took the refreshed config with no error for `name`. */
+  /**
+   * True when `setMcpServers` took the refreshed config with no error for `name`. A server no
+   * longer attached (dropped since the refresh started) is not sent.
+   */
   private async sendRefreshed(name: string, config: McpServerConfig): Promise<boolean> {
-    if (this.disposed) return false;
+    if (this.disposed || !(name in this.attached)) return false;
     const fn = this.setMcpServersFn;
     if (!fn) {
       logger.warn(`setMcpServers not bound; cannot send the refreshed config of '${name}'`);
@@ -528,11 +568,15 @@ export class McpServerManager {
     this.attached[name] = config;
     const sent = await this.callSetMcpServers(fn, name, config);
     if (sent.thrown) {
-      logger.warn(`Sending the refreshed config of MCP server '${name}' failed: ${sent.error}`);
+      logger.warn(
+        `Sending the refreshed config of MCP server '${name}' failed: ${scrub(sent.error)}`,
+      );
       return false;
     }
     if (sent.sdkError) {
-      logger.warn(`setMcpServers reported an error for refreshed '${name}': ${sent.sdkError}`);
+      logger.warn(
+        `setMcpServers reported an error for refreshed '${name}': ${scrub(sent.sdkError)}`,
+      );
       return false;
     }
     return true;

@@ -33,15 +33,32 @@ const RESERVED_TOKEN_PARAMS = new Set([
   "client_secret",
 ]);
 
-const tokenParamZod = z.tuple([
-  z
-    .string()
-    .min(1)
-    .refine((name) => !RESERVED_TOKEN_PARAMS.has(name), {
-      message: "is set by the OAuth flow and can't be overridden",
-    }),
-  z.string(),
+/** Authorize request fields the flow sets itself; a provider's `authorizeParams` can't name them. */
+const RESERVED_AUTHORIZE_PARAMS = new Set([
+  "client_id",
+  "redirect_uri",
+  "response_type",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "scope",
 ]);
+
+function reservedParamZod(reserved: ReadonlySet<string>) {
+  return z.tuple([
+    z
+      .string()
+      .min(1)
+      .refine((name) => !reserved.has(name), {
+        message: "is set by the OAuth flow and can't be overridden",
+      }),
+    z.string(),
+  ]);
+}
+
+const authorizeParamZod = reservedParamZod(RESERVED_AUTHORIZE_PARAMS);
+
+const tokenParamZod = reservedParamZod(RESERVED_TOKEN_PARAMS);
 
 export const connectionProviderSpecZod = z.object({
   key: keyZod,
@@ -53,7 +70,7 @@ export const connectionProviderSpecZod = z.object({
   /** Absent for a public client: requests carry `client_id` and no `client_secret`. */
   clientSecretKey: z.string().min(1).optional(),
   baseScopes: z.array(z.string().min(1)),
-  authorizeParams: z.array(z.tuple([z.string().min(1), z.string()])).optional(),
+  authorizeParams: z.array(authorizeParamZod).optional(),
   /** Added to the code exchange and every refresh request. */
   tokenParams: z.array(tokenParamZod).optional(),
   /** Appended to the `http://127.0.0.1` loopback redirect. */
@@ -61,6 +78,8 @@ export const connectionProviderSpecZod = z.object({
   /** Absent: no id_token is needed and the grant stores no account. */
   account: z
     .object({
+      /** The id token's accepted `iss` values. */
+      issuers: z.array(z.string().min(1)).min(1),
       emailClaim: z.string().min(1),
       require: z.array(
         z.object({

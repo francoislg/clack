@@ -13,7 +13,7 @@ describe("selectConversation", () => {
       lastSeenThreadTs: "100.1",
       privateConversations: [{ userId: "U1", sdkSessionId: "priv-1", lastSeenThreadTs: "200.1" }],
     };
-    expect(selectConversation(state, null, true)).toEqual({
+    expect(selectConversation(state, null, true, true)).toEqual({
       kind: "shared",
       resumeId: "shared-1",
       fork: false,
@@ -29,7 +29,7 @@ describe("selectConversation", () => {
         lastSeenThreadTs: "100.1",
         privateConversations: [{ userId: "U1", sdkSessionId: "priv-1", lastSeenThreadTs: "200.1" }],
       };
-      expect(selectConversation(state, "U1", full)).toEqual({
+      expect(selectConversation(state, "U1", full, true)).toEqual({
         kind: "private",
         ownerId: "U1",
         resumeId: "priv-1",
@@ -44,7 +44,7 @@ describe("selectConversation", () => {
       sdkSessionId: "shared-1",
       privateConversations: [{ userId: "U1" }],
     };
-    expect(selectConversation(state, "U1", true)).toEqual({
+    expect(selectConversation(state, "U1", true, true)).toEqual({
       kind: "private",
       ownerId: "U1",
       fork: false,
@@ -53,7 +53,7 @@ describe("selectConversation", () => {
 
   it("forks a new private conversation from an existing shared one", () => {
     const state: ConversationState = { sdkSessionId: "shared-1", lastSeenThreadTs: "100.1" };
-    expect(selectConversation(state, "U1", true)).toEqual({
+    expect(selectConversation(state, "U1", true, true)).toEqual({
       kind: "private",
       ownerId: "U1",
       resumeId: "shared-1",
@@ -63,7 +63,7 @@ describe("selectConversation", () => {
   });
 
   it("starts a fresh private conversation when there is no shared one", () => {
-    expect(selectConversation({}, "U1", true)).toEqual({
+    expect(selectConversation({}, "U1", true, true)).toEqual({
       kind: "private",
       ownerId: "U1",
       fork: false,
@@ -76,7 +76,7 @@ describe("selectConversation", () => {
       lastSeenThreadTs: "100.1",
       privateConversations: [{ userId: "U1", sdkSessionId: "priv-1", lastSeenThreadTs: "200.1" }],
     };
-    expect(selectConversation(state, "U2", false)).toEqual({
+    expect(selectConversation(state, "U2", false, true)).toEqual({
       kind: "shared",
       resumeId: "shared-1",
       fork: false,
@@ -90,7 +90,7 @@ describe("selectConversation", () => {
       lastSeenThreadTs: "100.1",
       privateConversations: [{ userId: "U1", sdkSessionId: "priv-1", lastSeenThreadTs: "200.1" }],
     };
-    expect(selectConversation(state, "U2", true)).toEqual({
+    expect(selectConversation(state, "U2", true, true)).toEqual({
       kind: "private",
       ownerId: "U2",
       resumeId: "shared-1",
@@ -99,9 +99,33 @@ describe("selectConversation", () => {
     });
   });
 
+  it("uses the shared conversation for the owner's unaddressed turn", () => {
+    const state: ConversationState = {
+      sdkSessionId: "shared-1",
+      lastSeenThreadTs: "100.1",
+      privateConversations: [{ userId: "U1", sdkSessionId: "priv-1", lastSeenThreadTs: "200.1" }],
+    };
+    expect(selectConversation(state, "U1", true, false)).toEqual({
+      kind: "shared",
+      resumeId: "shared-1",
+      fork: false,
+      lastSeenThreadTs: "100.1",
+    });
+  });
+
+  it("uses the shared conversation for an unaddressed turn with the full feature", () => {
+    const state: ConversationState = { sdkSessionId: "shared-1", lastSeenThreadTs: "100.1" };
+    expect(selectConversation(state, "U2", true, false)).toEqual({
+      kind: "shared",
+      resumeId: "shared-1",
+      fork: false,
+      lastSeenThreadTs: "100.1",
+    });
+  });
+
   it("uses the shared conversation for legacy state with no privateConversations", () => {
     const state: ConversationState = { sdkSessionId: "shared-1", lastSeenThreadTs: "100.1" };
-    expect(selectConversation(state, "U1", false)).toEqual({
+    expect(selectConversation(state, "U1", false, true)).toEqual({
       kind: "shared",
       resumeId: "shared-1",
       fork: false,

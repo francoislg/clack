@@ -1,19 +1,22 @@
 #!/bin/bash
 # Deploy an external plugin's committed HEAD to the VM's persistent data disk.
-# Builds HEAD in a clean temp checkout (uncommitted work never ships), then
-# writes the built entry to data/plugins/<name>/index.js plus a .deployed.json
-# record of the commit. Refuses a commit the VM already runs unless --redeploy;
-# replaces an existing entry only when its VM copy is unchanged since the plan.
-# Never deletes. The VM stage is scripts/pluginDeploy/deploy.ts.
+# Builds HEAD in a clean temp checkout (uncommitted work never ships; installs
+# run without lifecycle scripts), then writes the built entry to
+# data/plugins/<name>/index.js plus a .deployed.json record of the commit.
+# Refuses a commit the VM already runs unless --redeploy, a VM folder with no
+# deploy record unless --replace, an entry outside the build, and symlinks on
+# the VM write path; replaces an existing entry only when its VM copy is
+# unchanged since the plan. Never deletes. The VM stage is scripts/pluginDeploy/deploy.ts.
 set -eo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/gce-plugin-deploy.sh <plugin-repo-dir> [--name N] [--entry PATH] [--redeploy] [--dry-run]
+Usage: scripts/gce-plugin-deploy.sh <plugin-repo-dir> [--name N] [--entry PATH] [--redeploy] [--replace] [--dry-run]
 
   --name N       Plugin folder name on the VM (default: package.json name, scope dropped).
   --entry PATH   Built entry file, relative to the repo (default: dist/index.js).
   --redeploy     Deploy again a commit the VM already runs.
+  --replace      Overwrite a VM plugin folder that has no deploy record.
   --dry-run      Show the plan; write nothing.
   -h, --help     Show this help.
 EOF
@@ -31,7 +34,7 @@ while [ $# -gt 0 ]; do
         --entry)
             [ $# -ge 2 ] || { echo "✗ --entry needs a value" >&2; exit 1; }
             ENTRY="$2"; shift 2 ;;
-        --redeploy|--dry-run) EXTRA_ARGS+=("$1"); shift ;;
+        --redeploy|--replace|--dry-run) EXTRA_ARGS+=("$1"); shift ;;
         -*) echo "✗ Unknown flag: $1" >&2; usage >&2; exit 1 ;;
         *)
             [ -z "$REPO_DIR" ] || { echo "✗ Only one plugin repo directory allowed" >&2; exit 1; }
@@ -57,10 +60,10 @@ trap 'rm -rf "$BUILD_DIR"' EXIT
 git -C "$REPO_DIR" archive HEAD | tar -x -C "$BUILD_DIR"
 
 if [ -f "$BUILD_DIR/pnpm-lock.yaml" ]; then
-    (cd "$BUILD_DIR" && pnpm install --frozen-lockfile && pnpm run build) \
+    (cd "$BUILD_DIR" && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build) \
         || { echo "✗ The plugin install or build failed; nothing was deployed" >&2; exit 1; }
 elif [ -f "$BUILD_DIR/package-lock.json" ]; then
-    (cd "$BUILD_DIR" && npm ci && npm run build) \
+    (cd "$BUILD_DIR" && npm ci --ignore-scripts && npm run build) \
         || { echo "✗ The plugin install or build failed; nothing was deployed" >&2; exit 1; }
 else
     echo "✗ No lockfile at HEAD: expected pnpm-lock.yaml or package-lock.json" >&2

@@ -9,6 +9,8 @@ const base = (overrides: Partial<DeployPlanInput> = {}): DeployPlanInput => ({
   vmRecord: null,
   vmConfigText: undefined,
   redeploy: false,
+  replace: false,
+  vmFolderHasFiles: false,
   ...overrides,
 });
 
@@ -55,6 +57,38 @@ describe("planDeploy", () => {
     expect(planDeploy(base({ vmEntrySha256: "f00d", vmRecord: record("old") })).ok).toBe(true);
   });
 
+  it("refuses a VM folder with files and no deploy record", () => {
+    expect(planDeploy(base({ vmEntrySha256: "beef", vmFolderHasFiles: true }))).toEqual({
+      ok: false,
+      error:
+        "data/plugins/notes already exists on the VM without a deploy record. Pass --replace to overwrite it.",
+    });
+  });
+
+  it("overwrites an unrecorded VM folder with replace", () => {
+    const plan = planDeploy(base({ vmEntrySha256: "beef", vmFolderHasFiles: true, replace: true }));
+    expect(plan).toMatchObject({ ok: true, mode: "replace" });
+  });
+
+  it("allows an empty VM folder without a deploy record", () => {
+    expect(planDeploy(base({ vmFolderHasFiles: false })).ok).toBe(true);
+  });
+
+  it("allows a recorded VM folder without replace", () => {
+    const input = base({ vmEntrySha256: "old", vmRecord: record("old"), vmFolderHasFiles: true });
+    expect(planDeploy(input).ok).toBe(true);
+  });
+
+  it.each([
+    ["the VM entry differs from the record", "beef", record("old"), true],
+    ["the VM entry matches the record", "old", record("old"), false],
+    ["the VM has no entry", null, record("old"), false],
+    ["the VM has no record", "beef", null, false],
+  ] as const)("entryDrift when %s → %s", (_label, vmEntrySha256, vmRecord, expected) => {
+    const plan = okPlan(base({ vmEntrySha256, vmRecord, vmFolderHasFiles: true, replace: true }));
+    expect(plan.entryDrift).toBe(expected);
+  });
+
   it.each([
     ["listed", JSON.stringify({ plugins: ["data/plugins/notes/index.js"], other: 1 }), true],
     ["not listed", JSON.stringify({ plugins: ["data/plugins/other/index.js"] }), false],
@@ -85,6 +119,18 @@ describe("formatDeployPlan", () => {
   it("warns when the configuration does not list the plugin", () => {
     const input = base({ vmConfigText: JSON.stringify({ plugins: [] }) });
     expect(formatDeployPlan(okPlan(input), input)).toContain("Warning:");
+  });
+
+  it("warns when the VM entry drifted from its deploy record", () => {
+    const input = base({ vmEntrySha256: "beef", vmRecord: record("old"), vmFolderHasFiles: true });
+    expect(formatDeployPlan(okPlan(input), input)).toContain(
+      "Warning: the VM entry was changed outside a deploy (its hash differs from .deployed.json)",
+    );
+  });
+
+  it("does not warn about drift when the VM entry matches its record", () => {
+    const input = base({ vmEntrySha256: "old", vmRecord: record("old"), vmFolderHasFiles: true });
+    expect(formatDeployPlan(okPlan(input), input)).not.toContain("changed outside a deploy");
   });
 
   it.each([

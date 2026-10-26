@@ -27,6 +27,9 @@ export type ConnectionsFetchResult =
   | { ok: true; status: number; headers: [string, string][]; body: string }
   | { ok: false; error: string };
 
+/** The largest response body read; a larger one is refused unread. */
+export const MAX_CONNECTION_RESPONSE_BYTES = 25 * 1024 * 1024;
+
 const STRIPPED_RESPONSE_HEADERS = new Set(["authorization", "set-cookie", "www-authenticate"]);
 
 function refuse(error: string): ConnectionsFetchResult {
@@ -37,6 +40,31 @@ function reconnectError(label: string): ConnectionsFetchResult {
   return refuse(
     `The user's ${label} account is not connected for this feature. They can connect or reconnect it from the Home Tab's Connected accounts section.`,
   );
+}
+
+/** The response body as text, or undefined when it exceeds `MAX_CONNECTION_RESPONSE_BYTES`. */
+async function readBoundedBody(response: Response): Promise<string | undefined> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_CONNECTION_RESPONSE_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 export async function connectionsFetch(
@@ -79,7 +107,7 @@ export async function connectionsFetch(
 
   if (!isApiHostUrl(url, provider.spec.apiHosts)) {
     return refuse(
-      `The URL must be https and its host one of: ${provider.spec.apiHosts.join(", ")}.`,
+      `The URL must be https on the default port and its host one of: ${provider.spec.apiHosts.join(", ")}.`,
     );
   }
 
@@ -111,7 +139,12 @@ export async function connectionsFetch(
     response.headers.forEach((value, name) => {
       if (!STRIPPED_RESPONSE_HEADERS.has(name.toLowerCase())) responseHeaders.push([name, value]);
     });
-    const body = await response.text();
+    const body = await readBoundedBody(response);
+    if (body === undefined) {
+      return refuse(
+        `The ${providerKey} response is larger than ${MAX_CONNECTION_RESPONSE_BYTES / (1024 * 1024)} MB, so it was not read.`,
+      );
+    }
     return { ok: true, status: response.status, headers: responseHeaders, body };
   } catch (error) {
     return refuse(`The request to ${providerKey} failed: ${errorMessage(error)}`);

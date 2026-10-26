@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
 import { registerSecret } from "../secretRedaction.js";
 import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
+import { checkIdTokenAccount } from "./idToken.js";
+import { getProvider, type RegisteredProvider } from "./registry.js";
 import { readSecretsKey } from "./secretsKey.js";
 import {
   getConnection,
@@ -9,7 +11,12 @@ import {
   updateConnectionSecret,
   type ConnectionGrant,
 } from "./store.js";
-import { postTokenEndpoint, TokenEndpointError, type TokenResponse } from "./tokenEndpoint.js";
+import {
+  clientCredentials,
+  postTokenEndpoint,
+  TokenEndpointError,
+  type TokenResponse,
+} from "./tokenEndpoint.js";
 import {
   forgetAccessToken,
   forgetConnectionTokens,
@@ -32,7 +39,10 @@ vi.mock("./secretsKey.js", () => ({ readSecretsKey: vi.fn() }));
 vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./tokenEndpoint.js")>()),
   postTokenEndpoint: vi.fn(),
+  clientCredentials: vi.fn(),
 }));
+vi.mock("./registry.js", () => ({ getProvider: vi.fn() }));
+vi.mock("./idToken.js", () => ({ checkIdTokenAccount: vi.fn() }));
 vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
 
 const KEY = Buffer.alloc(32, 1);
@@ -54,6 +64,24 @@ function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {
   };
 }
 
+const PROVIDER: RegisteredProvider = {
+  ownerPlugin: "google",
+  spec: {
+    key: "google",
+    label: "Google",
+    authorizeUrl: "https://accounts.example.com/auth",
+    tokenUrl: "https://oauth.example.com/token",
+    clientIdKey: "CLIENT_ID",
+    baseScopes: ["openid", "email"],
+    account: {
+      issuers: ["https://accounts.example.com"],
+      emailClaim: "email",
+      require: [{ claim: "hd", equals: "example.com" }],
+    },
+    apiHosts: ["api.example.com"],
+  },
+};
+
 function tokenResponse(accessToken: string, expiresIn = 3600): TokenResponse {
   return { access_token: accessToken, expires_in: expiresIn };
 }
@@ -70,6 +98,7 @@ describe("getAccessToken", () => {
     vi.mocked(readSecretsKey).mockReturnValue(KEY);
     vi.mocked(decryptSecret).mockReturnValue("refresh-1");
     vi.mocked(markConnectionExpired).mockResolvedValue(true);
+    vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid" });
   });
 
   afterEach(() => {
@@ -357,5 +386,107 @@ describe("getAccessToken", () => {
       expiresAt: START.getTime() + 1800 * 1000,
     });
     expect(postTokenEndpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it("caches nothing when the connection is removed during the refresh", async () => {
+    vi.mocked(getConnection).mockResolvedValueOnce(grant()).mockResolvedValueOnce(null);
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-1"));
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-2"));
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "no_grant",
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toMatchObject({
+      ok: true,
+      token: "access-2",
+    });
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards the result, rotated token included, when the connection is replaced during the refresh", async () => {
+    vi.mocked(getConnection)
+      .mockResolvedValueOnce(grant())
+      .mockResolvedValue(grant({ connectedAt: "2026-10-21T11:59:00.000Z" }));
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce({
+      ...tokenResponse("access-1"),
+      refresh_token: "refresh-2",
+    });
+    vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse("access-2"));
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "no_grant",
+    });
+    expect(updateConnectionSecret).not.toHaveBeenCalled();
+    await expect(getAccessToken("U1", "google", deps)).resolves.toMatchObject({
+      ok: true,
+      token: "access-2",
+    });
+    expect(refreshTokensSent()).toEqual(["refresh-1", "refresh-1"]);
+  });
+
+  it("does not expire a new connection when the old refresh token is refused", async () => {
+    vi.mocked(getConnection)
+      .mockResolvedValueOnce(grant())
+      .mockResolvedValue(grant({ connectedAt: "2026-10-21T11:59:00.000Z" }));
+    vi.mocked(postTokenEndpoint).mockRejectedValue(
+      new TokenEndpointError("refused", "invalid_grant", 400),
+    );
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "no_grant",
+    });
+    expect(markConnectionExpired).not.toHaveBeenCalled();
+  });
+
+  it("expires the connection when a refresh id token names another account", async () => {
+    vi.mocked(getProvider).mockReturnValue(PROVIDER);
+    vi.mocked(checkIdTokenAccount).mockReturnValue(null);
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce({
+      ...tokenResponse("access-1"),
+      id_token: "h.changed-hd.sig",
+    });
+    vi.mocked(postTokenEndpoint).mockResolvedValueOnce(tokenResponse("access-2"));
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(checkIdTokenAccount).toHaveBeenCalledWith(
+      PROVIDER.spec,
+      "cid",
+      "h.changed-hd.sig",
+      START.getTime(),
+    );
+    expect(markConnectionExpired).toHaveBeenCalledWith("U1", "google");
+    await getAccessToken("U1", "google", deps);
+    expect(postTokenEndpoint).toHaveBeenCalledTimes(2);
+  });
+
+  it("expires the connection when a refresh id token's account differs from the grant's", async () => {
+    vi.mocked(getProvider).mockReturnValue(PROVIDER);
+    vi.mocked(checkIdTokenAccount).mockReturnValue("u2@example.com");
+    vi.mocked(postTokenEndpoint).mockResolvedValue({
+      ...tokenResponse("access-1"),
+      id_token: "h.other.sig",
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: false,
+      reason: "expired",
+    });
+    expect(markConnectionExpired).toHaveBeenCalledWith("U1", "google");
+  });
+
+  it("keeps the token when a refresh id token names the same account", async () => {
+    vi.mocked(getProvider).mockReturnValue(PROVIDER);
+    vi.mocked(checkIdTokenAccount).mockReturnValue("u1@example.com");
+    vi.mocked(postTokenEndpoint).mockResolvedValue({
+      ...tokenResponse("access-1"),
+      id_token: "h.same.sig",
+    });
+    await expect(getAccessToken("U1", "google", deps)).resolves.toEqual({
+      ok: true,
+      token: "access-1",
+      expiresAt: START.getTime() + HOUR_MS,
+    });
+    expect(markConnectionExpired).not.toHaveBeenCalled();
   });
 });

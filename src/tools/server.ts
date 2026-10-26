@@ -66,6 +66,10 @@ import { createFindEmojiTool } from "./query/findEmoji.js";
 import { createDescribeEmojiTool } from "./query/describeEmoji.js";
 import { createFetchSlackMessageTool } from "./query/fetchSlackMessage.js";
 import { createStopTrackingTool } from "./query/stopTracking.js";
+import {
+  createUnshareConnectionResourceTool,
+  shouldRegisterUnshareTool,
+} from "./query/unshareConnectionResource.js";
 import { createFetchChannelMessagesTool } from "./query/fetchChannelMessages.js";
 import { createViewSlackFileTool } from "./query/viewSlackFile.js";
 import { createUploadFileTool } from "./query/uploadFile.js";
@@ -606,6 +610,9 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   tools.push(createGitLogTool(ctx));
   tools.push(createDeepenHistoryTool(ctx));
   tools.push(createRandomRollTool());
+  if (shouldRegisterUnshareTool(ctx)) {
+    tools.push(createUnshareConnectionResourceTool(ctx));
+  }
 
   // Interactive turns only — the orchestrator provides a `deliveryControl` to swap the live
   // delivery surface. Absent in channelless cron / worker contexts (nothing to switch).

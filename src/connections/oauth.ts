@@ -4,11 +4,11 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { z } from "zod";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { registerSecret } from "../secretRedaction.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
+import { checkIdTokenAccount } from "./idToken.js";
 import { getFeature, getProvider, type ConnectionProviderSpec } from "./registry.js";
 import { readSecretsKey } from "./secretsKey.js";
 import {
@@ -54,6 +54,7 @@ export type CompleteConnectResult =
         | "wrong_user"
         | "exchange_failed"
         | "account_check_failed"
+        | "account_changed"
         | "no_key";
     };
 
@@ -109,12 +110,13 @@ export async function startConnect(
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = base64url(randomBytes(32));
+  const { clientId } = clientCredentials(providerKey);
   prunePending(now, userId, providerKey);
   pending.set(state, { userId, providerKey, featureIds, scopes, verifier, createdAt: now });
 
   const url = new URL(spec.authorizeUrl);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("client_id", clientCredentials(providerKey).clientId);
+  url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri(spec));
   url.searchParams.set("scope", scopes.join(" "));
   url.searchParams.set("state", state);
@@ -124,53 +126,29 @@ export async function startConnect(
   return { url: url.toString() };
 }
 
-/** The `code` and `state` of a pasted redirect URL (bare or in Slack `<url|label>` markup), else null. */
-export function parseRedirect(pastedText: string): { code: string; state: string } | null {
+function parsePastedUrl(pastedText: string): URL | null {
   let text = pastedText.trim();
   if (text.startsWith("<") && text.endsWith(">")) text = text.slice(1, -1).split("|")[0] ?? "";
-  let url: URL;
   try {
-    url = new URL(text);
+    return new URL(text);
   } catch {
     return null;
   }
+}
+
+/** The `code` and `state` of a pasted redirect URL (bare or in Slack `<url|label>` markup), else null. */
+export function parseRedirect(pastedText: string): { code: string; state: string } | null {
+  const url = parsePastedUrl(pastedText);
+  if (!url) return null;
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   return code && state ? { code, state } : null;
 }
 
-const idTokenClaimsZod = z.record(z.string(), z.json());
-
-type IdTokenClaims = z.infer<typeof idTokenClaimsZod>;
-
-function decodeIdTokenClaims(idToken: string | undefined): IdTokenClaims | null {
-  const payload = idToken?.split(".")[1];
-  if (!payload) return null;
-  try {
-    const parsed = idTokenClaimsZod.safeParse(
-      JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
-    );
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The account identifier when every declared check passes on the id-token claims, `undefined`
- * when the provider declares no account check, else null.
- */
-function checkAccount(
-  spec: ConnectionProviderSpec,
-  response: TokenResponse,
-): string | undefined | null {
-  const { account: declared } = spec;
-  if (!declared) return undefined;
-  const claims = decodeIdTokenClaims(response.id_token);
-  if (!claims) return null;
-  if (!declared.require.every(({ claim, equals }) => claims[claim] === equals)) return null;
-  const account = claims[declared.emailClaim];
-  return typeof account === "string" && account.length > 0 ? account : null;
+/** Whether a pasted URL is on the provider's loopback redirect origin (any path). */
+export function matchesRedirectUri(pastedText: string, spec: ConnectionProviderSpec): boolean {
+  const url = parsePastedUrl(pastedText);
+  return url !== null && url.origin === new URL(redirectUri(spec)).origin;
 }
 
 async function postRevoke(
@@ -196,7 +174,10 @@ async function postRevoke(
   }
 }
 
-/** Finish a connect from the URL the user pasted. Every outcome past parsing consumes the `state`. */
+/**
+ * Finish a connect from the URL the user pasted. Every outcome past the state and user checks
+ * consumes the `state`.
+ */
 export async function completeConnect(
   userId: string,
   pastedText: string,
@@ -207,12 +188,13 @@ export async function completeConnect(
   if (!redirect) return { ok: false, reason: "not_redirect" };
   const entry = pending.get(redirect.state);
   if (!entry) return { ok: false, reason: "unknown_state" };
+  if (entry.userId !== userId) return { ok: false, reason: "wrong_user" };
   pending.delete(redirect.state);
   if (now - entry.createdAt > STATE_TTL_MS) return { ok: false, reason: "expired_state" };
-  if (entry.userId !== userId) return { ok: false, reason: "wrong_user" };
 
   const { providerKey } = entry;
   const spec = requireSpec(providerKey);
+  if (!matchesRedirectUri(pastedText, spec)) return { ok: false, reason: "not_redirect" };
   const key = readSecretsKey();
   if (!key) return { ok: false, reason: "no_key" };
 
@@ -233,7 +215,12 @@ export async function completeConnect(
     return { ok: false, reason: "exchange_failed" };
   }
 
-  const account = checkAccount(spec, response);
+  const account = checkIdTokenAccount(
+    spec,
+    clientCredentials(providerKey).clientId,
+    response.id_token,
+    now,
+  );
   if (account === null) {
     await postRevoke(spec, response.refresh_token ?? response.access_token, deps);
     return { ok: false, reason: "account_check_failed" };
@@ -248,6 +235,16 @@ export async function completeConnect(
       feature?.provider === providerKey && feature.scopes.every((scope) => grantedSet.has(scope))
     );
   });
+
+  if (
+    !response.refresh_token &&
+    existing &&
+    account !== undefined &&
+    existing.account !== account
+  ) {
+    await postRevoke(spec, response.access_token, deps);
+    return { ok: false, reason: "account_changed" };
+  }
 
   const aad = connectionKey(userId, providerKey);
   const secret = response.refresh_token

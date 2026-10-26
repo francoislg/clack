@@ -36,6 +36,7 @@ describe("buildGoogleProvider", () => {
         ["hd", "example.com"],
       ],
       account: {
+        issuers: ["accounts.google.com", "https://accounts.google.com"],
         emailClaim: "email",
         require: [
           { claim: "hd", equals: "example.com" },

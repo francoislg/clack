@@ -258,9 +258,7 @@ describe("google plugin load", () => {
     it("maps search_calendar to its label", async () => {
       await googlePlugin(ctx.sdk);
 
-      expect(ctx.harvest().toolMappings.get("search_calendar")).toBe(
-        "Searching Google Calendar for {query|events}",
-      );
+      expect(ctx.harvest().toolMappings.get("search_calendar")).toBe("Searching Google Calendar");
     });
   });
 
@@ -295,9 +293,7 @@ describe("google plugin load", () => {
     it("maps create_event to its label", async () => {
       await googlePlugin(ctx.sdk);
 
-      expect(ctx.harvest().toolMappings.get("create_event")).toBe(
-        "Creating calendar event {title}",
-      );
+      expect(ctx.harvest().toolMappings.get("create_event")).toBe("Creating a calendar event");
     });
   });
 
@@ -337,9 +333,7 @@ describe("google plugin load", () => {
     it("maps search_gmail to its label", async () => {
       await googlePlugin(ctx.sdk);
 
-      expect(ctx.harvest().toolMappings.get("search_gmail")).toBe(
-        "Searching Gmail for {query|from|messages}",
-      );
+      expect(ctx.harvest().toolMappings.get("search_gmail")).toBe("Searching Gmail");
     });
   });
 

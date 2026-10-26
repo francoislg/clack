@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Permissive schemas for a Google Docs API `documents.get?includeTabsContent=true`
+ * Permissive schemas for a Google Docs API `documents.get?includeTabsContent=true&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`
  * response. Every field is optional except `tabs`, and unknown keys are allowed
  * through, so element kinds the renderer does not handle never fail the parse.
  */

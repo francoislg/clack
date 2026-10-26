@@ -1114,6 +1114,35 @@ export function recordSessionAccessGrant(
 }
 
 /**
+ * Remove a session's connection resource grant for `feature` and `id`, when `grantedBy` is its
+ * grantor. Read-modify-write inside the session lock. Returns "not_found" when no such grant
+ * exists, "not_grantor" (without a write) when someone else granted it, and null if the
+ * session no longer exists.
+ */
+export function removeSessionConnectionGrant(
+  sessionId: string,
+  feature: string,
+  id: string,
+  grantedBy: string,
+): Promise<"removed" | "not_found" | "not_grantor" | null> {
+  return withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (!session) return null;
+    const current = session.accessGrants ?? [];
+    const match = current.find(
+      (entry) =>
+        entry.kind === "connectionResource" && entry.feature === feature && entry.id === id,
+    );
+    if (!match) return "not_found";
+    if (match.grantedBy !== grantedBy) return "not_grantor";
+    await updateSessionUnlocked(sessionId, {
+      accessGrants: current.filter((entry) => entry !== match),
+    });
+    return "removed";
+  });
+}
+
+/**
  * Update one requester's private conversation in a session: finds the user's entry (or starts
  * `{ userId }`), applies `update` (`sdkSessionId: null` clears it) and writes the list back.
  * Other users' entries and the shared `sdkSessionId` are never touched. Read-modify-write inside
@@ -1156,6 +1185,27 @@ function withPrivateConversationEntry(
     return updateSessionUnlocked(sessionId, {
       privateConversations: withPrivateConversation(session.privateConversations, entry),
     });
+  });
+}
+
+/**
+ * Remove one requester's private conversation entry from a session, leaving other users' entries
+ * untouched. Read-modify-write inside the session lock. Returns the removed entry, or null when
+ * the session no longer exists or holds no entry for the user.
+ */
+export function removePrivateConversation(
+  sessionId: string,
+  userId: string,
+): Promise<PrivateConversation | null> {
+  return withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (!session) return null;
+    const removed = session.privateConversations?.find((c) => c.userId === userId);
+    if (!removed) return null;
+    await updateSessionUnlocked(sessionId, {
+      privateConversations: (session.privateConversations ?? []).filter((c) => c.userId !== userId),
+    });
+    return removed;
   });
 }
 
@@ -1402,14 +1452,15 @@ function isSessionEvictable(session: SessionContext): boolean {
   return true;
 }
 
-export async function cleanupExpiredSessions(): Promise<void> {
+/** The ids of every persisted session (directory names under the sessions dir); empty when it is missing. */
+export async function listSessionIds(): Promise<string[]> {
   const sessionsDir = getSessionsDir();
+  if (!(await fileExists(sessionsDir))) return [];
+  return readdir(sessionsDir);
+}
 
-  if (!(await fileExists(sessionsDir))) {
-    return;
-  }
-
-  const sessionDirs = await readdir(sessionsDir);
+export async function cleanupExpiredSessions(): Promise<void> {
+  const sessionDirs = await listSessionIds();
   let cleaned = 0;
   let preserved = 0;
 

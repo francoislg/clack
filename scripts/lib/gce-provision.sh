@@ -1,5 +1,5 @@
 #!/bin/bash
-# First-time infrastructure for the Clack GCE VM. Sourced by scripts/gce-deploy.sh --provision after gce-common.sh; defines provision_infra and seed_data_disk_if_empty.
+# First-time infrastructure for the Clack GCE VM. Sourced by scripts/gce-deploy.sh after gce-common.sh; defines provision_infra, write_startup_script and seed_data_disk_if_empty.
 
 provision_infra() {
 # ============================================
@@ -133,9 +133,33 @@ echo ""
 echo -e "${YELLOW}Configuring data disk mount...${NC}"
 
 MOUNT_SCRIPT=$(mktemp)
-cat > "$MOUNT_SCRIPT" <<MOUNT_EOF
+write_startup_script "$MOUNT_SCRIPT"
+
+# Set as startup-script metadata so the mount survives reboots
+gcloud compute instances add-metadata "$INSTANCE_NAME" \
+    --zone="$ZONE" \
+    --metadata-from-file=startup-script="$MOUNT_SCRIPT" \
+    --quiet
+
+# Run it now (via SSH) so we don't have to wait for a reboot
+gce_ssh --command="sudo bash -s" < "$MOUNT_SCRIPT"
+
+rm -f "$MOUNT_SCRIPT"
+
+echo -e "${GREEN}✓ Data disk mounted at $DATA_MOUNT_POINT${NC}"
+echo ""
+}
+
+# Writes the VM startup script (metadata-server block + data-disk mount) to $1.
+write_startup_script() {
+cat > "$1" <<MOUNT_EOF
 #!/bin/bash
 set -e
+
+# Keep containers off the metadata server (METADATA_BLOCK_RULE in gce-common.sh).
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -C DOCKER-USER ${METADATA_BLOCK_RULE} 2>/dev/null || iptables -I DOCKER-USER 1 ${METADATA_BLOCK_RULE}
+
 DISK_DEV="/dev/disk/by-id/google-${DATA_DISK_DEVICE_NAME}"
 MOUNT_POINT="${DATA_MOUNT_POINT}"
 
@@ -174,20 +198,6 @@ for c in clack clack-playwright clack-docker-proxy; do
   fi
 done
 MOUNT_EOF
-
-# Set as startup-script metadata so the mount survives reboots
-gcloud compute instances add-metadata "$INSTANCE_NAME" \
-    --zone="$ZONE" \
-    --metadata-from-file=startup-script="$MOUNT_SCRIPT" \
-    --quiet
-
-# Run it now (via SSH) so we don't have to wait for a reboot
-gce_ssh --command="sudo bash -s" < "$MOUNT_SCRIPT"
-
-rm -f "$MOUNT_SCRIPT"
-
-echo -e "${GREEN}✓ Data disk mounted at $DATA_MOUNT_POINT${NC}"
-echo ""
 }
 
 seed_data_disk_if_empty() {

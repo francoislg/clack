@@ -9,6 +9,9 @@ export interface DeployPlanInput {
   vmRecord: DeployRecord | null;
   vmConfigText: string | undefined;
   redeploy: boolean;
+  replace: boolean;
+  /** Whether the VM's plugin folder holds any file. */
+  vmFolderHasFiles: boolean;
 }
 
 export type DeployPlan =
@@ -19,6 +22,8 @@ export type DeployPlan =
       recordPath: string;
       mode: "create" | "replace";
       configured: boolean | null;
+      /** The VM entry's hash differs from the one its deploy record names. */
+      entryDrift: boolean;
     };
 
 type OkDeployPlan = Extract<DeployPlan, { ok: true }>;
@@ -47,6 +52,12 @@ export function planDeploy(input: DeployPlanInput): DeployPlan {
     };
   }
   const dir = `data/plugins/${input.name}`;
+  if (input.vmFolderHasFiles && input.vmRecord === null && !input.replace) {
+    return {
+      ok: false,
+      error: `${dir} already exists on the VM without a deploy record. Pass --replace to overwrite it.`,
+    };
+  }
   const targetPath = `${dir}/index.js`;
   return {
     ok: true,
@@ -54,6 +65,10 @@ export function planDeploy(input: DeployPlanInput): DeployPlan {
     recordPath: `${dir}/.deployed.json`,
     mode: input.vmEntrySha256 === null ? "create" : "replace",
     configured: isConfigured(input.vmConfigText, targetPath),
+    entryDrift:
+      input.vmRecord !== null &&
+      input.vmEntrySha256 !== null &&
+      input.vmEntrySha256 !== input.vmRecord.entrySha256,
   };
 }
 
@@ -71,6 +86,11 @@ export function formatDeployPlan(plan: OkDeployPlan, input: DeployPlanInput): st
     );
   } else {
     lines.push("Config:  could not read data/config.json on the VM");
+  }
+  if (plan.entryDrift) {
+    lines.push(
+      "Warning: the VM entry was changed outside a deploy (its hash differs from .deployed.json)",
+    );
   }
   return lines.join("\n");
 }

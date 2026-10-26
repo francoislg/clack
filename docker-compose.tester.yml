@@ -24,7 +24,7 @@
 
 services:
   clack-playwright:
-    image: mcr.microsoft.com/playwright/mcp:latest
+    image: ${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright/mcp:v0.0.83}
     container_name: clack-playwright
     restart: unless-stopped
     command:

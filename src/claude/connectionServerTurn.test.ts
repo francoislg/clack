@@ -108,6 +108,29 @@ describe("reattachConnectionServers", () => {
       manager,
     });
     expect(manager.attachConnectionServer).not.toHaveBeenCalled();
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
+  });
+
+  it("does not drop a server it re-attached", async () => {
+    await reattachConnectionServers({
+      session: sessionWith(["gmail"]),
+      conversation: PRIVATE,
+      access: access(OWNER),
+      manager,
+    });
+    expect(manager.attachConnectionServer).toHaveBeenCalledWith("gmail", expect.any(Function));
+    expect(manager.dropServers).not.toHaveBeenCalled();
+  });
+
+  it("drops a server whose attach throws", async () => {
+    manager.attachConnectionServer.mockRejectedValue(new Error("boom"));
+    await reattachConnectionServers({
+      session: sessionWith(["gmail"]),
+      conversation: PRIVATE,
+      access: access(OWNER),
+      manager,
+    });
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
   });
 
   it("skips a server that no longer resolves", async () => {
@@ -120,6 +143,7 @@ describe("reattachConnectionServers", () => {
     });
     expect(resolveConnectionServer).toHaveBeenCalledWith("gmail");
     expect(manager.attachConnectionServer).not.toHaveBeenCalled();
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
   });
 
   it("builds each requester's re-attach config with their own userId only", async () => {
@@ -170,5 +194,7 @@ describe("reattachConnectionServers", () => {
     expect(manager.attachConnectionServer).toHaveBeenCalledWith("calendar", expect.any(Function));
     expect(manager.recordTopicAttached).toHaveBeenCalledTimes(1);
     expect(manager.recordTopicAttached).toHaveBeenCalledWith("calendar");
+    expect(manager.dropServers).toHaveBeenCalledTimes(1);
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
   });
 });

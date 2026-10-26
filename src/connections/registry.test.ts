@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
+import { stub } from "../testStubs.js";
 import {
   clearPluginConnections,
   featureId,
@@ -29,7 +30,11 @@ function providerSpec(overrides: Partial<ConnectionProviderSpec> = {}): Connecti
     clientSecretKey: "GOOGLE_CLIENT_SECRET",
     baseScopes: ["openid", "email"],
     authorizeParams: [["access_type", "offline"]],
-    account: { emailClaim: "email", require: [{ claim: "email_verified", equals: true }] },
+    account: {
+      issuers: ["https://accounts.google.com"],
+      emailClaim: "email",
+      require: [{ claim: "email_verified", equals: true }],
+    },
     apiHosts: ["docs.googleapis.com"],
     ...overrides,
   };
@@ -122,6 +127,27 @@ describe("connection registry", () => {
     const result = registerConnectionProvider(
       "google",
       providerSpec({ tokenParams: [[name, value]] }),
+    );
+    expect(result.ok).toBe(false);
+    expect(getProvider("google")).toBeUndefined();
+  });
+
+  it("refuses an account check without issuers", () => {
+    const result = registerConnectionProvider(
+      "google",
+      stub<ConnectionProviderSpec>({
+        ...providerSpec(),
+        account: { emailClaim: "email", require: [] },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(getProvider("google")).toBeUndefined();
+  });
+
+  it("refuses an authorize param naming a flow-owned field", () => {
+    const result = registerConnectionProvider(
+      "google",
+      providerSpec({ authorizeParams: [["state", "x"]] }),
     );
     expect(result.ok).toBe(false);
     expect(getProvider("google")).toBeUndefined();

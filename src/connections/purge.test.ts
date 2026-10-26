@@ -18,6 +18,9 @@ describe("revokeDeletedMembersConnections", () => {
         async (userId) => grants[userId] ?? [],
       ),
       revokeConnection: vi.fn<PurgeConnectionsDeps["revokeConnection"]>(async () => {}),
+      purgePrivateConversations: vi.fn<PurgeConnectionsDeps["purgePrivateConversations"]>(
+        async () => 0,
+      ),
     };
 
     await revokeDeletedMembersConnections(["U1", "U2", "U3"], deps);
@@ -28,6 +31,10 @@ describe("revokeDeletedMembersConnections", () => {
       ["U1", "github"],
       ["U2", "google"],
     ]);
+    expect(deps.purgePrivateConversations.mock.calls).toEqual([["U1"], ["U2"], ["U3"]]);
+    expect(deps.revokeConnection.mock.invocationCallOrder[1]).toBeLessThan(
+      deps.purgePrivateConversations.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 
   it("revokes a member's other connections when one revoke fails", async () => {
@@ -40,6 +47,9 @@ describe("revokeDeletedMembersConnections", () => {
         .fn<PurgeConnectionsDeps["revokeConnection"]>()
         .mockRejectedValueOnce(new Error("store frozen"))
         .mockResolvedValue(undefined),
+      purgePrivateConversations: vi.fn<PurgeConnectionsDeps["purgePrivateConversations"]>(
+        async () => 0,
+      ),
     };
 
     await revokeDeletedMembersConnections(["U1"], deps);
@@ -59,6 +69,9 @@ describe("revokeDeletedMembersConnections", () => {
         .fn<PurgeConnectionsDeps["revokeConnection"]>()
         .mockRejectedValueOnce(new Error("store frozen"))
         .mockResolvedValue(undefined),
+      purgePrivateConversations: vi.fn<PurgeConnectionsDeps["purgePrivateConversations"]>(
+        async () => 0,
+      ),
     };
 
     await expect(revokeDeletedMembersConnections(["U1", "U2"], deps)).resolves.toBeUndefined();
@@ -67,5 +80,26 @@ describe("revokeDeletedMembersConnections", () => {
       ["U1", "google"],
       ["U2", "google"],
     ]);
+  });
+
+  it("keeps going past a member whose private conversation purge fails", async () => {
+    const deps = {
+      listConnections: vi.fn<PurgeConnectionsDeps["listConnections"]>(async (userId) => [
+        grant(userId, "google"),
+      ]),
+      revokeConnection: vi.fn<PurgeConnectionsDeps["revokeConnection"]>(async () => {}),
+      purgePrivateConversations: vi
+        .fn<PurgeConnectionsDeps["purgePrivateConversations"]>()
+        .mockRejectedValueOnce(new Error("disk gone"))
+        .mockResolvedValue(0),
+    };
+
+    await expect(revokeDeletedMembersConnections(["U1", "U2"], deps)).resolves.toBeUndefined();
+
+    expect(deps.revokeConnection.mock.calls).toEqual([
+      ["U1", "google"],
+      ["U2", "google"],
+    ]);
+    expect(deps.purgePrivateConversations.mock.calls).toEqual([["U1"], ["U2"]]);
   });
 });

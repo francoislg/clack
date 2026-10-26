@@ -148,6 +148,42 @@ function loadStaticMcpConfig(
   }
 }
 
+/** Validate a remote mcp.json entry into a direct server config or a connection-bound server. */
+function resolveRemoteMcpEntry(
+  name: string,
+  server: McpRemoteConfig,
+):
+  | { kind: "direct"; config: ConnectionMcpServer["config"] }
+  | { kind: "connection"; server: ConnectionMcpServer } {
+  const remote = parseRemoteEntry(name, server);
+  const usesToken = Object.values(remote.headers ?? {}).some((v) => v.includes(CONNECTION_TOKEN));
+  if (remote.connection !== undefined) {
+    assertOnlyConnectionToken(name, [remote.url, ...Object.values(remote.headers ?? {})]);
+  }
+  const fields = {
+    url: remote.url,
+    headers: remote.connection === undefined ? substituteEnvVars(remote.headers) : remote.headers,
+  };
+  const remoteConfig: ConnectionMcpServer["config"] =
+    remote.type === "http" ? { type: "http", ...fields } : { type: "sse", ...fields };
+  if (remote.connection === undefined) {
+    if (usesToken) {
+      throw new Error(
+        `MCP '${name}' references \${${CONNECTION_TOKEN_PLACEHOLDER}} without a \`connection\``,
+      );
+    }
+    return { kind: "direct", config: remoteConfig };
+  }
+  return {
+    kind: "connection",
+    server: {
+      feature: remote.connection,
+      config: remoteConfig,
+      redactResults: remote.redactResults ?? true,
+    },
+  };
+}
+
 function readStaticMcpConfig(deps: McpDeps): Record<string, McpServerConfig> | undefined {
   if (!deps.existsSync(getMcpConfigPath())) {
     logger.debug("No MCP configuration found at data/mcp.json");
@@ -177,27 +213,9 @@ function readStaticMcpConfig(deps: McpDeps): Record<string, McpServerConfig> | u
   const connectionServers: Record<string, ConnectionMcpServer> = {};
   for (const [name, server] of Object.entries(config.mcpServers)) {
     if (isRemoteEntry(server)) {
-      const remote = parseRemoteEntry(name, server);
-      const usesToken = Object.values(remote.headers ?? {}).some((v) =>
-        v.includes(CONNECTION_TOKEN),
-      );
-      const fields = { url: remote.url, headers: substituteEnvVars(remote.headers) };
-      const remoteConfig: ConnectionMcpServer["config"] =
-        remote.type === "http" ? { type: "http", ...fields } : { type: "sse", ...fields };
-      if (remote.connection === undefined) {
-        if (usesToken) {
-          throw new Error(
-            `MCP '${name}' references \${${CONNECTION_TOKEN_PLACEHOLDER}} without a \`connection\``,
-          );
-        }
-        result[name] = remoteConfig;
-        continue;
-      }
-      connectionServers[name] = {
-        feature: remote.connection,
-        config: remoteConfig,
-        redactResults: remote.redactResults ?? true,
-      };
+      const resolved = resolveRemoteMcpEntry(name, server);
+      if (resolved.kind === "direct") result[name] = resolved.config;
+      else connectionServers[name] = resolved.server;
       continue;
     }
 
@@ -547,6 +565,23 @@ export function resolveSessionPlaceholdersAll(
     result[name] = resolveSessionPlaceholders(config, downloadsDir);
   }
   return result;
+}
+
+/**
+ * Throws when a connection-bound entry's `values` reference any `${NAME}` placeholder other than
+ * `${CLACK_CONNECTION_TOKEN}`: such an entry never receives environment values.
+ */
+function assertOnlyConnectionToken(name: string, values: readonly string[]): void {
+  for (const value of values) {
+    for (const match of value.matchAll(/\$\{(\w+)\}/g)) {
+      const placeholder = match[1];
+      if (placeholder !== CONNECTION_TOKEN_PLACEHOLDER) {
+        throw new Error(
+          `MCP '${name}' is connection-bound and may only reference \${${CONNECTION_TOKEN_PLACEHOLDER}}; found \${${placeholder}}`,
+        );
+      }
+    }
+  }
 }
 
 /**

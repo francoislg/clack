@@ -12,7 +12,7 @@ import {
   readRemoteFileCommand,
 } from "../gceSync/remoteCommands.js";
 import { pushArchive, runSsh, vmTargetFromEnv, type VmTarget } from "../gceSync/vm.js";
-import { runDeploy, type DeployOptions } from "./deploy.js";
+import { runDeploy, symlinkCheckCommand, type DeployOptions } from "./deploy.js";
 import { parseDeployRecord, type DeployRecord } from "./record.js";
 
 vi.mock("../gceSync/vm.js", () => ({
@@ -36,12 +36,18 @@ const SAME_COMMIT_RECORD = JSON.stringify({
   entrySha256: "x",
   deployedAt: "2026-01-01T00:00:00.000Z",
 });
+const OLDER_COMMIT_RECORD = JSON.stringify({
+  commit: "old999",
+  entrySha256: VM_ENTRY_HASH,
+  deployedAt: "2026-01-01T00:00:00.000Z",
+});
 
 interface VmState {
   inventory?: string;
   record?: string;
   config?: string;
   readCheck?: string;
+  symlinks?: string;
 }
 
 let root: string;
@@ -56,6 +62,9 @@ function programVm(state: VmState): void {
     if (command === readRemoteFileCommand(TARGET.mount, "data/config.json")) {
       return state.config ?? "";
     }
+    if (command === symlinkCheckCommand(TARGET.mount, "data/plugins/acme-plugin")) {
+      return state.symlinks ?? "";
+    }
     if (command === containerReadCheckCommand([ENTRY, RECORD])) return state.readCheck ?? "";
     throw new Error(`unexpected command: ${command}`);
   });
@@ -67,6 +76,7 @@ function options(overrides: Partial<DeployOptions> = {}): DeployOptions {
     entry: "dist/index.js",
     commit: "abc123",
     redeploy: false,
+    replace: false,
     dryRun: false,
     ...overrides,
   };
@@ -100,6 +110,22 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
   vi.unstubAllEnvs();
   process.exitCode = undefined;
+});
+
+describe("symlinkCheckCommand", () => {
+  it("checks every path on the way to the plugin's files as root", () => {
+    const command = symlinkCheckCommand("/mnt/disks/data", "data/plugins/acme-plugin");
+    expect(command.startsWith("sudo sh -c ")).toBe(true);
+    for (const path of [
+      "data",
+      "data/plugins",
+      "data/plugins/acme-plugin",
+      "data/plugins/acme-plugin/index.js",
+      "data/plugins/acme-plugin/.deployed.json",
+    ]) {
+      expect(command).toContain(`[ -L '\\''/mnt/disks/data/${path}'\\'' ]`);
+    }
+  });
 });
 
 describe("runDeploy", () => {
@@ -137,6 +163,7 @@ describe("runDeploy", () => {
   it("replaces the files the VM has, checked against their VM hashes", async () => {
     programVm({
       inventory: `${VM_ENTRY_HASH}  ${ENTRY}\n${VM_RECORD_HASH}  ${RECORD}\n`,
+      record: OLDER_COMMIT_RECORD,
       config: CONFIGURED,
     });
     await runDeploy(options());
@@ -212,6 +239,50 @@ describe("runDeploy", () => {
     expect(logs.at(-1)).toBe(
       `Warning: the plugin loads only once ${ENTRY} is added to plugins in data/config.json`,
     );
+  });
+
+  it("refuses an entry outside the build before any VM call", async () => {
+    writeFileSync(join(root, "outside.js"), ENTRY_CONTENT);
+    await runDeploy(options({ entry: "../outside.js" }));
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(
+      "✗ The entry file must be inside the plugin build: ../outside.js",
+    );
+    expect(runSsh).not.toHaveBeenCalled();
+    expect(scanLocalPluginFolder).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing entry file before any VM call", async () => {
+    await runDeploy(options({ entry: "dist/missing.js" }));
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(
+      "✗ The build produced no entry file: dist/missing.js",
+    );
+    expect(runSsh).not.toHaveBeenCalled();
+  });
+
+  it("refuses to push when a VM path is a symlink", async () => {
+    programVm({ config: CONFIGURED, symlinks: `data/plugins\n${ENTRY}\n` });
+    await runDeploy(options());
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(
+      `✗ Refusing to write through a symlink on the VM: data/plugins, ${ENTRY}`,
+    );
+    expect(pushArchive).not.toHaveBeenCalled();
+  });
+
+  it("refuses a VM folder without a deploy record unless replace", async () => {
+    programVm({ inventory: `${VM_ENTRY_HASH}  ${ENTRY}\n`, config: CONFIGURED });
+    await runDeploy(options());
+    expect(process.exitCode).toBe(1);
+    expect(pushArchive).not.toHaveBeenCalled();
+  });
+
+  it("overwrites a VM folder without a deploy record with replace", async () => {
+    programVm({ inventory: `${VM_ENTRY_HASH}  ${ENTRY}\n`, config: CONFIGURED });
+    await runDeploy(options({ replace: true }));
+    expect(process.exitCode).toBeUndefined();
+    expect(pushArchive).toHaveBeenCalledOnce();
   });
 
   it("exits 1 when the name collides with a bundled plugin", async () => {

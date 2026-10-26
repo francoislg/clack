@@ -34,6 +34,7 @@ export function buildGoogleProvider(workspaceDomain: string): ProviderSpec {
       ["hd", workspaceDomain],
     ],
     account: {
+      issuers: ["accounts.google.com", "https://accounts.google.com"],
       emailClaim: "email",
       require: [
         { claim: "hd", equals: workspaceDomain },

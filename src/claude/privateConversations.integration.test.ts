@@ -263,7 +263,9 @@ describe("private conversations — two requesters in one channel thread", () =>
     const turn = await takeTurn(USER_A);
 
     expect(turn.access.usableFeatures.has("google:docs")).toBe(true);
-    expect(selectConversation(turn.session, turn.access.requesterId, true)).toEqual({
+    expect(
+      selectConversation(turn.session, turn.access.requesterId, true, turn.access.addressed),
+    ).toEqual({
       kind: "private",
       ownerId: USER_A,
       resumeId: SHARED_SDK_ID,
@@ -304,7 +306,9 @@ describe("private conversations — two requesters in one channel thread", () =>
     expect(turn.access.sharedResources.get("google:docs")).toEqual([
       { id: DOC_1, grantedBy: USER_A },
     ]);
-    expect(selectConversation(turn.session, turn.access.requesterId, false)).toEqual({
+    expect(
+      selectConversation(turn.session, turn.access.requesterId, false, turn.access.addressed),
+    ).toEqual({
       kind: "shared",
       resumeId: SHARED_SDK_ID,
       fork: false,
@@ -361,6 +365,7 @@ describe("private conversations — two requesters in one channel thread", () =>
       turn.session,
       turn.access.requesterId,
       turn.access.usableFeatures.size > 0,
+      turn.access.addressed,
     );
     expect(choice.kind).toBe("shared");
     expect(choice.resumeId).toBe(SHARED_SDK_ID);
@@ -373,6 +378,7 @@ describe("private conversations — two requesters in one channel thread", () =>
         turnA.session,
         turnA.access.requesterId,
         turnA.access.usableFeatures.size > 0,
+        turnA.access.addressed,
       ),
     ).toEqual({ kind: "private", ownerId: USER_A, resumeId: PRIVATE_SDK_ID_A, fork: false });
   });

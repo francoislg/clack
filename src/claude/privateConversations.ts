@@ -41,6 +41,8 @@ function sharedChoice(state: ConversationState): ConversationChoice {
 /**
  * Selects the conversation a requester's turn runs in:
  * - no requester → the shared conversation;
+ * - an unaddressed turn → always the shared conversation, even for a requester
+ *   who has a private one;
  * - the requester has a private conversation → it, resumed without forking
  *   (whether or not the full feature is on);
  * - full feature on → a new private conversation, forked from the shared one
@@ -51,8 +53,10 @@ export function selectConversation(
   state: ConversationState,
   requesterId: string | null,
   hasFullFeature: boolean,
+  addressed: boolean,
 ): ConversationChoice {
   if (requesterId === null) return sharedChoice(state);
+  if (!addressed) return sharedChoice(state);
 
   const entry = state.privateConversations?.find((c) => c.userId === requesterId);
   if (entry) {

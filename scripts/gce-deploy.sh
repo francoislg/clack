@@ -491,6 +491,23 @@ else
 fi
 echo ""
 
+# Refresh the startup-script metadata so a reboot re-applies the metadata-server block.
+declare -F write_startup_script >/dev/null || source "$SCRIPT_DIR/lib/gce-provision.sh"
+STARTUP_SCRIPT=$(mktemp)
+write_startup_script "$STARTUP_SCRIPT"
+CURRENT_STARTUP_SCRIPT=$(gcloud compute instances describe "$INSTANCE_NAME" --zone="$ZONE" --format='value(metadata.items.startup-script)')
+if [ "$CURRENT_STARTUP_SCRIPT" = "$(cat "$STARTUP_SCRIPT")" ]; then
+    echo -e "${GREEN}✓ Startup script unchanged${NC}"
+else
+    gcloud compute instances add-metadata "$INSTANCE_NAME" \
+        --zone="$ZONE" \
+        --metadata-from-file=startup-script="$STARTUP_SCRIPT" \
+        --quiet
+    echo -e "${GREEN}✓ Startup script updated${NC}"
+fi
+rm -f "$STARTUP_SCRIPT"
+echo ""
+
 # ============================================
 # Phase 2: Swap container (downtime starts here)
 # ============================================
@@ -514,6 +531,9 @@ gce_ssh --command="
     # Move the credentials while the old container still runs, so a failed move
     # aborts the deploy before anything is stopped.
     echo '$SECURE_RELOCATE_B64' | base64 -d | sudo bash -s -- apply $SECURE_RELOCATE_ARGS
+    # Keep containers off the metadata server (METADATA_BLOCK_RULE in gce-common.sh).
+    sudo iptables -N DOCKER-USER 2>/dev/null || true
+    sudo iptables -C DOCKER-USER $METADATA_BLOCK_RULE 2>/dev/null || sudo iptables -I DOCKER-USER 1 $METADATA_BLOCK_RULE
     docker stop -t ${DRAIN_MAX_WAIT} clack 2>/dev/null || true
     docker rm clack 2>/dev/null || true
     # sudo: the env file is 0600 in a 0700 directory owned by the container user,
@@ -563,7 +583,7 @@ if [ "$TESTER_ENABLED" = "true" ]; then
             else
                 sudo tee \"\$CFG\" >/dev/null; CHANGED=1; echo 'Playwright config updated'
             fi
-            IMG=mcr.microsoft.com/playwright/mcp:latest
+            IMG='$PLAYWRIGHT_IMAGE'
             PULLED=0
             if [ '$REFRESH_SIDECARS' = true ] || ! docker image inspect \"\$IMG\" >/dev/null 2>&1; then
                 docker pull \"\$IMG\"; PULLED=1
@@ -578,7 +598,7 @@ if [ "$TESTER_ENABLED" = "true" ]; then
                     --network clack \\
                     -v '$REMOTE_DATA_DIR/tester/recordings:/recordings' \\
                     -v '$DATA_MOUNT_POINT/clack-playwright/config.json:/etc/clack-playwright/config.json:ro' \\
-                    mcr.microsoft.com/playwright/mcp:latest \\
+                    \"\$IMG\" \\
                     --headless --host 0.0.0.0 --port 8931 --allowed-hosts '*' \\
                     --config /etc/clack-playwright/config.json \\
                     --output-max-size 2000000000
@@ -670,6 +690,21 @@ case $WAIT_EXIT in
     *)
         echo -e "${RED}✗ Readiness check failed (exit $WAIT_EXIT). Logs:${NC}"
         echo "  gcloud compute ssh $INSTANCE_NAME --zone=$ZONE --tunnel-through-iap --command='docker logs --tail 80 clack'"
+        exit 1
+        ;;
+esac
+
+echo -e "${YELLOW}Checking the container cannot reach the metadata server...${NC}"
+PROBE_EXIT=0
+gce_ssh --command="docker exec clack node -e \"fetch('http://169.254.169.254/computeMetadata/v1/',{headers:{'Metadata-Flavor':'Google'},signal:AbortSignal.timeout(3000)}).then(()=>process.exit(1),()=>process.exit(0))\"" || PROBE_EXIT=$?
+case $PROBE_EXIT in
+    0) echo -e "${GREEN}✓ Metadata server unreachable from the container${NC}" ;;
+    1)
+        echo -e "${RED}✗ The container can reach the metadata server (169.254.169.254): the DOCKER-USER reject rule for 169.254.169.254 is missing on the VM.${NC}"
+        exit 1
+        ;;
+    *)
+        echo -e "${RED}✗ The metadata-server probe could not run (exit ${PROBE_EXIT}); see the error above.${NC}"
         exit 1
         ;;
 esac

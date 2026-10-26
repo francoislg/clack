@@ -107,12 +107,17 @@ describe("resolveConnectionServer", () => {
     [
       "an http URL",
       makeServer("http://mcp.acme.example/mcp"),
-      'its URL must be https on one of provider "acme" apiHosts',
+      'its URL must be https on the default port (no explicit port) and its host one of provider "acme" apiHosts',
     ],
     [
       "a host outside apiHosts",
       makeServer("https://evil.example/mcp"),
-      'its URL must be https on one of provider "acme" apiHosts',
+      'its URL must be https on the default port (no explicit port) and its host one of provider "acme" apiHosts',
+    ],
+    [
+      "a non-default port on an allowed host",
+      makeServer("https://mcp.acme.example:8443/mcp"),
+      "default port",
     ],
   ])("returns undefined and warns once for %s", (_label, server, reason) => {
     servers = { acme: server };
@@ -162,6 +167,11 @@ describe("connectionServerFeatureIds / attachableConnectionServers", () => {
 
   it("lists the features of valid servers only", () => {
     expect(connectionServerFeatureIds()).toEqual(new Set([FEATURE_ID, OTHER_FEATURE_ID]));
+  });
+
+  it("does not list a server on a non-default port as attachable", () => {
+    servers = { acme: makeServer("https://mcp.acme.example:8443/mcp") };
+    expect(attachableConnectionServers(new Set([FEATURE_ID]))).toEqual([]);
   });
 
   it("keeps only servers whose feature is usable", () => {

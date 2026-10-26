@@ -22,7 +22,11 @@ export const plugin = async (sdk) => {
     clientSecretKey: "ACME_CLIENT_SECRET",
     baseScopes: ["openid", "email"],
     authorizeParams: [["access_type", "offline"]],
-    account: { emailClaim: "email", require: [{ claim: "email_verified", equals: true }] },
+    account: {
+      issuers: ["https://auth.example.com"],
+      emailClaim: "email",
+      require: [{ claim: "email_verified", equals: true }],
+    },
     apiHosts: ["api.example.com"],
   });
   sdk.registerConnectionFeature({
@@ -36,7 +40,8 @@ export const plugin = async (sdk) => {
 
 - Endpoints must be https. A provider key belongs to the first plugin that registers it.
 - A feature belongs to its plugin and is stored as `<plugin>:<key>`. A user picks features in the Home Tab's Connected accounts section: Connect, Reconnect and Edit open one modal whose ticked boxes become the connection's features. Adding a feature goes through the provider's consent page; removing one saves at once, and the provider keeps that permission until the user disconnects and reconnects. Disconnect sits in the Edit modal behind a confirmation.
-- `account.require` checks run on the id token's claims. A failed check, or a missing id token, revokes the token and refuses the connection.
+- `account.issuers` is required with `account`: the id token's `iss` must be one of them, its `aud` the client id (or an array containing it), and its `exp` in the future. `account.require` checks then run on the id token's claims. A failed check, or a missing id token, revokes the token and refuses the connection. A refresh that returns an id token is checked the same way, and a different or failing account expires the connection.
+- `authorizeParams` can't name a field the flow sets (`client_id`, `redirect_uri`, `response_type`, `state`, `code_challenge`, `code_challenge_method`, `scope`).
 - Revoke requests carry the client id, and the client secret when declared, along with the token.
 
 ### Public clients

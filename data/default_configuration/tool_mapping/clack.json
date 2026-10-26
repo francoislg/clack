@@ -233,6 +233,13 @@
       "group": "integrations",
       "itemDetail": "{name}"
     },
+    "unshare_connection_resource": {
+      "label": {
+        "en": "Unsharing a connected resource",
+        "fr": "Arrêt du partage d'une ressource connectée"
+      },
+      "group": "integrations"
+    },
     "list_skill_pack_skills": {
       "label": { "en": "Listing skills in {pack}", "fr": "Liste des compétences de {pack}" }
     },
