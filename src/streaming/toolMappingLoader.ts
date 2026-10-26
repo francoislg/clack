@@ -1,71 +1,21 @@
 import { readdirSync, readFileSync } from "fs";
 import { resolve, basename } from "path";
 import { getDefaultConfigurationDir, getConfigurationDir, getConfig } from "../config.js";
+import { getConnectionMcpServers } from "../mcp.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
 import type { ToolMapping } from "../plugins-sdk/sdk.js";
+import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
+import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
+import {
+  toolMappingConfigZod,
+  type LocalizedString,
+  type ToolMappingConfig,
+} from "./toolMappingSchema.js";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-/**
- * A user-facing label value that may be either a plain string (single language,
- * treated as English) or a language map like `{ "en": "...", "fr": "..." }`.
- * Resolved to the workspace's configured language at load time via
- * {@link resolveLocalized}, falling back to `en` then to any present value.
- */
-export type LocalizedString = string | Record<string, string>;
-
-/** Raw JSON structure of a tool mapping config file. */
-export interface ToolEntryObject {
-  label: LocalizedString;
-  group?: string;
-  itemDetail?: LocalizedString;
-  /** Suppress this tool's invocations from the Slack streaming task-card UI. */
-  hidden?: boolean;
-}
-
-export interface ArgConfig {
-  /** Source arg to extract from (supports dot-notation, e.g., "params.path_id"). */
-  from?: string;
-  /** Regex pattern — capture group 1 is used as the extracted value. */
-  pattern?: string;
-  /** Max chars for this arg's interpolated value. */
-  truncate?: number;
-}
-
-export interface ConditionalHiddenRule {
-  /** Tool name to match (raw name without MCP prefix). */
-  tool: string;
-  /** Argument name to test. */
-  arg: string;
-  /** Regex pattern — if the arg value matches, the tool call is hidden. */
-  pattern: string;
-}
-
-/** Per-group entry when callers need to override task-card rendering. */
-export interface GroupEntryObject {
-  title: LocalizedString;
-  /** Cap on detail lines rendered for this group's task card. Overrides the global default. */
-  maxDetails?: number;
-}
-
-export interface ToolMappingConfig {
-  tools?: Record<string, string | ToolEntryObject>;
-  default?: LocalizedString;
-  hidden?: string[];
-  /** Pattern-based conditional hiding: hide tool calls when an arg matches a regex. */
-  conditionalHidden?: ConditionalHiddenRule[];
-  /** Shorthand: all tools share one group with this title. */
-  group?: LocalizedString;
-  /** Cap on detail lines for the file-level group (paired with `group`). */
-  maxDetails?: number;
-  /** Explicit group key → display title (string form) or full entry (object form with `maxDetails`). */
-  groups?: Record<string, string | GroupEntryObject>;
-  /** Per-arg behavior: extraction from other args, truncation limits. Real args take precedence over extracted values. */
-  argOptions?: Record<string, ArgConfig>;
-}
 
 export interface ResolvedArgConfig {
   from?: string;
@@ -437,12 +387,20 @@ export function loadToolMappings(): Map<string, ResolvedToolMapping> {
   }
 
   // Parse each file
+  const fileKeys = new Set<string>();
   for (const [file, fullPath] of fileMap) {
     const serverName = basename(file, ".json");
     try {
       const raw = substituteEnvVars(readFileSync(fullPath, "utf-8"));
-      const config = JSON.parse(raw) as ToolMappingConfig;
-      mappings.set(serverName, resolveConfig(config, serverName));
+      const parsed = toolMappingConfigZod.safeParse(JSON.parse(raw));
+      if (!parsed.success) {
+        logger.warn(
+          `Skipping tool mapping config ${file}: ${zodErrorToResult(parsed.error, serverName).error}`,
+        );
+        continue;
+      }
+      mappings.set(serverName, resolveConfig(parsed.data, serverName));
+      fileKeys.add(serverName);
     } catch (err) {
       logger.warn(`Skipping malformed tool mapping config ${file}: ${err}`);
     }
@@ -454,7 +412,8 @@ export function loadToolMappings(): Map<string, ResolvedToolMapping> {
   // `parseToolName` lookup in `toolLabels.ts` finds them. A file-based config at
   // `data/configuration/tool_mapping/<wireServerName>.json` takes precedence over programmatic
   // mappings per the existing two-tier rules.
-  for (const plugin of getLoadedPlugins().results) {
+  const loadedPlugins = getLoadedPlugins().results;
+  for (const plugin of loadedPlugins) {
     if (plugin.toolMappings.size === 0) continue;
 
     const serverKeyByToolName = new Map<string, string | undefined>();
@@ -493,6 +452,32 @@ export function loadToolMappings(): Map<string, ResolvedToolMapping> {
         existing.hidden.add(toolName);
       }
     }
+  }
+
+  // Connection-bound MCP servers take their plugin's connection mapping by binding
+  // (`connection: "<plugin>:<feature>"` in `mcp.json`), keyed under the server name. A file-based
+  // config for that name replaces it whole; an SDK-tool mapping already under the same key is kept.
+  const pluginsByName = new Map(loadedPlugins.map((plugin) => [plugin.name, plugin]));
+  let connectionServers: ReturnType<typeof getConnectionMcpServers> = {};
+  try {
+    connectionServers = getConnectionMcpServers();
+  } catch (error) {
+    logger.warn(`Skipping connection-bound tool mappings: ${errorMessage(error)}`);
+  }
+  for (const [serverName, server] of Object.entries(connectionServers)) {
+    if (fileKeys.has(serverName)) continue;
+    const separator = server.feature.indexOf(":");
+    const pluginName = server.feature.slice(0, separator);
+    const featureKey = server.feature.slice(separator + 1);
+    const mapping = pluginsByName.get(pluginName)?.connectionToolMappings.get(featureKey);
+    if (!mapping) continue;
+    if (mappings.has(serverName)) {
+      logger.warn(
+        `Ignoring the ${server.feature} tool mapping for connection-bound server '${serverName}': plugin '${pluginName}' SDK tools already use that name`,
+      );
+      continue;
+    }
+    mappings.set(serverName, resolveConfig(mapping, serverName));
   }
 
   cachedMappings = mappings;

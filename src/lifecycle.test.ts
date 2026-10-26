@@ -75,6 +75,9 @@ function createMockDeps() {
     async (): Promise<LoadedPlugins> => ({ results: [] }),
   );
   const mockCheckServedToolServers = vi.fn<LifecycleDeps["checkServedToolServers"]>(async () => []);
+  const mockCheckConnectionToolMappings = vi.fn<LifecycleDeps["checkConnectionToolMappings"]>(
+    async () => {},
+  );
   const mockCheckTokenScopes = vi.fn<LifecycleDeps["checkTokenScopes"]>(async () => []);
   const mockFlushOwnerNotices = vi.fn<LifecycleDeps["flushOwnerNotices"]>(async () => undefined);
   const mockCheckUserSkillSizes = vi.fn<LifecycleDeps["checkUserSkillSizes"]>();
@@ -133,6 +136,7 @@ function createMockDeps() {
     mockGetCronCatchUpDelayMinutes,
     mockLoadAndInstallPlugins,
     mockCheckServedToolServers,
+    mockCheckConnectionToolMappings,
     mockCheckTokenScopes,
     mockFlushOwnerNotices,
     mockCheckUserSkillSizes,
@@ -190,6 +194,7 @@ function createMockDeps() {
     clearPluginRefKinds: mockClearPluginRefKinds,
     reportMissingSecretsKey: mockReportMissingSecretsKey,
     checkServedToolServers: mockCheckServedToolServers,
+    checkConnectionToolMappings: mockCheckConnectionToolMappings,
     checkTokenScopes: mockCheckTokenScopes,
     checkUserSkillSizes: mockCheckUserSkillSizes,
     flushOwnerNotices: mockFlushOwnerNotices,
@@ -258,7 +263,7 @@ describe("restartAll", () => {
     await restartAll(deps);
 
     assert.equal(mocks.mockResetMcpCache.mock.calls.length, 1);
-    assert.equal(mocks.mockResetToolMappingCache.mock.calls.length, 1);
+    assert.equal(mocks.mockResetToolMappingCache.mock.calls.length, 2);
     assert.equal(mocks.mockClearRolesCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearPreferencesCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearGitHubTokenCache.mock.calls.length, 1);
@@ -426,6 +431,18 @@ describe("restartAll", () => {
     );
   });
 
+  it("resets the tool-mapping cache after reloading plugins", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    const loadOrder = mocks.mockLoadAndInstallPlugins.mock.invocationCallOrder[0]!;
+    assert.ok(
+      mocks.mockResetToolMappingCache.mock.invocationCallOrder.some((order) => order > loadOrder),
+      "expected a tool-mapping cache reset after the plugin reload",
+    );
+  });
+
   it("surfaces plugin reload failures as warnings without aborting", async () => {
     const { deps, mocks } = createMockDeps();
     mocks.mockLoadAndInstallPlugins.mockImplementation(async () => {
@@ -440,6 +457,17 @@ describe("restartAll", () => {
     );
     // Restart still completed.
     assert.equal(mocks.mockStartSyncScheduler.mock.calls.length, 1);
+  });
+
+  it("still checks connection-bound MCP servers when plugin reload fails", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockLoadAndInstallPlugins.mockImplementation(async () => {
+      throw new Error("plugin import failed");
+    });
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockCheckConnectionToolMappings.mock.calls.length, 1);
   });
 
   it("checks the served tool servers against the reloaded plugins and config", async () => {
@@ -459,6 +487,14 @@ describe("restartAll", () => {
         mocks.mockLoadAndInstallPlugins.mock.invocationCallOrder[0]!,
       "the check must see the freshly reloaded plugins",
     );
+  });
+
+  it("checks connection-bound MCP servers for task-card labels once", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockCheckConnectionToolMappings.mock.calls.length, 1);
   });
 
   it("surfaces unlistable tool servers as warnings without aborting", async () => {

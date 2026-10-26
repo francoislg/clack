@@ -483,6 +483,11 @@ export const en = {
   "mcp.refused.dm_entry": "• `{server}`: {reason}",
   "mcp.refused.dm_footer":
     "A refused server is left out of the registry and cannot be attached. Point its command, args and env at paths outside the credentials, Claude config and repositories directories, then save `mcp.json` again.",
+  "tool_mapping.unmapped.dm_title":
+    ":label: {count} connection-bound MCP server(s) have no task-card labels",
+  "tool_mapping.unmapped.dm_entry": "• `{server}` (connection `{connection}`)",
+  "tool_mapping.unmapped.dm_footer":
+    "Their tool calls show a generic label on task cards. The plugin that owns the connection can register labels with `registerConnectionToolMappings`, or add `data/configuration/tool_mapping/<server>.json`.",
   "plugins.refused.dm_title":
     ":rotating_light: {count} local plugin(s) were refused because their source breaks the plugin rules",
   "plugins.refused.dm_entry": "• `{plugin}`: `{file}` line {line} ({rule})",

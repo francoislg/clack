@@ -36,6 +36,8 @@ data/default_configuration/tool_mapping/
 
 User overrides live in `data/configuration/tool_mapping/` (same filename fully replaces the default). Write new configs to `data/default_configuration/tool_mapping/` — these ship with the app.
 
+A connection-bound server (an `mcp.json` entry with `connection: "<plugin>:<feature>"`) can instead get its mapping from its plugin via `sdk.registerConnectionToolMappings(featureKey, mapping)` — same format, `default` required (see `docs/plugin-connections.md`). A file named for the server overrides that mapping whole.
+
 ### Sharing one mapping across several MCP servers
 
 By default the runtime looks up `mcp__<serverName>__<tool>` against `<serverName>.json`. When two or more servers run the same underlying integration in different environments (e.g. `mongodb-dev` + `mongodb-prod`, `metabase-staging` + `metabase-prod`), let them share a single mapping file via the `toolMapping` field on each server's `config.json` registry entry:

@@ -112,6 +112,7 @@ function stubPlugin(
     tools: tools.map((t) => makeRegisteredPluginTool(t)),
     mcpServers: [],
     toolMappings: new Map(),
+    connectionToolMappings: new Map(),
     mcpServer: createSdkMcpServer({ name, version: "1.0.0", tools }),
     actionHandlers: [],
     viewHandlers: [],

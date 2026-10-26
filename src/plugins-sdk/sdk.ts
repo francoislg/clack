@@ -34,7 +34,11 @@ export type {
   BeforeExpireHook,
 } from "../memoryRegistry.js";
 import type { RoleDir } from "../cascadingConfigResolver.js";
-import type { ToolEntryObject } from "../streaming/toolMappingLoader.js";
+import type {
+  ConnectionToolMappingInput,
+  ToolEntryObject,
+  ToolMappingConfig,
+} from "../streaming/toolMappingSchema.js";
 import type { openDmChannel } from "../slack/channelResolver.js";
 import type { PluginActionHandler, PluginViewHandler } from "../slack/pluginActionRegistry.js";
 export type { PluginActionHandler, PluginViewHandler };
@@ -98,6 +102,8 @@ import type { postStructuredMessage, notificationText } from "../slack/messagePo
 
 /** Tool mapping entry — same format as tool_mapping JSON config entries. */
 export type ToolMapping = string | ToolEntryObject;
+/** The tool-mapping file format for a connection-bound server, with `default` required. */
+export type ConnectionToolMapping = ConnectionToolMappingInput;
 
 /**
  * Translation table a plugin registers with the SDK. `en` is authoritative; other
@@ -600,6 +606,16 @@ export interface ClackSdk {
    * plugin's synchronous `evaluate(value, facts)`, where a throw denies.
    */
   registerConnectionPermission(spec: ConnectionPermissionSpec): RegistrationResult;
+  /**
+   * Task-card labels for every `data/mcp.json` server whose `connection` is `<plugin>:<featureKey>`,
+   * keyed under that server's name. Uses the tool-mapping file format with a required `default`;
+   * unknown keys and a second mapping for the same feature are refused. A tool-mapping file for the
+   * server's name replaces it whole.
+   */
+  registerConnectionToolMappings(
+    featureKey: string,
+    mapping: ConnectionToolMapping,
+  ): RegistrationResult;
   /** Requests against a provider API made by core with the requester's connection. */
   connections: ClackSdkConnections;
   /**
@@ -936,6 +952,8 @@ export interface PluginLoadResult {
   mcpServers: PluginMcpServerSpec[];
   /** Tool name → mapping entry for Slack task cards. */
   toolMappings: Map<string, ToolMapping>;
+  /** Connection feature key → tool mapping for the servers bound to it. */
+  connectionToolMappings: Map<string, ToolMappingConfig>;
   /** Dedicated MCP server hosting this plugin's tools, namespaced under the plugin's name. */
   mcpServer: McpSdkServerConfigWithInstance;
   /**

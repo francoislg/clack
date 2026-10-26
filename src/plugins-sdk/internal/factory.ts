@@ -37,6 +37,8 @@ import { readPluginSecret } from "../../pluginSecrets.js";
 import { debounce } from "../../debounce.js";
 import {
   featureId,
+  keyZod,
+  refuse,
   registerConnectionFeature,
   registerConnectionProvider,
 } from "../../connections/registry.js";
@@ -77,6 +79,10 @@ import type {
   RegisteredPreferences,
 } from "../sdk.js";
 import { z } from "zod";
+import {
+  connectionToolMappingZod,
+  type ToolMappingConfig,
+} from "../../streaming/toolMappingSchema.js";
 
 function validateRelativePath(path: string): void {
   if (isAbsolute(path)) {
@@ -136,6 +142,7 @@ export function createClackSdk(
   const tools: RegisteredTool[] = [];
   const mcpServers: PluginMcpServerSpec[] = [];
   const toolMappings = new Map<string, ToolMapping>();
+  const connectionToolMappings = new Map<string, ToolMappingConfig>();
   const watchers: FSWatcher[] = [];
   const actionHandlers: RegisteredActionEntry[] = [];
   const viewHandlers: RegisteredViewEntry[] = [];
@@ -315,6 +322,22 @@ export function createClackSdk(
 
     registerConnectionFeature: (spec) => registerConnectionFeature(pluginName, spec),
     registerConnectionPermission: (spec) => registerConnectionPermission(pluginName, spec),
+
+    registerConnectionToolMappings: (featureKey, mapping) => {
+      const label = `connection tool mapping '${featureKey}'`;
+      if (!keyZod.safeParse(featureKey).success) {
+        return refuse(pluginName, label, `${label}: feature key must match ^[a-z0-9-]+$`);
+      }
+      const parsed = connectionToolMappingZod.safeParse(mapping);
+      if (!parsed.success) {
+        return refuse(pluginName, label, zodErrorToResult(parsed.error, label).error);
+      }
+      if (connectionToolMappings.has(featureKey)) {
+        return refuse(pluginName, label, `${label} is already registered`);
+      }
+      connectionToolMappings.set(featureKey, parsed.data);
+      return { ok: true };
+    },
 
     connections: {
       fetch: (ctx, provider, url, init) => connectionsFetch(pluginName, ctx, provider, url, init),
@@ -582,6 +605,7 @@ export function createClackSdk(
         tools,
         mcpServers,
         toolMappings,
+        connectionToolMappings,
         mcpServer,
         watchers,
         actionHandlers,

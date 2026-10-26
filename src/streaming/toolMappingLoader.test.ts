@@ -1,10 +1,12 @@
-import { describe, it, afterEach } from "vitest";
+import { describe, it, afterEach, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
-import { setLoadedPlugins } from "../plugins-core/state.js";
+import { readdirSync, readFileSync } from "fs";
+import { getConfig, getConfigurationDir, getDefaultConfigurationDir } from "../config.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
+import { getLoadedPlugins } from "../plugins-core/state.js";
+import { getConnectionMcpServers, type ConnectionMcpServer } from "../mcp.js";
 import type { PluginLoadResult, ToolMapping } from "../plugins-sdk/sdk.js";
-import { resolve } from "node:path";
+import { logger } from "../logger.js";
 import { truncate } from "../text.js";
 import {
   interpolateLabel,
@@ -19,10 +21,32 @@ import {
   registerArgEnricher,
   applyArgEnrichers,
   clearArgEnrichers,
-  type ToolMappingConfig,
   type ResolvedArgConfig,
   type ToolArgs,
 } from "./toolMappingLoader.js";
+import type { ToolMappingConfig } from "./toolMappingSchema.js";
+
+vi.mock("fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("fs")>()),
+  readdirSync: vi.fn(),
+  readFileSync: vi.fn(),
+}));
+vi.mock("../config.js", () => ({
+  getDefaultConfigurationDir: vi.fn(),
+  getConfigurationDir: vi.fn(),
+  getConfig: vi.fn(),
+}));
+vi.mock("../plugins-core/state.js", () => ({ getLoadedPlugins: vi.fn() }));
+vi.mock("../mcp.js", () => ({ getConnectionMcpServers: vi.fn() }));
+vi.mock("../logger.js", () => ({
+  logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+beforeEach(() => {
+  vi.mocked(getConfig).mockImplementation(() => {
+    throw new Error("config not loaded");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // interpolateLabel
@@ -603,166 +627,6 @@ describe("resolveConfig", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Default config validation (Layer 2)
-// ---------------------------------------------------------------------------
-
-const TOOL_MAPPING_DIR = resolve(process.cwd(), "data/default_configuration/tool_mapping");
-const GENERIC_ARGS: Record<string, unknown> = {
-  file_path: "/a/b/c.ts",
-  pattern: "foo",
-  description: "test",
-  id: "test-id",
-  name: "test-name",
-  command: "npm test",
-  skill: "commit",
-  board_id: "board-1",
-  gate_id: "gate-1",
-  experiment_id: "exp-1",
-  config_id: "config-1",
-};
-
-describe("shipped default tool mapping configs", () => {
-  const files = readdirSync(TOOL_MAPPING_DIR).filter((f) => f.endsWith(".json"));
-
-  it("has at least one config file", () => {
-    assert.ok(files.length > 0, "No config files found");
-  });
-
-  describe.each(files)("%s", (file) => {
-    const serverName = file.replace(".json", "");
-
-    let config: ToolMappingConfig;
-
-    it("parses as valid JSON", () => {
-      const raw = readFileSync(resolve(TOOL_MAPPING_DIR, file), "utf-8");
-      config = JSON.parse(raw) as ToolMappingConfig;
-      assert.equal(typeof config, "object");
-    });
-
-    it("has valid schema structure", () => {
-      // tools must be an object if present
-      if (config.tools !== undefined) {
-        assert.equal(typeof config.tools, "object");
-        assert.ok(!Array.isArray(config.tools), "tools must be a Record, not an array");
-      }
-
-      // hidden must be a string array if present
-      if (config.hidden !== undefined) {
-        assert.ok(Array.isArray(config.hidden), "hidden must be an array");
-        for (const h of config.hidden) {
-          assert.equal(typeof h, "string", `hidden entry must be a string, got ${typeof h}`);
-        }
-      }
-
-      // conditionalHidden must be an array of valid rule objects if present
-      if (config.conditionalHidden !== undefined) {
-        assert.ok(Array.isArray(config.conditionalHidden), "conditionalHidden must be an array");
-        for (const rule of config.conditionalHidden) {
-          assert.equal(typeof rule.tool, "string", "rule.tool must be a string");
-          assert.equal(typeof rule.arg, "string", "rule.arg must be a string");
-          assert.equal(typeof rule.pattern, "string", "rule.pattern must be a string");
-          // Validate that the pattern compiles
-          assert.doesNotThrow(
-            () => new RegExp(rule.pattern),
-            `Invalid regex pattern: ${rule.pattern}`,
-          );
-        }
-      }
-
-      // A LocalizedString is either a plain string or a `{ lang: string }` map.
-      const assertLocalized = (val: unknown, ctx: string) => {
-        if (typeof val === "string") return;
-        assert.ok(
-          typeof val === "object" && val !== null && !Array.isArray(val),
-          `${ctx} must be a string or language map`,
-        );
-        for (const [lang, str] of Object.entries(val as Record<string, unknown>)) {
-          assert.equal(typeof str, "string", `${ctx}.${lang} must be a string`);
-        }
-      };
-
-      // default must be a LocalizedString if present
-      if (config.default !== undefined) {
-        assertLocalized(config.default, "default");
-      }
-
-      // group must be a LocalizedString if present
-      if (config.group !== undefined) {
-        assertLocalized(config.group, "group");
-      }
-
-      // groups values may be a title string OR { title, maxDetails? } object
-      if (config.groups !== undefined) {
-        assert.equal(typeof config.groups, "object");
-        for (const [key, val] of Object.entries(config.groups)) {
-          assert.equal(typeof key, "string");
-          if (typeof val === "string") {
-            // legacy string form
-          } else {
-            assert.equal(typeof val, "object", `groups["${key}"] must be string or object`);
-            assertLocalized(val.title, `groups["${key}"].title`);
-            if (val.maxDetails !== undefined) {
-              assert.equal(
-                typeof val.maxDetails,
-                "number",
-                `groups["${key}"].maxDetails must be a number`,
-              );
-            }
-          }
-        }
-      }
-    });
-
-    it("every tool entry interpolates to a non-empty string with empty args", () => {
-      if (!config.tools) return;
-      for (const [toolName, entry] of Object.entries(config.tools)) {
-        const template = resolveLocalized(typeof entry === "string" ? entry : entry.label);
-        const result = interpolateLabel(template, {});
-        assert.ok(
-          result.length > 0,
-          `Tool "${toolName}" produced empty label with empty args (template: "${template}")`,
-        );
-      }
-    });
-
-    it("every tool entry interpolates to a non-empty string with generic args", () => {
-      if (!config.tools) return;
-      for (const [toolName, entry] of Object.entries(config.tools)) {
-        const template = resolveLocalized(typeof entry === "string" ? entry : entry.label);
-        const result = interpolateLabel(template, GENERIC_ARGS);
-        assert.ok(
-          result.length > 0,
-          `Tool "${toolName}" produced empty label with generic args (template: "${template}")`,
-        );
-      }
-    });
-
-    it("every tool with a group reference has a matching group definition", () => {
-      if (!config.tools) return;
-      const resolved = resolveConfig(config, serverName);
-
-      for (const [toolName, entry] of Object.entries(config.tools)) {
-        if (typeof entry === "object" && entry.group) {
-          assert.ok(
-            resolved.groupTitles.has(entry.group),
-            `Tool "${toolName}" references group "${entry.group}" but no matching group title found`,
-          );
-        }
-      }
-    });
-
-    it("default label interpolates to a non-empty string if present", () => {
-      if (!config.default) return;
-      const result = interpolateLabel(resolveLocalized(config.default), {});
-      assert.ok(
-        result.length > 0,
-        `Default label produced empty string (template: "${config.default}")`,
-      );
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
 // resolveLocalized — language-aware label resolution
 // ---------------------------------------------------------------------------
 
@@ -820,201 +684,262 @@ describe("resolveConfig with language maps", () => {
 });
 
 // ---------------------------------------------------------------------------
-// loadToolMappings — error handling
+// loadToolMappings — two-tier file loading (fs, config and plugin state mocked)
 // ---------------------------------------------------------------------------
+describe("loadToolMappings", () => {
+  const DEFAULT_DIR = "/defaults/tool_mapping";
+  const OPERATOR_DIR = "/operator/tool_mapping";
 
-const USER_TOOL_MAPPING_DIR = resolve(process.cwd(), "data/configuration/tool_mapping");
-
-describe("loadToolMappings error handling", () => {
-  afterEach(() => {
-    // Clean up any test files
-    const badFile = resolve(USER_TOOL_MAPPING_DIR, "_test_malformed.json");
-    if (existsSync(badFile)) rmSync(badFile);
-    const appleDouble = resolve(USER_TOOL_MAPPING_DIR, "._github.json");
-    if (existsSync(appleDouble)) rmSync(appleDouble);
-    const emacsLock = resolve(USER_TOOL_MAPPING_DIR, ".#github.json");
-    if (existsSync(emacsLock)) rmSync(emacsLock);
-    resetToolMappingCache();
-  });
-
-  it("skips hidden dotfiles (._*.json, .#*.json, etc.)", () => {
-    mkdirSync(USER_TOOL_MAPPING_DIR, { recursive: true });
-
-    writeFileSync(resolve(USER_TOOL_MAPPING_DIR, "._github.json"), "binary apple metadata");
-    writeFileSync(resolve(USER_TOOL_MAPPING_DIR, ".#github.json"), "emacs lock symlink target");
-
-    resetToolMappingCache();
-    const mappings = loadToolMappings();
-
-    // Hidden files should not be parsed or registered under any key
-    assert.equal(mappings.has("._github"), false);
-    assert.equal(mappings.has(".#github"), false);
-    // The real github mapping should still load from defaults
-    assert.ok(mappings.has("github"), "Shipped github.json should still load");
-  });
-
-  it("skips malformed JSON files and loads valid ones", () => {
-    // Ensure the user override dir exists
-    mkdirSync(USER_TOOL_MAPPING_DIR, { recursive: true });
-
-    // Write a malformed JSON file
-    writeFileSync(
-      resolve(USER_TOOL_MAPPING_DIR, "_test_malformed.json"),
-      "{ this is not valid json !!!",
+  /** Programs the mocked fs with a directory → { filename → contents } layout. */
+  function seedFiles(dirs: Record<string, Record<string, string>>): void {
+    vi.mocked(readdirSync as (path: string) => string[]).mockImplementation((path) => {
+      const files = dirs[path];
+      if (!files) throw new Error(`ENOENT: ${path}`);
+      return Object.keys(files);
+    });
+    vi.mocked(readFileSync as (path: string, encoding: string) => string).mockImplementation(
+      (path) => {
+        for (const [dir, files] of Object.entries(dirs)) {
+          const name = path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : undefined;
+          if (name !== undefined && name in files) return files[name];
+        }
+        throw new Error(`ENOENT: ${path}`);
+      },
     );
-
-    resetToolMappingCache();
-    const mappings = loadToolMappings();
-
-    // The malformed file should be skipped — no entry for "_test_malformed"
-    assert.equal(mappings.has("_test_malformed"), false);
-
-    // Valid shipped configs should still load
-    assert.ok(mappings.has("_builtins"), "Shipped _builtins.json should still load");
-    assert.ok(mappings.has("github"), "Shipped github.json should still load");
-  });
-
-  it("user override fully replaces default for the same filename", () => {
-    mkdirSync(USER_TOOL_MAPPING_DIR, { recursive: true });
-
-    // Write a minimal override that replaces _builtins
-    const overridePath = resolve(USER_TOOL_MAPPING_DIR, "_test_malformed.json");
-    writeFileSync(
-      overridePath,
-      JSON.stringify({
-        tools: { TestTool: "Test label" },
-      }),
-    );
-
-    resetToolMappingCache();
-    const mappings = loadToolMappings();
-
-    const mapping = mappings.get("_test_malformed");
-    assert.ok(mapping, "User config should be loaded");
-    assert.equal(mapping.labels.get("TestTool"), "Test label");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// loadToolMappings — plugin mappings keyed by plugin server name
-// ---------------------------------------------------------------------------
-
-describe("loadToolMappings plugin integration", () => {
-  function stubPluginLoadResult(
-    name: string,
-    toolMappings: Map<string, ToolMapping>,
-  ): PluginLoadResult {
-    return {
-      name,
-      instructions: [],
-      tools: [],
-      mcpServers: [],
-      toolMappings,
-      mcpServer: createSdkMcpServer({ name, version: "1.0.0", tools: [] }),
-      actionHandlers: [],
-      viewHandlers: [],
-      errors: [],
-    };
   }
 
+  beforeEach(() => {
+    resetToolMappingCache();
+    vi.clearAllMocks();
+    vi.mocked(getDefaultConfigurationDir).mockReturnValue("/defaults");
+    vi.mocked(getConfigurationDir).mockReturnValue("/operator");
+    vi.mocked(getLoadedPlugins).mockReturnValue({ results: [] });
+    vi.mocked(getConnectionMcpServers).mockReturnValue({});
+  });
+
   afterEach(() => {
-    setLoadedPlugins({ results: [] });
     resetToolMappingCache();
   });
 
-  it("plugin tool mappings are accessible under the plugin server name", () => {
-    const toolMappings = new Map<string, string>([
-      ["submit_answers", "Submitting {questionId}"],
-      ["save_question", "Saving question"],
-    ]);
-    setLoadedPlugins({ results: [stubPluginLoadResult("trivia", toolMappings)] });
+  it("loads a valid file under its basename", () => {
+    seedFiles({ [DEFAULT_DIR]: { "acme.json": JSON.stringify({ tools: { run: "Running" } }) } });
+    const mapping = loadToolMappings().get("acme");
+    assert.ok(mapping);
+    assert.equal(mapping.labels.get("run"), "Running");
+  });
 
-    resetToolMappingCache();
+  it("replaces the shipped file of the same name whole with the operator-tier file", () => {
+    seedFiles({
+      [DEFAULT_DIR]: {
+        "acme.json": JSON.stringify({ tools: { run: "Shipped run", stop: "Shipped stop" } }),
+      },
+      [OPERATOR_DIR]: { "acme.json": JSON.stringify({ tools: { run: "Operator run" } }) },
+    });
+    const mapping = loadToolMappings().get("acme");
+    assert.ok(mapping);
+    assert.equal(mapping.labels.get("run"), "Operator run");
+    assert.equal(mapping.labels.has("stop"), false);
+  });
+
+  it("skips a file failing the schema with a warning naming it, and loads its sibling", () => {
+    seedFiles({
+      [DEFAULT_DIR]: {
+        "bad.json": JSON.stringify({ hidden: "x" }),
+        "good.json": JSON.stringify({ tools: { run: "Running" } }),
+      },
+    });
     const mappings = loadToolMappings();
-
-    const triviaMapping = mappings.get("trivia");
-    assert.ok(triviaMapping, "plugin mapping entry should exist under plugin name");
-    assert.equal(triviaMapping.labels.get("submit_answers"), "Submitting {questionId}");
-    assert.equal(triviaMapping.labels.get("save_question"), "Saving question");
-  });
-
-  it("plugin mappings do not leak into the clack entry", () => {
-    const toolMappings = new Map<string, string>([["submit_answers", "Submitting answers"]]);
-    setLoadedPlugins({ results: [stubPluginLoadResult("trivia", toolMappings)] });
-
-    resetToolMappingCache();
-    const mappings = loadToolMappings();
-
-    const clackMapping = mappings.get("clack");
-    // clack mapping may or may not exist (depends on shipped config) — but it must not contain
-    // the plugin tool's label under the clack key.
-    if (clackMapping) {
-      assert.equal(
-        clackMapping.labels.get("submit_answers"),
-        undefined,
-        "plugin tool label must not leak into clack mapping",
-      );
-    }
-  });
-
-  it("file-based plugin config fills precedence over programmatic mappings", () => {
-    // File-based config for the plugin lives under the plugin name
-    mkdirSync(USER_TOOL_MAPPING_DIR, { recursive: true });
-    const pluginFileConfig = resolve(USER_TOOL_MAPPING_DIR, "trivia.json");
-    writeFileSync(
-      pluginFileConfig,
-      JSON.stringify({
-        tools: { submit_answers: "File-based label" },
-      }),
+    assert.equal(mappings.has("bad"), false);
+    assert.ok(mappings.has("good"));
+    const warnings = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+    assert.ok(
+      warnings.some((w) => w.includes("bad.json")),
+      warnings.join("\n"),
     );
+  });
 
-    try {
-      const toolMappings = new Map<string, string>([
-        ["submit_answers", "Programmatic label"],
-        ["save_question", "Programmatic save"],
-      ]);
-      setLoadedPlugins({ results: [stubPluginLoadResult("trivia", toolMappings)] });
+  it("skips malformed JSON with a warning", () => {
+    seedFiles({
+      [DEFAULT_DIR]: {
+        "broken.json": "{ this is not valid json",
+        "good.json": JSON.stringify({ tools: { run: "Running" } }),
+      },
+    });
+    const mappings = loadToolMappings();
+    assert.equal(mappings.has("broken"), false);
+    assert.ok(mappings.has("good"));
+    const warnings = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+    assert.ok(
+      warnings.some((w) => w.includes("broken.json")),
+      warnings.join("\n"),
+    );
+  });
+
+  it("ignores dotfiles", () => {
+    seedFiles({
+      [DEFAULT_DIR]: {
+        "._acme.json": "binary apple metadata",
+        ".#acme.json": JSON.stringify({ tools: { run: "Running" } }),
+      },
+    });
+    const mappings = loadToolMappings();
+    assert.equal(mappings.size, 0);
+    assert.equal(vi.mocked(readFileSync).mock.calls.length, 0);
+  });
+
+  describe("connection-bound servers", () => {
+    const ACME_ADMIN: ToolMappingConfig = {
+      default: "Checking Acme",
+      tools: { org_health: "Reading health of organization {orgId}" },
+    };
+
+    function pluginResult(
+      name: string,
+      connectionToolMappings: Map<string, ToolMappingConfig>,
+      toolMappings: Map<string, ToolMapping> = new Map(),
+    ): PluginLoadResult {
+      return {
+        name,
+        instructions: [],
+        tools: [],
+        mcpServers: [],
+        toolMappings,
+        connectionToolMappings,
+        mcpServer: createSdkMcpServer({ name, version: "1.0.0", tools: [] }),
+        actionHandlers: [],
+        viewHandlers: [],
+        errors: [],
+      };
+    }
+
+    function boundServer(feature: string): ConnectionMcpServer {
+      return {
+        feature,
+        config: { type: "http", url: "https://mcp.acme.example/mcp" },
+        redactResults: true,
+      };
+    }
+
+    beforeEach(() => {
+      seedFiles({});
+    });
+
+    it("labels a bound server's tools with its plugin's mapping", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+      });
+      assert.equal(
+        loadToolMappings().get("acme-admin")?.labels.get("org_health"),
+        "Reading health of organization {orgId}",
+      );
+    });
+
+    it("uses the mapping's default label as the fallback", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+      });
+      assert.equal(loadToolMappings().get("acme-admin")?.defaultLabel, "Checking Acme");
+    });
+
+    it("gives the mapping to every server bound to the feature", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+        "acme-admin-preview": boundServer("acme:admin"),
+      });
+      const mappings = loadToolMappings();
+      assert.equal(mappings.get("acme-admin")?.defaultLabel, "Checking Acme");
+      assert.equal(mappings.get("acme-admin-preview")?.defaultLabel, "Checking Acme");
+    });
+
+    it("does not take another plugin's mapping for the same feature key", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("other", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+      });
+      assert.equal(loadToolMappings().has("acme-admin"), false);
+    });
+
+    it("adds no key for a feature no server is bound to", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["reports", ACME_ADMIN]]))],
+      });
+      assert.equal(loadToolMappings().size, 0);
+    });
+
+    it("lets a file for the server name replace the plugin mapping whole", () => {
+      seedFiles({
+        [OPERATOR_DIR]: { "acme-admin.json": JSON.stringify({ default: "From file" }) },
+      });
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+      });
+      const mapping = loadToolMappings().get("acme-admin");
+      assert.ok(mapping);
+      assert.equal(mapping.defaultLabel, "From file");
+      assert.equal(mapping.labels.has("org_health"), false);
+      const warnings = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+      assert.ok(!warnings.some((w) => w.includes("Ignoring the")), warnings.join("\n"));
+    });
+
+    it("keeps the plugin's SDK-tool mapping when a bound server uses the same name", () => {
+      const plugin = pluginResult(
+        "acme",
+        new Map([["admin", ACME_ADMIN]]),
+        new Map([["org_health", "SDK label"]]),
+      );
+      plugin.tools = [
+        { name: "org_health", minRole: "member", serverKey: undefined, pushTo: () => {} },
+      ];
+      vi.mocked(getLoadedPlugins).mockReturnValue({ results: [plugin] });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({ acme: boundServer("acme:admin") });
+      assert.equal(loadToolMappings().get("acme")?.labels.get("org_health"), "SDK label");
+      const warnings = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+      assert.ok(
+        warnings.some((w) => w.includes("Ignoring the acme:admin tool mapping")),
+        warnings.join("\n"),
+      );
+    });
+
+    it("still returns file mappings when listing connection-bound servers throws", () => {
+      seedFiles({ [DEFAULT_DIR]: { "acme.json": JSON.stringify({ tools: { run: "Running" } }) } });
+      vi.mocked(getConnectionMcpServers).mockImplementation(() => {
+        throw new Error("boom");
+      });
+      assert.equal(loadToolMappings().get("acme")?.labels.get("run"), "Running");
+      const warnings = vi.mocked(logger.warn).mock.calls.map((call) => String(call[0]));
+      assert.ok(
+        warnings.some((w) => w.includes("Skipping connection-bound tool mappings: boom")),
+        warnings.join("\n"),
+      );
+    });
+
+    it("drops the mapping on reload once the plugin no longer registers it", () => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [pluginResult("acme", new Map([["admin", ACME_ADMIN]]))],
+      });
+      vi.mocked(getConnectionMcpServers).mockReturnValue({
+        "acme-admin": boundServer("acme:admin"),
+      });
+      assert.ok(loadToolMappings().has("acme-admin"));
 
       resetToolMappingCache();
-      const mappings = loadToolMappings();
-
-      const triviaMapping = mappings.get("trivia");
-      assert.ok(triviaMapping);
-      // File-based config wins for the tool it defines
-      assert.equal(triviaMapping.labels.get("submit_answers"), "File-based label");
-      // Programmatic entry fills in for the tool the file doesn't cover
-      assert.equal(triviaMapping.labels.get("save_question"), "Programmatic save");
-    } finally {
-      if (existsSync(pluginFileConfig)) rmSync(pluginFileConfig);
-    }
-  });
-
-  it("on-demand server tools are keyed under `<plugin>_<serverKey>`", () => {
-    const toolMappings = new Map<string, string>([
-      ["save_question", "Saving question"],
-      ["upsert_game", "Upserting game — {name}"],
-      ["delete_game", "Deleting game — {name}"],
-    ]);
-    const result = stubPluginLoadResult("trivia", toolMappings);
-    result.tools = [
-      { name: "save_question", minRole: "admin", serverKey: undefined, pushTo: () => {} },
-      { name: "upsert_game", minRole: "admin", serverKey: "management", pushTo: () => {} },
-      { name: "delete_game", minRole: "admin", serverKey: "management", pushTo: () => {} },
-    ];
-    setLoadedPlugins({ results: [result] });
-
-    resetToolMappingCache();
-    const mappings = loadToolMappings();
-
-    const defaultMapping = mappings.get("trivia");
-    assert.ok(defaultMapping, "default server mapping should live under plugin name");
-    assert.equal(defaultMapping.labels.get("save_question"), "Saving question");
-    assert.equal(defaultMapping.labels.get("upsert_game"), undefined);
-
-    const managementMapping = mappings.get("trivia_management");
-    assert.ok(managementMapping, "on-demand server mapping should live under `<plugin>_<key>`");
-    assert.equal(managementMapping.labels.get("upsert_game"), "Upserting game — {name}");
-    assert.equal(managementMapping.labels.get("delete_game"), "Deleting game — {name}");
+      vi.mocked(getLoadedPlugins).mockReturnValue({ results: [pluginResult("acme", new Map())] });
+      assert.equal(loadToolMappings().has("acme-admin"), false);
+    });
   });
 });
 

@@ -79,6 +79,7 @@ type MockedSdkKeys =
   | "registerConnectionProvider"
   | "registerConnectionFeature"
   | "registerConnectionPermission"
+  | "registerConnectionToolMappings"
   | "registerRefKind";
 
 type RegisterToolParams = Parameters<RegisteredMcpServer["registerTool"]>;
@@ -430,6 +431,9 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     ),
     registerConnectionPermission: vi.fn<ClackSdk["registerConnectionPermission"]>(
       overrides.registerConnectionPermission ?? (() => ({ ok: true })),
+    ),
+    registerConnectionToolMappings: vi.fn<ClackSdk["registerConnectionToolMappings"]>(
+      overrides.registerConnectionToolMappings ?? (() => ({ ok: true })),
     ),
     connections: {
       fetch: vi.fn<ClackSdkConnections["fetch"]>(async () => ({

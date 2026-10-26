@@ -233,6 +233,7 @@ export function synthesizeErrorResult(name: string, error: unknown): PluginLoadR
     tools: [],
     mcpServers: [],
     toolMappings: new Map(),
+    connectionToolMappings: new Map(),
     mcpServer: createSdkMcpServer({ name, version: "1.0.0", tools: [] }),
     watchers: [],
     actionHandlers: [],

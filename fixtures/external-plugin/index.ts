@@ -51,4 +51,8 @@ export const plugin: ClackPlugin = async (sdk) => {
         ? { allowed: true }
         : { allowed: false, reason: "Acme data is only available in a DM here." },
   });
+  sdk.registerConnectionToolMappings("admin", {
+    default: "Checking Acme",
+    tools: { org_health: "Reading health of organization {orgId}" },
+  });
 };

@@ -41,7 +41,7 @@ Already on zod via other work (not part of this sweep): `casual-talk/config.ts`,
 | `src/config.ts` `validateConfig` | **Change 2** `config-validation-onto-zod` | fail-fast | 0/16 |
 | `src/mcpPinned.ts` `parseStdioEntry` | Change 2 | fail-fast | |
 | `src/tools/admin/allowlist.ts` `validateContent` / `validateMcpJson` | Change 2 | fail-fast | |
-| `src/streaming/toolMappingLoader.ts` `loadToolMappings` (blind cast of `tool_mapping/*.json`) | **DEFERRED** | graceful | tightening risks rejecting real mappings (drops task-card labels); `tools` is a `Record` but loader tolerates loose inputs. Candidate, not scheduled. |
+| `src/streaming/toolMappingLoader.ts` `loadToolMappings` (`tool_mapping/*.json`) | ✅ Done | graceful | files parse through `toolMappingConfigZod` (`src/streaming/toolMappingSchema.ts`, permissive, unknown keys stripped); a mismatching file is skipped with a warning. Plugin connection mappings parse through the strict `connectionToolMappingZod`. |
 | `src/sessions.ts` 3-era load synthesis | **Change 4** `sessions-loader-onto-zod` | graceful | 0/12, OPTIONAL/gated |
 | `src/tools/query/findRecentInteractions.ts` + `findSessionTranscript.ts` (`PersistedSession` parsers) | Change 4 *(noted 06-09)* | graceful | read the same session-context file — share the schema |
 

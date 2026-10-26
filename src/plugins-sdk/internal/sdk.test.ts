@@ -439,6 +439,84 @@ describe("ClackSdk", () => {
       expect(refused).toEqual({ ok: false, error: "nope" });
     });
 
+    describe("registerConnectionToolMappings", () => {
+      const MAPPING = { default: "Checking Acme", group: "Checking Acme" };
+
+      it("stores a valid mapping under its feature key", () => {
+        const { sdk, harvest } = makeSdk("acme");
+
+        const result = sdk.registerConnectionToolMappings("admin", MAPPING);
+
+        expect(result).toEqual({ ok: true });
+        expect(harvest().connectionToolMappings.get("admin")).toEqual(MAPPING);
+      });
+
+      it("refuses a mapping without a default and stores nothing", () => {
+        const { sdk, harvest } = makeSdk("acme");
+
+        const result = sdk.registerConnectionToolMappings(
+          "admin",
+          stub<Parameters<typeof sdk.registerConnectionToolMappings>[1]>({
+            group: "Checking Acme",
+          }),
+        );
+
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.error).toContain("admin");
+        expect(result.error).toContain("default");
+        expect(harvest().connectionToolMappings.size).toBe(0);
+      });
+
+      it("refuses an unknown top-level key", () => {
+        const { sdk } = makeSdk("acme");
+
+        const withUnknownKey = { ...MAPPING, labels: {} };
+
+        const result = sdk.registerConnectionToolMappings("admin", withUnknownKey);
+
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.error).toContain("labels");
+      });
+
+      it("refuses a second mapping for the same feature and keeps the first", () => {
+        const { sdk, harvest } = makeSdk("acme");
+
+        sdk.registerConnectionToolMappings("admin", MAPPING);
+        const second = sdk.registerConnectionToolMappings("admin", { default: "Other" });
+
+        expect(second.ok).toBe(false);
+        expect(harvest().connectionToolMappings.get("admin")).toEqual(MAPPING);
+      });
+
+      it("refuses a feature key containing ':'", () => {
+        const { sdk } = makeSdk("acme");
+
+        expect(sdk.registerConnectionToolMappings("acme:admin", MAPPING).ok).toBe(false);
+      });
+
+      it("refuses a blank feature key", () => {
+        const { sdk } = makeSdk("acme");
+
+        expect(sdk.registerConnectionToolMappings("  ", MAPPING).ok).toBe(false);
+      });
+
+      it("refuses a feature key with uppercase letters", () => {
+        const { sdk } = makeSdk("acme");
+
+        expect(sdk.registerConnectionToolMappings("Admin", MAPPING).ok).toBe(false);
+      });
+
+      it("starts empty on a fresh SDK and accepts the feature again", () => {
+        makeSdk("acme").sdk.registerConnectionToolMappings("admin", MAPPING);
+        const { sdk, harvest } = makeSdk("acme");
+
+        expect(harvest().connectionToolMappings.size).toBe(0);
+        expect(sdk.registerConnectionToolMappings("admin", MAPPING)).toEqual({ ok: true });
+      });
+    });
+
     it("fetches through core with the plugin's own name", async () => {
       vi.mocked(connectionsFetch).mockResolvedValue({
         ok: true,

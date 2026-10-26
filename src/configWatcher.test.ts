@@ -3,6 +3,8 @@ import { watch, existsSync, readdirSync, type FSWatcher } from "fs";
 import { join } from "path";
 import { startConfigWatcher } from "./configWatcher.js";
 import { stub } from "./testStubs.js";
+import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
+import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 
 vi.mock("fs", () => ({
   watch: vi.fn(),
@@ -14,6 +16,9 @@ vi.mock("dotenv", () => ({ config: vi.fn() }));
 vi.mock("./mcp.js", () => ({ resetMcpCache: vi.fn() }));
 vi.mock("./mcpInstaller.js", () => ({ installAllPinnedMcpServers: vi.fn() }));
 vi.mock("./streaming/toolMappingLoader.js", () => ({ resetToolMappingCache: vi.fn() }));
+vi.mock("./streaming/toolMappingCoverage.js", () => ({
+  checkConnectionToolMappings: vi.fn(async () => {}),
+}));
 vi.mock("./config.js", () => ({
   getDefaultConfigurationDir: vi.fn(() => "/default-config"),
   getConfigurationDir: vi.fn(() => "/user-config"),
@@ -26,6 +31,7 @@ vi.mock("./secureDir.js", () => ({ getAuthDirSync: vi.fn(() => "/secure/auth") }
 vi.mock("./secretRegistration.js", () => ({ registerCredentialSecrets: vi.fn() }));
 
 const configJsonPath = join(process.cwd(), "data", "config.json");
+const mcpJsonPath = join(process.cwd(), "data", "mcp.json");
 
 describe("startConfigWatcher", () => {
   let watchers: Array<{ close: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> }>;
@@ -62,6 +68,16 @@ describe("startConfigWatcher", () => {
 
     vi.advanceTimersByTime(500);
     expect(onConfigJsonChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks connection tool mappings after an mcp.json change", () => {
+    vi.mocked(installAllPinnedMcpServers).mockResolvedValue({ failed: [] });
+    startConfigWatcher({ onConfigJsonChange: vi.fn() });
+
+    emitChange(mcpJsonPath);
+    vi.advanceTimersByTime(500);
+
+    expect(checkConnectionToolMappings).toHaveBeenCalledTimes(1);
   });
 
   it("closes every watcher and drops a pending change when stopped", () => {

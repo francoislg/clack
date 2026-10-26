@@ -500,6 +500,11 @@ export const fr: Partial<Record<StringKey, string>> = {
   "mcp.refused.dm_entry": "• Serveur `{server}` : {reason}",
   "mcp.refused.dm_footer":
     "Un serveur refusé est exclu du registre et ne peut pas être attaché. Faites pointer sa commande, ses arguments et son environnement vers des chemins hors des répertoires des identifiants, de configuration de Claude et des dépôts, puis enregistrez de nouveau `mcp.json`.",
+  "tool_mapping.unmapped.dm_title":
+    ":label: {count} serveur(s) MCP liés à une connexion n'ont pas de libellés pour les cartes de tâches",
+  "tool_mapping.unmapped.dm_entry": "• `{server}` (connexion `{connection}`)",
+  "tool_mapping.unmapped.dm_footer":
+    "Leurs appels d'outils affichent un libellé générique sur les cartes de tâches. Le plugin propriétaire de la connexion peut enregistrer des libellés avec `registerConnectionToolMappings`, ou ajouter `data/configuration/tool_mapping/<server>.json`.",
   "plugins.refused.dm_title":
     ":rotating_light: {count} plugin(s) local(aux) ont été refusés parce que leur code enfreint les règles des plugins",
   "plugins.refused.dm_entry": "• Plugin `{plugin}` : `{file}` ligne {line} ({rule})",

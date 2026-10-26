@@ -41,6 +41,7 @@ import { localPluginEntryFile } from "./plugins-core/localPluginModule.js";
 import { startThreadConversation } from "./slack/handlers/core.js";
 import { getLoadedPlugins } from "./plugins-core/state.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
+import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { unregisterByPluginName as unregisterPluginInteractivity } from "./slack/pluginActionRegistry.js";
 import { clearPluginPermissions } from "./connections/permissions.js";
@@ -108,6 +109,7 @@ export interface LifecycleDeps {
   clearPluginRefKinds: typeof clearPluginRefKinds;
   reportMissingSecretsKey: typeof reportMissingSecretsKey;
   checkServedToolServers: typeof checkServedToolServers;
+  checkConnectionToolMappings: typeof checkConnectionToolMappings;
   checkTokenScopes: typeof checkTokenScopes;
   checkUserSkillSizes: typeof checkUserSkillSizes;
   flushOwnerNotices: () => Promise<void>;
@@ -163,6 +165,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   clearPluginRefKinds,
   reportMissingSecretsKey,
   checkServedToolServers,
+  checkConnectionToolMappings,
   checkTokenScopes,
   checkUserSkillSizes,
   flushOwnerNotices: () => flushOwnerNotices(),
@@ -408,6 +411,8 @@ export async function restartAll(
         startThreadConversation,
         executeCronJob: executeJob,
       });
+      // Labels cached while plugins were reloading would miss their mappings.
+      deps.resetToolMappingCache();
     } catch (error) {
       warnings.push(
         `Plugin reload failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -424,6 +429,9 @@ export async function restartAll(
     for (const { name, error } of unlistable) {
       warnings.push(`Tool server ${name} cannot list its tools: ${error}`);
     }
+
+    // Step 4.75: DM the owner about connection-bound MCP servers with no task-card labels.
+    await deps.checkConnectionToolMappings();
 
     // Step 4.8: The reloaded config may enable a feature whose scope the installed token
     // lacks. Report it like boot does.

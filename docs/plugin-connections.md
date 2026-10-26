@@ -198,6 +198,43 @@ and its registry entry in `data/config.json`:
 - An attach is recorded on the requester's private conversation in the thread and redone with a fresh token at the start of each of their later addressed turns. During a turn, core re-attaches it one minute before the token expires.
 - Its tool calls are recorded with `connection: true` and their results as `[redacted]`, unless the entry sets `"redactResults": false`. Transcripts show them to the requester only.
 
+### Label its task cards
+
+The plugin ships the task-card labels for the servers bound to its features with `sdk.registerConnectionToolMappings(featureKey, mapping)`:
+
+```ts
+sdk.registerConnectionToolMappings("admin", {
+  default: "Checking Acme",
+  group: "Checking Acme",
+  tools: { org_health: "Reading health of organization {orgId}" },
+});
+```
+
+with the server in `data/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "acme-admin": {
+      "type": "http",
+      "url": "https://mcp.acme.example/mcp",
+      "connection": "acme:admin",
+      "headers": { "Authorization": "Bearer ${CLACK_CONNECTION_TOKEN}" }
+    }
+  }
+}
+```
+
+- `mapping` uses the tool-mapping file format (`tools`, `default`, `hidden`, `conditionalHidden`, `group`, `maxDetails`, `groups`, `argOptions`; any label may be an `{ en, fr }` map). `default` is required and non-empty, and unknown keys are refused. A second mapping for the same feature is refused. An invalid mapping returns `{ ok: false, error }` naming the feature; the call never throws.
+- The mapping labels every `data/mcp.json` server whose `connection` is `"<plugin>:<featureKey>"`, for the calling plugin's own features only, keyed under that server's name whatever it is. Another registry entry can reuse it with `config.mcpServers.<name>.toolMapping: { name, label }`.
+- A `tool_mapping/<server>.json` file (shipped or operator) for the server's name replaces the plugin mapping whole; the two are never merged. When the bound server has the same name as the plugin's own SDK-tool server, the SDK-tool mappings are kept and a warning is logged.
+- At boot, on every soft restart and on every `data/mcp.json` reload, each connection-bound server with no mapping (from its plugin or a file) is DMed to the owner, once per process, and again if it later loses its mapping. The notice only warns; the server stays usable.
+- A plugin built against an older Clack guards the call:
+
+```ts
+if (typeof sdk.registerConnectionToolMappings === "function") sdk.registerConnectionToolMappings("admin", mapping);
+```
+
 ## Link references
 
 `sdk.registerRefKind({ key, pattern, reader, mustOpen })` makes Clack recognize the service's URLs in messages:

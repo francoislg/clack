@@ -60,6 +60,7 @@ function stubPlugin(name: string, toolNames: string[]): PluginLoadResult {
     tools: toolNames.map((t) => stubRegisteredTool(t)),
     mcpServers: [],
     toolMappings: new Map(),
+    connectionToolMappings: new Map(),
     mcpServer: createSdkMcpServer({ name, version: "1.0.0", tools: [] }),
     actionHandlers: [],
     viewHandlers: [],

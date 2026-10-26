@@ -4,6 +4,7 @@ import { config as dotenvConfig } from "dotenv";
 import { resetMcpCache } from "./mcp.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 import { resetToolMappingCache } from "./streaming/toolMappingLoader.js";
+import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
 import {
   getDefaultConfigurationDir,
   getConfigurationDir,
@@ -115,6 +116,9 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
       logger.info("MCP config changed (data/mcp.json) — cache invalidated");
       resetMcpCache();
       resetToolMappingCache();
+      checkConnectionToolMappings().catch((error: unknown) => {
+        logger.warn("Connection tool-mapping check failed after mcp.json change", error);
+      });
       reinstallPinned("mcp.json change");
     },
     "MCP config",

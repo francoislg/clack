@@ -2,6 +2,7 @@ import { config as dotenvConfig } from "dotenv";
 import { join } from "path";
 import { testMCP } from "./claude/testMcp.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
+import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
@@ -349,6 +350,9 @@ async function main(): Promise<void> {
   // config. testMCP only proves the core server lists; a plugin tool schema the SDK can't
   // convert hides its whole server, so report it to the owner (after the app is up to DM).
   await checkServedToolServers(getConfig(), getSlackClient() ?? undefined);
+
+  // Step 4.55: DM the owner about connection-bound MCP servers with no task-card labels.
+  await checkConnectionToolMappings();
 
   // Step 4.6: Compare the bot scopes the live config requires with the ones the installed
   // token carries. A feature enabled without a manifest re-upload and reinstall fails at its
