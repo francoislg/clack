@@ -359,10 +359,15 @@ The `submit_response` tool SHALL validate every block against per-type Slack Blo
 - **WHEN** a `context` block has more than 10 elements
 - **THEN** the tool returns a validation error naming the block index, element count, and the 10-element limit
 
-#### Scenario: context element text exceeds 75 chars
+#### Scenario: context element text exceeds 200 visible chars
 
-- **WHEN** a `context` element's `text` exceeds 75 characters
-- **THEN** the tool returns a validation error naming the block index, element index, current length, and the 75-char limit
+- **WHEN** a `context` element's visible `text` exceeds 200 characters, where, in a `mrkdwn` element, a Slack `<url|label>` or markdown `[label](url)` link counts as its label only (a `plain_text` element is measured as written)
+- **THEN** the tool returns a validation error naming the block index, element index, current visible length, and the 200-char limit
+
+#### Scenario: a link's URL does not count toward the context limit
+
+- **WHEN** a `mrkdwn` `context` element's text is over 200 characters only because of a link URL, and its visible text is at most 200 characters
+- **THEN** the element passes validation
 
 #### Scenario: section text is split by prepareBlocks before validation
 

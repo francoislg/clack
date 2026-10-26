@@ -11,7 +11,9 @@ import type {
 
 const HEADER_TEXT_LIMIT = 150;
 const CONTEXT_MAX_ELEMENTS = 10;
-const CONTEXT_TEXT_LIMIT = 75;
+// Slack allows 3000 chars per text object; Clack caps context lines lower so they stay a short
+// secondary line. Measured on the visible text: a link counts as its label, not its URL.
+const CONTEXT_TEXT_LIMIT = 200;
 const SECTION_TEXT_LIMIT = 3000;
 const SECTION_FIELDS_MIN = 2;
 const SECTION_FIELDS_MAX = 10;
@@ -52,6 +54,15 @@ export interface BlockValidationError {
   limit: number;
 }
 
+// Replaces Slack `<url|label>` and markdown `[label](url)` links with their label, the text the
+// reader sees. A bare `<url>` stays, since Slack shows the URL itself. A markdown URL may hold one
+// level of parentheses, as Wikipedia-style URLs do.
+function withLinksAsLabels(text: string): string {
+  return text
+    .replace(/<[^|>]+\|([^>]*)>/g, "$1")
+    .replace(/\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
+}
+
 // ============================================================================
 // Per-type validators
 // ============================================================================
@@ -90,12 +101,15 @@ function validateContext(
 
   elements.forEach((el, ei) => {
     if (el.type === "plain_text" || el.type === "mrkdwn") {
-      const txt = el.text;
-      if (txt.length > CONTEXT_TEXT_LIMIT) {
+      const visibleLength = (el.type === "mrkdwn" ? withLinksAsLabels(el.text) : el.text).length;
+      if (visibleLength > CONTEXT_TEXT_LIMIT) {
         errors.push({
           field: `blocks[${i}].elements[${ei}].text`,
-          message: `blocks[${i}] (context) element[${ei}] text (${txt.length} chars) exceeds the ${CONTEXT_TEXT_LIMIT}-char limit.`,
-          currentLength: txt.length,
+          message:
+            `blocks[${i}] (context) element[${ei}] text (${visibleLength} visible chars) exceeds ` +
+            `the ${CONTEXT_TEXT_LIMIT}-char limit. Keep context to a short secondary line; ` +
+            "move longer text into a section block.",
+          currentLength: visibleLength,
           limit: CONTEXT_TEXT_LIMIT,
         });
       }

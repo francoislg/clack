@@ -67,24 +67,98 @@ describe("validateBlocks — context", () => {
     assert.equal(errors[0].limit, 10);
   });
 
-  it("rejects context element text over 75 chars", () => {
+  it("accepts context element text of exactly 200 chars", () => {
     const block: Block = {
       type: "context",
-      elements: [{ type: "mrkdwn", text: "x".repeat(76) }],
+      elements: [{ type: "mrkdwn", text: "x".repeat(200) }],
+    };
+    assert.equal(validateBlocks([block]).length, 0);
+  });
+
+  it("rejects context element text over 200 chars", () => {
+    const block: Block = {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: "x".repeat(201) }],
     };
     const errors = validateBlocks([block]);
     assert.equal(errors.length, 1);
     assert.equal(errors[0].field, "blocks[0].elements[0].text");
-    assert.equal(errors[0].limit, 75);
+    assert.equal(errors[0].currentLength, 201);
+    assert.equal(errors[0].limit, 200);
+  });
+
+  it("counts a Slack `<url|label>` link in context text as its label only", () => {
+    const url = `https://example.com/question/756?date=${"2".repeat(200)}`;
+    const block: Block = {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `${"x".repeat(190)} <${url}|card #756>` }],
+    };
+    assert.equal(validateBlocks([block]).length, 0);
+  });
+
+  it("counts a markdown `[label](url)` link in context text as its label only", () => {
+    const url = `https://example.com/question/756?date=${"2".repeat(200)}`;
+    const block: Block = {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `${"x".repeat(190)} [card #756](${url})` }],
+    };
+    assert.equal(validateBlocks([block]).length, 0);
+  });
+
+  it("counts a markdown link whose URL holds parentheses as its label only", () => {
+    const block: Block = {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `${"x".repeat(196)} [Foo](https://en.wikipedia.org/wiki/Foo_(bar))`,
+        },
+      ],
+    };
+    assert.equal(validateBlocks([block]).length, 0);
+  });
+
+  it("counts several links in one context element by their labels only", () => {
+    const longPath = "1".repeat(100);
+    const block: Block = {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `${"x".repeat(190)} <https://a.example.com/${longPath}|AAA> [BBB](https://b.example.com/${longPath})`,
+        },
+      ],
+    };
+    assert.equal(validateBlocks([block]).length, 0);
+  });
+
+  it("measures plain_text context text as written, since Slack renders its link markup literally", () => {
+    const block: Block = {
+      type: "context",
+      elements: [{ type: "plain_text", text: `${"x".repeat(190)} <https://example.com|card>` }],
+    };
+    const errors = validateBlocks([block]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].currentLength, 217);
+  });
+
+  it("reports the visible length when a linked context line is still over the limit", () => {
+    const block: Block = {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `${"x".repeat(200)} <https://example.com|card>` }],
+    };
+    const errors = validateBlocks([block]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].currentLength, 205);
   });
 
   it("flags multiple over-limit context elements", () => {
     const block: Block = {
       type: "context",
       elements: [
-        { type: "mrkdwn", text: "x".repeat(80) },
+        { type: "mrkdwn", text: "x".repeat(210) },
         { type: "plain_text", text: "y" },
-        { type: "mrkdwn", text: "z".repeat(90) },
+        { type: "mrkdwn", text: "z".repeat(220) },
       ],
     };
     const errors = validateBlocks([block]);
