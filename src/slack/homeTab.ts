@@ -18,6 +18,8 @@ import { getMigrationErrors } from "../migrations/admin.js";
 import { discoverSkillPluginInfo } from "../skillPlugins.js";
 import { type UserSkill } from "../userSkills.js";
 import { buildUserSkillsSection } from "./userSkillsHomeTab.js";
+import { buildWorkersSection } from "./workersHomeTab.js";
+import { slackDate } from "./slackDate.js";
 import { getRules, type AutoRespondRule } from "../autoRespond.js";
 import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "../sessions.js";
 import { isEphemeralRule } from "../ephemeralRules.js";
@@ -733,30 +735,6 @@ export async function buildConnectedAccountsSection(
   return [groupHeader(t("connections.home.title")), ...rows, { type: "divider" }];
 }
 
-const WORKER_STATUS_EMOJI: Record<string, string> = {
-  // Pool worker states (reusable mode)
-  idle: ":large_green_circle:",
-  busy: ":hammer_and_wrench:",
-  initializing: ":hourglass_flowing_sand:",
-  quarantined: ":warning:",
-  failed: ":x:",
-  // Active change states (disposable mode + busy reusable)
-  planning: ":thinking_face:",
-  executing: ":hammer_and_wrench:",
-  reviewing: ":eyes:",
-  merging: ":rocket:",
-  pr_created: ":white_check_mark:",
-  cancelled: ":no_entry_sign:",
-};
-
-function emojiFor(status: string): string {
-  return WORKER_STATUS_EMOJI[status] ?? ":hourglass:";
-}
-
-function slackDate(d: Date): string {
-  return `<!date^${Math.floor(d.getTime() / 1000)}^{date_short_pretty} at {time}|${d.toISOString()}>`;
-}
-
 // A reading whose `observedAt` is older than this is flagged "may be outdated".
 const USAGE_STALE_AFTER_MS = 30 * 60 * 1000;
 
@@ -846,177 +824,6 @@ async function buildUsageLimitsSection(deps: HomeTabDeps): Promise<KnownBlock[]>
 
   const lines = types.map((type) => usageRowText(type, state[type], now));
   blocks.push({ type: "section", text: { type: "mrkdwn", text: lines.join("\n") } });
-  return blocks;
-}
-
-/**
- * Unified "Workers" section — shows physical pool state AND active change
- * sessions in one place.
- *
- * Disposable mode: one row per active change request (description, status,
- * branch, repo, requester, thread link, PR if any). This is the legacy view.
- *
- * Reusable mode: per repo, a counts header followed by one row per worker
- * with id, status, branch, last-used time, claimant session (if busy), and a
- * "Discard & restore" button when quarantined. A trailing context block per
- * queued request shows who's waiting. Visible to all devs, but quarantine
- * buttons are admin-gated server-side.
- */
-export function buildWorkersSection(deps: HomeTabDeps = defaultHomeTabDeps): KnownBlock[] {
-  const snapshot = deps.getWorkerPoolSnapshot();
-  const blocks: KnownBlock[] = [];
-
-  blocks.push({
-    type: "header",
-    text: { type: "plain_text", text: t("home.workers.header"), emoji: true },
-  });
-
-  // Active tester runs get a context line (e.g. "1 testing — my-repo `feature/x`") in
-  // both pool modes, so an in-flight QA session is visible at a glance.
-  const testerRuns = deps.getActiveTesterRuns();
-  if (testerRuns.length > 0) {
-    const details = testerRuns.map((run) => `${run.repo} \`${run.branch}\``).join(", ");
-    blocks.push({
-      type: "context",
-      elements: [
-        {
-          type: "mrkdwn",
-          text: `🎬 ${t("homeTab.workers.testing_count", { count: testerRuns.length })} — ${details}`,
-        },
-      ],
-    });
-  }
-
-  if (!snapshot.reusable) {
-    // Disposable mode — list active change sessions.
-    const activeChanges = deps.getActiveWorkers();
-    if (activeChanges.length === 0) {
-      blocks.push({
-        type: "section",
-        text: { type: "mrkdwn", text: t("home.workers.no_active_changes") },
-      });
-      blocks.push({ type: "divider" });
-      return blocks;
-    }
-    for (const w of activeChanges) {
-      const statusLabel = w.status.charAt(0).toUpperCase() + w.status.slice(1);
-      const threadLink = `https://slack.com/archives/${w.channel}/p${w.threadTs.replace(".", "")}`;
-      let text = `${emojiFor(w.status)} *${w.description}*\n`;
-      text += `${t("home.workers.status_line", { label: statusLabel })}\n`;
-      text += `${t("home.workers.branch_line", { branch: w.branch })}\n`;
-      text += `${t("home.workers.repo_line", { repo: w.repo })}\n`;
-      const byLabel =
-        w.userId === "auto-respond" ? t("home.workers.auto_respond_label") : `<@${w.userId}>`;
-      text += `${t("home.workers.by_line", { by: byLabel })}\n`;
-      text += t("home.workers.thread_line", { url: threadLink });
-      if (w.prUrl) text += t("home.workers.pr_line", { url: w.prUrl });
-      blocks.push({ type: "section", text: { type: "mrkdwn", text } });
-    }
-    blocks.push({ type: "divider" });
-    return blocks;
-  }
-
-  // Reusable mode.
-  if (snapshot.byRepo.length === 0) {
-    blocks.push({
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: t("home.workers.no_workers_yet"),
-      },
-    });
-    blocks.push({ type: "divider" });
-    return blocks;
-  }
-
-  for (const repo of snapshot.byRepo) {
-    const counts = t("home.workers.counts", {
-      idle: repo.idle,
-      busy: repo.busy,
-      init: repo.initializing,
-      quar: repo.quarantined,
-      failed: repo.failed,
-      queued: repo.queueDepth,
-    });
-    blocks.push({
-      type: "section",
-      text: { type: "mrkdwn", text: `*${repo.repo}*\n${counts}` },
-    });
-
-    if (repo.workers.length === 0) {
-      blocks.push({
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: t("home.workers.no_workers_for_repo"),
-          },
-        ],
-      });
-    }
-
-    for (const w of repo.workers) {
-      const branchLabel = w.currentBranch ?? t("home.workers.detached");
-      const claimedLine = w.claimedBy ? t("home.workers.session_suffix", { id: w.claimedBy }) : "";
-      const setupLine = w.setupComplete ? "" : t("home.workers.setup_incomplete_suffix");
-      const text = t("home.workers.worker_line", {
-        emoji: emojiFor(w.status),
-        id: w.id,
-        status: w.status,
-        branch: branchLabel,
-        claimed: claimedLine,
-        setup: setupLine,
-        when: slackDate(w.lastUsedAt),
-      });
-
-      if (w.status === "quarantined") {
-        blocks.push({
-          type: "section",
-          text: { type: "mrkdwn", text },
-          accessory: {
-            type: "button",
-            style: "danger",
-            text: { type: "plain_text", text: t("home.workers.discard_restore"), emoji: true },
-            action_id: "clack_clear_quarantine",
-            value: `${repo.repo}/${w.id}`,
-            confirm: {
-              title: { type: "plain_text", text: t("home.workers.discard_title") },
-              text: {
-                type: "mrkdwn",
-                text: t("home.workers.discard_text", { id: w.id }),
-              },
-              confirm: { type: "plain_text", text: t("home.workers.discard_confirm") },
-              deny: { type: "plain_text", text: t("common.cancel") },
-            },
-          },
-        });
-      } else {
-        blocks.push({
-          type: "context",
-          elements: [{ type: "mrkdwn", text }],
-        });
-      }
-    }
-
-    for (const q of repo.queued) {
-      const when = `<!date^${Math.floor(q.enqueuedAt.getTime() / 1000)}^{time}|${q.enqueuedAt.toISOString()}>`;
-      blocks.push({
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: t("home.workers.queued_entry", {
-              branch: q.branch,
-              session: q.sessionId,
-              when,
-            }),
-          },
-        ],
-      });
-    }
-  }
-
-  blocks.push({ type: "divider" });
   return blocks;
 }
 
