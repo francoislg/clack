@@ -11,7 +11,7 @@ import type {
   ViewOutput,
   ViewSubmitAction,
 } from "@slack/bolt";
-import type { AppHomeOpenedEvent } from "@slack/types";
+import type { AgentSessionStoppedEvent, AppHomeOpenedEvent } from "@slack/types";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
 /**
@@ -43,6 +43,8 @@ export type BlockActionArgs = SlackActionMiddlewareArgs<BlockAction<ButtonAction
 export type ViewSubmitArgs = SlackViewMiddlewareArgs<ViewSubmitAction> & AllMiddlewareArgs;
 
 export type AppHomeOpenedArgs = SlackEventMiddlewareArgs<"app_home_opened"> & AllMiddlewareArgs;
+export type AgentSessionStoppedArgs = SlackEventMiddlewareArgs<"agent_session_stopped"> &
+  AllMiddlewareArgs;
 
 /**
  * A complete set of listener arguments for a block-action handler, typed as Bolt types them.
@@ -188,6 +190,43 @@ export function createAppHomeOpenedArgs(opts: { userId?: string; client?: MockSl
     context: { isEnterpriseInstall: false },
     next: vi.fn<AppHomeOpenedArgs["next"]>(),
   } satisfies AppHomeOpenedArgs;
+}
+
+/** A complete set of listener arguments for an `agent_session_stopped` event handler. */
+export function createAgentSessionStoppedArgs(
+  opts: { channel?: string; threadTs?: string; client?: MockSlackClient } = {},
+) {
+  const event: AgentSessionStoppedEvent = {
+    type: "agent_session_stopped",
+    channel: opts.channel ?? "C_TEST",
+    user: "U_TEST",
+    thread_ts: opts.threadTs ?? "1700000000.000100",
+    streaming_message_ts: [],
+    event_ts: "1700000001.000100",
+  };
+
+  const body: EnvelopedEvent<AgentSessionStoppedEvent> = {
+    token: "test-token",
+    team_id: "T_TEST",
+    api_app_id: "A_TEST",
+    event,
+    type: "event_callback",
+    event_id: "Ev_TEST",
+    event_time: 1700000001,
+  };
+
+  return {
+    payload: event,
+    event,
+    body,
+    say: vi.fn<AgentSessionStoppedArgs["say"]>(),
+    sayStream: vi.fn<AgentSessionStoppedArgs["sayStream"]>(),
+    setStatus: vi.fn<AgentSessionStoppedArgs["setStatus"]>(),
+    client: opts.client ?? createSlackClientMock(),
+    logger: silentLogger(),
+    context: { isEnterpriseInstall: false },
+    next: vi.fn<AgentSessionStoppedArgs["next"]>(),
+  } satisfies AgentSessionStoppedArgs;
 }
 
 /** What a handler passed to `respond(...)`, normalized across its string and object forms. */

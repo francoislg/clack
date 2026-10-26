@@ -73,19 +73,37 @@ describe("agentTurnHooks", () => {
     return { client, setStatus, setTitle };
   }
 
-  it("sets the thinking status on turn start", async () => {
-    const { client, setStatus } = makeThreadsClient();
-    await agentTurnHooks.onTurnStart!({ client, channel: "D1", threadRoot: "1.0" });
+  it("makes no setStatus call through a turn and sets the title on the opening turn", async () => {
+    const { client, setStatus, setTitle } = makeThreadsClient();
+    await agentTurnHooks.onTurnEnd!({
+      client,
+      channel: "D1",
+      threadRoot: "1.0",
+      messageText: "hi",
+      isThreadStart: true,
+    });
 
-    expect(setStatus).toHaveBeenCalledTimes(1);
-    const arg = setStatus.mock.calls[0][0];
-    assert.equal(arg.channel_id, "D1");
-    assert.equal(arg.thread_ts, "1.0");
-    assert.ok(typeof arg.status === "string" && arg.status.length > 0);
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(setTitle).toHaveBeenCalledTimes(1);
+    expect(setTitle).toHaveBeenCalledWith({ channel_id: "D1", thread_ts: "1.0", title: "hi" });
   });
 
-  it("on thread start, clears status and falls back to the truncated message text", async () => {
+  it("makes no setStatus or setTitle call through a follow-up turn", async () => {
     const { client, setStatus, setTitle } = makeThreadsClient();
+    await agentTurnHooks.onTurnEnd!({
+      client,
+      channel: "D1",
+      threadRoot: "1.0",
+      messageText: "follow-up",
+      isThreadStart: false,
+    });
+
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(setTitle).not.toHaveBeenCalled();
+  });
+
+  it("on thread start, falls back to the truncated message text", async () => {
+    const { client, setTitle } = makeThreadsClient();
     const longText = "x".repeat(80);
     await agentTurnHooks.onTurnEnd!({
       client,
@@ -95,7 +113,6 @@ describe("agentTurnHooks", () => {
       isThreadStart: true,
     });
 
-    expect(setStatus).toHaveBeenCalledWith({ channel_id: "D1", thread_ts: "1.0", status: "" });
     const titleArg = setTitle.mock.calls[0][0];
     assert.equal(titleArg.channel_id, "D1");
     assert.equal(titleArg.thread_ts, "1.0");
@@ -116,8 +133,8 @@ describe("agentTurnHooks", () => {
     assert.equal(setTitle.mock.calls[0][0].title, "Bolt 5 upgrade questions");
   });
 
-  it("does not set a title on follow-up turns (still clears status)", async () => {
-    const { client, setStatus, setTitle } = makeThreadsClient();
+  it("does not set a title on follow-up turns", async () => {
+    const { client, setTitle } = makeThreadsClient();
     await agentTurnHooks.onTurnEnd!({
       client,
       channel: "D1",
@@ -126,7 +143,6 @@ describe("agentTurnHooks", () => {
       isThreadStart: false,
       threadTitle: "Some Label",
     });
-    expect(setStatus).toHaveBeenCalledWith({ channel_id: "D1", thread_ts: "1.0", status: "" });
     expect(setTitle).not.toHaveBeenCalled();
   });
 
@@ -134,9 +150,6 @@ describe("agentTurnHooks", () => {
     const { client } = makeThreadsClient(async () => {
       throw new Error("slack down");
     });
-    await expect(
-      agentTurnHooks.onTurnStart!({ client, channel: "D1", threadRoot: "1.0" }),
-    ).resolves.toBeUndefined();
     await expect(
       agentTurnHooks.onTurnEnd!({
         client,

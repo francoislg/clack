@@ -12,6 +12,7 @@ import {
 } from "./autoRespond.js";
 import type { runPreAnalysis, runActiveRunPreAnalysis } from "../../claude/preAnalysis.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
+import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -85,6 +86,7 @@ function makeDeps(overrides: Partial<AutoRespondDeps> = {}): AutoRespondDeps {
     ratchetEphemeralRule: vi.fn(async () => null),
     renewEphemeralRule: vi.fn(async () => null),
     deleteEphemeralRule: vi.fn(async () => true),
+    holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => createFakeWorkingHold()),
     ...overrides,
   };
 }
@@ -490,12 +492,169 @@ describe("resolveAutoRespondContext — active-run gate for a non-requester", ()
 
     const result = await call(deps);
 
-    assert.deepEqual(result, {
+    expect(result).toEqual({
       triggerType: "threadReply",
       userId: "U_USER",
       preAnalysis: "active-run-append",
+      workingHold: vi.mocked(deps.holdWorkingStatus).mock.results[0]?.value,
     });
     expect(sendUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Working-indicator hold during thread pre-analysis
+// ---------------------------------------------------------------------------
+
+describe("resolveAutoRespondContext — working-indicator hold", () => {
+  async function callThread(deps: AutoRespondDeps) {
+    const client = makeClient();
+    const threadTs = (Date.now() / 1000 - 1).toFixed(6);
+    const result = await resolveAutoRespondContext(
+      "C001",
+      (Date.now() / 1000).toFixed(6),
+      "U_USER",
+      undefined,
+      "follow-up question?",
+      threadTs,
+      makeConfig(),
+      client,
+      "U_BOT",
+      "B_BOT",
+      deps,
+    );
+    return { result, client, threadTs };
+  }
+
+  it("takes no hold when the thread has no session", async () => {
+    const deps = makeDeps();
+
+    await call(deps);
+
+    expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+  });
+
+  it("takes no hold when the session is disengaged", async () => {
+    const deps = makeDeps({ findSession: async () => session({ attentionLevel: "off" }) });
+
+    await call(deps);
+
+    expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+  });
+
+  it("takes no hold at attention level 'always'", async () => {
+    const deps = makeDeps({ findSession: async () => session({ attentionLevel: "always" }) });
+
+    const result = await call(deps);
+
+    expect(result?.workingHold).toBeUndefined();
+    expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+  });
+
+  it("takes the hold on the thread before running pre-analysis", async () => {
+    const holdWorkingStatus = vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() =>
+      createFakeWorkingHold(),
+    );
+    const preAnalysis = vi.fn<AutoRespondDeps["preAnalysis"]>(async () => "respond" as const);
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      holdWorkingStatus,
+      preAnalysis,
+    });
+
+    const { client, threadTs } = await callThread(deps);
+
+    expect(holdWorkingStatus).toHaveBeenCalledWith(client, "C001", threadTs);
+    expect(holdWorkingStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      preAnalysis.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("releases the hold once on a 'skip' verdict", async () => {
+    const hold = createFakeWorkingHold();
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      preAnalysis: async () => "skip",
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    const result = await call(deps);
+
+    expect(result).toBeNull();
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once on a 'stop' verdict", async () => {
+    const hold = createFakeWorkingHold();
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      preAnalysis: async () => "stop",
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    const result = await call(deps);
+
+    expect(result).toBeNull();
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once when pre-analysis rejects, and the rejection propagates", async () => {
+    const hold = createFakeWorkingHold();
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      preAnalysis: vi.fn<AutoRespondDeps["preAnalysis"]>(async () => {
+        throw new Error("classifier down");
+      }),
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    await expect(call(deps)).rejects.toThrow("classifier down");
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once when the session is disengaged during pre-analysis", async () => {
+    const hold = createFakeWorkingHold();
+    const findSession = vi.fn<AutoRespondDeps["findSession"]>();
+    findSession
+      .mockResolvedValueOnce(session({ attentionLevel: "medium" }))
+      .mockResolvedValueOnce(session({ attentionLevel: "off" }));
+    const deps = makeDeps({
+      findSession,
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    const result = await call(deps);
+
+    expect(result).toBeNull();
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the hold to the caller on a 'respond' verdict without releasing it", async () => {
+    const hold = createFakeWorkingHold();
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    const result = await call(deps);
+
+    expect(result?.workingHold).toBe(hold);
+    expect(hold.release).not.toHaveBeenCalled();
+  });
+
+  it("hands the hold to the caller on an active-run 'append' verdict without releasing it", async () => {
+    const hold = createFakeWorkingHold();
+    const deps = makeDeps({
+      findSession: async () => session({ attentionLevel: "medium" }),
+      getActiveRun: () => runningHandle(),
+      holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => hold),
+    });
+
+    const result = await call(deps);
+
+    expect(result?.preAnalysis).toBe("active-run-append");
+    expect(result?.workingHold).toBe(hold);
+    expect(hold.release).not.toHaveBeenCalled();
   });
 });
 
@@ -516,6 +675,8 @@ describe("handleAutoRespondMessageEvent — DM ownership guard", () => {
         botId: undefined,
         teamId: undefined,
       })),
+      resolveContext: vi.fn<AutoRespondMessageDeps["resolveContext"]>(),
+      respond: vi.fn<AutoRespondMessageDeps["respond"]>(),
     };
   }
 
@@ -554,5 +715,73 @@ describe("handleAutoRespondMessageEvent — DM ownership guard", () => {
     await handleAutoRespondMessageEvent(messageEvent("channel", "C001"), makeClient(), deps);
 
     assert.equal(vi.mocked(deps.getBotIdentity).mock.calls.length, 1);
+  });
+});
+
+describe("handleAutoRespondMessageEvent — working hold", () => {
+  function threadReplyEvent(): MessageEvent {
+    return {
+      type: "message",
+      subtype: undefined,
+      channel_type: "channel",
+      channel: "C001",
+      ts: "1700000002.000000",
+      event_ts: "1700000002.000000",
+      thread_ts: "1700000001.000000",
+      user: "U1",
+      text: "follow-up question?",
+    } as MessageEvent;
+  }
+
+  function makeMessageDeps(hold: ReturnType<typeof createFakeWorkingHold>) {
+    return {
+      getConfig: vi.fn(() => makeConfig()),
+      getBotIdentity: vi.fn(async () => ({
+        botUserId: "U_BOT",
+        botId: "B_BOT",
+        teamId: undefined,
+      })),
+      resolveContext: vi.fn<AutoRespondMessageDeps["resolveContext"]>(async () => ({
+        triggerType: "threadReply",
+        userId: "U1",
+        workingHold: hold,
+      })),
+      respond: vi.fn<AutoRespondMessageDeps["respond"]>(async () => {}),
+    } satisfies AutoRespondMessageDeps;
+  }
+
+  it("drops the message and releases the hold when Stop was requested", async () => {
+    const hold = createFakeWorkingHold(true);
+    const deps = makeMessageDeps(hold);
+
+    await handleAutoRespondMessageEvent(threadReplyEvent(), makeClient(), deps);
+
+    expect(deps.respond).not.toHaveBeenCalled();
+    expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("responds, then releases the hold", async () => {
+    const hold = createFakeWorkingHold(false);
+    const deps = makeMessageDeps(hold);
+
+    await handleAutoRespondMessageEvent(threadReplyEvent(), makeClient(), deps);
+
+    expect(deps.respond).toHaveBeenCalledTimes(1);
+    expect(hold.release).toHaveBeenCalledTimes(1);
+    const respondOrder = deps.respond.mock.invocationCallOrder[0] ?? Infinity;
+    const releaseOrder = hold.release.mock.invocationCallOrder[0] ?? -Infinity;
+    expect(releaseOrder).toBeGreaterThan(respondOrder);
+  });
+
+  it("releases the hold and propagates the error when respond rejects", async () => {
+    const hold = createFakeWorkingHold(false);
+    const deps = makeMessageDeps(hold);
+    deps.respond.mockRejectedValue(new Error("boom"));
+
+    await expect(
+      handleAutoRespondMessageEvent(threadReplyEvent(), makeClient(), deps),
+    ).rejects.toThrow("boom");
+
+    expect(hold.release).toHaveBeenCalledTimes(1);
   });
 });

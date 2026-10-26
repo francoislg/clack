@@ -1,3 +1,4 @@
+import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 import { describe, it, vi, expect, beforeEach } from "vitest";
 import type { SessionContext } from "../../sessions.js";
 import { processMessage, type CoreDeps } from "./core.js";
@@ -49,6 +50,7 @@ function makeDeps(session: SessionContext): CoreDeps {
       stub<ReturnType<CoreDeps["getConfig"]>>({
         slack: { fetchAndStoreUsername: false },
         canvases: { mode: "read" },
+        directMessages: { enabled: true, dmType: "classic" },
       }),
     ),
     setSessionInfo: vi.fn<CoreDeps["setSessionInfo"]>(),
@@ -79,6 +81,7 @@ function makeDeps(session: SessionContext): CoreDeps {
     resolveTurnConnections,
     turnPluginToolNames,
     getLoadedPlugins,
+    holdWorkingStatus: vi.fn<CoreDeps["holdWorkingStatus"]>(() => createFakeWorkingHold()),
   };
 }
 

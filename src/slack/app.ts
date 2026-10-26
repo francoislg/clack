@@ -27,6 +27,7 @@ import { registerDmActionHandlers } from "./handlers/dmActions.js";
 import { registerMessageChangedHandler } from "./handlers/messageChanged.js";
 import { registerAutoRespondHandler } from "./handlers/autoRespond.js";
 import { registerStopReactionHandler } from "./handlers/stopReaction.js";
+import { registerAgentSessionStoppedHandler } from "./handlers/agentSessionStopped.js";
 import { registerInvestigateReactionHandler } from "./handlers/investigateReaction.js";
 import { registerInvestigationFollowHandler } from "./handlers/investigationFollow.js";
 import { registerInvestigationsHomeActions } from "./handlers/investigationsHomeActions.js";
@@ -59,6 +60,7 @@ export interface AppDeps {
   registerMessageChangedHandler: typeof registerMessageChangedHandler;
   registerAutoRespondHandler: typeof registerAutoRespondHandler;
   registerStopReactionHandler: typeof registerStopReactionHandler;
+  registerAgentSessionStoppedHandler: typeof registerAgentSessionStoppedHandler;
   registerStateQuarantineNotifier: typeof registerStateQuarantineNotifier;
   registerCronQuarantineStore: typeof registerCronQuarantineStore;
 }
@@ -87,6 +89,7 @@ export const defaultAppDeps: AppDeps = {
   registerMessageChangedHandler,
   registerAutoRespondHandler,
   registerStopReactionHandler,
+  registerAgentSessionStoppedHandler,
   registerStateQuarantineNotifier,
   registerCronQuarantineStore,
 };
@@ -116,6 +119,9 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerStopReactionHandler(app);
   deps.registerRetryHandler(app);
   deps.registerResendHandler(app);
+
+  // Slack's agent session Stop button (core bot event, always enabled)
+  deps.registerAgentSessionStoppedHandler(app);
 
   // Clack tool action handlers
   deps.registerChoiceHandler(app);

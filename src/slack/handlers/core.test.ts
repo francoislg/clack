@@ -1,3 +1,4 @@
+import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 import { describe, it, vi, expect, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
@@ -175,6 +176,7 @@ function makeDeps(): CoreDeps {
     executeAndDeliver: mockExecuteAndDeliver,
     appendUserMessage: mockAppendUserMessage,
     withThreadLock,
+    holdWorkingStatus: vi.fn<CoreDeps["holdWorkingStatus"]>(() => createFakeWorkingHold()),
     trackQueuedAck: mockTrackQueuedAck,
     enqueueTurn,
     getRole: mockGetRole,
@@ -847,6 +849,7 @@ describe("processMessage — concurrent same-thread dedup", () => {
     );
     const nullAckConfig = stub<ReturnType<CoreDeps["getConfig"]>>({
       slack: { fetchAndStoreUsername: false },
+      directMessages: { enabled: false },
       reactions: { queuedFollowup: null },
     });
     mockGetConfig.mockImplementation(() => nullAckConfig);
@@ -1218,6 +1221,7 @@ describe("processMessage — Slack reference registry", () => {
     mockUpdateSession.mockImplementation(async () => session);
     const gatedConfig = stub<ReturnType<CoreDeps["getConfig"]>>({
       slack: { fetchAndStoreUsername: false },
+      directMessages: { enabled: false },
       lists: { mode: "read" },
       canvases: { mode: "write" },
     });
@@ -1470,6 +1474,15 @@ describe("processMessage — Slack reference registry", () => {
   });
 });
 
+function useDmType(dmType: "agent" | "assistant"): void {
+  const config = stub<ReturnType<CoreDeps["getConfig"]>>({
+    slack: { fetchAndStoreUsername: false },
+    directMessages: { enabled: true, dmType },
+    mentions: { enabled: false },
+  });
+  mockGetConfig.mockImplementation(() => config);
+}
+
 describe("processMessage — deferProgress", () => {
   beforeEach(() => {
     resetAllMocks();
@@ -1491,9 +1504,29 @@ describe("processMessage — deferProgress", () => {
     },
   );
 
-  it.each(["directMessages", "mentions", "reactions"] satisfies TriggerType[])(
-    "shows the progress card eagerly for the user-driven trigger %s",
-    async (triggerType) => {
+  it.each([
+    ["mentions", "assistant"],
+    ["directMessages", "agent"],
+  ] satisfies Array<[TriggerType, "agent" | "assistant"]>)(
+    "defers the progress card on the working-indicator surface %s (dmType %s)",
+    async (triggerType, dmType) => {
+      useDmType(dmType);
+      const deps = makeDeps();
+      await processMessage(makeParams({ triggerType }), deps);
+
+      expect(mockExecuteAndDeliver).toHaveBeenCalledWith(
+        expect.objectContaining({ deferProgress: true }),
+      );
+    },
+  );
+
+  it.each([
+    ["reactions", "agent"],
+    ["directMessages", "assistant"],
+  ] satisfies Array<[TriggerType, "agent" | "assistant"]>)(
+    "shows the progress card eagerly for %s (dmType %s), which has no working indicator",
+    async (triggerType, dmType) => {
+      useDmType(dmType);
       const deps = makeDeps();
       await processMessage(makeParams({ triggerType }), deps);
 
@@ -2126,5 +2159,151 @@ describe("processMessage — graceful-shutdown quiesce gate", () => {
 
     // Verify the normal path DID run
     assert.equal(mockExecuteAndDeliver.mock.calls.length, 1);
+  });
+});
+
+describe("processMessage — working indicator", () => {
+  const THREAD = "1700000000.000500";
+
+  beforeEach(() => {
+    resetAllMocks();
+    resetActiveRuns();
+  });
+
+  afterEach(() => {
+    resetShutdown();
+  });
+
+  function releaseOf(deps: CoreDeps) {
+    const result = vi.mocked(deps.holdWorkingStatus).mock.results[0];
+    assert.ok(result && result.type === "return", "a hold was taken");
+    return vi.mocked(result.value.release);
+  }
+
+  it.each<{ triggerType: TriggerType; threadTs: string | undefined }>([
+    { triggerType: "threadReply", threadTs: THREAD },
+    { triggerType: "mentions", threadTs: undefined },
+    { triggerType: "directMessages", threadTs: THREAD },
+  ])("takes a hold for $triggerType on the thread root", async ({ triggerType, threadTs }) => {
+    useDmType("agent");
+    const client = makeClient();
+    const deps = makeDeps();
+    const params = makeParams({ client, triggerType, threadTs, messageTs: "1700000000.000501" });
+
+    await processMessage(params, deps);
+
+    expect(deps.holdWorkingStatus).toHaveBeenCalledTimes(1);
+    expect(deps.holdWorkingStatus).toHaveBeenCalledWith(
+      client,
+      "C001",
+      threadTs ?? "1700000000.000501",
+    );
+  });
+
+  it.each<TriggerType>(["reactions", "scheduled", "autoRespond", "channelReply"])(
+    "takes no hold for %s",
+    async (triggerType) => {
+      useDmType("agent");
+      const deps = makeDeps();
+
+      await processMessage(makeParams({ triggerType, threadTs: THREAD }), deps);
+
+      expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+    },
+  );
+
+  it("takes no hold for a direct message under the assistant view", async () => {
+    useDmType("assistant");
+    const deps = makeDeps();
+
+    await processMessage(makeParams({ triggerType: "directMessages", threadTs: THREAD }), deps);
+
+    expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+  });
+
+  it("takes no hold for a quiesced turn", async () => {
+    useDmType("agent");
+    beginQuiesce();
+    const deps = makeDeps();
+
+    await processMessage(makeParams({ triggerType: "mentions", threadTs: THREAD }), deps);
+
+    expect(deps.holdWorkingStatus).not.toHaveBeenCalled();
+  });
+
+  it("releases the hold once after an answered turn", async () => {
+    useDmType("agent");
+    const deps = makeDeps();
+
+    await processMessage(makeParams({ triggerType: "mentions", threadTs: THREAD }), deps);
+
+    expect(releaseOf(deps)).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once after a skipped turn", async () => {
+    useDmType("agent");
+    mockExecuteAndDeliver.mockResolvedValue({ success: true, skipped: true, answer: "" });
+    const deps = makeDeps();
+
+    const result = await processMessage(
+      makeParams({ triggerType: "threadReply", threadTs: THREAD }),
+      deps,
+    );
+
+    assert.equal(result.skipped, true);
+    expect(releaseOf(deps)).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once when executeAndDeliver rejects", async () => {
+    useDmType("agent");
+    mockExecuteAndDeliver.mockRejectedValue(new Error("boom"));
+    const deps = makeDeps();
+
+    await processMessage(makeParams({ triggerType: "mentions", threadTs: THREAD }), deps).catch(
+      () => undefined,
+    );
+
+    expect(releaseOf(deps)).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the hold once after a message pushed into a live run", async () => {
+    useDmType("agent");
+    const sendUpdate = vi.fn<(text: string) => Promise<void>>(async () => {});
+    registerActiveRun(
+      { channelId: "C001", threadTs: THREAD, requester: "U001" },
+      fakeRunHandle(sendUpdate),
+    );
+    const deps = makeDeps();
+
+    await processMessage(
+      makeParams({ triggerType: "mentions", threadTs: THREAD, messageText: "more" }),
+      deps,
+    );
+
+    expect(sendUpdate).toHaveBeenCalledWith("more");
+    expect(mockExecuteAndDeliver).not.toHaveBeenCalled();
+    expect(releaseOf(deps)).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the hold until the turn settles", async () => {
+    useDmType("agent");
+    let resolveTurn: (value: { success: boolean; answer: string }) => void = () => {};
+    mockExecuteAndDeliver.mockReturnValue(
+      new Promise((resolve) => {
+        resolveTurn = resolve;
+      }),
+    );
+    const deps = makeDeps();
+
+    const pending = processMessage(makeParams({ triggerType: "mentions", threadTs: THREAD }), deps);
+    await vi.waitFor(() => expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1));
+
+    const release = releaseOf(deps);
+    expect(release).not.toHaveBeenCalled();
+
+    resolveTurn({ success: true, answer: "done" });
+    await pending;
+
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

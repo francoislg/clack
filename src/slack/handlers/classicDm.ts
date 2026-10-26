@@ -24,18 +24,14 @@ export interface ClassicDmDeps {
 }
 
 /**
- * Optional per-turn lifecycle hooks, fired only once a message has cleared every filter
- * (real user DM, has content, not a stop command) and is about to be processed. The agent
- * DM mode supplies these to drive the side-panel status + thread title via
- * `assistant.threads.*`; the classic mode supplies none. Both are best-effort — implementers
- * own their errors so a hook can never fail or delay the turn.
+ * Optional per-turn hook, fired once a message has cleared every filter (real user DM,
+ * has content, not a stop command) and its turn has run. The agent DM mode supplies it to
+ * set the thread title once via `assistant.threads.setTitle` (the working status comes from
+ * the shared agent session working indicator, `src/slack/agentSessionStatus.ts`); the
+ * classic mode supplies none. It is best-effort — the implementer owns its errors so it can
+ * never fail the turn.
  */
 export interface DmTurnHooks {
-  onTurnStart?: (ctx: {
-    client: App["client"];
-    channel: string;
-    threadRoot: string;
-  }) => Promise<void>;
   onTurnEnd?: (ctx: {
     client: App["client"];
     channel: string;
@@ -141,7 +137,6 @@ export async function handleClassicDmEvent(
   const messageText = hasText ? msg.text! : t("assistant.fallback_image_only");
   const threadRoot = msg.thread_ts || msg.ts;
 
-  await hooks?.onTurnStart?.({ client, channel: msg.channel, threadRoot });
   let result: Awaited<ReturnType<typeof deps.processMessage>> | undefined;
   try {
     result = await deps.processMessage({

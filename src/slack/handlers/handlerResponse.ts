@@ -62,6 +62,7 @@ import { scrub } from "../../secretRedaction.js";
 import { resolveChannelLabel, slackLink } from "../logContext.js";
 import { writeErrorReport } from "../../errorReports.js";
 import { getOwnerUserId, sendOwnerDm } from "../ownerDm.js";
+import { holdWorkingStatus, isWorkingStatusSurface } from "../agentSessionStatus.js";
 
 export interface HandlerResponseDeps {
   askClaude: typeof askClaude;
@@ -100,6 +101,7 @@ export interface HandlerResponseDeps {
   takeQueuedAcks: typeof takeQueuedAcks;
   /** Removes a single reaction this bot added. Never throws. */
   removeDeliveryReaction: typeof removeDeliveryReaction;
+  holdWorkingStatus: typeof holdWorkingStatus;
 }
 
 export const defaultHandlerResponseDeps: HandlerResponseDeps = {
@@ -132,6 +134,7 @@ export const defaultHandlerResponseDeps: HandlerResponseDeps = {
   slackLink,
   takeQueuedAcks,
   removeDeliveryReaction,
+  holdWorkingStatus,
 };
 
 // ============================================================
@@ -154,8 +157,9 @@ export interface ExecuteAndDeliverParams {
   silent?: boolean;
   /**
    * Open the streaming progress card deferred — nothing is posted until the turn's first visible
-   * tool task, and an answer with no visible tool lands without a card. Default `false`. Governs
-   * only the initial handler; a mid-run switch into streaming always opens immediately.
+   * tool task, and an answer with no visible tool lands without a card. Defaults to whether the
+   * turn holds the working indicator, whose agent session status shows the turn is underway.
+   * Governs only the initial handler; a mid-run switch into streaming always opens immediately.
    */
   deferProgress?: boolean;
   /** Pre-analysis verdict from the autoRespond gate for THIS turn. Stamped onto the appended
@@ -196,6 +200,28 @@ interface DeliveryContext {
  * Handles streaming, delivery via submit_response, error reporting, and auto-execute.
  */
 export async function executeAndDeliver(params: ExecuteAndDeliverParams): Promise<ClaudeResponse> {
+  const { client, sessionInfo, deps = defaultHandlerResponseDeps } = params;
+
+  // Button continuations (Retry, choice, follow-up) reach here without processMessage, so the
+  // turn holds the thread's working indicator itself; under processMessage this hold overlaps its own.
+  const workingHold =
+    sessionInfo.triggerType !== undefined &&
+    isWorkingStatusSurface(sessionInfo.triggerType, deps.getConfig().directMessages.dmType)
+      ? deps.holdWorkingStatus(client, sessionInfo.channelId, sessionInfo.threadTs)
+      : undefined;
+
+  try {
+    return await deliverTurn({
+      ...params,
+      deferProgress: params.deferProgress ?? workingHold !== undefined,
+    });
+  } finally {
+    workingHold?.release();
+  }
+}
+
+/** The body of `executeAndDeliver`, run while it holds the working indicator. */
+async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeResponse> {
   const {
     client,
     session,

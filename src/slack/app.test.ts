@@ -83,6 +83,7 @@ const mockRegisterDmActionHandlers = vi.fn(() => {});
 const mockRegisterMessageChangedHandler = vi.fn(() => {});
 const mockRegisterAutoRespondHandler = vi.fn(() => {});
 const mockRegisterStopReactionHandler = vi.fn(() => {});
+const mockRegisterAgentSessionStoppedHandler = vi.fn(() => {});
 
 function makeDeps(): AppDeps {
   return {
@@ -109,6 +110,7 @@ function makeDeps(): AppDeps {
     registerMessageChangedHandler: mockRegisterMessageChangedHandler,
     registerAutoRespondHandler: mockRegisterAutoRespondHandler,
     registerStopReactionHandler: mockRegisterStopReactionHandler,
+    registerAgentSessionStoppedHandler: mockRegisterAgentSessionStoppedHandler,
     registerStateQuarantineNotifier: vi.fn(() => {}),
     registerCronQuarantineStore: vi.fn(() => {}),
   };
@@ -135,6 +137,7 @@ function resetAllMocks() {
   mockRegisterDmActionHandlers.mockClear();
   mockRegisterMessageChangedHandler.mockClear();
   mockRegisterAutoRespondHandler.mockClear();
+  mockRegisterAgentSessionStoppedHandler.mockClear();
   MockAppConstructor.mockClear();
   mockStart.mockClear();
   mockStop.mockClear();
@@ -277,6 +280,13 @@ describe("createSlackApp", () => {
     createSlackApp(deps);
 
     assert.equal(mockRegisterAutoRespondHandler.mock.calls.length, 1);
+  });
+
+  it("always registers the agent session Stop handler", () => {
+    const deps = makeDeps();
+    createSlackApp(deps);
+
+    assert.equal(mockRegisterAgentSessionStoppedHandler.mock.calls.length, 1);
   });
 });
 

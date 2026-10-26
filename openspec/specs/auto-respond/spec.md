@@ -161,15 +161,15 @@ The system SHALL support `"autoRespond"` as a trigger type throughout the proces
 
 #### Scenario: Auto-respond runs are cancelled only through the thread's stop signals
 - **WHEN** an auto-respond run is in progress
-- **THEN** it is registered in the active-runs registry like every other run, so a stop reaction or inline stop emoji on the thread cancels it
+- **THEN** it is registered in the active-runs registry like every other run, so a stop reaction or inline stop emoji on the thread cancels it, and so does the agent session Stop button on a `threadReply` run
 - **AND** editing or deleting the triggering message does NOT cancel it
 
 #### Scenario: Skipped auto-respond leaves no trace
 - **WHEN** Claude skips a response in an auto-respond session
-- **THEN** if the turn's deferred progress surface never committed, no Slack message was created and no Slack call is made for it
+- **THEN** if the turn's deferred progress surface never committed, no Slack message was created and no Slack call is made for it, except the agent session status calls of a `threadReply` turn
 - **AND** if the surface committed and opened a card, the streamer message is deleted from the channel thread
 - **AND** no session is persisted
-- **AND** from the user's perspective, Clack never responded
+- **AND** no message from Clack remains; on a `threadReply` turn the working indicator showed and is back to `active`
 
 ### Requirement: Thread Auto-Respond
 
@@ -521,3 +521,16 @@ The select SHALL offer the four settable rungs (`always | high | medium | low`) 
 - **GIVEN** a rule with `attentionLevel: "always"` configured outside the Home Tab
 - **WHEN** an admin edits only its channels from the Edit Rule modal and submits
 - **THEN** the rule's `attentionLevel` is still `"always"`
+
+### Requirement: Thread Auto-Respond Working Indicator
+
+Thread auto-respond SHALL show the agent session working indicator (the `agent-session-status` capability) during pre-analysis of a message in an engaged thread and for the whole `threadReply` turn, and the agent session Stop button SHALL cancel that work without changing the thread's attention level.
+
+#### Scenario: Indicator during a thread reply's pre-analysis
+- **WHEN** a message in an engaged thread is pre-analysed
+- **THEN** the thread's agent session is `processing` until the verdict, and stays `processing` through the turn on a respond verdict
+
+#### Scenario: Stop button cancels a thread auto-respond turn
+- **WHEN** a user clicks the agent session Stop button while a thread auto-respond pre-analysis or turn is in progress
+- **THEN** the pending verdict is dropped or the run is stopped
+- **AND** the thread's `attentionLevel` is unchanged

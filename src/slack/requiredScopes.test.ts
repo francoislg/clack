@@ -174,6 +174,10 @@ describe("requiredBotEvents", () => {
     );
   });
 
+  it("always includes agent_session_stopped, even with no feature enabled", () => {
+    expect(requiredBotEvents(NO_FEATURES)).toContain("agent_session_stopped");
+  });
+
   it("adds message.im and the assistant thread events for dmType assistant", () => {
     const events = requiredBotEvents({ ...NO_FEATURES, directMessages: true });
     expect(events).toEqual(

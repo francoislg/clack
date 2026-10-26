@@ -76,8 +76,12 @@ function buildManifest(config: ManifestConfig, features: ManifestFeatures): Mani
   const scopes = requiredBotScopes(features);
   const events = requiredBotEvents(features);
 
-  // Type assertion: @slack/web-api types lag behind the Slack API (missing assistant_view, assistant:write, etc.)
+  // Type assertion: @slack/web-api types lag behind the Slack API (missing assistant_view,
+  // assistant:write, the agent_session_stopped event, etc.)
   type ManifestBotScopes = NonNullable<NonNullable<Manifest["oauth_config"]>["scopes"]>["bot"];
+  type ManifestBotEvents = NonNullable<
+    NonNullable<Manifest["settings"]>["event_subscriptions"]
+  >["bot_events"];
 
   const manifest: Manifest = {
     display_information: {
@@ -117,7 +121,7 @@ function buildManifest(config: ManifestConfig, features: ManifestFeatures): Mani
     },
     settings: {
       event_subscriptions: {
-        bot_events: events,
+        bot_events: events as ManifestBotEvents,
       },
       interactivity: {
         is_enabled: true,

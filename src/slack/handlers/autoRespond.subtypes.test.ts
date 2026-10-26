@@ -1,3 +1,4 @@
+import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { SlackEventMiddlewareArgs } from "@slack/bolt";
@@ -105,6 +106,7 @@ function makeDeps(overrides: Partial<AutoRespondDeps> = {}): AutoRespondDeps {
     ratchetEphemeralRule: vi.fn(async () => null),
     renewEphemeralRule: vi.fn(async () => null),
     deleteEphemeralRule: vi.fn(async () => true),
+    holdWorkingStatus: vi.fn<AutoRespondDeps["holdWorkingStatus"]>(() => createFakeWorkingHold()),
     ...overrides,
   };
 }
@@ -274,6 +276,8 @@ describe("handleAutoRespondMessageEvent — subtype admission", () => {
         botId: undefined,
         teamId: undefined,
       })),
+      resolveContext: vi.fn<AutoRespondMessageDeps["resolveContext"]>(),
+      respond: vi.fn<AutoRespondMessageDeps["respond"]>(),
     };
   }
 

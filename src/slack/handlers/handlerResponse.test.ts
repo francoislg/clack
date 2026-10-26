@@ -1,3 +1,4 @@
+import { createFakeWorkingHold, type FakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 import { describe, it, vi, beforeEach } from "vitest";
 import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
@@ -15,6 +16,7 @@ import {
 import { stub } from "../../testStubs.js";
 import { scrub } from "../../secretRedaction.js";
 import type { TurnConnectionRecord } from "../../tools/pluginConnectionGate.js";
+import type { DmType } from "../../config.js";
 
 vi.mock("../../secretRedaction.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../secretRedaction.js")>()),
@@ -80,8 +82,12 @@ const mockAsSlackBlocks = vi.fn<HandlerResponseDeps["asSlackBlocks"]>((blocks) =
 const mockSendErrorReport = vi.fn<HandlerResponseDeps["sendErrorReport"]>(async () => {});
 const mockAnalyzeError = vi.fn<HandlerResponseDeps["analyzeError"]>(async () => "error analysis");
 
+// `as` keeps mockGetConfig's dmType widened to DmType so tests can override it.
+const DEFAULT_DM_TYPE = "assistant" as DmType;
+
 const mockGetConfig = vi.fn(() => ({
   slack: { sendErrorsAsDM: false },
+  directMessages: { dmType: DEFAULT_DM_TYPE },
 }));
 
 const mockGetClaudeOptions = vi.fn<HandlerResponseDeps["getClaudeOptions"]>(async () => ({
@@ -112,6 +118,8 @@ let mockTakeQueuedAcks: ReturnType<typeof vi.fn<HandlerResponseDeps["takeQueuedA
 let mockRemoveDeliveryReaction: ReturnType<
   typeof vi.fn<HandlerResponseDeps["removeDeliveryReaction"]>
 >;
+let mockHoldWorkingStatus: ReturnType<typeof vi.fn<HandlerResponseDeps["holdWorkingStatus"]>>;
+let mockReleaseWorkingHold: FakeWorkingHold["release"];
 
 function resetStreamerInstance(overrides?: {
   hasFailed?: boolean;
@@ -177,6 +185,9 @@ function makeDeps(): HandlerResponseDeps {
   });
   mockTakeQueuedAcks = vi.fn<HandlerResponseDeps["takeQueuedAcks"]>(() => []);
   mockRemoveDeliveryReaction = vi.fn<HandlerResponseDeps["removeDeliveryReaction"]>(async () => {});
+  const workingHold = createFakeWorkingHold();
+  mockReleaseWorkingHold = workingHold.release;
+  mockHoldWorkingStatus = vi.fn<HandlerResponseDeps["holdWorkingStatus"]>(() => workingHold);
   return {
     askClaude: askClaudeAdapter,
     appendStagedIntents: mockAppendStagedIntents,
@@ -210,6 +221,7 @@ function makeDeps(): HandlerResponseDeps {
     slackLink: async () => "",
     takeQueuedAcks: mockTakeQueuedAcks,
     removeDeliveryReaction: mockRemoveDeliveryReaction,
+    holdWorkingStatus: mockHoldWorkingStatus,
   };
 }
 
@@ -303,6 +315,7 @@ beforeEach(() => {
   // Reset config to default
   mockGetConfig.mockImplementation(() => ({
     slack: { sendErrorsAsDM: false },
+    directMessages: { dmType: DEFAULT_DM_TYPE },
   }));
 
   // Reset user preference
@@ -980,6 +993,7 @@ describe("executeAndDeliver — error handling", () => {
   it("sends error report DM when configured", async () => {
     mockGetConfig.mockImplementation(() => ({
       slack: { sendErrorsAsDM: true },
+      directMessages: { dmType: DEFAULT_DM_TYPE },
     }));
 
     mockAskClaude.mockImplementation(async () => ({
@@ -1004,6 +1018,7 @@ describe("executeAndDeliver — error handling", () => {
   it("does not send error report DM when not configured", async () => {
     mockGetConfig.mockImplementation(() => ({
       slack: { sendErrorsAsDM: false },
+      directMessages: { dmType: DEFAULT_DM_TYPE },
     }));
 
     mockAskClaude.mockImplementation(async () => ({
@@ -1028,6 +1043,7 @@ describe("executeAndDeliver — error handling", () => {
   it("does not crash when error report DM fails", async () => {
     mockGetConfig.mockImplementation(() => ({
       slack: { sendErrorsAsDM: true },
+      directMessages: { dmType: DEFAULT_DM_TYPE },
     }));
 
     mockAnalyzeError.mockImplementation(async () => {
@@ -2532,17 +2548,46 @@ describe("executeAndDeliver — deferred progress", () => {
     assert.equal(opts.deferUntilFirstTask, true);
   });
 
-  it("passes deferUntilFirstTask: false when deferProgress is omitted", async () => {
+  it("passes deferUntilFirstTask: false when deferProgress is omitted off the indicator surfaces", async () => {
     const client = makeClient();
     await executeAndDeliver({
       client,
       session: makeSession(),
-      sessionInfo: makeSessionInfo(),
+      sessionInfo: makeSessionInfo({ triggerType: "reactions" }),
       claudeOptions: makeClaudeOptions(),
       deps,
     });
 
     assert.equal(mockCreateStreamer.mock.calls.length, 1);
+    const opts = mockCreateStreamer.mock.calls[0][0];
+    assert.equal(opts.deferUntilFirstTask, false);
+  });
+
+  it("defers by default when the turn holds the working indicator (a button continuation)", async () => {
+    const client = makeClient();
+    await executeAndDeliver({
+      client,
+      session: makeSession(),
+      sessionInfo: makeSessionInfo({ triggerType: "mentions" }),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    const opts = mockCreateStreamer.mock.calls[0][0];
+    assert.equal(opts.deferUntilFirstTask, true);
+  });
+
+  it("honors an explicit deferProgress: false on an indicator surface", async () => {
+    const client = makeClient();
+    await executeAndDeliver({
+      client,
+      session: makeSession(),
+      sessionInfo: makeSessionInfo({ triggerType: "mentions" }),
+      claudeOptions: makeClaudeOptions(),
+      deferProgress: false,
+      deps,
+    });
+
     const opts = mockCreateStreamer.mock.calls[0][0];
     assert.equal(opts.deferUntilFirstTask, false);
   });
@@ -3084,4 +3129,92 @@ describe("executeAndDeliver — connection record on the turn's assistant messag
 
     assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].connections, RECORD);
   });
+});
+
+// ============================================================================
+// executeAndDeliver — working indicator
+// ============================================================================
+
+describe("working indicator", () => {
+  for (const triggerType of ["threadReply", "mentions"] as const) {
+    it(`holds and releases the indicator after a delivered answer (${triggerType})`, async () => {
+      const client = makeClient();
+      const sessionInfo = makeSessionInfo({ triggerType });
+
+      await executeAndDeliver({
+        client,
+        session: makeSession(),
+        sessionInfo,
+        claudeOptions: makeClaudeOptions(),
+        deps,
+      });
+
+      assert.deepEqual(mockHoldWorkingStatus.mock.calls, [
+        [client, sessionInfo.channelId, sessionInfo.threadTs],
+      ]);
+      assert.equal(mockReleaseWorkingHold.mock.calls.length, 1);
+    });
+
+    it(`releases the indicator when askClaude rejects (${triggerType})`, async () => {
+      mockAskClaude.mockImplementation(async () => {
+        throw new Error("askClaude exploded");
+      });
+      const client = makeClient();
+      const sessionInfo = makeSessionInfo({ triggerType });
+
+      await assert.rejects(
+        () =>
+          executeAndDeliver({
+            client,
+            session: makeSession(),
+            sessionInfo,
+            claudeOptions: makeClaudeOptions(),
+            deps,
+          }),
+        { message: "askClaude exploded" },
+      );
+
+      assert.deepEqual(mockHoldWorkingStatus.mock.calls, [
+        [client, sessionInfo.channelId, sessionInfo.threadTs],
+      ]);
+      assert.equal(mockReleaseWorkingHold.mock.calls.length, 1);
+    });
+  }
+
+  for (const triggerType of ["reactions", "scheduled"] as const) {
+    it(`takes no hold for ${triggerType}`, async () => {
+      await executeAndDeliver({
+        client: makeClient(),
+        session: makeSession(),
+        sessionInfo: makeSessionInfo({ triggerType }),
+        claudeOptions: makeClaudeOptions(),
+        deps,
+      });
+
+      assert.equal(mockHoldWorkingStatus.mock.calls.length, 0);
+    });
+  }
+
+  it.each([
+    { dmType: "agent" as const, holds: 1 },
+    { dmType: "assistant" as const, holds: 0 },
+  ])(
+    "takes $holds hold(s) for directMessages when dmType is $dmType",
+    async ({ dmType, holds }) => {
+      mockGetConfig.mockImplementation(() => ({
+        slack: { sendErrorsAsDM: false },
+        directMessages: { dmType },
+      }));
+
+      await executeAndDeliver({
+        client: makeClient(),
+        session: makeSession(),
+        sessionInfo: makeSessionInfo({ triggerType: "directMessages" }),
+        claudeOptions: makeClaudeOptions(),
+        deps,
+      });
+
+      assert.equal(mockHoldWorkingStatus.mock.calls.length, holds);
+    },
+  );
 });

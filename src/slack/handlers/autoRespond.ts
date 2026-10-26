@@ -22,6 +22,8 @@ import {
   setAttentionLevel,
   isEngaged,
   isReactionSession,
+  type AttentionLevel,
+  type SessionContext,
   type SettableAttentionLevel,
 } from "../../sessions.js";
 import type { PreAnalysisLevel } from "../../claude/preAnalysis.js";
@@ -37,6 +39,7 @@ import { stopThread } from "../stopPipeline.js";
 import { getBotIdentity } from "../botIdentity.js";
 import { getForChannelMessage as getActiveRunForChannelMessage } from "../activeRuns.js";
 import type { TriggerType } from "../../changes/types.js";
+import { holdWorkingStatus, type WorkingHold } from "../agentSessionStatus.js";
 
 const AUTO_RESPOND_USER_ID = "auto-respond";
 
@@ -178,7 +181,7 @@ function resolveAnalysisText(
   return images.length ? buildImageOnlyPreAnalysisText(images) : null;
 }
 
-interface AutoRespondContext {
+export interface AutoRespondContext {
   triggerType: TriggerType;
   userId: string;
   additionalSystemPrompt?: string;
@@ -191,6 +194,11 @@ interface AutoRespondContext {
   attentionLevel?: SettableAttentionLevel;
   /** channelReply only: the ephemeral rule's anchor session, resumed by processMessage. */
   resumeSessionId?: string;
+  /**
+   * threadReply after a respond or active-run append verdict: the working-indicator hold taken
+   * for pre-analysis, released by the caller once the turn ends.
+   */
+  workingHold?: WorkingHold;
 }
 
 export interface AutoRespondDeps {
@@ -205,6 +213,7 @@ export interface AutoRespondDeps {
   ratchetEphemeralRule: typeof ratchetEphemeralRule;
   renewEphemeralRule: typeof renewEphemeralRule;
   deleteEphemeralRule: typeof deleteEphemeralRuleForChannel;
+  holdWorkingStatus: typeof holdWorkingStatus;
 }
 
 const defaultAutoRespondDeps: AutoRespondDeps = {
@@ -219,7 +228,156 @@ const defaultAutoRespondDeps: AutoRespondDeps = {
   ratchetEphemeralRule,
   renewEphemeralRule,
   deleteEphemeralRule: deleteEphemeralRuleForChannel,
+  holdWorkingStatus,
 };
+
+interface ThreadPreAnalysisParams {
+  session: SessionContext;
+  level: AttentionLevel;
+  channelId: string;
+  threadTs: string;
+  messageTs: string;
+  messageUser: string | undefined;
+  textForAnalysis: string;
+  config: Config;
+  client: WebClient;
+  botUserId: string;
+  botId: string | undefined;
+  channelInfo: Awaited<ReturnType<typeof getChannelInfo>>;
+  channelLabel: string;
+  threadLink: string;
+  deps: AutoRespondDeps;
+}
+
+/** Thread-reply pre-analysis for an engaged session: the context to respond with, or null to stay quiet. */
+async function runThreadPreAnalysis({
+  session,
+  level,
+  channelId,
+  threadTs,
+  messageTs,
+  messageUser,
+  textForAnalysis,
+  config,
+  client,
+  botUserId,
+  botId,
+  channelInfo,
+  channelLabel,
+  threadLink,
+  deps,
+}: ThreadPreAnalysisParams): Promise<Omit<AutoRespondContext, "workingHold"> | null> {
+  const botName = config.slackApp?.name ?? "Clack";
+  const enrichment = await fetchEnrichedContext(
+    client,
+    async () => {
+      const replies = await client.conversations.replies({
+        channel: channelId,
+        ts: threadTs,
+        latest: messageTs,
+        inclusive: false,
+        limit: 15,
+      });
+      return (replies.messages ?? []).filter((m) => m.ts !== threadTs).slice(-10);
+    },
+    textForAnalysis,
+    messageUser,
+    botUserId,
+    botId,
+    botName,
+    "Thread pre-analysis: failed to fetch thread context",
+  );
+
+  // Past the "always"/disengaged guards, the rung is one of low/medium/high.
+  const gateLevel: PreAnalysisLevel = level === "high" || level === "low" ? level : "medium";
+
+  const sharedContext = deps.loadSharedContext();
+  const baseThreadContext = enrichment.historyUnavailable
+    ? `${THREAD_PRE_ANALYSIS_CONTEXT} Note: message history could not be retrieved.`
+    : THREAD_PRE_ANALYSIS_CONTEXT;
+  const threadPreAnalysisContext = session.creationContext
+    ? `${baseThreadContext}\n\nWhy this conversation exists: ${session.creationContext}`
+    : baseThreadContext;
+
+  // Elapsed time since the bot's most recent in-thread message. A short gap is a strong
+  // signal the incoming reply is aimed at the bot; the gate weighs it as a decaying lean.
+  // Undefined when the thread carries no prior bot message (nothing to measure against).
+  const lastBotTs = [...enrichment.history].reverse().find((m) => m.isBot)?.ts;
+  const parsedBotTs = lastBotTs != null ? parseFloat(lastBotTs) : Number.NaN;
+  const secondsSinceLastBotMessage = Number.isFinite(parsedBotTs)
+    ? Math.max(0, parseFloat(messageTs) - parsedBotTs)
+    : undefined;
+
+  // If a Claude run is already in flight for this thread, switch to the active-run
+  // pre-analysis variant: a different prompt that biases toward "append" (the user is
+  // actively engaged) and only returns "append" or "skip" — there's no "stop" because
+  // the live run owns the thread. An "append" goes to `processMessage`, which pushes the
+  // run's requester's message into the run and queues anyone else's as their own turn.
+  const activeRun = deps.getActiveRun(channelId, threadTs, messageUser);
+  if (activeRun && activeRun.status === "running") {
+    const activeVerdict = await deps.activeRunPreAnalysis(
+      enrichment.resolvedMessageText,
+      enrichment.messageAuthorName,
+      botName,
+      threadPreAnalysisContext,
+      sharedContext || undefined,
+      enrichment.history,
+      channelInfo?.name,
+      threadLink,
+      secondsSinceLastBotMessage,
+    );
+    logger.info(
+      `Thread auto-respond (active run): ${channelLabel}, verdict=${activeVerdict}${threadLink}`,
+    );
+    if (activeVerdict === "skip") return null;
+    return {
+      triggerType: "threadReply",
+      userId: messageUser ?? "thread-reply",
+      preAnalysis: `active-run-${activeVerdict}`,
+    };
+  }
+
+  const verdict = await deps.preAnalysis(
+    enrichment.resolvedMessageText,
+    enrichment.messageAuthorName,
+    botName,
+    threadPreAnalysisContext,
+    sharedContext || undefined,
+    enrichment.history,
+    channelInfo?.name,
+    threadLink,
+    secondsSinceLastBotMessage,
+    undefined,
+    gateLevel,
+  );
+  logger.debug(
+    `Thread pre-analysis: ${channelLabel}, verdict=${verdict}, level=${gateLevel}${threadLink}`,
+  );
+  if (verdict === "stop") {
+    logger.info(
+      `Thread auto-respond: disengaging session ${session.sessionId} in ${channelLabel}${threadLink}`,
+    );
+    await deps.setAttentionLevel(session.sessionId, "off");
+    return null;
+  }
+  if (verdict !== "respond") return null;
+
+  // A stop reaction can fire during pre-analysis (a multi-second Claude call) and
+  // flip the attention level on disk. Re-read to catch a disengage in that window.
+  const latest = await deps.findSession(channelId, threadTs);
+  if (latest && !isEngaged(latest)) {
+    logger.info(
+      `Thread auto-respond: session ${latest.sessionId} was disengaged during pre-analysis in ${channelLabel}${threadLink}`,
+    );
+    return null;
+  }
+
+  return {
+    triggerType: "threadReply",
+    userId: messageUser ?? "thread-reply",
+    preAnalysis: verdict,
+  };
+}
 
 /**
  * Determine whether and how the bot should auto-respond to this message.
@@ -329,116 +487,36 @@ export async function resolveAutoRespondContext(
       };
     }
 
-    const botName = config.slackApp?.name ?? "Clack";
-    const enrichment = await fetchEnrichedContext(
-      client,
-      async () => {
-        const replies = await client.conversations.replies({
-          channel: channelId,
-          ts: threadTs,
-          latest: messageTs,
-          inclusive: false,
-          limit: 15,
-        });
-        return (replies.messages ?? []).filter((m) => m.ts !== threadTs).slice(-10);
-      },
-      textForAnalysis,
-      messageUser,
-      botUserId,
-      botId,
-      botName,
-      "Thread pre-analysis: failed to fetch thread context",
-    );
-
-    // Past the "always"/disengaged guards, the rung is one of low/medium/high.
-    const gateLevel: PreAnalysisLevel = level === "high" || level === "low" ? level : "medium";
-
-    const sharedContext = deps.loadSharedContext();
-    const baseThreadContext = enrichment.historyUnavailable
-      ? `${THREAD_PRE_ANALYSIS_CONTEXT} Note: message history could not be retrieved.`
-      : THREAD_PRE_ANALYSIS_CONTEXT;
-    const threadPreAnalysisContext = session.creationContext
-      ? `${baseThreadContext}\n\nWhy this conversation exists: ${session.creationContext}`
-      : baseThreadContext;
-
-    // Elapsed time since the bot's most recent in-thread message. A short gap is a strong
-    // signal the incoming reply is aimed at the bot; the gate weighs it as a decaying lean.
-    // Undefined when the thread carries no prior bot message (nothing to measure against).
-    const lastBotTs = [...enrichment.history].reverse().find((m) => m.isBot)?.ts;
-    const parsedBotTs = lastBotTs != null ? parseFloat(lastBotTs) : Number.NaN;
-    const secondsSinceLastBotMessage = Number.isFinite(parsedBotTs)
-      ? Math.max(0, parseFloat(messageTs) - parsedBotTs)
-      : undefined;
-
-    // If a Claude run is already in flight for this thread, switch to the active-run
-    // pre-analysis variant: a different prompt that biases toward "append" (the user is
-    // actively engaged) and only returns "append" or "skip" — there's no "stop" because
-    // the live run owns the thread. An "append" goes to `processMessage`, which pushes the
-    // run's requester's message into the run and queues anyone else's as their own turn.
-    const activeRun = deps.getActiveRun(channelId, threadTs, messageUser);
-    if (activeRun && activeRun.status === "running") {
-      const activeVerdict = await deps.activeRunPreAnalysis(
-        enrichment.resolvedMessageText,
-        enrichment.messageAuthorName,
-        botName,
-        threadPreAnalysisContext,
-        sharedContext || undefined,
-        enrichment.history,
-        channelInfo?.name,
+    // Pre-analysis can take seconds: keep the thread's working indicator on meanwhile.
+    const workingHold = deps.holdWorkingStatus(client, channelId, threadTs);
+    let context: Omit<AutoRespondContext, "workingHold"> | null;
+    try {
+      context = await runThreadPreAnalysis({
+        session,
+        level,
+        channelId,
+        threadTs,
+        messageTs,
+        messageUser,
+        textForAnalysis,
+        config,
+        client,
+        botUserId,
+        botId,
+        channelInfo,
+        channelLabel,
         threadLink,
-        secondsSinceLastBotMessage,
-      );
-      logger.info(
-        `Thread auto-respond (active run): ${channelLabel}, verdict=${activeVerdict}${threadLink}`,
-      );
-      if (activeVerdict === "skip") return null;
-      return {
-        triggerType: "threadReply",
-        userId: messageUser ?? "thread-reply",
-        preAnalysis: `active-run-${activeVerdict}`,
-      };
+        deps,
+      });
+    } catch (err) {
+      workingHold.release();
+      throw err;
     }
-
-    const verdict = await deps.preAnalysis(
-      enrichment.resolvedMessageText,
-      enrichment.messageAuthorName,
-      botName,
-      threadPreAnalysisContext,
-      sharedContext || undefined,
-      enrichment.history,
-      channelInfo?.name,
-      threadLink,
-      secondsSinceLastBotMessage,
-      undefined,
-      gateLevel,
-    );
-    logger.debug(
-      `Thread pre-analysis: ${channelLabel}, verdict=${verdict}, level=${gateLevel}${threadLink}`,
-    );
-    if (verdict === "stop") {
-      logger.info(
-        `Thread auto-respond: disengaging session ${session.sessionId} in ${channelLabel}${threadLink}`,
-      );
-      await deps.setAttentionLevel(session.sessionId, "off");
+    if (!context) {
+      workingHold.release();
       return null;
     }
-    if (verdict !== "respond") return null;
-
-    // A stop reaction can fire during pre-analysis (a multi-second Claude call) and
-    // flip the attention level on disk. Re-read to catch a disengage in that window.
-    const latest = await deps.findSession(channelId, threadTs);
-    if (latest && !isEngaged(latest)) {
-      logger.info(
-        `Thread auto-respond: session ${latest.sessionId} was disengaged during pre-analysis in ${channelLabel}${threadLink}`,
-      );
-      return null;
-    }
-
-    return {
-      triggerType: "threadReply",
-      userId: messageUser ?? "thread-reply",
-      preAnalysis: verdict,
-    };
+    return { ...context, workingHold };
   }
 
   // Top-level: an ephemeral conversation window outranks standing rules. When one exists
@@ -675,11 +753,15 @@ async function resolveEphemeralConversation(
 export interface AutoRespondMessageDeps {
   getConfig: typeof getConfig;
   getBotIdentity: typeof getBotIdentity;
+  resolveContext: typeof resolveAutoRespondContext;
+  respond: typeof respond;
 }
 
 export const defaultAutoRespondMessageDeps: AutoRespondMessageDeps = {
   getConfig,
   getBotIdentity,
+  resolveContext: resolveAutoRespondContext,
+  respond,
 };
 
 type MessageEvent = SlackEventMiddlewareArgs<"message">["event"];
@@ -744,7 +826,7 @@ export async function handleAutoRespondMessageEvent(
   }
   const rawFiles = "files" in event && Array.isArray(event.files) ? event.files : undefined;
 
-  const context = await resolveAutoRespondContext(
+  const context = await deps.resolveContext(
     event.channel,
     event.ts,
     messageUser,
@@ -760,12 +842,15 @@ export async function handleAutoRespondMessageEvent(
   );
   if (!context) return;
 
-  // Concurrency: a thread-level lock is no longer needed here. `processMessage` itself
-  // consults the active-runs registry and routes a follow-up onto the live `ClaudeRunHandle`
-  // via `sendUpdate` if one exists. The previous in-process Set only protected against
-  // overlapping pre-analysis cycles within one node — duplicate work, not correctness —
-  // and the registry path replaces that with first-result-wins queueing on the run.
-  await respond(event, client, context, threadTs);
+  // Concurrency: no thread-level lock here. `processMessage` consults the active-runs registry
+  // and routes a follow-up onto the live `ClaudeRunHandle` via `sendUpdate` if one exists.
+  try {
+    // A Stop click during pre-analysis drops the message.
+    if (context.workingHold?.stopRequested) return;
+    await deps.respond(event, client, context, threadTs);
+  } finally {
+    context.workingHold?.release();
+  }
 }
 
 export function registerAutoRespondHandler(app: App): void {
@@ -774,7 +859,7 @@ export function registerAutoRespondHandler(app: App): void {
   });
 }
 
-interface RespondEvent {
+export interface RespondEvent {
   channel: string;
   ts: string;
   text?: string;

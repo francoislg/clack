@@ -25,7 +25,8 @@ type UntypedBotScope =
   | "lists:write";
 
 export type BotScope = ManifestBotScopes[number] | UntypedBotScope;
-export type ManifestEvent = ManifestBotEvents[number];
+// The SDK's manifest event union lacks agent_session_stopped.
+export type ManifestEvent = ManifestBotEvents[number] | "agent_session_stopped";
 
 // Core scopes - always needed for basic reaction functionality and role management
 export const CORE_SCOPES: BotScope[] = [
@@ -43,7 +44,11 @@ export const CORE_SCOPES: BotScope[] = [
 ];
 
 // Core events - always needed (including app_home_opened for role management Home tab)
-export const CORE_EVENTS: ManifestEvent[] = ["app_home_opened", "reaction_added"];
+export const CORE_EVENTS: ManifestEvent[] = [
+  "app_home_opened",
+  "reaction_added",
+  "agent_session_stopped",
+];
 
 export interface ManifestFeatures {
   directMessages: boolean;

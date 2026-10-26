@@ -345,16 +345,14 @@ describe("classic DM inline stop emoji", () => {
 describe("classic DM turn hooks", () => {
   function makeHooks(): {
     hooks: DmTurnHooks;
-    onTurnStart: ReturnType<typeof vi.fn>;
     onTurnEnd: ReturnType<typeof vi.fn>;
   } {
-    const onTurnStart = vi.fn<NonNullable<DmTurnHooks["onTurnStart"]>>(async () => {});
     const onTurnEnd = vi.fn<NonNullable<DmTurnHooks["onTurnEnd"]>>(async () => {});
-    return { hooks: { onTurnStart, onTurnEnd }, onTurnStart, onTurnEnd };
+    return { hooks: { onTurnEnd }, onTurnEnd };
   }
 
-  it("fires onTurnStart before processMessage and onTurnEnd after, with the resolved root", async () => {
-    const { hooks, onTurnStart, onTurnEnd } = makeHooks();
+  it("fires onTurnEnd after processMessage, with the resolved root", async () => {
+    const { hooks, onTurnEnd } = makeHooks();
     await handleClassicDmEvent(
       { channel_type: "im", channel: "D001", ts: "1.0", user: "U1", text: "hello" },
       FAKE_CLIENT,
@@ -362,13 +360,7 @@ describe("classic DM turn hooks", () => {
       hooks,
     );
 
-    assert.equal(onTurnStart.mock.calls.length, 1);
     assert.equal(onTurnEnd.mock.calls.length, 1);
-    assert.deepEqual(onTurnStart.mock.calls[0][0], {
-      client: FAKE_CLIENT,
-      channel: "D001",
-      threadRoot: "1.0",
-    });
     assert.deepEqual(onTurnEnd.mock.calls[0][0], {
       client: FAKE_CLIENT,
       channel: "D001",
@@ -377,10 +369,6 @@ describe("classic DM turn hooks", () => {
       isThreadStart: true,
       threadTitle: undefined,
     });
-    // Ordering: start → processMessage → end.
-    assert.ok(
-      onTurnStart.mock.invocationCallOrder[0] < mockProcessMessage.mock.invocationCallOrder[0],
-    );
     assert.ok(
       mockProcessMessage.mock.invocationCallOrder[0] < onTurnEnd.mock.invocationCallOrder[0],
     );
@@ -403,7 +391,7 @@ describe("classic DM turn hooks", () => {
   });
 
   it("resolves the root to the inbound thread_ts on a thread reply", async () => {
-    const { hooks, onTurnStart } = makeHooks();
+    const { hooks, onTurnEnd } = makeHooks();
     await handleClassicDmEvent(
       {
         channel_type: "im",
@@ -417,11 +405,11 @@ describe("classic DM turn hooks", () => {
       makeDeps(),
       hooks,
     );
-    assert.equal(onTurnStart.mock.calls[0][0].threadRoot, "1.0");
+    assert.equal(onTurnEnd.mock.calls[0][0].threadRoot, "1.0");
   });
 
   it("does not fire hooks for filtered events (subtype) or stop commands", async () => {
-    const { hooks, onTurnStart, onTurnEnd } = makeHooks();
+    const { hooks, onTurnEnd } = makeHooks();
     await handleClassicDmEvent(
       { channel_type: "im", channel: "D001", ts: "1.0", user: "U1", subtype: "message_changed" },
       FAKE_CLIENT,
@@ -434,7 +422,6 @@ describe("classic DM turn hooks", () => {
       makeDeps(),
       hooks,
     );
-    assert.equal(onTurnStart.mock.calls.length, 0);
     assert.equal(onTurnEnd.mock.calls.length, 0);
   });
 

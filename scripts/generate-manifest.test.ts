@@ -276,7 +276,11 @@ describe("generateManifest — config validation", () => {
       "reactions:write",
       "users:read",
     ]);
-    assert.deepEqual(getEvents(manifest), ["app_home_opened", "reaction_added"]);
+    assert.deepEqual(getEvents(manifest), [
+      "agent_session_stopped",
+      "app_home_opened",
+      "reaction_added",
+    ]);
     assert.equal(manifest.features?.app_home?.messages_tab_enabled, false);
     assert.equal(manifest.features && "assistant_view" in manifest.features, false);
   });

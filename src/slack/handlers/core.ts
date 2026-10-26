@@ -43,6 +43,7 @@ import {
 import { addDeliveryReactions } from "../messageReactions.js";
 import { storeDmCoordinates } from "../dmResponse.js";
 import { executeAndDeliver } from "./handlerResponse.js";
+import { holdWorkingStatus, isWorkingStatusSurface } from "../agentSessionStatus.js";
 import { isAddressedTrigger, isProactiveTrigger, type TriggerType } from "../../changes/types.js";
 import type { SlackFileBase } from "../slackFileBase.js";
 import {
@@ -148,6 +149,7 @@ export interface CoreDeps {
   executeAndDeliver: typeof executeAndDeliver;
   appendUserMessage: typeof appendUserMessage;
   withThreadLock: typeof withThreadLock;
+  holdWorkingStatus: typeof holdWorkingStatus;
   trackQueuedAck: typeof trackQueuedAck;
   enqueueTurn: typeof enqueueTurn;
   getRole: typeof getRole;
@@ -179,6 +181,7 @@ export const defaultCoreDeps: CoreDeps = {
   executeAndDeliver,
   appendUserMessage,
   withThreadLock,
+  holdWorkingStatus,
   trackQueuedAck,
   enqueueTurn,
   getRole,
@@ -416,8 +419,9 @@ export interface ProcessMessageParams {
    */
   resumeSessionId?: string;
   /** Open the progress card deferred — hidden until the turn's first visible tool task, and never
-   *  shown when the turn skips or answers without one. Defaults to deferring exactly the proactive
-   *  triggers (`autoRespond`, `threadReply`, `channelReply`); a caller whose borrowed trigger type
+   *  shown when the turn skips or answers without one. Defaults to deferring the proactive
+   *  triggers (`autoRespond`, `threadReply`, `channelReply`) and every working-indicator surface,
+   *  whose agent session status shows the turn is underway; a caller whose borrowed trigger type
    *  doesn't match whether anyone is waiting overrides it. */
   deferProgress?: boolean;
   /**
@@ -939,9 +943,11 @@ async function pushIntoLiveRun(
 // MAIN ENTRY POINT
 // ============================================================
 
-export async function processMessage(
+/** One `processMessage` turn once the quiesce gate and the working-indicator hold are in place. */
+async function runTurn(
   params: ProcessMessageParams,
-  deps: CoreDeps = defaultCoreDeps,
+  deps: CoreDeps,
+  config: Config,
 ): Promise<ClaudeResponse> {
   const {
     client,
@@ -954,28 +960,6 @@ export async function processMessage(
     workMode = false,
     silentThinking = false,
   } = params;
-
-  // Graceful-shutdown quiesce gate: once a shutdown drain has begun, refuse to start new
-  // runs so the in-flight set only shrinks. User-initiated triggers get an ephemeral
-  // "restarting" notice; proactive triggers (autoRespond) and cron fires skip silently.
-  if (isQuiescing()) {
-    const interactive =
-      triggerType === "directMessages" ||
-      triggerType === "mentions" ||
-      triggerType === "reactions" ||
-      triggerType === "threadReply" ||
-      triggerType === "channelReply";
-    if (interactive) {
-      await postEphemeralNotice(
-        client,
-        { channel: channelId, user: userId, text: t("shutdown.restarting_notice") },
-        "Quiesce",
-      );
-    }
-    return skippedResponse();
-  }
-
-  const config = deps.getConfig();
 
   // Resolve DM delivery for reaction triggers: a drained queued turn carries the choice resolved
   // when it was first processed, so it takes the thread lock with no await before it.
@@ -1178,11 +1162,54 @@ export async function processMessage(
       silentThinking: silentThinking || session.deliveryMode === "invisible",
       silent: ctx.silent,
       preAnalysis: ctx.preAnalysis,
-      deferProgress: params.deferProgress ?? isProactiveTrigger(triggerType),
+      deferProgress:
+        params.deferProgress ??
+        (isProactiveTrigger(triggerType) ||
+          isWorkingStatusSurface(triggerType, config.directMessages.dmType)),
       ...(turnRequesterId !== undefined && { requesterId: turnRequesterId }),
       ...(turnConnections !== undefined && { connections: turnConnections }),
     });
   });
+}
+
+export async function processMessage(
+  params: ProcessMessageParams,
+  deps: CoreDeps = defaultCoreDeps,
+): Promise<ClaudeResponse> {
+  const { client, userId, channelId, messageTs, threadTs, triggerType } = params;
+
+  // Graceful-shutdown quiesce gate: once a shutdown drain has begun, refuse to start new
+  // runs so the in-flight set only shrinks. User-initiated triggers get an ephemeral
+  // "restarting" notice; proactive triggers (autoRespond) and cron fires skip silently.
+  if (isQuiescing()) {
+    const interactive =
+      triggerType === "directMessages" ||
+      triggerType === "mentions" ||
+      triggerType === "reactions" ||
+      triggerType === "threadReply" ||
+      triggerType === "channelReply";
+    if (interactive) {
+      await postEphemeralNotice(
+        client,
+        { channel: channelId, user: userId, text: t("shutdown.restarting_notice") },
+        "Quiesce",
+      );
+    }
+    return skippedResponse();
+  }
+
+  const config = deps.getConfig();
+
+  // The thread's agent session working indicator stays on for the whole turn.
+  const workingHold = isWorkingStatusSurface(triggerType, config.directMessages.dmType)
+    ? deps.holdWorkingStatus(client, channelId, threadTs || messageTs)
+    : undefined;
+
+  try {
+    return await runTurn(params, deps, config);
+  } finally {
+    workingHold?.release();
+  }
 }
 
 /**
