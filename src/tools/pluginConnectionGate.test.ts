@@ -24,7 +24,10 @@ import {
   unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
 
-vi.mock("../connections/gate.js", () => ({ connectionStatus: vi.fn() }));
+vi.mock(import("../connections/gate.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  connectionStatus: vi.fn(),
+}));
 
 const FEATURE: RegisteredFeature = {
   id: "google:docs",
@@ -33,6 +36,7 @@ const FEATURE: RegisteredFeature = {
   key: "docs",
   label: "Google Docs",
   scopes: ["docs.readonly"],
+  defaultWhere: "anywhere",
 };
 
 const GRANT = stub<ConnectionGrant>({
@@ -48,6 +52,11 @@ function registeredTool(overrides: Partial<RegisteredTool> & { name: string }): 
 function plugin(name: string, tools: RegisteredTool[]): PluginLoadResult {
   return stub<PluginLoadResult>({ name, tools, mcpServers: [] });
 }
+
+const DENIAL = {
+  permissionId: "google:docs/where",
+  reason: "Google Docs only works in a DM with Clack.",
+};
 
 const GATED = registeredTool({
   name: "search_drive",
@@ -92,6 +101,7 @@ describe("everyConnectionFeatureAccess", () => {
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
     });
   });
 
@@ -123,6 +133,8 @@ describe("resolveTurnConnections", () => {
       connectionServerFeatureIds: vi.fn<TurnConnectionDeps["connectionServerFeatureIds"]>(
         () => new Set(),
       ),
+      evaluateFeature: vi.fn<TurnConnectionDeps["evaluateFeature"]>(() => ({ allowed: true })),
+      loadPermissionValues: vi.fn<TurnConnectionDeps["loadPermissionValues"]>(async () => ({})),
     };
     vi.mocked(connectionStatus).mockReset().mockReturnValue("usable");
   });
@@ -185,6 +197,7 @@ describe("resolveTurnConnections", () => {
       sharedResources: new Map(),
       featureStatus: new Map([["google:docs", "usable"]]),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
     });
   });
 
@@ -425,6 +438,153 @@ describe("resolveTurnConnections", () => {
     expect(access.conversation).toBe("none");
   });
 
+  describe("permissions", () => {
+    const SHARE = { resourceArg: "doc", resourceId: (value: string) => value };
+    const READ_DOC = registeredTool({
+      name: "read_doc",
+      requiresConnection: { provider: "google", feature: "google:docs", shareInThread: SHARE },
+    });
+    const channelInput: TurnConnectionInput = { ...input, channelId: "C1" };
+
+    beforeEach(() => {
+      deps.getChannelInfo.mockResolvedValue({ id: "C1", name: "general" });
+      deps.evaluateFeature.mockReturnValue({ allowed: false, ...DENIAL });
+    });
+
+    it("marks a granted user's denied feature not permitted and records the denial", async () => {
+      const storedValues = { "google:docs/where": "dm" };
+      deps.loadPermissionValues.mockResolvedValue({ "google:docs/where": { value: "dm" } });
+
+      const access = await resolveTurnConnections(
+        { ...channelInput, slackClient: createSlackClientMock() },
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(deps.evaluateFeature).toHaveBeenCalledWith(
+        "google:docs",
+        {
+          requesterId: "U1",
+          role: "member",
+          conversation: "channel",
+          channelId: "C1",
+          addressed: true,
+        },
+        storedValues,
+      );
+      expect(access.usableFeatures.size).toBe(0);
+      expect(access.featureStatus).toEqual(new Map([["google:docs", "not_permitted"]]));
+      expect(access.deniedFeatures).toEqual(new Map([["google:docs", DENIAL]]));
+    });
+
+    it("marks an ungranted user's denied feature not permitted rather than not connected", async () => {
+      vi.mocked(connectionStatus).mockReturnValue("not_connected");
+
+      const access = await resolveTurnConnections(
+        { ...channelInput, slackClient: createSlackClientMock() },
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(access.featureStatus).toEqual(new Map([["google:docs", "not_permitted"]]));
+      expect(access.deniedFeatures).toEqual(new Map([["google:docs", DENIAL]]));
+    });
+
+    it("keeps a denied feature's shared resources out of both shared lists", async () => {
+      for (const status of ["not_connected", "usable"] as const) {
+        vi.mocked(connectionStatus).mockReturnValue(status);
+        const access = await resolveTurnConnections(
+          {
+            ...channelInput,
+            slackClient: createSlackClientMock(),
+            accessGrants: [sharedGrant("doc-1", "U2"), sharedGrant("doc-2", "U3")],
+          },
+          [plugin("google", [READ_DOC])],
+          deps,
+        );
+        expect(access.sharedResources.size).toBe(0);
+        expect(access.unusableSharedResources.size).toBe(0);
+        expect(access.featureStatus).toEqual(new Map([["google:docs", "not_permitted"]]));
+      }
+    });
+
+    it("leaves an allowed turn unchanged", async () => {
+      deps.evaluateFeature.mockReturnValue({ allowed: true });
+
+      const access = await resolveTurnConnections(
+        { ...channelInput, slackClient: createSlackClientMock() },
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(access.usableFeatures).toEqual(new Set(["google:docs"]));
+      expect(access.featureStatus).toEqual(new Map([["google:docs", "usable"]]));
+      expect(access.deniedFeatures.size).toBe(0);
+    });
+
+    it("passes only stored values shaped like a permission value", async () => {
+      deps.loadPermissionValues.mockResolvedValue({
+        "google:docs/where": { value: "dm" },
+        bad: { value: 3 },
+      });
+
+      await resolveTurnConnections(channelInput, [plugin("google", [GATED])], deps);
+
+      expect(deps.evaluateFeature).toHaveBeenCalledWith("google:docs", expect.anything(), {
+        "google:docs/where": "dm",
+      });
+    });
+
+    it("gives a denied shareable feature no shared ids", async () => {
+      vi.mocked(connectionStatus).mockReturnValue("usable");
+      const access = await resolveTurnConnections(
+        {
+          ...channelInput,
+          slackClient: createSlackClientMock(),
+          accessGrants: [sharedGrant("doc-1", "U2")],
+        },
+        [plugin("google", [READ_DOC])],
+        deps,
+      );
+      const verdictDeps: ConnectionVerdictDeps = {
+        getFeature: vi.fn<ConnectionVerdictDeps["getFeature"]>(() => FEATURE),
+        getProvider: vi.fn<ConnectionVerdictDeps["getProvider"]>(() => undefined),
+        connectionsEnabled: vi.fn<ConnectionVerdictDeps["connectionsEnabled"]>(() => true),
+      };
+
+      const verdict = pluginToolTurnVerdict(
+        plugin("google", [READ_DOC]),
+        READ_DOC,
+        { role: "member", attachedIntegrations: [], preAttachedTopics: [] },
+        access,
+        verdictDeps,
+      );
+
+      expect(verdict).toMatchObject({ kind: "stub", stubName: "connect_google_docs" });
+      expect(verdict).not.toHaveProperty("sharedIds");
+    });
+
+    it("records a denial on a turn that isn't addressed and notes it instead of a stub", async () => {
+      const access = await resolveTurnConnections(
+        { ...channelInput, addressed: false, slackClient: createSlackClientMock() },
+        [plugin("google", [GATED])],
+        deps,
+      );
+      const verdictDeps: ConnectionVerdictDeps = {
+        getFeature: vi.fn<ConnectionVerdictDeps["getFeature"]>(() => FEATURE),
+        getProvider: vi.fn<ConnectionVerdictDeps["getProvider"]>(() => undefined),
+        connectionsEnabled: vi.fn<ConnectionVerdictDeps["connectionsEnabled"]>(() => true),
+      };
+
+      expect(access.deniedFeatures).toEqual(new Map([["google:docs", DENIAL]]));
+      expect(access.featureStatus.size).toBe(0);
+      expect(connectionToolVerdict("google:docs", access, verdictDeps)).toEqual({
+        kind: "absent",
+        note: DENIAL.reason,
+      });
+    });
+  });
+
   it("checks no grant when connections are disabled or the feature is not registered", async () => {
     deps.connectionsEnabled.mockReturnValue(false);
     const disabled = await resolveTurnConnections(
@@ -469,6 +629,7 @@ describe("connectionToolVerdict", () => {
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
       ...overrides,
     };
   }
@@ -562,6 +723,33 @@ describe("connectionToolVerdict", () => {
     });
   });
 
+  it("stubs a denied feature in an addressed turn with the denial reason", () => {
+    const verdict = connectionToolVerdict(
+      "google:docs",
+      access({
+        featureStatus: new Map([["google:docs", "not_permitted"]]),
+        deniedFeatures: new Map([["google:docs", DENIAL]]),
+      }),
+      deps,
+    );
+    expect(verdict).toEqual({
+      kind: "stub",
+      stubName: "connect_google_docs",
+      message: expect.stringMatching(/^Google Docs only works in a DM with Clack\. /),
+    });
+    expect(verdict.kind === "stub" && verdict.message).not.toContain("connect, reconnect or add");
+  });
+
+  it("leaves a denied feature out of an unaddressed turn with the denial reason as note", () => {
+    expect(
+      connectionToolVerdict(
+        "google:docs",
+        access({ addressed: false, deniedFeatures: new Map([["google:docs", DENIAL]]) }),
+        deps,
+      ),
+    ).toEqual({ kind: "absent", note: DENIAL.reason });
+  });
+
   it("leaves the tool out with no note when there is no requester, even if addressed", () => {
     expect(
       connectionToolVerdict("google:docs", access({ requesterId: null, addressed: true }), deps),
@@ -590,6 +778,7 @@ describe("connectionStatusInWords", () => {
     ["expired", "expired"],
     ["feature_not_granted", "without this feature"],
     ["missing_scope", "missing a permission"],
+    ["not_permitted", "not permitted here"],
   ] as const)("renders %s as %s", (status, words) => {
     expect(connectionStatusInWords(status)).toBe(words);
   });
@@ -640,6 +829,7 @@ describe("connectionRecord", () => {
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
   };
 
   it("is undefined without a requester", () => {
@@ -674,6 +864,26 @@ describe("connectionRecord", () => {
         { feature: "google:docs", id: "doc-1", grantedBy: "U_A", usable: true },
         { feature: "google:docs", id: "doc-2", grantedBy: "U_B", usable: false },
       ],
+    });
+  });
+
+  it("names the denying permission of a not-permitted feature", () => {
+    expect(
+      connectionRecord({
+        ...BASE,
+        featureStatus: new Map([
+          ["google:docs", "not_permitted"],
+          ["google:gmail", "usable"],
+        ]),
+        deniedFeatures: new Map([["google:docs", DENIAL]]),
+      }),
+    ).toEqual({
+      addressed: true,
+      features: [
+        { feature: "google:docs", status: "not_permitted", deniedBy: "google:docs/where" },
+        { feature: "google:gmail", status: "usable" },
+      ],
+      shared: [],
     });
   });
 
@@ -767,6 +977,7 @@ describe("turnPluginToolNames", () => {
         sharedResources: new Map(),
         featureStatus: new Map(),
         unusableSharedResources: new Map(),
+        deniedFeatures: new Map(),
       },
       deps,
     );
@@ -785,6 +996,7 @@ describe("turnPluginToolNames", () => {
         sharedResources: new Map(),
         featureStatus: new Map(),
         unusableSharedResources: new Map(),
+        deniedFeatures: new Map(),
       },
       deps,
     );
@@ -814,6 +1026,7 @@ describe("pluginToolTurnVerdict", () => {
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
   };
   const devOnly = registeredTool({ name: "dev_tool", minRole: "dev" });
   const onDemand = registeredTool({ name: "manage", serverKey: "management" });

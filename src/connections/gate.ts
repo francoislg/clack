@@ -1,14 +1,27 @@
+import { z } from "zod";
 import type { ConnectionGrant } from "./store.js";
 
 export type ConversationKind = "dm" | "group" | "channel" | "none";
 
-/** Why a grant does or doesn't make a feature usable. */
+/**
+ * Where a connection feature can be used: `dm` = DMs with Clack only, `private` = DMs and
+ * group DMs, `anywhere` = DMs, group DMs and channels.
+ */
+export const WHERE_VALUES = ["dm", "private", "anywhere"] as const;
+export const whereValueZod = z.enum(WHERE_VALUES);
+export type WhereValue = z.infer<typeof whereValueZod>;
+
+/**
+ * Why a feature is or isn't usable for a turn. `not_permitted` when a permission on the feature
+ * denies the turn (set by the turn gate, never by `connectionStatus`).
+ */
 export type ConnectionStatus =
   | "usable"
   | "not_connected"
   | "expired"
   | "feature_not_granted"
-  | "missing_scope";
+  | "missing_scope"
+  | "not_permitted";
 
 /**
  * A grant's status for a feature: `not_connected` without a grant, `expired` when it isn't

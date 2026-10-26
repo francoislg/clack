@@ -1,5 +1,5 @@
 import type { App, BlockAction, ViewStateValue, ViewSubmitAction } from "@slack/bolt";
-import type { KnownBlock, ModalView, PlainTextElement, PlainTextOption } from "@slack/types";
+import type { KnownBlock, ModalView, PlainTextOption } from "@slack/types";
 import { z } from "zod";
 import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
@@ -25,6 +25,7 @@ import {
   ACTION_CONNECTIONS_EDIT,
   ACTION_CONNECTIONS_RECONNECT,
 } from "../homeTab.js";
+import { plainText } from "../blocks.js";
 import { publishHomeView } from "./homeTab.js";
 
 export const CALLBACK_CONNECTIONS_SUBMIT = "connections_connect_submit";
@@ -317,10 +318,6 @@ function removedFeatureIds(state: ConnectModalState): string[] {
 
 function textSection(text: string): KnownBlock {
   return { type: "section", text: { type: "mrkdwn", text } };
-}
-
-function plainText(text: string): PlainTextElement {
-  return { type: "plain_text", text };
 }
 
 function disconnectBlock(providerKey: string, provider: string): KnownBlock {

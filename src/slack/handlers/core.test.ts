@@ -47,6 +47,7 @@ const DM_ACCESS: TurnConnectionAccess = {
   sharedResources: new Map(),
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
+  deniedFeatures: new Map(),
 };
 
 function makeUserRecord(overrides: Partial<UserRecord> & { userId: string }): UserRecord {

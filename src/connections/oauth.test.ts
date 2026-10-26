@@ -100,6 +100,7 @@ const FEATURES: { [id: string]: RegisteredFeature } = {
     key: "docs",
     label: "Docs",
     scopes: ["docs.read"],
+    defaultWhere: "anywhere",
   },
   "google:drive": {
     id: "google:drive",
@@ -108,6 +109,7 @@ const FEATURES: { [id: string]: RegisteredFeature } = {
     key: "drive",
     label: "Drive",
     scopes: ["drive.read"],
+    defaultWhere: "anywhere",
   },
 };
 

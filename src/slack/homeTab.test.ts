@@ -31,6 +31,7 @@ import {
   buildConnectedAccountsSection,
   ACTION_CONNECTIONS_CONNECT,
   ACTION_CONNECTIONS_EDIT,
+  ACTION_CONNECTIONS_PERMISSIONS,
   ACTION_CONNECTIONS_RECONNECT,
   type HomeTabDeps,
   type ClackPluginSummary,
@@ -2636,6 +2637,7 @@ describe("buildConnectedAccountsSection", () => {
       key: "drive",
       label: "Drive",
       scopes: ["d"],
+      defaultWhere: "anywhere",
     },
     {
       id: "google:mail",
@@ -2644,6 +2646,7 @@ describe("buildConnectedAccountsSection", () => {
       key: "mail",
       label: "Mail",
       scopes: ["m"],
+      defaultWhere: "anywhere",
     },
   ];
 
@@ -2810,6 +2813,32 @@ describe("buildConnectedAccountsSection", () => {
       t("connections.home.not_connected", { provider: "Google" }),
     ]);
     assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_CONNECT, "google"]]);
+  });
+
+  it("omits Manage permissions when the viewer can't manage permissions", async () => {
+    const blocks = await buildConnectedAccountsSection("U001", { canManagePermissions: false });
+
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_CONNECT, "google"]]);
+  });
+
+  it("adds Manage permissions with the provider key for an admin", async () => {
+    connectionMocks.getConnection.mockResolvedValue(grant());
+
+    const blocks = await buildConnectedAccountsSection("U001", { canManagePermissions: true });
+
+    assert.deepEqual(buttonIds(blocks), [
+      [ACTION_CONNECTIONS_EDIT, "google"],
+      [ACTION_CONNECTIONS_PERMISSIONS, "google"],
+    ]);
+  });
+
+  it("omits Manage permissions for a provider without features", async () => {
+    connectionMocks.listFeatures.mockReturnValue([]);
+    connectionMocks.getConnection.mockResolvedValue(grant({ features: [] }));
+
+    const blocks = await buildConnectedAccountsSection("U001", { canManagePermissions: true });
+
+    assert.deepEqual(buttonIds(blocks), [[ACTION_CONNECTIONS_EDIT, "google"]]);
   });
 
   it("is empty when no provider is registered", async () => {

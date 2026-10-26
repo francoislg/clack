@@ -67,6 +67,54 @@ sdk.registerConnectionProvider({
 - `tokenParams` are added to the code exchange and every refresh request, for example an RFC 8707 `resource`. They can't name a field the flow sets (`grant_type`, `code`, `code_verifier`, `redirect_uri`, `refresh_token`, `client_id`, `client_secret`).
 - When a refresh rotates the refresh token, core uses the new one for the next refresh even if saving it failed, so a provider that revokes on replay keeps the grant.
 
+## Permissions
+
+Admins decide where and for whom each feature works. Every feature has a built-in **Where** permission: `dm` (DMs only), `private` (DMs and group DMs) or `anywhere`. Its default comes from the feature's optional `defaultWhere`, else `anywhere`:
+
+```ts
+sdk.registerConnectionFeature({
+  provider: "acme",
+  key: "docs",
+  label: "Acme documents",
+  scopes: ["docs.read"],
+  defaultWhere: "dm",
+});
+```
+
+A plugin adds its own permissions with `registerConnectionPermission`, naming one or more of its features:
+
+```ts
+sdk.registerConnectionPermission({
+  key: "own-org",
+  label: "Own organization only",
+  features: ["docs"],
+  type: "select",
+  options: [
+    { value: "own", label: "Own organization" },
+    { value: "any", label: "Any organization" },
+  ],
+  default: "own",
+  evaluate: (value, facts) =>
+    value === "any" || facts.conversation === "dm"
+      ? { allowed: true }
+      : { allowed: false, reason: "Acme data is only available in a DM here." },
+});
+```
+
+| Type           | Value                                                      | Evaluated by            |
+| -------------- | ---------------------------------------------------------- | ----------------------- |
+| `conversation` | `dm`, `private` or `anywhere`                              | core                    |
+| `role`         | minimum role: `member`, `dev`, `admin` or `owner`          | core                    |
+| `channels`     | allowlist of channel ids; DMs and group DMs are unaffected | core                    |
+| `boolean`      | `true` / `false`                                           | the plugin's `evaluate` |
+| `select`       | one of the declared `options` values                       | the plugin's `evaluate` |
+
+- `evaluate(value, facts)` is synchronous and gets only `{ requesterId, role, conversation, channelId, addressed }`. It returns `{ allowed: true }` or `{ allowed: false, reason? }`; a throw or a malformed return denies. Its third argument, `tool`, is reserved for per-tool permissions and is `undefined`.
+- A permission is stored as `<plugin>:<key>`; a feature's built-in Where permission is `<plugin>:<feature>/where`. A permission may only name features its own plugin registered.
+- Admins set values from the Home Tab → Connected accounts → Manage permissions. Values live in `data/state/connection-permissions.json` and apply from the next turn; until a value is set, `default` applies.
+- A turn where any of a feature's permissions denies gets the feature's `connect_<provider>_<feature>` stub, which explains why. Connection-bound MCP servers and thread-shared resources follow the same verdict.
+- Per-tool permissions are planned: stored entries may carry `toolOverrides`, which are ignored.
+
 ## Register a tool that needs the connection
 
 ```ts

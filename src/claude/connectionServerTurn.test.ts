@@ -111,6 +111,23 @@ describe("reattachConnectionServers", () => {
     expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
   });
 
+  it("attaches nothing when a permission denies the feature this turn", async () => {
+    await reattachConnectionServers({
+      session: sessionWith(["gmail"]),
+      conversation: PRIVATE,
+      access: {
+        ...access(OWNER, []),
+        featureStatus: new Map([[FEATURE, "not_permitted"]]),
+        deniedFeatures: new Map([
+          [FEATURE, { permissionId: `${FEATURE}/where`, reason: "Gmail only works in a DM." }],
+        ]),
+      },
+      manager,
+    });
+    expect(manager.attachConnectionServer).not.toHaveBeenCalled();
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
+  });
+
   it("does not drop a server it re-attached", async () => {
     await reattachConnectionServers({
       session: sessionWith(["gmail"]),

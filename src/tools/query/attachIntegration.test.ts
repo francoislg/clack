@@ -565,6 +565,20 @@ describe("attach_integration tool", () => {
       ["no requester", { ...USABLE, requesterId: null }],
       ["the feature is not usable", { ...USABLE, usableFeatures: new Set<string>() }],
       ["no connection access", undefined],
+      [
+        "a permission denies the feature",
+        {
+          ...USABLE,
+          usableFeatures: new Set<string>(),
+          featureStatus: new Map([["google:docs", "not_permitted" as const]]),
+          deniedFeatures: new Map([
+            [
+              "google:docs",
+              { permissionId: "google:docs/where", reason: "Google Docs only works in a DM." },
+            ],
+          ]),
+        },
+      ],
     ])("refuses when %s, naming the provider, without attaching", async (_label, access) => {
       const t = connectionSetup({ resolved: DOCS_SERVER, access });
 

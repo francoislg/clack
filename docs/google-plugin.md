@@ -41,6 +41,8 @@ Set `enabled` to `true` and `workspaceDomain` to your Workspace domain, for exam
 
 Each feature registers on its own: `docs` (Google Docs (read)), `calendar` (Google Calendar (read)), `calendarEdit` (Google Calendar (edit)) and `gmail` (Gmail (read)); `calendar`, `calendarEdit` and `gmail` are off by default. Users then tick the ones they want when they connect.
 
+Where each feature can be used is an admin setting under Home Tab > Connected accounts > Manage permissions. Every Google feature works only in a DM with Clack until an admin widens it, because their results (documents, calendars, mail) are the user's own and creating, moving or deleting events can email guests.
+
 - An empty `workspaceDomain`, or a file that can't load, keeps the plugin off and shows the error under Status > Plugins in the Home Tab.
 - An invalid file is ignored, the loaded config keeps running, and the owner gets a DM.
 - Accounts outside the domain, or with an unverified email, are refused.

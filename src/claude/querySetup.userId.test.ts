@@ -143,6 +143,7 @@ const DM_ACCESS = {
   sharedResources: new Map(),
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
+  deniedFeatures: new Map(),
 };
 
 beforeEach(() => {
@@ -326,6 +327,7 @@ describe("buildQuerySetup connection access", () => {
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
     };
 
     const setup = await buildQuerySetup(
@@ -437,6 +439,7 @@ describe("askClaude conversation selection", () => {
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
   };
 
   beforeEach(() => {

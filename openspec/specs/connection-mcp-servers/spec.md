@@ -40,7 +40,7 @@ A connection-bound server SHALL be usable only when its feature is registered an
 - **THEN** the server is never attachable and a warning names the entry
 
 ### Requirement: Availability limited to the requester's addressed turns
-A connection-bound server SHALL be listed in the integrations catalog and attachable only in an addressed turn whose requester's grant makes its feature usable. In any other turn it SHALL be neither listed nor attachable, and `attach_integration` on it SHALL return an error naming why.
+A connection-bound server SHALL be listed in the integrations catalog and attachable only in an addressed turn whose requester's grant makes its feature usable and whose feature's permissions all allow the turn. In any other turn it SHALL be neither listed nor attachable, and `attach_integration` on it SHALL return an error naming why.
 
 #### Scenario: Granted requester asks Clack
 - **WHEN** a user whose grant makes `acme-plugin:workspace` usable mentions Clack
@@ -61,6 +61,10 @@ A connection-bound server SHALL be listed in the integrations catalog and attach
 #### Scenario: Scheduled run
 - **WHEN** a scheduled job created by the granted user fires
 - **THEN** `acme` is not listed and not attached
+
+#### Scenario: Feature denied by a permission
+- **WHEN** the granted user mentions Clack in a channel and `acme-plugin:workspace`'s Where value is `dm`
+- **THEN** `acme` is not listed, not re-attached for the turn even if the user attached it earlier in the thread, and the feature's stub says it only works in a DM with Clack
 
 ### Requirement: Token injected at attach time only
 Attaching a connection-bound server SHALL replace `${CLACK_CONNECTION_TOKEN}` with a fresh access token from the requester's grant and attach it through the session's dynamic server set. A connection-bound server SHALL never be part of the session-start server set, nor be always-on or pre-attached.

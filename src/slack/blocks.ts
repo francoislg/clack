@@ -4,6 +4,7 @@ import type {
   ActionsBlock,
   Button,
   DividerBlock,
+  PlainTextElement,
   SectionBlock,
 } from "@slack/types";
 import { z } from "zod";
@@ -17,6 +18,11 @@ import { t } from "../i18n/t.js";
 
 /** Slack Block Kit block array type — used by all block builders */
 export type SlackBlocks = (KnownBlock | SlackRawBlock)[];
+
+/** A Block Kit plain-text object. */
+export function plainText(text: string): PlainTextElement {
+  return { type: "plain_text", text };
+}
 
 // ============================================================================
 // Structured Response Rendering (new path — from submit_response tool)

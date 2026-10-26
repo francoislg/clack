@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Config } from "../config.js";
 import { validateConfig } from "../configZod.js";
+import { savePermissionChanges } from "../connections/permissionStore.js";
 import { resetConnectionRegistryForTesting } from "../connections/registry.js";
 import { getConnection, type ConnectionGrant } from "../connections/store.js";
 import { getAccessToken } from "../connections/tokens.js";
@@ -216,6 +217,8 @@ describe("private conversations — two requesters in one channel thread", () =>
       pluginsDir,
     );
     setLoadedPlugins(plugins);
+    // Google features default to DM-only; an admin widens Docs so the channel thread can use it.
+    await savePermissionChanges([{ id: "google:docs/where", value: "anywhere" }], "UADMIN001");
 
     const created = await createSession({
       channelId: CHANNEL,

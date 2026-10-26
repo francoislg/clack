@@ -220,7 +220,9 @@ export async function buildHomeView(
     ),
   );
 
-  blocks.push(...(await buildConnectedAccountsSection(userId)));
+  blocks.push(
+    ...(await buildConnectedAccountsSection(userId, { canManagePermissions: userIsAdmin })),
+  );
 
   // Workers section — unified view of active changes (disposable mode) or
   // the physical worker pool (reusable mode). Visible to devs and higher;
@@ -639,6 +641,7 @@ export function buildConfigurationSection(
 export const ACTION_CONNECTIONS_CONNECT = "connections_connect";
 export const ACTION_CONNECTIONS_RECONNECT = "connections_reconnect";
 export const ACTION_CONNECTIONS_EDIT = "connections_edit";
+export const ACTION_CONNECTIONS_PERMISSIONS = "connections_permissions";
 
 function connectionButton(text: string, actionId: string, providerKey: string): Button {
   return {
@@ -652,8 +655,12 @@ function connectionButton(text: string, actionId: string, providerKey: string): 
 /**
  * The viewing user's Connected accounts section: one row per registered provider with that
  * user's status and its actions. Empty when no provider is registered or connections are off.
+ * With `canManagePermissions`, a provider with features also gets a Manage permissions button.
  */
-export async function buildConnectedAccountsSection(userId: string): Promise<KnownBlock[]> {
+export async function buildConnectedAccountsSection(
+  userId: string,
+  options: { canManagePermissions: boolean } = { canManagePermissions: false },
+): Promise<KnownBlock[]> {
   if (!hasProviders() || !connectionsEnabled()) return [];
   const rows: KnownBlock[] = [];
 
@@ -705,6 +712,16 @@ export async function buildConnectedAccountsSection(userId: string): Promise<Kno
       ].join("\n");
       buttons.push(
         connectionButton(t("connections.home.edit_button"), ACTION_CONNECTIONS_EDIT, spec.key),
+      );
+    }
+
+    if (options.canManagePermissions && features.length > 0) {
+      buttons.push(
+        connectionButton(
+          t("connections.permissions.manage_button"),
+          ACTION_CONNECTIONS_PERMISSIONS,
+          spec.key,
+        ),
       );
     }
 

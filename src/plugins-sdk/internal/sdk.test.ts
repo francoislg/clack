@@ -23,6 +23,10 @@ import {
   type ConnectionProviderSpec,
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
+import {
+  registerConnectionPermission,
+  type ConnectionPermissionSpec,
+} from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 
 vi.mock("../../connections/registry.js", async (importOriginal) => ({
@@ -31,6 +35,10 @@ vi.mock("../../connections/registry.js", async (importOriginal) => ({
   registerConnectionFeature: vi.fn(),
 }));
 vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
+vi.mock("../../connections/permissions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connections/permissions.js")>()),
+  registerConnectionPermission: vi.fn(),
+}));
 vi.mock("../../slack/pluginRefKinds.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../slack/pluginRefKinds.js")>()),
   registerPluginRefKind: vi.fn(),
@@ -407,6 +415,28 @@ describe("ClackSdk", () => {
       expect(registerConnectionFeature).toHaveBeenCalledWith("google", feature);
       expect(provider).toEqual({ ok: true });
       expect(featureResult).toEqual({ ok: false, error: "nope" });
+    });
+
+    it("registers permissions under the plugin's own name", () => {
+      const spec: ConnectionPermissionSpec = {
+        key: "own-org",
+        label: "Own organization only",
+        features: ["docs"],
+        type: "boolean",
+        default: true,
+        evaluate: () => ({ allowed: true }),
+      };
+      vi.mocked(registerConnectionPermission).mockReturnValueOnce({ ok: true });
+      vi.mocked(registerConnectionPermission).mockReturnValueOnce({ ok: false, error: "nope" });
+      const { sdk } = makeSdk("google");
+
+      const accepted = sdk.registerConnectionPermission(spec);
+      const refused = sdk.registerConnectionPermission(spec);
+
+      expect(registerConnectionPermission).toHaveBeenNthCalledWith(1, "google", spec);
+      expect(registerConnectionPermission).toHaveBeenNthCalledWith(2, "google", spec);
+      expect(accepted).toEqual({ ok: true });
+      expect(refused).toEqual({ ok: false, error: "nope" });
     });
 
     it("fetches through core with the plugin's own name", async () => {

@@ -59,7 +59,20 @@ import type { clackQuery as defaultClackQuery } from "../claude/query.js";
 import type { createFile, reservePath } from "../managedFiles/files.js";
 import type { readPluginSecret } from "../pluginSecrets.js";
 import type { ToolRedaction } from "../tools/types.js";
-import type { ConversationKind } from "../connections/gate.js";
+import type { ConversationKind, WhereValue } from "../connections/gate.js";
+import type {
+  ConnectionPermissionSpec,
+  PermissionFacts,
+  PermissionVerdict,
+  PermissionEvaluator,
+} from "../connections/permissions.js";
+export type {
+  ConnectionPermissionSpec,
+  PermissionFacts,
+  PermissionVerdict,
+  PermissionEvaluator,
+  WhereValue,
+};
 import type {
   ConnectionFeatureSpec,
   ConnectionProviderSpec,
@@ -574,8 +587,19 @@ export interface ClackSdk {
    * API hosts). The key belongs to this plugin; a key another plugin registered is refused.
    */
   registerConnectionProvider(spec: ConnectionProviderSpec): RegistrationResult;
-  /** Declare a feature of a provider this plugin registered: a label and the scopes it needs. */
+  /**
+   * Declare a feature of a provider this plugin registered: a label and the scopes it needs.
+   * An optional `defaultWhere` (`dm`, `private`, `anywhere`) sets the default of the feature's
+   * built-in Where permission.
+   */
   registerConnectionFeature(spec: ConnectionFeatureSpec): RegistrationResult;
+  /**
+   * Declare a permission on one or more of this plugin's connection features (stored as
+   * `<plugin>:<key>`). Admins set its value from the Home Tab; until then `default` applies.
+   * `conversation`, `role` and `channels` are evaluated by core; `boolean` and `select` by the
+   * plugin's synchronous `evaluate(value, facts)`, where a throw denies.
+   */
+  registerConnectionPermission(spec: ConnectionPermissionSpec): RegistrationResult;
   /** Requests against a provider API made by core with the requester's connection. */
   connections: ClackSdkConnections;
   /**

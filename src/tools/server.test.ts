@@ -742,6 +742,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
   };
 
   function textTool(name: string) {
@@ -915,6 +916,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       key: "gmail",
       label: "Gmail",
       scopes: ["gmail.readonly"],
+      defaultWhere: "anywhere",
     };
 
     beforeEach(() => {
@@ -1009,6 +1011,7 @@ describe("buildClackTools — shareable connection tools", () => {
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
       ...overrides,
     };
   }

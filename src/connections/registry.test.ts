@@ -3,6 +3,7 @@ import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
 import {
   clearPluginConnections,
+  connectionFeatureSpecZod,
   featureId,
   getFeature,
   getProvider,
@@ -167,8 +168,28 @@ describe("connection registry", () => {
       key: "docs",
       label: "Docs",
       scopes: ["docs.readonly"],
+      defaultWhere: "anywhere",
     });
     expect(listFeatures("google")).toHaveLength(1);
+  });
+
+  it("stores a feature's defaultWhere", () => {
+    registerConnectionProvider("google", providerSpec());
+    expect(registerConnectionFeature("google", { ...docsFeature, defaultWhere: "dm" })).toEqual({
+      ok: true,
+    });
+    expect(getFeature("google:docs")?.defaultWhere).toBe("dm");
+  });
+
+  it("defaults a feature's defaultWhere to anywhere", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", docsFeature);
+    expect(getFeature("google:docs")?.defaultWhere).toBe("anywhere");
+  });
+
+  it("refuses an unknown defaultWhere", () => {
+    const result = connectionFeatureSpecZod.safeParse({ ...docsFeature, defaultWhere: "channel" });
+    expect(result.success).toBe(false);
   });
 
   it("refuses a feature on an unregistered provider and logs it", () => {

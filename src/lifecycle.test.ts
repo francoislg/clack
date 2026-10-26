@@ -84,11 +84,13 @@ function createMockDeps() {
     vi.fn<LifecycleDeps["stopManagedFilesSweepScheduler"]>();
 
   const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
+  const mockClearPluginPermissions = vi.fn<LifecycleDeps["clearPluginPermissions"]>();
   const mockClearPluginRefKinds = vi.fn<LifecycleDeps["clearPluginRefKinds"]>();
   const mockReportMissingSecretsKey = vi.fn<LifecycleDeps["reportMissingSecretsKey"]>(() => false);
 
   const mocks = {
     mockClearPluginConnections,
+    mockClearPluginPermissions,
     mockClearPluginRefKinds,
     mockReportMissingSecretsKey,
     mockLoadConfig,
@@ -184,6 +186,7 @@ function createMockDeps() {
     clearUserSkillBodyCache: mockClearUserSkillBodyCache,
     loadAndInstallPlugins: mockLoadAndInstallPlugins,
     clearPluginConnections: mockClearPluginConnections,
+    clearPluginPermissions: mockClearPluginPermissions,
     clearPluginRefKinds: mockClearPluginRefKinds,
     reportMissingSecretsKey: mockReportMissingSecretsKey,
     checkServedToolServers: mockCheckServedToolServers,
@@ -389,13 +392,14 @@ describe("restartAll", () => {
     assert.deepEqual(mocks.mockLoadAndInstallPlugins.mock.calls[0][0], []);
   });
 
-  it("clears each prior plugin's connections and reference kinds before reloading", async () => {
+  it("clears each prior plugin's connections, permissions and reference kinds before reloading", async () => {
     const { deps, mocks } = createMockDeps();
     setLoadedPlugins({
       results: [stub<PluginLoadResult>({ name: "google", watchers: [] })],
     });
     mocks.mockLoadAndInstallPlugins.mockImplementation(async () => {
       expect(mocks.mockClearPluginConnections).toHaveBeenCalledWith("google");
+      expect(mocks.mockClearPluginPermissions).toHaveBeenCalledWith("google");
       expect(mocks.mockClearPluginRefKinds).toHaveBeenCalledWith("google");
       return { results: [] };
     });

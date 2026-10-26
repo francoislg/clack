@@ -43,6 +43,7 @@ import { getLoadedPlugins } from "./plugins-core/state.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { unregisterByPluginName as unregisterPluginInteractivity } from "./slack/pluginActionRegistry.js";
+import { clearPluginPermissions } from "./connections/permissions.js";
 import { clearPluginConnections, hasProviders } from "./connections/registry.js";
 import { reportMissingSecretsKey } from "./connections/secretsKey.js";
 import { clearPluginRefKinds } from "./slack/pluginRefKinds.js";
@@ -103,6 +104,7 @@ export interface LifecycleDeps {
   clearUserSkillBodyCache: typeof clearUserSkillBodyCache;
   loadAndInstallPlugins: typeof loadAndInstallPlugins;
   clearPluginConnections: typeof clearPluginConnections;
+  clearPluginPermissions: typeof clearPluginPermissions;
   clearPluginRefKinds: typeof clearPluginRefKinds;
   reportMissingSecretsKey: typeof reportMissingSecretsKey;
   checkServedToolServers: typeof checkServedToolServers;
@@ -157,6 +159,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   clearUserSkillBodyCache,
   loadAndInstallPlugins,
   clearPluginConnections,
+  clearPluginPermissions,
   clearPluginRefKinds,
   reportMissingSecretsKey,
   checkServedToolServers,
@@ -392,8 +395,9 @@ export async function restartAll(
       // before re-running init — otherwise stale handlers from the old closures
       // would race the freshly-registered ones.
       unregisterPluginInteractivity(result.name);
-      // The plugin's connection providers, features and reference kinds re-register on init.
+      // The plugin's connection providers, features, permissions and reference kinds re-register on init.
       deps.clearPluginConnections(result.name);
+      deps.clearPluginPermissions(result.name);
       deps.clearPluginRefKinds(result.name);
     }
 

@@ -535,6 +535,32 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.home.connect_button": "Connecter",
   "connections.home.reconnect_button": "Reconnecter",
   "connections.home.edit_button": "Modifier",
+  "connections.permissions.manage_button": "Gérer les permissions",
+  "connections.permissions.title": "Droits d'utilisation",
+  "connections.permissions.intro":
+    "Choisissez où et pour qui chaque fonctionnalité {provider} peut être utilisée. Les changements s'appliquent dès le prochain message.",
+  "connections.permissions.submit": "Enregistrer",
+  "connections.permissions.close": "Annuler",
+  "connections.permissions.where_label": "Où l'utiliser",
+  "connections.permissions.where.dm": "MP avec Clack seulement",
+  "connections.permissions.where.private": "MP et MP de groupe",
+  "connections.permissions.where.anywhere": "Partout (MP, MP de groupe, canaux)",
+  "connections.permissions.role.member": "Tout le monde",
+  "connections.permissions.role.dev": "Devs et plus",
+  "connections.permissions.role.admin": "Admins et plus",
+  "connections.permissions.role.owner": "Propriétaire seulement",
+  "connections.permissions.boolean.on": "Activé",
+  "connections.permissions.boolean.off": "Désactivé",
+  "connections.permissions.use_default": "Valeur par défaut ({value})",
+  "connections.permissions.applies_to": "S'applique à : {features}",
+  "connections.permissions.channels_use_default": "Utiliser les canaux par défaut",
+  "connections.permissions.channels_hint":
+    "Limite l'utilisation en canal à ces canaux. Les MP et MP de groupe ne sont pas touchés.",
+  "connections.permissions.invalid_value":
+    "Cette valeur n'est plus valide. Choisissez-en une autre.",
+  "connections.permissions.not_admin":
+    "Seuls les admins peuvent modifier les permissions des fonctionnalités.",
+  "connections.permissions.save_failed": "Impossible d'enregistrer les permissions. Réessayez.",
   "connections.modal.title": "Connecter un compte",
   "connections.modal.submit": "Terminer",
   "connections.modal.intro":

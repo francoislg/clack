@@ -58,6 +58,7 @@ const FEATURE: RegisteredFeature = {
   key: "drive",
   label: "Drive",
   scopes: ["drive.readonly"],
+  defaultWhere: "anywhere",
 };
 
 function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {

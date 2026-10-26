@@ -61,6 +61,7 @@ describe("buildDocsFeature", () => {
       key: DOCS_FEATURE_KEY,
       label: "Google Docs (read)",
       scopes: [DRIVE_READONLY_SCOPE],
+      defaultWhere: "dm",
     });
   });
 });
@@ -76,6 +77,7 @@ describe("buildCalendarFeature", () => {
         CALENDAR_CALENDARLIST_READONLY_SCOPE,
         CALENDAR_FREEBUSY_SCOPE,
       ],
+      defaultWhere: "dm",
     });
   });
 });
@@ -87,6 +89,7 @@ describe("buildCalendarEditFeature", () => {
       key: CALENDAR_EDIT_FEATURE_KEY,
       label: "Google Calendar (edit)",
       scopes: [CALENDAR_EVENTS_SCOPE],
+      defaultWhere: "dm",
     });
   });
 });
@@ -98,6 +101,7 @@ describe("buildGmailFeature", () => {
       key: "gmail",
       label: "Gmail (read)",
       scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      defaultWhere: "dm",
     });
   });
 });

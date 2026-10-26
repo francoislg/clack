@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { logger } from "../logger.js";
 import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
+import { whereValueZod, type WhereValue } from "./gate.js";
 
 const KEY_PATTERN = /^[a-z0-9-]+$/;
 const HOSTNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
@@ -20,7 +21,7 @@ function isHttpsUrl(value: string): boolean {
 }
 
 const httpsUrlZod = z.string().refine(isHttpsUrl, { message: "must be an https URL" });
-const keyZod = z.string().regex(KEY_PATTERN, { message: "must match ^[a-z0-9-]+$" });
+export const keyZod = z.string().regex(KEY_PATTERN, { message: "must match ^[a-z0-9-]+$" });
 
 /** Token request fields the flow sets itself; a provider's `tokenParams` can't name them. */
 const RESERVED_TOKEN_PARAMS = new Set([
@@ -105,6 +106,7 @@ export const connectionFeatureSpecZod = z.object({
   key: keyZod,
   label: z.string().min(1),
   scopes: z.array(z.string().min(1)).min(1),
+  defaultWhere: whereValueZod.optional(),
 });
 
 export type ConnectionFeatureSpec = z.infer<typeof connectionFeatureSpecZod>;
@@ -122,6 +124,8 @@ export interface RegisteredFeature {
   key: string;
   label: string;
   scopes: string[];
+  /** Default of the feature's built-in Where permission. */
+  defaultWhere: WhereValue;
 }
 
 export type RegistrationResult = { ok: true } | { ok: false; error: string };
@@ -134,7 +138,7 @@ export function featureId(pluginName: string, key: string): string {
 const providers = new Map<string, RegisteredProvider>();
 const features = new Map<string, RegisteredFeature>();
 
-function refuse(pluginName: string, what: string, error: string): RegistrationResult {
+export function refuse(pluginName: string, what: string, error: string): RegistrationResult {
   logger.warn(`[connections] Refused ${what} from plugin "${pluginName}": ${error}`);
   return { ok: false, error };
 }
@@ -175,7 +179,7 @@ export function registerConnectionFeature(
       zodErrorToResult(parsed.error, "feature").error,
     );
   }
-  const { provider, key, label, scopes } = parsed.data;
+  const { provider, key, label, scopes, defaultWhere } = parsed.data;
   const owner = providers.get(provider);
   if (!owner) {
     return refuse(
@@ -192,7 +196,15 @@ export function registerConnectionFeature(
     );
   }
   const id = featureId(pluginName, key);
-  features.set(id, { id, provider, ownerPlugin: pluginName, key, label, scopes });
+  features.set(id, {
+    id,
+    provider,
+    ownerPlugin: pluginName,
+    key,
+    label,
+    scopes,
+    defaultWhere: defaultWhere ?? "anywhere",
+  });
   return { ok: true };
 }
 

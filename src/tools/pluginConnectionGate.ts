@@ -1,7 +1,8 @@
 /**
  * Per-turn availability of connection-gated plugin tools. The async half resolves the turn's
- * requester, conversation kind and usable features once; the sync half classifies each tool
- * against that snapshot, so tool assembly and reference resolution decide the same way.
+ * requester, conversation kind and usable features once, with admin-set permissions narrowing
+ * which features the turn may use; the sync half classifies each tool against that snapshot,
+ * so tool assembly and reference resolution decide the same way.
  */
 
 import type { App } from "@slack/bolt";
@@ -13,6 +14,12 @@ import {
   type ConversationKind,
 } from "../connections/gate.js";
 import { connectionServerFeatureIds } from "../connections/mcpServers.js";
+import {
+  evaluateFeature,
+  toStoredPermissionValues,
+  type PermissionFacts,
+} from "../connections/permissions.js";
+import { loadPermissionValues, type StoredPermission } from "../connections/permissionStore.js";
 import { getFeature, getProvider, type RegisteredFeature } from "../connections/registry.js";
 import { connectionsEnabled } from "../connections/secretsKey.js";
 import { getConnection, type ConnectionGrant } from "../connections/store.js";
@@ -47,6 +54,16 @@ export interface TurnConnectionAccess {
   featureStatus: ReadonlyMap<string, ConnectionStatus>;
   /** Per feature, the resources read earlier in this session whose grantor's connection isn't usable. */
   unusableSharedResources: ReadonlyMap<string, readonly UnusableSharedResource[]>;
+  /**
+   * Per required registered feature, the permission that denies this turn and why. Filled for
+   * every turn with a requester.
+   */
+  deniedFeatures: ReadonlyMap<string, FeatureDenial>;
+}
+
+export interface FeatureDenial {
+  permissionId: string;
+  reason: string;
 }
 
 export interface UnusableSharedResource {
@@ -63,6 +80,7 @@ export const NO_CONNECTION_ACCESS: TurnConnectionAccess = {
   sharedResources: new Map(),
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
+  deniedFeatures: new Map(),
 };
 
 /** A connection status in words, for messages to Claude ("their connection is <words>"). */
@@ -78,6 +96,8 @@ export function connectionStatusInWords(status: ConnectionStatus): string {
       return "without this feature";
     case "missing_scope":
       return "missing a permission";
+    case "not_permitted":
+      return "not permitted here";
   }
 }
 
@@ -103,7 +123,7 @@ function unusableSharedSuffix(featureId: string, access: TurnConnectionAccess): 
  */
 export interface TurnConnectionRecord {
   addressed: boolean;
-  features: { feature: string; status: ConnectionStatus }[];
+  features: { feature: string; status: ConnectionStatus; deniedBy?: string }[];
   shared: { feature: string; id: string; grantedBy: string; usable: boolean }[];
 }
 
@@ -113,7 +133,13 @@ export interface TurnConnectionRecord {
  */
 export function connectionRecord(access: TurnConnectionAccess): TurnConnectionRecord | undefined {
   if (access.requesterId === null) return undefined;
-  const features = [...access.featureStatus].map(([feature, status]) => ({ feature, status }));
+  const features: TurnConnectionRecord["features"] = [...access.featureStatus].map(
+    ([feature, status]) => {
+      const deniedBy =
+        status === "not_permitted" ? access.deniedFeatures.get(feature)?.permissionId : undefined;
+      return deniedBy === undefined ? { feature, status } : { feature, status, deniedBy };
+    },
+  );
   const shared: TurnConnectionRecord["shared"] = [];
   for (const [feature, entries] of access.sharedResources) {
     for (const entry of entries) {
@@ -146,6 +172,8 @@ export interface TurnConnectionDeps {
   getFeature: typeof getFeature;
   connectionsEnabled: () => boolean;
   connectionServerFeatureIds: () => Set<string>;
+  evaluateFeature: typeof evaluateFeature;
+  loadPermissionValues: () => Promise<Record<string, StoredPermission>>;
 }
 
 const defaultTurnConnectionDeps: TurnConnectionDeps = {
@@ -154,6 +182,8 @@ const defaultTurnConnectionDeps: TurnConnectionDeps = {
   getFeature,
   connectionsEnabled: () => connectionsEnabled(),
   connectionServerFeatureIds: () => connectionServerFeatureIds(),
+  evaluateFeature,
+  loadPermissionValues,
 };
 
 function hasRequester(input: TurnConnectionInput): boolean {
@@ -207,6 +237,7 @@ export function everyConnectionFeatureAccess(
     sharedResources: new Map(),
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
   };
 }
 
@@ -299,10 +330,29 @@ async function resolveSharedResources(
   return resolution;
 }
 
+/** Per registered feature among `featureIds`, the permission that denies this turn and why. */
+async function resolveDeniedFeatures(
+  featureIds: ReadonlySet<string>,
+  facts: PermissionFacts,
+  deps: Pick<TurnConnectionDeps, "getFeature" | "evaluateFeature" | "loadPermissionValues">,
+): Promise<Map<string, FeatureDenial>> {
+  const storedValues = toStoredPermissionValues(await deps.loadPermissionValues());
+  const denied = new Map<string, FeatureDenial>();
+  for (const id of featureIds) {
+    if (!deps.getFeature(id)) continue;
+    const verdict = deps.evaluateFeature(id, facts, storedValues);
+    if (!verdict.allowed) {
+      denied.set(id, { permissionId: verdict.permissionId, reason: verdict.reason });
+    }
+  }
+  return denied;
+}
+
 /**
  * Resolve the turn's requester, conversation kind, the features the requester's own grants
- * make usable (addressed turns only), and the session's shared resources whose grantor's
- * connection is still usable (every turn).
+ * make usable (addressed turns only), the features a permission denies this turn (every turn),
+ * and the session's shared resources whose grantor's connection is still usable (every turn,
+ * denied features excluded).
  */
 export async function resolveTurnConnections(
   input: TurnConnectionInput,
@@ -323,19 +373,33 @@ export async function resolveTurnConnections(
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
     };
   }
+
+  const facts: PermissionFacts = {
+    requesterId,
+    role: input.role,
+    conversation,
+    channelId: input.channelId ?? null,
+    addressed,
+  };
+  const deniedFeatures = await resolveDeniedFeatures(featureIds, facts, deps);
 
   const readGrant = createGrantReader(deps.getConnection);
   const featureStatus = addressed
     ? await resolveFeatureStatus(requesterId, featureIds, deps.getFeature, readGrant)
     : new Map<string, ConnectionStatus>();
+  for (const id of deniedFeatures.keys()) {
+    if (featureStatus.has(id)) featureStatus.set(id, "not_permitted");
+  }
   const usableFeatures = new Set(
     [...featureStatus].filter(([, status]) => status === "usable").map(([id]) => id),
   );
+  const permittedFeatureIds = new Set([...featureIds].filter((id) => !deniedFeatures.has(id)));
   const { shared, unusable } = await resolveSharedResources(
     input.accessGrants,
-    featureIds,
+    permittedFeatureIds,
     deps.getFeature,
     readGrant,
   );
@@ -347,6 +411,7 @@ export async function resolveTurnConnections(
     sharedResources: shared,
     featureStatus,
     unusableSharedResources: unusable,
+    deniedFeatures,
   };
 }
 
@@ -409,8 +474,10 @@ export function unusableSharedRefusal(
 /**
  * What tool assembly does with a tool requiring `featureId` this turn: register it when the
  * requester's own grant makes the feature usable. Otherwise, for a registered feature with
- * connections enabled and a requester: a connect stub when the turn is addressed, or a prompt
- * note saying the feature works when the person asks Clack directly. Otherwise nothing.
+ * connections enabled and a requester: when a permission denies the feature this turn, a stub
+ * naming the denial (addressed) or a prompt note with the denial reason (not addressed);
+ * otherwise a connect stub when the turn is addressed, or a prompt note saying the feature
+ * works when the person asks Clack directly. Otherwise nothing.
  */
 export function connectionToolVerdict(
   featureId: string,
@@ -422,6 +489,17 @@ export function connectionToolVerdict(
   if (!feature || !deps.connectionsEnabled()) return { kind: "absent" };
   const providerLabel = providerLabelFor(feature, deps);
   if (access.requesterId === null) return { kind: "absent" };
+  const denial = access.deniedFeatures.get(featureId);
+  if (denial) {
+    if (access.addressed) {
+      return {
+        kind: "stub",
+        stubName: `connect_${feature.provider}_${feature.key}`,
+        message: `${denial.reason} Tell the user; connecting or reconnecting won't change this, but an admin can change ${feature.label}'s permissions from the Connected accounts section of Clack's Home Tab.`,
+      };
+    }
+    return { kind: "absent", note: denial.reason };
+  }
   const sharedSuffix = unusableSharedSuffix(featureId, access);
   if (access.addressed) {
     const reason = stubReason(
@@ -450,6 +528,8 @@ function stubReason(status: ConnectionStatus, providerLabel: string, featureLabe
       return `The user's ${providerLabel} connection doesn't include ${featureLabel}.`;
     case "missing_scope":
       return `The user's ${providerLabel} connection is missing a permission ${featureLabel} needs.`;
+    case "not_permitted":
+      return `${featureLabel} is not permitted here.`;
     case "not_connected":
     case "usable":
       return `The user hasn't connected ${providerLabel} for ${featureLabel}.`;

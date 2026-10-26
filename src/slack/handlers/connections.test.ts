@@ -83,7 +83,7 @@ const provider: registryModule.RegisteredProvider = {
   },
 };
 
-const base = { provider: "google", ownerPlugin: "google" };
+const base = { provider: "google", ownerPlugin: "google", defaultWhere: "anywhere" as const };
 const features: registryModule.RegisteredFeature[] = [
   { ...base, id: "google:drive", key: "drive", label: "Drive", scopes: ["d"] },
   { ...base, id: "google:mail", key: "mail", label: "Mail", scopes: ["m"] },

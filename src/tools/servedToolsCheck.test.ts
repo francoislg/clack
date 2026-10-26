@@ -55,6 +55,7 @@ describe("collectToolServers", () => {
       sharedResources: new Map(),
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
+      deniedFeatures: new Map(),
     };
     vi.mocked(everyConnectionFeatureAccess).mockReturnValue(access);
     const clack = toolServer("clack");

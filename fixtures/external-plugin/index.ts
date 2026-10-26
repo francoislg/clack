@@ -17,4 +17,38 @@ export const plugin: ClackPlugin = async (sdk) => {
     },
   );
   sdk.registerTool("member", acmeNote, "Saving an Acme note");
+
+  sdk.registerConnectionProvider({
+    key: "acme",
+    label: "Acme",
+    authorizeUrl: "https://auth.example.com/authorize",
+    tokenUrl: "https://auth.example.com/token",
+    revokeUrl: "https://auth.example.com/revoke",
+    clientIdKey: "ACME_CLIENT_ID",
+    clientSecretKey: "ACME_CLIENT_SECRET",
+    baseScopes: ["openid", "email"],
+    apiHosts: ["api.example.com"],
+  });
+  sdk.registerConnectionFeature({
+    provider: "acme",
+    key: "docs",
+    label: "Acme documents",
+    scopes: ["docs.read"],
+    defaultWhere: "dm",
+  });
+  sdk.registerConnectionPermission({
+    key: "own-org",
+    label: "Own organization only",
+    features: ["docs"],
+    type: "select",
+    options: [
+      { value: "own", label: "Own organization" },
+      { value: "any", label: "Any organization" },
+    ],
+    default: "own",
+    evaluate: (value, facts) =>
+      value === "any" || facts.conversation === "dm"
+        ? { allowed: true }
+        : { allowed: false, reason: "Acme data is only available in a DM here." },
+  });
 };

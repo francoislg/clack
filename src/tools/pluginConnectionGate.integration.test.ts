@@ -5,14 +5,15 @@ import {
   registerConnectionProvider,
   resetConnectionRegistryForTesting,
 } from "../connections/registry.js";
+import { evaluateFeature } from "../connections/permissions.js";
 import type { ConnectionGrant } from "../connections/store.js";
 import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import { resolveTurnConnections, type TurnConnectionDeps } from "./pluginConnectionGate.js";
 
-// The real registry and gate decide; only the grant store, the channel lookup and the
-// connection-bound MCP server list (none) are stubbed.
+// The real registry, gate and permissions decide; only the grant store, the channel lookup, the
+// stored permission values (none) and the connection-bound MCP server list (none) are stubbed.
 
 const GOOGLE = stub<PluginLoadResult>({
   name: "google",
@@ -76,6 +77,8 @@ describe("resolveTurnConnections with the real registry and gate", () => {
       getFeature,
       connectionsEnabled: () => true,
       connectionServerFeatureIds: () => new Set(),
+      evaluateFeature,
+      loadPermissionValues: async () => ({}),
     };
   });
 

@@ -52,6 +52,7 @@ function makeFeature(id: string, key: string): RegisteredFeature {
     key,
     label: "Acme workspace",
     scopes: ["read"],
+    defaultWhere: "anywhere",
   };
 }
 

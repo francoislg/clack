@@ -41,6 +41,7 @@ import {
   registerConnectionProvider,
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
+import { registerConnectionPermission } from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "../toolResults.js";
 import { zodErrorToResult } from "../zodResult.js";
@@ -313,6 +314,7 @@ export function createClackSdk(
     registerConnectionProvider: (spec) => registerConnectionProvider(pluginName, spec),
 
     registerConnectionFeature: (spec) => registerConnectionFeature(pluginName, spec),
+    registerConnectionPermission: (spec) => registerConnectionPermission(pluginName, spec),
 
     connections: {
       fetch: (ctx, provider, url, init) => connectionsFetch(pluginName, ctx, provider, url, init),
