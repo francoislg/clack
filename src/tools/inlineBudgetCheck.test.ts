@@ -107,6 +107,30 @@ describe("checkInlineBudget", () => {
     assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
   });
 
+  it("measures against the configured budgets", async () => {
+    const clack = toolServer("clack");
+    const list = vi.fn<ListServedTools>(async () => [servedTool("medium", 2 * 1024)]);
+    const config = stub<Config>({ toolLoading: { budgets: { inlinePerToolKiB: 1 } } });
+
+    await checkInlineBudget(config, [clack], list);
+
+    const calls = vi.mocked(notifyOwnerBatch).mock.calls;
+    assert.equal(calls.length, 1);
+    const lines = (calls[0]?.[0] ?? []).map((item) => JSON.stringify(item));
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0]?.includes("One inline tool"));
+    assert.ok(lines[0]?.includes("`mcp__clack__medium` (clack,"));
+  });
+
+  it("uses the default budgets when none are configured", async () => {
+    const clack = toolServer("clack");
+    const list = vi.fn<ListServedTools>(async () => [servedTool("medium", 2 * 1024)]);
+
+    await checkInlineBudget(stub<Config>({ toolLoading: {} }), [clack], list);
+
+    assert.equal(vi.mocked(notifyOwnerBatch).mock.calls.length, 0);
+  });
+
   it("leaves out a server whose listing fails", async () => {
     const clack = toolServer("clack");
     const list = vi.fn<ListServedTools>(async () => {

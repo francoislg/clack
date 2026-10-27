@@ -13,6 +13,7 @@ import {
   SLACK_FILE_WRITE_ROLES,
   TASK_CARD_MIN_TOOL_CALLS,
   TASK_CARD_OPEN_AFTER_SECONDS,
+  TOOL_LOADING_BUDGET_KIB,
   TASK_CARD_TRANSPORTS,
 } from "../../configSchemas.js";
 
@@ -713,6 +714,36 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
               type: "number",
               description: `Seconds after the turn starts before the card opens anyway, an integer in [${TASK_CARD_OPEN_AFTER_SECONDS.min}, ${TASK_CARD_OPEN_AFTER_SECONDS.max}].`,
               default: TASK_CARD_OPEN_AFTER_SECONDS.default,
+              required: false,
+            },
+          },
+        },
+      },
+    },
+    toolLoading: {
+      type: "object",
+      description: "Tool loading settings.",
+      required: false,
+      fields: {
+        budgets: {
+          type: "object",
+          description:
+            "Budgets, in KiB, for the boot check that DMs the owner when the inline tool schemas or baseline instructions are over. Warns only, never blocks.",
+          required: false,
+          fields: {
+            inlineTotalKiB: {
+              type: "number",
+              description: `Total served schema KiB across every inline tool (default 80), an integer in [${TOOL_LOADING_BUDGET_KIB.min}, ${TOOL_LOADING_BUDGET_KIB.max}]. Absent keeps the code default.`,
+              required: false,
+            },
+            inlinePerToolKiB: {
+              type: "number",
+              description: `Served schema KiB of any single inline tool (default 35), an integer in [${TOOL_LOADING_BUDGET_KIB.min}, ${TOOL_LOADING_BUDGET_KIB.max}]. Absent keeps the code default.`,
+              required: false,
+            },
+            baselineInstructionsKiB: {
+              type: "number",
+              description: `Total KiB of the baseline instruction files (default 35), an integer in [${TOOL_LOADING_BUDGET_KIB.min}, ${TOOL_LOADING_BUDGET_KIB.max}]. Absent keeps the code default.`,
               required: false,
             },
           },

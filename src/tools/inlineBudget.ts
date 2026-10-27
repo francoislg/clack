@@ -1,9 +1,9 @@
 /**
  * Byte budgets for what every session pays up front: the served schemas of the inline tool
  * servers (`clack` and each plugin's inline server) and the baseline instruction files. The
- * served-schemas integration test enforces them for an owner turn with every gate open and
- * every bundled plugin loaded; the boot check measures the live set and DMs the owner when
- * either is over.
+ * served-schemas integration test enforces the defaults below for an owner turn with every gate
+ * open and every bundled plugin loaded; the boot check measures the live set against the budgets
+ * `config.toolLoading.budgets` resolves to and DMs the owner when either is over.
  */
 
 /** Total served `tools/list` bytes across every inline tool. */
@@ -12,6 +12,36 @@ export const INLINE_SCHEMA_TOTAL_BUDGET_BYTES = 80 * 1024;
 export const INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES = 35 * 1024;
 /** Total bytes of the owner role chain's resolved baseline instruction files. */
 export const BASELINE_INSTRUCTIONS_BUDGET_BYTES = 35 * 1024;
+
+/** The budgets, in bytes, a check measures against. */
+export interface InlineBudgets {
+  inlineTotalBytes: number;
+  inlinePerToolBytes: number;
+  baselineInstructionsBytes: number;
+}
+
+/** Configured budgets in KiB (1024 bytes); an absent field keeps its default. */
+export interface InlineBudgetsKiB {
+  inlineTotalKiB?: number;
+  inlinePerToolKiB?: number;
+  baselineInstructionsKiB?: number;
+}
+
+function kibToBytes(kib: number | undefined, fallback: number): number {
+  return kib === undefined ? fallback : kib * 1024;
+}
+
+/** Each configured field × 1024, or its default constant when absent. */
+export function resolveInlineBudgets(config?: InlineBudgetsKiB): InlineBudgets {
+  return {
+    inlineTotalBytes: kibToBytes(config?.inlineTotalKiB, INLINE_SCHEMA_TOTAL_BUDGET_BYTES),
+    inlinePerToolBytes: kibToBytes(config?.inlinePerToolKiB, INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES),
+    baselineInstructionsBytes: kibToBytes(
+      config?.baselineInstructionsKiB,
+      BASELINE_INSTRUCTIONS_BUDGET_BYTES,
+    ),
+  };
+}
 
 /** How many of the largest contributors a total-budget finding names. */
 export const LARGEST_CONTRIBUTORS = 5;

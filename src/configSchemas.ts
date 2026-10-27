@@ -980,6 +980,36 @@ export const streamingZod = z
   )
   .optional();
 
+/** Bounds, in KiB, of each `toolLoading.budgets` field. */
+export const TOOL_LOADING_BUDGET_KIB = { min: 1, max: 1024 } as const;
+
+export const toolLoadingZod = z
+  .strictObject(
+    {
+      budgets: z
+        .strictObject(
+          {
+            inlineTotalKiB: boundedIntZod(
+              "toolLoading.budgets.inlineTotalKiB",
+              TOOL_LOADING_BUDGET_KIB,
+            ).optional(),
+            inlinePerToolKiB: boundedIntZod(
+              "toolLoading.budgets.inlinePerToolKiB",
+              TOOL_LOADING_BUDGET_KIB,
+            ).optional(),
+            baselineInstructionsKiB: boundedIntZod(
+              "toolLoading.budgets.baselineInstructionsKiB",
+              TOOL_LOADING_BUDGET_KIB,
+            ).optional(),
+          },
+          { error: "Config 'toolLoading.budgets' must be an object" },
+        )
+        .optional(),
+    },
+    { error: "Config 'toolLoading' must be an object" },
+  )
+  .optional();
+
 // ---------------------------------------------------------------------------
 // Manifest config schema
 // ---------------------------------------------------------------------------

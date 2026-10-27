@@ -1,12 +1,14 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
+  BASELINE_INSTRUCTIONS_BUDGET_BYTES,
   budgetReport,
   describeFinding,
   INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES,
   INLINE_SCHEMA_TOTAL_BUDGET_BYTES,
   measureBaselineInstructions,
   measureInlineSchemas,
+  resolveInlineBudgets,
   servedEntryJson,
   type InlineToolSchema,
 } from "./inlineBudget.js";
@@ -14,6 +16,40 @@ import {
 function inlineTool(fullName: string, owner: string, bytes: number): InlineToolSchema {
   return { fullName, owner, schemaJson: "x".repeat(bytes) };
 }
+
+describe("resolveInlineBudgets", () => {
+  const defaults = {
+    inlineTotalBytes: INLINE_SCHEMA_TOTAL_BUDGET_BYTES,
+    inlinePerToolBytes: INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES,
+    baselineInstructionsBytes: BASELINE_INSTRUCTIONS_BUDGET_BYTES,
+  };
+
+  it("returns the defaults when the config is absent", () => {
+    assert.deepEqual(resolveInlineBudgets(undefined), defaults);
+  });
+
+  it("returns the defaults when every field is absent", () => {
+    assert.deepEqual(resolveInlineBudgets({}), defaults);
+  });
+
+  it("converts each configured field from KiB to bytes", () => {
+    assert.deepEqual(
+      resolveInlineBudgets({
+        inlineTotalKiB: 60,
+        inlinePerToolKiB: 20,
+        baselineInstructionsKiB: 1,
+      }),
+      { inlineTotalBytes: 61440, inlinePerToolBytes: 20480, baselineInstructionsBytes: 1024 },
+    );
+  });
+
+  it("keeps the default for each absent field", () => {
+    assert.deepEqual(resolveInlineBudgets({ inlinePerToolKiB: 10 }), {
+      ...defaults,
+      inlinePerToolBytes: 10240,
+    });
+  });
+});
 
 describe("servedEntryJson", () => {
   it("serializes the name, description and input schema", () => {

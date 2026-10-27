@@ -160,6 +160,17 @@ export interface StreamingConfig {
   taskCard: TaskCardThresholds;
 }
 
+/** Byte budgets for the boot inline-budget check, in KiB; an absent field keeps the code default. */
+export interface ToolLoadingBudgetsConfig {
+  inlineTotalKiB?: number;
+  inlinePerToolKiB?: number;
+  baselineInstructionsKiB?: number;
+}
+
+export interface ToolLoadingConfig {
+  budgets?: ToolLoadingBudgetsConfig;
+}
+
 export interface DirectMessagesConfig {
   enabled: boolean;
   dmType: DmType;
@@ -492,6 +503,8 @@ export interface Config {
    * `chat.update` (plan block), so a long run stays one message.
    */
   streaming?: StreamingConfig;
+  /** Tool loading settings. `budgets` overrides the boot inline-budget check's budgets. */
+  toolLoading?: ToolLoadingConfig;
   /**
    * Split-investigation feature. Absent or `enabled: false` → fully inert (no reaction
    * handler, no tools, no event routing, no manifest scopes). The investigations *channel*

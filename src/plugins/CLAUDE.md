@@ -100,7 +100,7 @@ Admins override any of them with a file at the same path under `data/configurati
 
 ## Budget
 
-The inline schemas (total and per tool) and the baseline instructions have byte budgets in `src/tools/inlineBudget.ts`. The served-schemas integration test fails the suite when the bundled plugins go over; at boot and on every soft restart the live set (out-of-repo plugins included) is measured and the owner is DMed about an overrun, naming the plugin and its largest contributors. When a new tool or instruction pushes the inline set over, move it (or a neighbour) into a group rather than raising the budget.
+The inline schemas (total and per tool) and the baseline instructions have byte budgets in `src/tools/inlineBudget.ts`, which `config.toolLoading.budgets` overrides for the boot check only. The served-schemas integration test fails the suite when the bundled plugins go over; at boot and on every soft restart the live set (out-of-repo plugins included) is measured and the owner is DMed about an overrun, naming the plugin and its largest contributors. When a new tool or instruction pushes the inline set over, move it (or a neighbour) into a group rather than raising the budget.
 
 ## Why these rules exist
 

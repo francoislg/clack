@@ -8,14 +8,13 @@ import { logger } from "../logger.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
 import { notifyOwnerBatch } from "../slack/ownerDm.js";
 import {
-  BASELINE_INSTRUCTIONS_BUDGET_BYTES,
   budgetReport,
   describeFinding,
-  INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES,
-  INLINE_SCHEMA_TOTAL_BUDGET_BYTES,
   measureBaselineInstructions,
   measureInlineSchemas,
+  resolveInlineBudgets,
   servedEntryJson,
+  type InlineBudgets,
   type BaselineInstructionFile,
   type BudgetFinding,
   type InlineToolSchema,
@@ -78,20 +77,21 @@ export function collectBaselineInstructionFiles(config: Config): BaselineInstruc
   );
 }
 
-/** Findings for the inline schemas and the baseline instructions against their budgets. */
+/** Findings for the inline schemas and the baseline instructions against `budgets`. */
 export function inlineBudgetFindings(
   schemas: readonly InlineToolSchema[],
   baseline: readonly BaselineInstructionFile[],
+  budgets: InlineBudgets,
 ): BudgetFinding[] {
   return [
     ...budgetReport(
       measureInlineSchemas(schemas),
-      { total: INLINE_SCHEMA_TOTAL_BUDGET_BYTES, perEntry: INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES },
+      { total: budgets.inlineTotalBytes, perEntry: budgets.inlinePerToolBytes },
       "inline",
     ),
     ...budgetReport(
       measureBaselineInstructions(baseline),
-      { total: BASELINE_INSTRUCTIONS_BUDGET_BYTES },
+      { total: budgets.baselineInstructionsBytes },
       "baseline",
     ),
   ];
@@ -144,7 +144,8 @@ export async function reportInlineBudgetFindings(
 
 /**
  * Measures the inline tool schemas among `servers` and the baseline instructions under
- * `config` against their budgets, and reports any overrun in one owner DM.
+ * `config` against the budgets `config.toolLoading.budgets` resolves to, and reports any
+ * overrun in one owner DM.
  */
 export async function checkInlineBudget(
   config: Config,
@@ -155,6 +156,7 @@ export async function checkInlineBudget(
     inlineBudgetFindings(
       await collectInlineToolSchemas(servers, list),
       collectBaselineInstructionFiles(config),
+      resolveInlineBudgets(config.toolLoading?.budgets),
     ),
   );
 }
