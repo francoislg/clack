@@ -725,3 +725,135 @@ describe("post_questions scroll-to-top trailing message", () => {
     assert.ok(!sectionText(lastTrailing.blocks).includes(q3Link));
   });
 });
+
+/** The FOUR-BLOCK question card: header / warm-up section / card / closer context. */
+const FOUR_BLOCK_CARD: ZodBlock[] = [
+  { type: "header", text: { type: "plain_text", text: "Trivia time" } },
+  { type: "section", text: { type: "mrkdwn", text: "warm-up" } },
+  {
+    type: "card",
+    title: { type: "mrkdwn", text: "⚡ Science" },
+    body: { type: "mrkdwn", text: "Water boils at 100°C at sea level." },
+  },
+  { type: "context", elements: [{ type: "mrkdwn", text: "Cast your vote below!" }] },
+];
+
+function contextBlocks(n: number): ZodBlock[] {
+  return Array.from({ length: n }, (_, i) => ({
+    type: "context" as const,
+    elements: [{ type: "mrkdwn" as const, text: `line ${i}` }],
+  }));
+}
+
+describe("post_questions question layout", () => {
+  it("posts the card inside a container in container layout and stores the card form", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    primeTriviaConfig(sdk, { games: [], questionLayout: "container" });
+    await seedQuestion(data, { id: "Q1" });
+    const { deps, calls } = fakeSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    const parsed = parseToolResult(await tool.handler(postItem("Q1", FOUR_BLOCK_CARD), SESSION));
+    assert.equal(parsed.results[0].ok, true);
+
+    const posted = calls.postBlocksCalls[0].blocks;
+    assert.deepEqual(
+      posted.map((b) => b.type),
+      ["header", "section", "container"],
+    );
+    const container = posted[2];
+    if (container.type !== "container" || !("child_blocks" in container)) {
+      throw new Error("expected a container block");
+    }
+    assert.deepEqual(
+      container.child_blocks.map((b) => b.type),
+      ["section", "context", "actions"],
+    );
+    const bodyChild = container.child_blocks[0];
+    assert.equal(
+      bodyChild.type === "section" ? bodyChild.text?.text : undefined,
+      "Water boils at 100°C at sea level.",
+    );
+
+    const stored = (await data.forGame(FIXTURE_GAME_NAME).loadQuestions())[0];
+    assert.deepEqual(
+      (stored.postedBlocks ?? []).map((b) => b.type),
+      ["header", "section", "card", "context", "actions"],
+    );
+    const update = data.forGame(FIXTURE_GAME_NAME).updateQuestion;
+    assert.equal(update.mock.calls[0][1].questionLayout, "container");
+  });
+
+  it("posts the card form and stamps no layout when container layout falls back", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    primeTriviaConfig(sdk, { games: [], questionLayout: "container" });
+    await seedQuestion(data, { id: "Q1" });
+    const { deps, calls } = fakeSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+    const noCard = FOUR_BLOCK_CARD.filter((b) => b.type !== "card");
+
+    await tool.handler(postItem("Q1", noCard), SESSION);
+
+    const stored = (await data.forGame(FIXTURE_GAME_NAME).loadQuestions())[0];
+    assert.deepEqual(calls.postBlocksCalls[0].blocks, stored.postedBlocks);
+    const update = data.forGame(FIXTURE_GAME_NAME).updateQuestion;
+    assert.equal("questionLayout" in update.mock.calls[0][1], false);
+  });
+
+  it("posts the stored card-form blocks and stamps no layout when the setting is absent", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    const { deps, calls } = fakeSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    await tool.handler(postItem("Q1", FOUR_BLOCK_CARD), SESSION);
+
+    const stored = (await data.forGame(FIXTURE_GAME_NAME).loadQuestions())[0];
+    assert.deepEqual(calls.postBlocksCalls[0].blocks, stored.postedBlocks);
+    const update = data.forGame(FIXTURE_GAME_NAME).updateQuestion;
+    assert.equal("questionLayout" in update.mock.calls[0][1], false);
+  });
+
+  it("refuses the whole batch when an item would exceed 50 blocks", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    await seedQuestion(data, { id: "Q2", points: 2 });
+    const { deps, calls } = fakeSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    const parsed = parseToolResult(
+      await tool.handler(
+        {
+          game: FIXTURE_GAME_NAME,
+          items: [
+            { questionId: "Q1", blocks: SAMPLE_BLOCKS },
+            { questionId: "Q2", blocks: contextBlocks(49) },
+          ],
+          appendToPreviousBatch: undefined,
+          suppress_unfurls: undefined,
+        },
+        SESSION,
+      ),
+    );
+
+    assert.match(parsed.error, /No Slack posts were made, no question records were mutated/);
+    assert.match(
+      parsed.error,
+      /items\[1\] \(questionId "Q2"\) would post 51 blocks; Slack allows at most 50 per message/,
+    );
+    assert.equal(calls.postBlocksCalls.length, 0);
+    assert.equal(data.forGame(FIXTURE_GAME_NAME).updateQuestion.mock.calls.length, 0);
+  });
+
+  it("posts a 12-block item normally", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    const { deps, calls } = fakeSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    const parsed = parseToolResult(await tool.handler(postItem("Q1", contextBlocks(12)), SESSION));
+
+    assert.equal(parsed.results[0].ok, true);
+    assert.equal(calls.postBlocksCalls.length, 1);
+  });
+});

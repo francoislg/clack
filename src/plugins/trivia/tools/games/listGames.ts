@@ -23,6 +23,7 @@ import type {
   JudgeLeniency,
   RevealResponsesMode,
   OffDay,
+  QuestionLayout,
 } from "../../core/configTypes.js";
 import type { CascadeAxes } from "../../core/cascadeAxes.js";
 import type { TriviaDataLayer } from "../../core/types.js";
@@ -110,6 +111,7 @@ type WorkspaceDefaults = Partial<CascadeAxes> & {
   allTimeRow?: TriviaAllTimeRowMode;
   tagPlayers?: boolean;
   scrollToTop?: boolean;
+  questionLayout?: QuestionLayout;
   perfectRoundsAward?: PerfectRoundsAward;
   includeRevealInQuestions?: TriviaIncludeRevealInQuestions;
   finalRevealSummary?: TriviaFinalRevealSummary;
@@ -127,7 +129,7 @@ By default, disabled games are excluded; pass \`includeDisabled: true\` to surfa
 
 Each entry also surfaces the underlying cron job UUIDs — \`questionJobId\`, \`revealJobId\`, (when \`prepCron\` is set) \`prepJobId\`, and (when \`lockCron\` is set) \`lockJobId\` — when the trivia plugin's reconcile has registered the corresponding jobs. Pass these to \`run_scheduled_message_now({id})\` to fire a slot on-demand without a separate \`list_scheduled_messages\` lookup.
 
-\`workspaceDefaults\` carries the workspace-level values for every cascading axis (registry-driven, including \`choices\`) plus the non-axis workspace fields (\`seasons\`, \`offDays\`, \`allTimeRow\`, \`tagPlayers\`, \`scrollToTop\`, …). Same present-iff-set rule.
+\`workspaceDefaults\` carries the workspace-level values for every cascading axis (registry-driven, including \`choices\`) plus the non-axis workspace fields (\`seasons\`, \`offDays\`, \`allTimeRow\`, \`tagPlayers\`, \`scrollToTop\`, \`questionLayout\`, …). Same present-iff-set rule.
 
 The cascade tier order is: \`slot → season → game → workspace → built-in default\`. To audit the slot and season tiers, call \`list_seasons\` (its per-entry fields surface season-tier overrides, and \`format.questions[i]\` surface slot-tier overrides). To mutate either game-tier or workspace-tier values, attach the \`trivia:management\` integration and use \`upsert_game\` / \`set_workspace_config\`.
 
@@ -290,6 +292,8 @@ export function createListGamesTool(
         if (triviaCfg.tagPlayers !== undefined) workspaceDefaults.tagPlayers = triviaCfg.tagPlayers;
         if (triviaCfg.scrollToTop !== undefined)
           workspaceDefaults.scrollToTop = triviaCfg.scrollToTop;
+        if (triviaCfg.questionLayout !== undefined)
+          workspaceDefaults.questionLayout = triviaCfg.questionLayout;
         if (triviaCfg.perfectRoundsAward !== undefined)
           workspaceDefaults.perfectRoundsAward = triviaCfg.perfectRoundsAward;
         if (triviaCfg.includeRevealInQuestions !== undefined)

@@ -234,6 +234,12 @@ export interface TriviaQuestion {
    */
   tagPlayers?: boolean;
   /**
+   * Message layout the question was posed with. Stamped by `post_questions` when the workspace
+   * layout is `"container"`; absent means card. Every repaint renders through
+   * `renderQuestionMessage`, which reads only this stamp.
+   */
+  questionLayout?: "container";
+  /**
    * Answer-ownership model stamped at `post_questions` time, resolved once from
    * the cascade via `resolveTeamsConfig`. Present IFF the question was posted in
    * shared-buzzer mode (`"byTeam"`); absent → individual (the vast majority of

@@ -708,4 +708,142 @@ describe("editRosterIntoCard", () => {
       assert.ok(!unlockedIds.includes("locked-notice:q-1"), "notice gone after unlock");
     });
   });
+
+  describe("container layout", () => {
+    function containerQuestion(overrides: Partial<TriviaQuestion> = {}): TriviaQuestion {
+      const blocks: KnownBlock[] = [
+        { type: "header", text: { type: "plain_text", text: "🎯 TRIVIA TIME!" } },
+        { type: "section", text: { type: "mrkdwn", text: "Warm-up" } },
+        {
+          type: "card",
+          title: { type: "mrkdwn", text: "Question 1" },
+          body: { type: "mrkdwn", text: "Statement" },
+        },
+        { type: "context", elements: [{ type: "mrkdwn", text: "Closer" }] },
+        { type: "actions", block_id: "vote-actions:q-1", elements: [] },
+      ];
+      return {
+        ...postedQuestion(),
+        postedBlocks: blocks,
+        questionLayout: "container",
+        ...overrides,
+      };
+    }
+
+    function containerChildren(call: CapturedCall): Array<{ type: string; block_id?: string }> {
+      const last = call.blocks[call.blocks.length - 1] as {
+        type: string;
+        child_blocks?: Array<{ type: string; block_id?: string }>;
+      };
+      assert.equal(last.type, "container", "last top-level block is the container");
+      return last.child_blocks ?? [];
+    }
+
+    it("puts the live roster inside the container after the answer buttons", async () => {
+      const { sdk: fakeSDK, testHelpers } = createFakeSdk();
+      primeTriviaConfig(fakeSDK);
+      const { dataLayer: data } = createTriviaDataLayer(fakeSDK);
+      const scoped = data.forGame(FIXTURE_GAME_NAME);
+      const question = containerQuestion();
+      await scoped.saveQuestion(question);
+      await scoped.saveAnswer(booleanRow("U_ALICE", 1000, true));
+      testHelpers.saveUser({ userId: "U_ALICE", displayName: "Alice" });
+
+      const client = fakeClient();
+      await editRosterIntoCard({
+        client,
+        scoped,
+        data,
+        question,
+        handler: getAnswerTypeHandler(question.answersFormat),
+      });
+
+      const call = client.calls[0];
+      assert.deepEqual(
+        call.blocks.map((b) => b.type),
+        ["header", "section", "container"],
+      );
+      const children = containerChildren(call);
+      assert.deepEqual(
+        children.slice(-3).map((c) => [c.type, c.block_id]),
+        [
+          ["actions", "vote-actions:q-1"],
+          ["divider", "freeform-answered-divider:q-1"],
+          ["context", "freeform-answered-roster:q-1"],
+        ],
+      );
+    });
+
+    it("puts the lock notice and roster inside the container with no answer buttons", async () => {
+      const { sdk: fakeSDK, testHelpers } = createFakeSdk();
+      primeTriviaConfig(fakeSDK);
+      const { dataLayer: data } = createTriviaDataLayer(fakeSDK);
+      const scoped = data.forGame(FIXTURE_GAME_NAME);
+      const question = containerQuestion({ answerLocked: true, revealResponses: "yes" });
+      await scoped.saveQuestion(question);
+      await scoped.saveAnswer(booleanRow("U_ALICE", 1000, true));
+      testHelpers.saveUser({ userId: "U_ALICE", displayName: "Alice" });
+
+      const client = fakeClient();
+      await editRosterIntoCard({
+        client,
+        scoped,
+        data,
+        question,
+        handler: getAnswerTypeHandler(question.answersFormat),
+      });
+
+      const children = containerChildren(client.calls[0]);
+      assert.ok(
+        children.every((c) => c.type !== "actions"),
+        "no actions block inside the container",
+      );
+      assert.deepEqual(
+        children.slice(-3).map((c) => [c.type, c.block_id]),
+        [
+          ["context", "locked-notice:q-1"],
+          ["divider", "freeform-answered-divider:q-1"],
+          ["context", "freeform-answered-roster:q-1"],
+        ],
+      );
+    });
+
+    it("ends the container with the lock notice and no roster when responses stay hidden", async () => {
+      const { sdk: fakeSDK, testHelpers } = createFakeSdk();
+      primeTriviaConfig(fakeSDK);
+      const { dataLayer: data } = createTriviaDataLayer(fakeSDK);
+      const scoped = data.forGame(FIXTURE_GAME_NAME);
+      const question = containerQuestion({ answerLocked: true, revealResponses: "no" });
+      await scoped.saveQuestion(question);
+      await scoped.saveAnswer(booleanRow("U_ALICE", 1000, true));
+      testHelpers.saveUser({ userId: "U_ALICE", displayName: "Alice" });
+
+      const client = fakeClient();
+      await editRosterIntoCard({
+        client,
+        scoped,
+        data,
+        question,
+        handler: getAnswerTypeHandler(question.answersFormat),
+      });
+
+      const children = containerChildren(client.calls[0]);
+      assert.ok(
+        children.every((c) => c.type !== "actions"),
+        "no actions block inside the container",
+      );
+      assert.ok(
+        children.every(
+          (c) =>
+            c.block_id !== "freeform-answered-divider:q-1" &&
+            c.block_id !== "freeform-answered-roster:q-1",
+        ),
+        "no roster inside the container",
+      );
+      assert.deepEqual(
+        [children.at(-1)?.type, children.at(-1)?.block_id],
+        ["context", "locked-notice:q-1"],
+      );
+    });
+  });
 });

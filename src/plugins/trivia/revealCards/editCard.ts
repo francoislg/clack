@@ -12,6 +12,9 @@
  *   2. appends the static results footer (who got it right, per mode), and
  *   3. appends the post-game buttons (`renderPostGameButtons`) — every enabled
  *      registry entry as an element of one shared actions block (single row).
+ *
+ * The repaint goes through `renderQuestionMessage`, so a container-stamped question keeps
+ * its statement in the container and the results, narrative and buttons below it.
  */
 
 import type { KnownBlock } from "@slack/types";
@@ -26,6 +29,7 @@ import { buildRevealFooterBlocks } from "./footer.js";
 import { renderPostGameButtons } from "./postGameButtons.js";
 import { POST_GAME_BUTTONS } from "./postGameRegistry.js";
 import { stripAnswerButtons } from "./answerActions.js";
+import { renderQuestionMessage } from "../tools/questions/questionLayout.js";
 
 /**
  * Resolve the `chat.update` target for a card repaint: the channel + ts from the
@@ -107,12 +111,9 @@ export async function editRevealIntoCard(params: EditRevealParams): Promise<void
     actionId,
   );
 
-  const updatedBlocks: KnownBlock[] = [
-    ...bodyBlocks,
-    ...footer,
-    ...narrativeBlocks,
-    ...postGameButtons,
-  ];
+  const updatedBlocks: KnownBlock[] = renderQuestionMessage(question, bodyBlocks, {
+    below: [...footer, ...narrativeBlocks, ...postGameButtons],
+  });
 
   try {
     await updateMessage(channel, ts, updatedBlocks);
@@ -141,7 +142,11 @@ export async function editInvalidatedIntoCard(params: {
     { type: "context", elements: [{ type: "mrkdwn", text: t("reveal.invalidated", { reason }) }] },
   ];
   try {
-    await updateMessage(target.channel, target.ts, [...target.bodyBlocks, ...footer]);
+    await updateMessage(
+      target.channel,
+      target.ts,
+      renderQuestionMessage(question, target.bodyBlocks, { below: footer }),
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     logger.warn(`[trivia:reveal-card] invalidated chat.update failed for ${question.id}: ${msg}`);

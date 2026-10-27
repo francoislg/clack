@@ -13,6 +13,7 @@ import type {
   TriviaQuestion,
 } from "../core/types.js";
 import { parseChannelFromPermalink, parseTsFromPermalink } from "../tools/reveal/slack.js";
+import { renderQuestionMessage } from "../tools/questions/questionLayout.js";
 
 /** Per-group cap on visible names before the "+N" overflow takes over. */
 const ROSTER_GROUP_CAP = 5;
@@ -220,7 +221,9 @@ export interface EditRosterParams {
  * buttons and shows the lock notice; whether a roster follows is driven by the
  * stamped `revealResponses` ("yes" → grouped votes, "just-*" → who-voted only,
  * "no" → none). An unlocked card keeps the buttons (they live inside
- * `postedBlocks`) and a `liveAnswersVisible`-driven live roster.
+ * `postedBlocks`) and a `liveAnswersVisible`-driven live roster. The result goes
+ * through `renderQuestionMessage`, so a container-stamped question gets its roster
+ * and lock notice inside the container.
  *
  * Cheater filter applies here: flagged-cheater rows are stripped from the answer
  * list before grouping so they don't surface in the public footer.
@@ -259,7 +262,9 @@ export async function resolveLiveOrLockedCard(params: {
 
   let blocks: KnownBlock[];
   if (locked && revealResponses === "no") {
-    blocks = [...stripAnswerButtons(question.postedBlocks), buildLockedNotice(question.id)];
+    blocks = renderQuestionMessage(question, stripAnswerButtons(question.postedBlocks), {
+      inside: [buildLockedNotice(question.id)],
+    });
   } else {
     const strategy = selectAnsweringStrategy(question, scoped, data);
     const forThisQuestion = await strategy.getFinalAnswers(question.id);
@@ -280,19 +285,21 @@ export async function resolveLiveOrLockedCard(params: {
       // applies. "yes" discloses the full grouped distribution; the correctness
       // modes can't partition pre-outcome and degrade to participation-only.
       const mode: RosterDisclosureMode = revealResponses === "yes" ? "grouped" : "flat";
-      blocks = [
-        ...stripAnswerButtons(question.postedBlocks),
-        buildLockedNotice(question.id),
-        buildRosterDivider(question.id),
-        buildRosterBlock(filtered, question, handler, nameOf, mode),
-      ];
+      blocks = renderQuestionMessage(question, stripAnswerButtons(question.postedBlocks), {
+        inside: [
+          buildLockedNotice(question.id),
+          buildRosterDivider(question.id),
+          buildRosterBlock(filtered, question, handler, nameOf, mode),
+        ],
+      });
     } else {
       const mode: RosterDisclosureMode = question.liveAnswersVisible === false ? "flat" : "grouped";
-      blocks = [
-        ...question.postedBlocks,
-        buildRosterDivider(question.id),
-        buildRosterBlock(filtered, question, handler, nameOf, mode),
-      ];
+      blocks = renderQuestionMessage(question, question.postedBlocks, {
+        inside: [
+          buildRosterDivider(question.id),
+          buildRosterBlock(filtered, question, handler, nameOf, mode),
+        ],
+      });
     }
   }
 

@@ -6,6 +6,8 @@ import {
   errorResult,
   BlockSchema,
   validateBlocks,
+  deliveredBlockCount,
+  TOTAL_BLOCKS_LIMIT,
   postStructuredMessage,
   type Block,
   type SlackBlocks,
@@ -30,6 +32,8 @@ import type { TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
 import type { TriviaGame } from "../../core/configTypes.js";
 import { applyHintRendering } from "./renderHint.js";
 import { applyPointsRendering } from "./renderPoints.js";
+import { layOutQuestionMessage } from "./questionLayout.js";
+import { resolveQuestionLayout } from "../../domain/questionLayout.js";
 
 const PER_FORMAT_AFFORDANCES = getAllAnswerTypeHandlers()
   .map((h) => `  - ${h.actionAffordanceDescription}`)
@@ -47,9 +51,10 @@ ${PER_FORMAT_AFFORDANCES}
   - \`postedAt\` (epoch ms derived from the Slack ts)
   - \`messageLink\` (the permalink)
   - \`batchId\` (see batchId section below)
-  - \`postedBlocks\` (the FULL block array including the appended actions block, for later roster-footer edits)
+  - \`postedBlocks\` (the card-form block array including the appended actions block, for later roster-footer edits; in container layout the posted message wraps these in a container)
   - \`liveAnswersVisible\` — resolved per the slot → season → game → workspace → \`true\` cascade; controls whether the live roster footer shows per-pick groupings (\`true\`) or hides them behind a count (\`false\`).
   - \`revealResponses\` — resolved per the slot → season → game → workspace → \`"yes"\` cascade; one of \`"yes"\` | \`"just-correctness"\` | \`"no"\`, controlling how much per-user info \`process_reveal_answers\` exposes to the renderer.
+  - \`questionLayout\` — stamped \`"container"\` when the workspace \`questionLayout\` setting is \`"container"\`; the message then shows the card's title, body, image, closer and buttons inside one Slack container block. Absent → card.
 - Reactions are NOT attached. The vote affordance is the buttons.
 
 batchId selection:
@@ -59,7 +64,7 @@ batchId selection:
 
 Idempotency: a question whose postedAt is already set is skipped (returned with ok: true and the prior ts/permalink). Re-calling with the same items is a no-op. Idempotent-skip semantics are identical regardless of \`appendToPreviousBatch\`.
 
-Block validation is performed up-front for EVERY item against Slack's per-block runtime limits (header length, section length, table shape, etc.). If ANY item's blocks fail validation, the WHOLE call is refused atomically — no Slack posts, no record mutations — and the error lists every offending field across every item. Fix all of them and retry the entire batch together; do NOT retry partial items, which would post questions out of order.
+Block validation is performed up-front for EVERY item against Slack's per-block runtime limits (header length, section length, table shape, etc.). If ANY item's blocks fail validation, the WHOLE call is refused atomically — no Slack posts, no record mutations — and the error lists every offending field across every item. Fix all of them and retry the entire batch together; do NOT retry partial items, which would post questions out of order. The call is also refused atomically when any item would exceed 50 blocks once the tool's own blocks (answer buttons, worth line, hint) are added.
 
 Per-item failures AFTER pre-flight validation (missing question, Slack runtime errors, etc.) are isolated: the call returns a results array with per-item { ok, ts?, permalink?, error? } so other items still process.
 
@@ -125,6 +130,20 @@ function resolvePreviousBatchId(
   const winner = groups.get(bestId);
   if (winner === undefined) return null;
   return { batchId: bestId, processedIds: winner.processedIds };
+}
+
+/** Append the tool-owned blocks to Claude's card: answer buttons, then the worth line, then the hint. */
+function composeQuestionBlocks(
+  blocks: SlackBlocks,
+  question: TriviaQuestion,
+  sdk: Pick<ClackSdk, "actionId" | "t">,
+): KnownBlock[] {
+  const handler = getAnswerTypeHandler(question.answersFormat);
+  const blocksWithButtons = handler.appendActionsBlock(blocks, sdk.actionId, question);
+  // Points before hint so an inline hint keeps its slot adjacent to the buttons.
+  const blocksWithPoints = applyPointsRendering(blocksWithButtons, question, sdk);
+  // The handler and renderers only emit Slack block shapes.
+  return applyHintRendering(blocksWithPoints, question, sdk) as KnownBlock[];
 }
 
 export interface PostQuestionsItemResult {
@@ -223,7 +242,7 @@ export function createPostQuestionsTool(
               .array(BlockSchema)
               .min(1)
               .describe(
-                "The Block Kit payload for this question's Slack message. Build the standard FOUR-BLOCK question card (header / warm-up section / card / closer context). Do NOT include an actions block, buttons, or any inline answer-options section — the tool appends the per-format answer buttons (boolean → 2, choice → choices.length, freeform → 1 Answer button) automatically between your card and your closer.",
+                "The Block Kit payload for this question's Slack message. Build the standard FOUR-BLOCK question card (header / warm-up section / card / closer context). Do NOT include an actions block, buttons, or any inline answer-options section — the tool appends the per-format answer buttons (boolean → 2, choice → choices.length, freeform → 1 Answer button) automatically after your closer.",
               ),
           }),
         )
@@ -257,6 +276,9 @@ export function createPostQuestionsTool(
         return errorResult(unavailable);
       }
 
+      const triviaConfig = getTriviaConfigFn();
+      const questionLayout = resolveQuestionLayout(triviaConfig ?? null);
+
       // Pre-flight block validation across the WHOLE batch. If any item's blocks
       // violate a Slack runtime limit (header length, section length, table shape,
       // etc.), refuse the entire call atomically. Without this, a single bad item
@@ -280,12 +302,42 @@ export function createPostQuestionsTool(
       }
 
       const scoped = data.forGame(args.game);
+
+      // Pre-flight block count across the WHOLE batch, measured on the message as it
+      // will be posted (tool-owned blocks added, layout applied). Missing and
+      // already-posted questions are left to the per-item loop.
+      const preflightQuestions = await scoped.loadQuestions();
+      const oversized: string[] = [];
+      for (let i = 0; i < args.items.length; i++) {
+        const item = args.items[i];
+        const question = preflightQuestions.find((q) => q.id === item.questionId);
+        if (question === undefined || question.postedAt !== undefined) continue;
+        const composed = composeQuestionBlocks(item.blocks as SlackBlocks, question, sdk);
+        const rendered = layOutQuestionMessage(
+          {
+            ...question,
+            ...(questionLayout === "container" ? { questionLayout: "container" as const } : {}),
+          },
+          composed,
+        ).blocks;
+        const count = deliveredBlockCount(rendered);
+        if (count > TOTAL_BLOCKS_LIMIT) {
+          oversized.push(
+            `items[${i}] (questionId "${item.questionId}") would post ${count} blocks; Slack allows at most ${TOTAL_BLOCKS_LIMIT} per message (a container counts as 1 plus each of its child blocks).`,
+          );
+        }
+      }
+      if (oversized.length > 0) {
+        return errorResult(
+          `post_questions refused the WHOLE batch because at least one item would exceed Slack's per-message block limit. No Slack posts were made, no question records were mutated. Trim every listed item and retry the entire batch in one call.\n${oversized.join("\n")}`,
+        );
+      }
+
       const results: PostQuestionsItemResult[] = [];
 
-      // Load workspace config + season state once for the whole batch — both
-      // feed the per-item cascade resolution for `liveAnswersVisible` and
+      // Season state is loaded once for the whole batch — with the workspace config
+      // it feeds the per-item cascade resolution for `liveAnswersVisible` and
       // `revealResponses`. `null` is the legitimate "absent" value at each tier.
-      const triviaConfig = getTriviaConfigFn();
       const seasonsState = await scoped.loadSeasonsState();
 
       // Resolve batchId. Default mode mints a fresh UUID; append mode reuses
@@ -333,16 +385,18 @@ export function createPostQuestionsTool(
             continue;
           }
 
-          const baseBlocks = item.blocks as SlackBlocks;
-          const handler = getAnswerTypeHandler(question.answersFormat);
-          const blocksWithButtons = handler.appendActionsBlock(baseBlocks, sdk.actionId, question);
-          // Points before hint so an inline hint keeps its slot adjacent to the buttons.
-          const blocksWithPoints = applyPointsRendering(blocksWithButtons, question, sdk);
-          const blocksToPost = applyHintRendering(blocksWithPoints, question, sdk);
+          const blocksToPost = composeQuestionBlocks(item.blocks as SlackBlocks, question, sdk);
+          const laidOut = layOutQuestionMessage(
+            {
+              ...question,
+              ...(questionLayout === "container" ? { questionLayout: "container" as const } : {}),
+            },
+            blocksToPost,
+          );
 
           const { ts, permalink } = await slackDeps.postBlocks({
             channel: game.channel,
-            blocks: blocksToPost,
+            blocks: laidOut.blocks,
             ...(args.suppress_unfurls !== undefined && {
               suppressUnfurls: args.suppress_unfurls,
             }),
@@ -380,10 +434,11 @@ export function createPostQuestionsTool(
             postedAt: tsToPostedAt(ts),
             messageLink: permalink,
             batchId,
-            postedBlocks: blocksToPost as KnownBlock[],
+            postedBlocks: blocksToPost,
             liveAnswersVisible,
             revealResponses,
             tagPlayers,
+            ...(laidOut.layout === "container" ? { questionLayout: "container" as const } : {}),
             ...(byTeam
               ? { answeringType: "byTeam" as const, teamsStamp: { teams: teamsConfig.roster } }
               : {}),

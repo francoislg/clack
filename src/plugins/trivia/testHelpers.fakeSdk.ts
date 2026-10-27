@@ -27,8 +27,12 @@ import {
   BlockSchema,
   ALLOWED_BLOCK_TYPES,
   validateBlocks,
+  deliveredBlockCount,
+  TOTAL_BLOCKS_LIMIT,
+  CONTAINER_MAX_CHILDREN,
   postStructuredMessage,
   notificationText,
+  toRichTextWithEmoji,
 } from "../../plugins-sdk/sdk.js";
 import type { TriviaConfig } from "./core/configTypes.js";
 import {
@@ -407,8 +411,12 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     BlockSchema,
     ALLOWED_BLOCK_TYPES,
     validateBlocks,
+    deliveredBlockCount,
+    TOTAL_BLOCKS_LIMIT,
+    CONTAINER_MAX_CHILDREN,
     postStructuredMessage,
     notificationText,
+    toRichTextWithEmoji,
     users: createFakeSdkUsers(identities, userStore),
     memory: createFakeSdkMemory(memoryStore),
     files: {

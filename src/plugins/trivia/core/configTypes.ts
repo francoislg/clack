@@ -253,6 +253,16 @@ export const DEFAULT_PERFECT_ROUNDS_AWARD: PerfectRoundsAward = { enabled: false
 export const DEFAULT_SCROLL_TO_TOP = false;
 
 /**
+ * Layout of posted question messages. `"card"` posts the authored card with
+ * the answer buttons after it; `"container"` wraps the card's content and the
+ * answer buttons in a Slack container block. See `resolveQuestionLayout`.
+ */
+export type QuestionLayout = "card" | "container";
+
+/** Built-in fallback for the workspace `questionLayout` setting. */
+export const DEFAULT_QUESTION_LAYOUT: QuestionLayout = "card";
+
+/**
  * Whether each revealed question's card carries the authored reveal narrative
  * (`"yes"`) or only the deterministic facts footer (`"no"`). Game+workspace
  * tiers only (cascade `game → workspace → "no"`); NOT a CascadeAxes member.
@@ -629,6 +639,13 @@ export interface TriviaConfig extends CascadeAxes {
    *   after a multi-question batch. See `resolveScrollToTop`.
    */
   scrollToTop?: boolean;
+  /**
+   * Workspace-only layout for question messages. `"card"` posts the authored
+   * card; `"container"` wraps the card's content and the answer buttons in a
+   * Slack container block. Stamped on each question at post time. Default
+   * `"card"`.
+   */
+  questionLayout?: QuestionLayout;
   /**
    * Workspace tier of the "narrative in cards" axis. Cascade:
    *   `game → workspace → "no"`. NOT a CascadeAxes member.

@@ -494,6 +494,24 @@ describe("list_games — workspaceDefaults block", () => {
     assert.equal("tagPlayers" in without.workspaceDefaults, false);
   });
 
+  it("surfaces workspaceDefaults.questionLayout only when set", async () => {
+    const withValue = parseToolResult(
+      await createListGamesTool(fixtureGetGames, () => ({ questionLayout: "container" })).handler(
+        { includeDisabled: undefined },
+        SESSION,
+      ),
+    );
+    assert.equal(withValue.workspaceDefaults.questionLayout, "container");
+
+    const without = parseToolResult(
+      await createListGamesTool(fixtureGetGames, emptyTriviaConfig).handler(
+        { includeDisabled: undefined },
+        SESSION,
+      ),
+    );
+    assert.equal("questionLayout" in without.workspaceDefaults, false);
+  });
+
   it("surfaces workspaceDefaults.includeRevealInQuestions only when set", async () => {
     const withValue = parseToolResult(
       await createListGamesTool(fixtureGetGames, () => ({

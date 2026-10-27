@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, it, expect } from "vitest";
 import assert from "node:assert/strict";
 import { createSetRevealNarrativeTool } from "./setRevealNarrative.js";
 import {
@@ -119,6 +119,39 @@ describe("set_reveal_narrative", () => {
       SESSION,
     );
     assert.equal(out.isError, true);
+  });
+
+  it("refuses blocks that fail Block Kit validation and stores nothing", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(makeQuestion({ id: "q1" }));
+
+    const out = await tool(data, "yes").handler(
+      { game: FIXTURE_GAME_NAME, questionId: "q1", revealBlocks: [block("x".repeat(3500))] },
+      SESSION,
+    );
+    assert.equal(out.isError, true);
+    const text = out.content[0];
+    assert.ok(text.type === "text" && text.text.includes("revealBlocks "));
+    expect(scoped.updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("stores a narrative that passes Block Kit validation", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(makeQuestion({ id: "q1" }));
+
+    const narrative = [block("why it's true")];
+    const out = await tool(data, "yes").handler(
+      { game: FIXTURE_GAME_NAME, questionId: "q1", revealBlocks: narrative },
+      SESSION,
+    );
+    assert.notEqual(out.isError, true);
+    expect(scoped.updateQuestion).toHaveBeenCalledWith("q1", { revealBlocks: narrative });
   });
 
   it("errors when the question does not exist", async () => {

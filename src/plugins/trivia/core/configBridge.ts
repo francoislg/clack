@@ -200,6 +200,17 @@ function parseTriviaConfigObject(raw: JsonObject, logger: PluginLogger): TriviaC
     }
   }
 
+  if (raw.questionLayout !== undefined && raw.questionLayout !== null) {
+    if (raw.questionLayout === "card" || raw.questionLayout === "container") {
+      out.questionLayout = raw.questionLayout;
+    } else {
+      allIssues.push({
+        field: "trivia.questionLayout",
+        error: `must be "card" or "container" (got ${JSON.stringify(raw.questionLayout)})`,
+      });
+    }
+  }
+
   if (raw.includeRevealInQuestions !== undefined && raw.includeRevealInQuestions !== null) {
     const r = validateIncludeRevealInQuestions(
       raw.includeRevealInQuestions,

@@ -7,7 +7,7 @@ import {
   type Block,
   type ContainerChildBlock,
 } from "./blockSchema.js";
-import { validateBlocks, validateTable } from "./blockValidate.js";
+import { deliveredBlockCount, validateBlocks, validateTable } from "./blockValidate.js";
 
 describe("validateBlocks — totals", () => {
   it("accepts an empty array without total-limit error", () => {
@@ -910,5 +910,19 @@ describe("validateBlocks — container", () => {
     assert.equal(errors.length, 1);
     assert.equal(errors[0].field, "blocks[0].title");
     assert.match(errors[0].message, /non-empty `title`/);
+  });
+});
+
+describe("deliveredBlockCount", () => {
+  it("counts each plain block once", () => {
+    assert.equal(deliveredBlockCount([{ type: "section" }, { type: "divider" }]), 2);
+  });
+
+  it("counts a container as one plus its children", () => {
+    const blocks = [
+      { type: "divider" },
+      { type: "container", child_blocks: [{ type: "section" }, { type: "actions" }] },
+    ];
+    assert.equal(deliveredBlockCount(blocks), 4);
   });
 });

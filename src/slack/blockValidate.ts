@@ -20,7 +20,7 @@ const SECTION_TEXT_LIMIT = 3000;
 const SECTION_FIELDS_MIN = 2;
 const SECTION_FIELDS_MAX = 10;
 const SECTION_FIELD_TEXT_LIMIT = 2000;
-const TOTAL_BLOCKS_LIMIT = 50;
+export const TOTAL_BLOCKS_LIMIT = 50;
 // Slack documents a 12,000-char cap across all markdown blocks per payload.
 const MARKDOWN_CUMULATIVE_TEXT_LIMIT = 12_000;
 // Slack table block constraints. The legacy `table` block caps at 100 rows; the interactive
@@ -42,7 +42,7 @@ const CAROUSEL_MAX_ELEMENTS = 10;
 const CONTAINER_TITLE_LIMIT = 150;
 const CONTAINER_SUBTITLE_LIMIT = 150;
 const CONTAINER_MIN_CHILDREN = 1;
-const CONTAINER_MAX_CHILDREN = 10;
+export const CONTAINER_MAX_CHILDREN = 10;
 // Slack data_visualization (chart) constraints.
 const CHART_TITLE_LIMIT = 50;
 const CHART_LABEL_LIMIT = 20;
@@ -826,9 +826,11 @@ function validateContainer(block: AuthoredContainerBlock, i: number): BlockValid
 
 // Counts each container child toward the message's block total, the
 // conservative reading of Slack's limit.
-function deliveredBlockCount(blocks: readonly Block[]): number {
+export function deliveredBlockCount(
+  blocks: readonly { type: string; child_blocks?: readonly unknown[] }[],
+): number {
   return blocks.reduce(
-    (n, block) => n + (block.type === "container" ? 1 + block.child_blocks.length : 1),
+    (n, block) => n + (block.type === "container" ? 1 + (block.child_blocks?.length ?? 0) : 1),
     0,
   );
 }

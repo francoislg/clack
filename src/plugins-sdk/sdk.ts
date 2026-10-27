@@ -93,8 +93,14 @@ import type {
   MAX_QUERY_LENGTH,
 } from "./imageSearchResult.js";
 import type { BlockSchema, ALLOWED_BLOCK_TYPES } from "../slack/blockSchema.js";
-import type { validateBlocks } from "../slack/blockValidate.js";
+import type {
+  CONTAINER_MAX_CHILDREN,
+  deliveredBlockCount,
+  TOTAL_BLOCKS_LIMIT,
+  validateBlocks,
+} from "../slack/blockValidate.js";
 import type { postStructuredMessage, notificationText } from "../slack/messagePoster.js";
+import type { toRichTextWithEmoji } from "../slack/richText.js";
 
 // ============================================================================
 // Types
@@ -896,8 +902,12 @@ export interface ClackSdk {
   BlockSchema: typeof BlockSchema;
   ALLOWED_BLOCK_TYPES: typeof ALLOWED_BLOCK_TYPES;
   validateBlocks: typeof validateBlocks;
+  deliveredBlockCount: typeof deliveredBlockCount;
+  TOTAL_BLOCKS_LIMIT: typeof TOTAL_BLOCKS_LIMIT;
+  CONTAINER_MAX_CHILDREN: typeof CONTAINER_MAX_CHILDREN;
   postStructuredMessage: typeof postStructuredMessage;
   notificationText: typeof notificationText;
+  toRichTextWithEmoji: typeof toRichTextWithEmoji;
 }
 
 export type ClackPlugin = (sdk: ClackSdk) => Promise<void>;
@@ -1075,9 +1085,15 @@ export {
 export type { ImageSourceError } from "./imageSearchResult.js";
 export { BlockSchema, ALLOWED_BLOCK_TYPES } from "../slack/blockSchema.js";
 export type { Block } from "../slack/blockSchema.js";
-export { validateBlocks } from "../slack/blockValidate.js";
+export {
+  CONTAINER_MAX_CHILDREN,
+  deliveredBlockCount,
+  TOTAL_BLOCKS_LIMIT,
+  validateBlocks,
+} from "../slack/blockValidate.js";
 export type { BlockValidationError } from "../slack/blockValidate.js";
 export { postStructuredMessage, notificationText } from "../slack/messagePoster.js";
+export { toRichTextWithEmoji } from "../slack/richText.js";
 export type {
   MessagePostingClient,
   PostStructuredMessageOpts,

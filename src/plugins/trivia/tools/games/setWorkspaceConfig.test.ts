@@ -113,6 +113,31 @@ describe("set_workspace_config", () => {
     assert.equal(loadTriviaConfig()?.tagPlayers, undefined);
   });
 
+  it("sets and clears workspace questionLayout", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, {});
+    const tool = createSetWorkspaceConfigTool();
+    const set = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ questionLayout: "container" }), SESSION),
+    );
+    assert.ok(set.updatedFields.includes("questionLayout"));
+    assert.equal(loadTriviaConfig()?.questionLayout, "container");
+
+    const cleared = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ questionLayout: null }), SESSION),
+    );
+    assert.ok(cleared.updatedFields.includes("questionLayout (cleared)"));
+    assert.equal(loadTriviaConfig()?.questionLayout, undefined);
+  });
+
+  it("leaves workspace questionLayout untouched when the arg is absent", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, { questionLayout: "container" });
+    const tool = createSetWorkspaceConfigTool();
+    await tool.handler(setWorkspaceConfigArgs({ tagPlayers: false }), SESSION);
+    assert.equal(loadTriviaConfig()?.questionLayout, "container");
+  });
+
   it("sets and clears workspace finalRevealSummary", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk, {});

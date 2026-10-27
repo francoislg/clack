@@ -157,6 +157,13 @@ export function createSetWorkspaceConfigTool() {
         .describe(
           "Workspace tier of the `scrollToTop` knob. `true` makes post_questions append one trailing 'scroll to the first question' navigation message after a multi-question batch (a single link to the batch's first question, no unfurl). `false` (the built-in default) posts nothing after the questions. Cascade: `game → workspace → false`. null clears.",
         ),
+      questionLayout: z
+        .enum(["card", "container"])
+        .nullable()
+        .optional()
+        .describe(
+          'Workspace layout for posted question messages. `"card"` (the built-in default) posts the authored card with the answer buttons after it. `"container"` wraps the card\'s title, body, image, closer and answer buttons in one Slack container block. Each question keeps the layout it was posted with. null clears.',
+        ),
       includeRevealInQuestions: triviaIncludeRevealInQuestionsZod
         .nullable()
         .optional()
@@ -414,6 +421,15 @@ export function createSetWorkspaceConfigTool() {
       } else if (args.scrollToTop !== undefined) {
         next.scrollToTop = args.scrollToTop;
         updatedFields.push("scrollToTop");
+      }
+
+      // questionLayout: apply or clear (clear via `= undefined`; the key drops on JSON save).
+      if (args.questionLayout === null) {
+        next.questionLayout = undefined;
+        updatedFields.push("questionLayout (cleared)");
+      } else if (args.questionLayout !== undefined) {
+        next.questionLayout = args.questionLayout;
+        updatedFields.push("questionLayout");
       }
 
       // includeRevealInQuestions: apply or clear.

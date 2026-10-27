@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { KnownBlock } from "@slack/types";
-import { BlockSchema } from "../../../../plugins-sdk/sdk.js";
+import { BlockSchema, validateBlocks, type Block } from "../../../../plugins-sdk/sdk.js";
 import { textResult, errorResult } from "../../../../plugins-sdk/sdk.js";
 import {
   defaultGetGames,
@@ -42,6 +42,16 @@ export function createSetRevealNarrativeTool(
         ),
     },
     async (args) => {
+      const blockErrors = validateBlocks(args.revealBlocks as Block[]);
+      if (blockErrors.length > 0) {
+        return errorResult(
+          [
+            "set_reveal_narrative is rejected: revealBlocks failed Block Kit validation. Nothing was stored.",
+            ...blockErrors.map((e) => `revealBlocks ${e.field}: ${e.message}`),
+          ].join("\n"),
+        );
+      }
+
       try {
         requireWritableGame(getGamesFn(), args.game);
       } catch (err) {

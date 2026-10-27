@@ -54,8 +54,14 @@ import {
   MAX_QUERY_LENGTH,
 } from "../imageSearchResult.js";
 import { BlockSchema, ALLOWED_BLOCK_TYPES } from "../../slack/blockSchema.js";
-import { validateBlocks } from "../../slack/blockValidate.js";
+import {
+  CONTAINER_MAX_CHILDREN,
+  deliveredBlockCount,
+  TOTAL_BLOCKS_LIMIT,
+  validateBlocks,
+} from "../../slack/blockValidate.js";
 import { postStructuredMessage, notificationText } from "../../slack/messagePoster.js";
+import { toRichTextWithEmoji } from "../../slack/richText.js";
 import type { Lang } from "../../i18n/languages.js";
 import type { App } from "@slack/bolt";
 import type {
@@ -603,8 +609,12 @@ export function createClackSdk(
     BlockSchema,
     ALLOWED_BLOCK_TYPES,
     validateBlocks,
+    deliveredBlockCount,
+    TOTAL_BLOCKS_LIMIT,
+    CONTAINER_MAX_CHILDREN,
     postStructuredMessage,
     notificationText,
+    toRichTextWithEmoji,
   };
 
   return {

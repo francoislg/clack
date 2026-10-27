@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import type { KnownBlock } from "@slack/types";
-import { editRevealIntoCard } from "./editCard.js";
+import { editInvalidatedIntoCard, editRevealIntoCard } from "./editCard.js";
 import type { TriviaQuestion } from "../core/types.js";
 import type { ProcessRevealEntry } from "../tools/reveal/types.js";
 
@@ -230,5 +230,97 @@ describe("editRevealIntoCard", () => {
         config: null,
       }),
     );
+  });
+});
+
+function containerPostedBlocks(): KnownBlock[] {
+  return [
+    { type: "header", block_id: "hdr:Q1", text: { type: "plain_text", text: "Trivia!" } },
+    { type: "section", block_id: "warmup:Q1", text: { type: "mrkdwn", text: "Warm-up" } },
+    {
+      type: "card",
+      title: { type: "mrkdwn", text: "Question 1" },
+      body: { type: "mrkdwn", text: "Statement" },
+    },
+    { type: "context", block_id: "closer:Q1", elements: [{ type: "mrkdwn", text: "Closer" }] },
+    {
+      type: "actions",
+      block_id: "vote-actions:Q1",
+      elements: [
+        {
+          type: "button",
+          action_id: "plugin:trivia:vote:Q1:true",
+          text: { type: "plain_text", text: "👍 TRUE" },
+        },
+      ],
+    },
+  ];
+}
+
+describe("container layout repaint", () => {
+  it("keeps the statement in the container and puts results, narrative and buttons below it", async () => {
+    let captured: Captured | undefined;
+    const narrative: KnownBlock = {
+      type: "section",
+      block_id: "narrative:Q1",
+      text: { type: "mrkdwn", text: "Story" },
+    };
+    await editRevealIntoCard({
+      updateMessage: async (channel, ts, blocks) => {
+        captured = { channel, ts, blocks };
+      },
+      question: makeQuestion({
+        postedBlocks: containerPostedBlocks(),
+        questionLayout: "container",
+        revealBlocks: [narrative],
+      }),
+      entry: makeEntry(),
+      actionId,
+      game: null,
+      config: null,
+    });
+
+    assert.ok(captured !== undefined);
+    const [header, warmup, container, ...after] = captured.blocks;
+    assert.equal(header.block_id, "hdr:Q1");
+    assert.equal(warmup.block_id, "warmup:Q1");
+    assert.ok(container.type === "container");
+    assert.deepEqual(
+      container.child_blocks.map((c) => c.type),
+      ["section", "context"],
+    );
+    assert.ok(container.child_blocks.every((c) => c.type !== "actions"));
+    const afterIds = blockIds(after);
+    assert.ok(afterIds.includes("reveal-results-divider:Q1"));
+    assert.ok(afterIds.includes("reveal-results:Q1"));
+    assert.ok(after.every((b) => b.type !== "container"));
+    assert.ok(afterIds.indexOf("reveal-results:Q1") < afterIds.indexOf("narrative:Q1"));
+    assert.equal(afterIds[afterIds.length - 1], "reveal-post-game-actions:Q1");
+  });
+
+  it("puts the invalidated notice below the container", async () => {
+    let captured: Captured | undefined;
+    await editInvalidatedIntoCard({
+      updateMessage: async (channel, ts, blocks) => {
+        captured = { channel, ts, blocks };
+      },
+      question: makeQuestion({
+        postedBlocks: containerPostedBlocks(),
+        questionLayout: "container",
+        invalidated: true,
+        invalidatedReason: "bad key",
+      }),
+    });
+
+    assert.ok(captured !== undefined);
+    assert.deepEqual(
+      captured.blocks.map((b) => b.type),
+      ["header", "section", "container", "context"],
+    );
+    const last = captured.blocks[3];
+    assert.ok(last.type === "context");
+    const el = last.elements[0];
+    assert.ok(el.type === "mrkdwn");
+    assert.match(el.text, /bad key/);
   });
 });

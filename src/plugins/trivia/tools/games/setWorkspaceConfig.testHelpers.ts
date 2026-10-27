@@ -33,6 +33,7 @@ export function setWorkspaceConfigArgs(
     allTimeRow: undefined,
     tagPlayers: undefined,
     scrollToTop: undefined,
+    questionLayout: undefined,
     includeRevealInQuestions: undefined,
     finalRevealSummary: undefined,
     judgeLeniency: undefined,
