@@ -5,9 +5,8 @@ export function convertMarkdownToSlack(markdown: string): string {
   result = result.replace(/\*\*(.+?)\*\*/g, "*$1*");
   result = result.replace(/__(.+?)__/g, "*$1*");
 
-  // Convert italic: *text* or _text_ to _text_ (Slack uses _ for italic)
-  // Be careful not to convert already-converted bold
-  result = result.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, "_$1_");
+  // A single-asterisk *text* is left alone: it is Slack mrkdwn bold, the
+  // syntax the response-rendering instructions tell Claude to write.
 
   // Convert strikethrough: ~~text~~ to ~text~
   result = result.replace(/~~(.+?)~~/g, "~$1~");

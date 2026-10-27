@@ -7,19 +7,20 @@ import { convertMarkdownToSlack, splitForSlack } from "./formatting.js";
 // ---------------------------------------------------------------------------
 describe("convertMarkdownToSlack", () => {
   describe("bold and italic conversion", () => {
-    it("converts **text** through bold then italic pass (bold becomes italic in Slack)", () => {
-      // **bold** -> *bold* (bold rule) -> _bold_ (italic rule matches single *)
-      // This is a known quirk: markdown bold ends up as Slack italic
-      assert.equal(convertMarkdownToSlack("**bold**"), "_bold_");
+    it("converts **text** to Slack bold", () => {
+      assert.equal(convertMarkdownToSlack("**bold**"), "*bold*");
     });
 
-    it("converts __text__ through bold then italic pass", () => {
-      // __bold__ -> *bold* (bold rule) -> _bold_ (italic rule)
-      assert.equal(convertMarkdownToSlack("__bold__"), "_bold_");
+    it("converts __text__ to Slack bold", () => {
+      assert.equal(convertMarkdownToSlack("__bold__"), "*bold*");
     });
 
     it("converts multiple bold segments consistently", () => {
-      assert.equal(convertMarkdownToSlack("**first** and **second**"), "_first_ and _second_");
+      assert.equal(convertMarkdownToSlack("**first** and **second**"), "*first* and *second*");
+    });
+
+    it("leaves Slack mrkdwn bold and italic unchanged", () => {
+      assert.equal(convertMarkdownToSlack("*bold* and _italic_"), "*bold* and _italic_");
     });
   });
 
