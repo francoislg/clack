@@ -164,25 +164,16 @@ describe("investigations engine (unit)", () => {
   });
 
   describe("runInvestigationRound", () => {
-    it("defers progress false by default, forwarding the anchor's main surface", async () => {
+    it("forwards the anchor's main surface", async () => {
       vi.mocked(listOpenInvestigations).mockReturnValue([anchor("SID")]);
       await runInvestigationRound(createSlackClientMock(), "SID", "U1", "text");
       expect(processMessage).toHaveBeenCalledTimes(1);
       expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({
-        deferProgress: false,
         resumeSessionId: "SID",
         triggerType: "mentions",
         channelId: "CMAIN",
         threadTs: "2000.0001",
       });
-    });
-
-    it("forwards deferProgress when the caller sets it", async () => {
-      vi.mocked(listOpenInvestigations).mockReturnValue([anchor("SID")]);
-      await runInvestigationRound(createSlackClientMock(), "SID", "U1", "text", {
-        deferProgress: true,
-      });
-      expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ deferProgress: true });
     });
 
     it("runs the round as a turn not addressed to Clack", async () => {
@@ -192,7 +183,7 @@ describe("investigations engine (unit)", () => {
     });
   });
 
-  it("handleFollowedThreadEvent (followAndInteract + respond) defers progress", async () => {
+  it("handleFollowedThreadEvent (followAndInteract + respond) runs a round", async () => {
     vi.mocked(findInvestigationByFollowedThread).mockReturnValue(entry("SID"));
     vi.mocked(getSession).mockResolvedValue(makeSession("SID", [followed("followAndInteract")]));
     vi.mocked(runInvestigationPreAnalysis).mockResolvedValue("respond");
@@ -206,10 +197,9 @@ describe("investigations engine (unit)", () => {
     });
 
     expect(processMessage).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ deferProgress: true });
   });
 
-  it("reconcileInvestigationsOnBoot (drained followAndInteract + respond) defers progress", async () => {
+  it("reconcileInvestigationsOnBoot (drained followAndInteract + respond) runs a round", async () => {
     vi.mocked(listOpenInvestigations).mockReturnValue([anchor("SID")]);
     vi.mocked(getSession).mockResolvedValue(makeSession("SID", [followed("followAndInteract")]));
     vi.mocked(drainFollowedThreads).mockResolvedValue({
@@ -222,10 +212,9 @@ describe("investigations engine (unit)", () => {
     await reconcileInvestigationsOnBoot(createSlackClientMock());
 
     expect(processMessage).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ deferProgress: true });
   });
 
-  it("bootstrapInvestigation runs its first round without deferring progress", async () => {
+  it("bootstrapInvestigation runs its first round", async () => {
     vi.mocked(createSession).mockResolvedValue(
       makeSession("SID-boot", [followed("followAndInteract")]),
     );
@@ -242,7 +231,6 @@ describe("investigations engine (unit)", () => {
 
     // The first round is launched detached; drain pending microtasks before asserting.
     await vi.waitFor(() => expect(processMessage).toHaveBeenCalled());
-    expect(vi.mocked(processMessage).mock.calls[0]?.[0]).toMatchObject({ deferProgress: false });
   });
 
   it("bootstrapInvestigation refuses an origin the bot is not in", async () => {

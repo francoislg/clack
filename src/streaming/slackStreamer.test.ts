@@ -9,11 +9,13 @@ import {
   type SlackStreamerLogger,
 } from "./slackStreamer.js";
 import type { StreamEvent } from "./types.js";
+import { t } from "../i18n/t.js";
 import type { MockSlackClient } from "../slack/testSlackClient.js";
 import {
   makeClient,
   makeMockChatStreamer,
   makeSlackError,
+  OPEN_ON_FIRST_TOOL,
   type MockChatStreamer,
 } from "./slackStreamerTestHelpers.js";
 
@@ -52,6 +54,21 @@ function makeLoggerRecorder(): LoggerRecorder {
 
 const mockLogger = makeLoggerRecorder();
 
+const OPEN_AFTER_MS = OPEN_ON_FIRST_TOOL.openAfterSeconds * 1000;
+
+/** Starts the stream and opens its card before any tool call, through the commit timer. */
+async function startOpen(streamer: SlackStreamer): Promise<boolean> {
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const started = await streamer.start();
+  await vi.advanceTimersByTimeAsync(OPEN_AFTER_MS);
+  await setImmediate();
+  return started;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -83,7 +100,7 @@ function findChunks(chunks: TaskUpdateChunk[], id: string): TaskUpdateChunk[] {
 // ---------------------------------------------------------------------------
 
 describe("SlackStreamer.start", () => {
-  it("starts a chat stream and shows initial thinking task", async () => {
+  it("opens the card with the Acknowledged thinking task when the commit timer fires", async () => {
     const mockStreamer = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamer });
     const streamer = new SlackStreamer({
@@ -92,9 +109,10 @@ describe("SlackStreamer.start", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    const result = await streamer.start();
+    const result = await startOpen(streamer);
 
     assert.equal(result, true);
     assert.equal(streamer.hasFailed, false);
@@ -115,9 +133,10 @@ describe("SlackStreamer.start", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    const result = await streamer.start();
+    const result = await startOpen(streamer);
 
     assert.equal(result, false);
     assert.equal(streamer.hasFailed, true);
@@ -132,9 +151,10 @@ describe("SlackStreamer.start", () => {
       threadTs: "1234.5678",
       // no teamId provided
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    const result = await streamer.start();
+    const result = await startOpen(streamer);
     assert.equal(result, true);
   });
 
@@ -148,10 +168,11 @@ describe("SlackStreamer.start", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
     assert.equal(streamer.getMessageTs(), undefined);
-    await streamer.start();
+    await startOpen(streamer);
     assert.equal(streamer.getMessageTs(), "1111.2222");
   });
 
@@ -163,9 +184,10 @@ describe("SlackStreamer.start", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     assert.equal(streamer.getMessageTs(), undefined);
   });
 });
@@ -187,8 +209,9 @@ describe("SlackStreamer.handleEvent — tool_start", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     // Reset to ignore the initial thinking append
     mockStreamerObj.append.mockClear();
   });
@@ -387,8 +410,9 @@ describe("SlackStreamer.handleEvent — tool_end", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
   });
 
@@ -517,8 +541,9 @@ describe("SlackStreamer.handleEvent — text", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     streamer.handleEvent({ type: "text", text: "Hello world" });
@@ -541,8 +566,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     await streamer.stop();
@@ -565,8 +591,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     // Trigger a tool to finalize thinking
     streamer.handleEvent({
@@ -594,8 +621,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await streamer.stop({ markdownText: "Done!" });
 
@@ -612,8 +640,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     const blocks = [{ type: "section" as const, text: { type: "mrkdwn" as const, text: "hello" } }];
     await streamer.stop({ blocks });
@@ -630,8 +659,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await streamer.stop();
     await streamer.stop();
@@ -647,6 +677,7 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
     await assert.doesNotReject(streamer.stop());
@@ -666,8 +697,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     // start's append should have failed, marking it as failed
 
     await streamer.stop();
@@ -684,8 +716,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     // Start a standalone tool but don't end it
     streamer.handleEvent({
@@ -715,8 +748,9 @@ describe("SlackStreamer.stop", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     // Start a grouped tool but don't end it
     streamer.handleEvent({
@@ -748,6 +782,7 @@ describe("SlackStreamer.hasFailed", () => {
       channel: "C_CHAN",
       threadTs: "1234.5678",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
     assert.equal(streamer.hasFailed, false);
   });
@@ -765,9 +800,10 @@ describe("SlackStreamer.hasFailed", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start(); // append will fail
+    await startOpen(streamer); // append will fail
     assert.equal(streamer.hasFailed, true);
   });
 });
@@ -786,8 +822,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     await finalizeStreamedWorkflow(
@@ -811,8 +848,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -843,8 +881,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start(); // This will fail and mark hasFailed = true
+    await startOpen(streamer); // This will fail and mark hasFailed = true
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -877,8 +916,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -906,8 +946,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -934,8 +975,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -964,8 +1006,9 @@ describe("finalizeStreamedWorkflow", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     await finalizeStreamedWorkflow(
       streamer,
@@ -989,8 +1032,8 @@ describe("finalizeStreamedWorkflow", () => {
 // ---------------------------------------------------------------------------
 
 describe("SlackStreamer keepalive", () => {
-  it("starts a keepalive timer after successful start()", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+  it("starts a keepalive timer once the card opens", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1000,9 +1043,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     const appendCountAfterStart = mockStreamerObj.append.mock.calls.length;
 
     // Advance past the keepalive interval (15s)
@@ -1022,7 +1066,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("sends keepalive at each interval tick", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1032,9 +1076,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     const appendCountAfterStart = mockStreamerObj.append.mock.calls.length;
 
     // Advance 3 intervals
@@ -1046,7 +1091,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("clears keepalive on stop()", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1056,9 +1101,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     await streamer.stop();
 
     const appendCountAfterStop = mockStreamerObj.append.mock.calls.length;
@@ -1070,7 +1116,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("clears keepalive when stream fails", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1080,9 +1126,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     // Make append fail on next call (simulating stream expiry)
     mockStreamerObj.append.mockImplementation(async () => {
@@ -1110,7 +1157,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("does not start keepalive when start() fails", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
 
     const client = makeClient({ throwOnChatStream: true });
     const streamer = new SlackStreamer({
@@ -1119,9 +1166,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     assert.equal(streamer.hasFailed, true);
 
     // Advance past several intervals — no keepalive should fire
@@ -1130,7 +1178,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("does not decorate tasks that finish before the 30s threshold", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1140,9 +1188,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     streamer.handleEvent({
       type: "tool_start",
@@ -1168,7 +1217,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("decorates a long-running standalone task with timer and appending dots", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1178,9 +1227,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     streamer.handleEvent({
       type: "tool_start",
@@ -1217,7 +1267,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("decorates parallel tasks independently based on each startedAt", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1227,9 +1277,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     // Task A starts at t=0
     streamer.handleEvent({
@@ -1262,7 +1313,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("decorates a grouped task with the current group title including count suffix", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1272,9 +1323,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     // Start a grouped tool (Read group)
     streamer.handleEvent({
@@ -1322,7 +1374,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("does not reset startedAt when a tool joins an existing group", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1332,9 +1384,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
 
     streamer.handleEvent({
       type: "tool_start",
@@ -1366,7 +1419,7 @@ describe("SlackStreamer keepalive", () => {
   });
 
   it("still pings the thinking task when no tasks are active", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -1376,9 +1429,10 @@ describe("SlackStreamer keepalive", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     // Tick with no active tasks
@@ -1434,9 +1488,10 @@ describe("SlackStreamer error classification", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     mockLogger.reset();
 
     // Make append throw the specific Slack error
@@ -1494,9 +1549,10 @@ describe("SlackStreamer error classification", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     mockLogger.reset();
 
     const slackError = Object.assign(new Error("message_not_found"), {
@@ -1542,9 +1598,10 @@ describe("SlackStreamer error classification", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     mockLogger.reset();
 
     // Make append throw a generic error (not stream expiry)
@@ -1603,8 +1660,9 @@ describe("SlackStreamer.handleEvent — grouped detail cap", () => {
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
   });
 
@@ -1743,8 +1801,9 @@ describe("SlackStreamer.handleEvent — grouped detail cap with custom mapping",
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     for (let i = 1; i <= 3; i++) {
@@ -1795,8 +1854,9 @@ describe("SlackStreamer.handleEvent — grouped detail cap with custom mapping",
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
     mockStreamerObj.append.mockClear();
 
     // 5 "tight" calls (cap 3) — should produce only 3 detail lines under one task
@@ -1863,8 +1923,9 @@ describe("SlackStreamer.handleEvent — grouped detail cap with custom mapping",
       threadTs: "1234.5678",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     // Three calls with real args — first 2 should emit detail lines, 3rd should be suppressed.
     for (let i = 1; i <= 3; i++) {
@@ -1962,9 +2023,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    assert.equal(await streamer.start(), true);
+    assert.equal(await startOpen(streamer), true);
     // Drive a tool_start, which will trigger the second append on block1 → fail → rollover
     streamer.handleEvent({
       type: "tool_start",
@@ -2006,9 +2068,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2031,9 +2094,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2065,9 +2129,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     // Trigger rollover via a tool_start whose taskId is registered, then cleared by rollover.
     // The replayed chunks re-register it on Block 2, so the truly stale taskId is a separate one.
     streamer.handleEvent({
@@ -2103,9 +2168,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-original",
@@ -2142,9 +2208,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2167,15 +2234,16 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
-    await streamer.start();
+    await startOpen(streamer);
 
     assert.deepEqual(streamer.getAllMessageTss(), ["1.1"]);
     assert.equal(streamer.getAllMessageTss().at(-1), streamer.getMessageTs());
   });
 
   it("keepalive after rollover targets Block 2 (no Block-1 activeTasks leak)", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const block1 = makeStreamerFailingAfter(1, "message_not_in_streaming_state", "1.1");
     const block2 = makeMockChatStreamer();
@@ -2188,9 +2256,10 @@ describe("SlackStreamer rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2225,7 +2294,7 @@ describe("SlackStreamer rollover", () => {
 describe("SlackStreamer THINKING_TASK_ID replay filter", () => {
   beforeEach(() => mockLogger.reset());
 
-  it("start()'s failing Acknowledged append → block 2 shows continuation, not Acknowledged", async () => {
+  it("failing opening Acknowledged append → block 2 shows continuation, not Acknowledged", async () => {
     const block1 = makeStreamerFailingAfter(0, "message_not_in_streaming_state", "1.1");
     const block2 = makeMockChatStreamer();
     block2.append = vi.fn(async () => ({ ok: true, ts: "2.2" }));
@@ -2237,9 +2306,10 @@ describe("SlackStreamer THINKING_TASK_ID replay filter", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     await setImmediate();
 
     const block2Chunks = getAppendedChunks(block2);
@@ -2257,7 +2327,7 @@ describe("SlackStreamer THINKING_TASK_ID replay filter", () => {
   });
 
   it("keepalive idle ping fails → rollover → block 2 shows continuation, not Acknowledged", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout", "Date"] });
 
     const block1 = makeStreamerFailingAfter(1, "message_not_in_streaming_state", "1.1");
     const block2 = makeMockChatStreamer();
@@ -2270,9 +2340,10 @@ describe("SlackStreamer THINKING_TASK_ID replay filter", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     vi.advanceTimersByTime(15_000);
     await setImmediate();
 
@@ -2301,12 +2372,13 @@ describe("SlackStreamer THINKING_TASK_ID replay filter", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     await setImmediate();
 
-    // start()'s only failing chunk WAS the THINKING_TASK_ID Acknowledged chunk; after the
+    // The opening's only failing chunk WAS the THINKING_TASK_ID Acknowledged chunk; after the
     // filter drops it, no retry should happen. Block 2 receives ONLY the continuation cue.
     assert.equal(block2.append.mock.calls.length, 1);
   });
@@ -2331,9 +2403,10 @@ describe("SlackStreamer in-flight task carryover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2366,9 +2439,10 @@ describe("SlackStreamer in-flight task carryover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-1",
@@ -2402,9 +2476,10 @@ describe("SlackStreamer in-flight task carryover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     // Three Read calls fold into the "Reading files" group on block 1.
     streamer.handleEvent({
       type: "tool_start",
@@ -2474,9 +2549,10 @@ describe("SlackStreamer unbounded reactive rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     for (const taskId of ["task-1", "task-2", "task-3", "task-4"]) {
       streamer.handleEvent({
         type: "tool_start",
@@ -2514,9 +2590,10 @@ describe("SlackStreamer unbounded reactive rollover", () => {
       threadTs: "T",
       teamId: "T_TEAM",
       logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
     });
 
-    await streamer.start();
+    await startOpen(streamer);
     // Fire two events with NO await between them, so both appends are in flight on block1.
     streamer.handleEvent({
       type: "tool_start",
@@ -2549,27 +2626,43 @@ describe("SlackStreamer unbounded reactive rollover", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SlackStreamer deferred (deferUntilFirstTask) — open the block only on a visible task
+// SlackStreamer commit — nothing posts until the card opens on a call count or the timer
 // ---------------------------------------------------------------------------
 
-describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
-  function makeDeferred(): {
+describe("SlackStreamer commit", () => {
+  function makeStreamer(
+    taskCard?: { minToolCalls: number; openAfterSeconds: number },
+    clientOpts?: { throwOnChatStream?: boolean },
+  ): {
     streamer: InstanceType<typeof SlackStreamer>;
     mockStreamerObj: MockChatStreamer;
     client: MockSlackClient;
   } {
     const mockStreamerObj = makeMockChatStreamer();
-    const client = makeClient({ chatStreamer: mockStreamerObj });
+    const client = makeClient({ chatStreamer: mockStreamerObj, ...clientOpts });
     const streamer = new SlackStreamer({
       client,
       channel: "C_CHAN",
       threadTs: "1234.5678",
       teamId: "T_TEAM",
-      deferUntilFirstTask: true,
       logger: mockLogger.logger,
+      ...(taskCard && { taskCard }),
     });
     return { streamer, mockStreamerObj, client };
   }
+
+  function toolStart(taskId: string, toolName: string, toolArgs = {}): StreamEvent {
+    return { type: "tool_start", taskId, toolName, toolArgs };
+  }
+
+  /** The last chunk sent for `id` — its current state on the card. */
+  function lastChunk(chunks: TaskUpdateChunk[], id: string): TaskUpdateChunk | undefined {
+    return [...chunks].reverse().find((c) => c.id === id);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "Date"] });
+  });
 
   /** No Slack call: no append, no stop, no chat.postMessage. */
   function assertNoSlackCall(mockStreamerObj: MockChatStreamer, client: MockSlackClient): void {
@@ -2580,7 +2673,7 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
   }
 
   it("start() opens the stream but posts nothing while uncommitted", async () => {
-    const { streamer, mockStreamerObj, client } = makeDeferred();
+    const { streamer, mockStreamerObj, client } = makeStreamer();
 
     const result = await streamer.start();
 
@@ -2591,8 +2684,8 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
     assert.deepEqual(streamer.getAllMessageTss(), []);
   });
 
-  it("does not commit or append on hidden tools", async () => {
-    const { streamer, mockStreamerObj, client } = makeDeferred();
+  it("hidden, conditionalHidden-matched and empty-args conditionalHidden tool calls don't count", async () => {
+    const { streamer, mockStreamerObj, client } = makeStreamer(OPEN_ON_FIRST_TOOL);
     await streamer.start();
 
     for (const toolName of [
@@ -2600,62 +2693,190 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
       "ToolSearch",
       "mcp__clack__switch_delivery_context",
     ]) {
-      streamer.handleEvent({ type: "tool_start", taskId: "hidden", toolName, toolArgs: {} });
+      streamer.handleEvent(toolStart(`hidden-${toolName}`, toolName));
     }
+    streamer.handleEvent(toolStart("read-hidden", "Read", { file_path: "/x/tool-results/y.txt" }));
+    streamer.handleEvent(toolStart("read-empty", "Read"));
 
     assert.equal(streamer.isUncommitted, true);
     assertNoSlackCall(mockStreamerObj, client);
   });
 
-  it("defers on an empty-args Read (conditionalHidden), commits once file_path is known", async () => {
-    const { streamer, mockStreamerObj } = makeDeferred();
+  it("an empty-args Read (conditionalHidden) counts once its real args arrive", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer(OPEN_ON_FIRST_TOOL);
     await streamer.start();
 
-    streamer.handleEvent({ type: "tool_start", taskId: "read-1", toolName: "Read", toolArgs: {} });
+    streamer.handleEvent(toolStart("read-1", "Read"));
     assert.equal(streamer.isUncommitted, true);
     assert.equal(mockStreamerObj.append.mock.calls.length, 0);
 
-    streamer.handleEvent({
-      type: "tool_start",
-      taskId: "read-1",
-      toolName: "Read",
-      toolArgs: { file_path: "/app/src/index.ts" },
-    });
+    streamer.handleEvent(toolStart("read-1", "Read", { file_path: "/app/src/index.ts" }));
     assert.equal(streamer.isUncommitted, false);
-    assert.ok(mockStreamerObj.append.mock.calls.length > 0);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 1);
 
     await streamer.stop();
   });
 
-  it("commits on an empty-args visible tool with no conditionalHidden rule", async () => {
-    const { streamer, mockStreamerObj } = makeDeferred();
+  it("an empty-args call with no conditionalHidden rule counts, and its real-args re-emit counts once", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 2, openAfterSeconds: 600 });
     await streamer.start();
 
-    streamer.handleEvent({ type: "tool_start", taskId: "g-1", toolName: "Glob", toolArgs: {} });
+    streamer.handleEvent(toolStart("g-1", "Glob"));
+    streamer.handleEvent(toolStart("g-1", "Glob", { pattern: "**/*.ts" }));
+    assert.equal(streamer.isUncommitted, true, "one task re-emitted is still one call");
+    assert.equal(mockStreamerObj.append.mock.calls.length, 0);
 
+    streamer.handleEvent(toolStart("g-2", "Glob"));
     assert.equal(streamer.isUncommitted, false);
-    assert.ok(mockStreamerObj.append.mock.calls.length > 0);
 
     await streamer.stop();
   });
 
-  it("does not commit on a Read whose file_path matches a conditionalHidden pattern", async () => {
-    const { streamer, mockStreamerObj, client } = makeDeferred();
+  it("with minToolCalls 5, the 5th qualifying call commits and the 4th does not", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 5, openAfterSeconds: 600 });
     await streamer.start();
 
-    streamer.handleEvent({
-      type: "tool_start",
-      taskId: "read-hidden",
-      toolName: "Read",
-      toolArgs: { file_path: "/x/tool-results/y.txt" },
+    for (let i = 1; i <= 4; i++) {
+      streamer.handleEvent(toolStart(`task-${i}`, "mcp__clack__list_repositories"));
+      streamer.handleEvent({ type: "tool_end", taskId: `task-${i}` });
+    }
+    assert.equal(streamer.isUncommitted, true);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 0, "nothing appended before the 5th");
+
+    streamer.handleEvent(toolStart("task-5", "mcp__clack__list_repositories"));
+    assert.equal(streamer.isUncommitted, false);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 1);
+
+    await streamer.stop();
+  });
+
+  it("the opening is one append: thinking row, earlier calls complete, grouped Reads folded, hidden calls off, current call in_progress", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 5, openAfterSeconds: 600 });
+    await streamer.start();
+
+    streamer.handleEvent(toolStart("log-1", "mcp__clack__git_log"));
+    streamer.handleEvent({ type: "tool_end", taskId: "log-1" });
+    streamer.handleEvent(toolStart("hidden-1", "mcp__clack__submit_response"));
+    for (const [taskId, file] of [
+      ["read-1", "/a.ts"],
+      ["read-2", "/b.ts"],
+      ["read-3", "/c.ts"],
+    ]) {
+      streamer.handleEvent(toolStart(taskId, "Read", { file_path: file }));
+      streamer.handleEvent({ type: "tool_end", taskId });
+    }
+    streamer.handleEvent(toolStart("current", "mcp__clack__list_repositories"));
+
+    assert.equal(mockStreamerObj.append.mock.calls.length, 1, "exactly one opening append");
+    const chunks = chunksOfCall(mockStreamerObj, 0);
+    assert.equal(chunks[0].id, "__thinking__");
+    assert.equal(chunks[0].title, "Analyzing…");
+    assert.equal(chunks[0].status, "in_progress");
+    assert.equal(lastChunk(chunks, "log-1")?.status, "complete");
+    const readRow = lastChunk(chunks, "read-1");
+    assert.equal(readRow?.status, "complete");
+    assert.ok(readRow?.title?.includes("(3)"), `expected "(3)" in "${readRow?.title}"`);
+    assert.equal(lastChunk(chunks, "read-2"), undefined, "folded Reads share one row");
+    assert.equal(lastChunk(chunks, "hidden-1"), undefined, "hidden calls stay off the card");
+    assert.equal(lastChunk(chunks, "current")?.status, "in_progress");
+
+    await streamer.stop();
+  });
+
+  it("a replayed task keeps its original start time", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 2, openAfterSeconds: 600 });
+    await streamer.start();
+
+    streamer.handleEvent(toolStart("early", "mcp__clack__list_repositories"));
+    await vi.advanceTimersByTimeAsync(40_000);
+    streamer.handleEvent(toolStart("late", "mcp__clack__git_log"));
+    assert.equal(streamer.isUncommitted, false);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    const decorated = getAppendedChunks(mockStreamerObj).filter((c) => c.title?.includes("⏱"));
+    const early = decorated.find((c) => c.id === "early");
+    assert.ok(early, "the replayed task is past the decoration threshold");
+    const seconds = Number(/⏱ (\d+)s$/.exec(early.title ?? "")?.[1]);
+    assert.ok(seconds >= 40, `expected ≥40s elapsed, got "${early.title}"`);
+    assert.equal(
+      decorated.find((c) => c.id === "late"),
+      undefined,
+      "the committing call is fresh",
+    );
+
+    await streamer.stop();
+  });
+
+  it("the timer commits with zero calls: one append with the Acknowledged thinking row", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 5, openAfterSeconds: 30 });
+    await streamer.start();
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    assert.equal(streamer.isUncommitted, true);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(streamer.isUncommitted, false);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 1);
+    const chunks = chunksOfCall(mockStreamerObj, 0);
+    assert.equal(chunks.length, 1);
+    assert.equal(chunks[0].id, "__thinking__");
+    assert.equal(chunks[0].title, t("streamer.acknowledged"));
+    assert.equal(chunks[0].status, "in_progress");
+
+    await streamer.stop();
+  });
+
+  it("the timer commits with one finished and one running call", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer({ minToolCalls: 5, openAfterSeconds: 30 });
+    await streamer.start();
+
+    streamer.handleEvent(toolStart("done", "mcp__clack__git_log"));
+    streamer.handleEvent({ type: "tool_end", taskId: "done" });
+    streamer.handleEvent(toolStart("running", "mcp__clack__list_repositories"));
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    assert.equal(mockStreamerObj.append.mock.calls.length, 1);
+    const chunks = chunksOfCall(mockStreamerObj, 0);
+    assert.equal(chunks[0].id, "__thinking__");
+    assert.equal(chunks[0].title, "Analyzing…");
+    assert.ok(!chunks.some((c) => c.title === t("streamer.acknowledged")));
+    assert.equal(lastChunk(chunks, "done")?.status, "complete");
+    assert.equal(lastChunk(chunks, "running")?.status, "in_progress");
+
+    await streamer.stop();
+  });
+
+  it("the timer does not commit after stop()", async () => {
+    const { streamer, mockStreamerObj, client } = makeStreamer({
+      minToolCalls: 5,
+      openAfterSeconds: 30,
     });
+    await streamer.start();
+    await streamer.stop();
+
+    await vi.advanceTimersByTimeAsync(60_000);
 
     assert.equal(streamer.isUncommitted, true);
     assertNoSlackCall(mockStreamerObj, client);
   });
 
-  it("first committing tool emits one append: thinking row then the tool task, no Acknowledged", async () => {
-    const { streamer, mockStreamerObj } = makeDeferred();
+  it("the timer does not commit when start() failed", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer(
+      { minToolCalls: 5, openAfterSeconds: 30 },
+      { throwOnChatStream: true },
+    );
+    assert.equal(await streamer.start(), false);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    assert.equal(streamer.isUncommitted, true);
+    assert.equal(mockStreamerObj.append.mock.calls.length, 0);
+  });
+
+  it("with minToolCalls 1, the first qualifying call commits with itself as the only task", async () => {
+    const { streamer, mockStreamerObj } = makeStreamer(OPEN_ON_FIRST_TOOL);
     await streamer.start();
 
     streamer.handleEvent({
@@ -2681,7 +2902,7 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
   });
 
   it("holds every later append and the stop until the committing append has opened the stream", async () => {
-    const { streamer, mockStreamerObj } = makeDeferred();
+    const { streamer, mockStreamerObj } = makeStreamer(OPEN_ON_FIRST_TOOL);
     await streamer.start();
     let openStream!: () => void;
     mockStreamerObj.append.mockImplementationOnce(
@@ -2713,7 +2934,7 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
   });
 
   it("stop() on an uncommitted stream makes no Slack call; a later tool_start stays silent", async () => {
-    const { streamer, mockStreamerObj, client } = makeDeferred();
+    const { streamer, mockStreamerObj, client } = makeStreamer(OPEN_ON_FIRST_TOOL);
     await streamer.start();
 
     await streamer.stop();
@@ -2730,18 +2951,7 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
   });
 
   it("runs no keepalive while uncommitted, then resumes after commit", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
-
-    const mockStreamerObj = makeMockChatStreamer();
-    const client = makeClient({ chatStreamer: mockStreamerObj });
-    const streamer = new SlackStreamer({
-      client,
-      channel: "C_CHAN",
-      threadTs: "1234.5678",
-      teamId: "T_TEAM",
-      deferUntilFirstTask: true,
-      logger: mockLogger.logger,
-    });
+    const { streamer, mockStreamerObj } = makeStreamer(OPEN_ON_FIRST_TOOL);
 
     await streamer.start();
 
@@ -2763,29 +2973,50 @@ describe("SlackStreamer deferred (deferUntilFirstTask)", () => {
     assert.ok(mockStreamerObj.append.mock.calls.length > 0, "keepalive should fire after commit");
 
     await streamer.stop();
-    vi.useRealTimers();
   });
 
-  it("non-deferred start() still appends the Acknowledged thinking task and is committed", async () => {
-    const mockStreamerObj = makeMockChatStreamer();
-    const client = makeClient({ chatStreamer: mockStreamerObj });
-    const streamer = new SlackStreamer({
-      client,
-      channel: "C_CHAN",
-      threadTs: "1234.5678",
-      teamId: "T_TEAM",
-      logger: mockLogger.logger,
-    });
+  describe("finalizeStreamedWorkflow on an uncommitted streamer", () => {
+    const outcomes = [
+      {
+        name: "complete",
+        result: { success: true, prUrl: "https://example.com/pull/42" },
+        text: t("streamer.workflow_complete", {
+          label: "Change",
+          url: "https://example.com/pull/42",
+        }),
+      },
+      {
+        name: "cancelled",
+        result: { success: false, cancelled: true, cancelledBy: { userId: "U1", reason: "stale" } },
+        text: t("streamer.workflow_cancelled_with_reason", { userId: "U1", reason: "stale" }),
+      },
+      {
+        name: "cancelled without a reason",
+        result: { success: false, cancelled: true, cancelledBy: { userId: "U1" } },
+        text: t("streamer.workflow_cancelled", { userId: "U1" }),
+      },
+      {
+        name: "failed",
+        result: { success: false, error: "timeout" },
+        text: t("streamer.workflow_failed", { label: "Change", error: "timeout" }),
+      },
+    ];
 
-    await streamer.start();
+    for (const { name, result, text } of outcomes) {
+      it(`posts the ${name} message as a thread reply`, async () => {
+        const { streamer, mockStreamerObj, client } = makeStreamer();
+        await streamer.start();
 
-    assert.equal(streamer.isUncommitted, false);
-    const chunks = getAppendedChunks(mockStreamerObj);
-    assert.equal(chunks.length, 1);
-    assert.equal(chunks[0].id, "__thinking__");
-    assert.equal(chunks[0].title, "Acknowledged, working on it…");
-    assert.equal(chunks[0].status, "in_progress");
+        await finalizeStreamedWorkflow(streamer, client, "C_CHAN", "1234.5678", result, "Change");
 
-    await streamer.stop();
+        assert.equal(mockStreamerObj.append.mock.calls.length, 0);
+        assert.equal(mockStreamerObj.stop.mock.calls.length, 0);
+        assert.equal(client.chat.postMessage.mock.calls.length, 1);
+        const args = client.chat.postMessage.mock.calls[0]?.[0];
+        assert.equal(args?.channel, "C_CHAN");
+        assert.equal(args?.thread_ts, "1234.5678");
+        assert.equal(args && "text" in args ? args.text : undefined, text);
+      });
+    }
   });
 });

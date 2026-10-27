@@ -11,6 +11,8 @@ import {
   SLACK_ACCESS_MODES,
   SLACK_FILE_MODES,
   SLACK_FILE_WRITE_ROLES,
+  TASK_CARD_MIN_TOOL_CALLS,
+  TASK_CARD_OPEN_AFTER_SECONDS,
   TASK_CARD_TRANSPORTS,
 } from "../../configSchemas.js";
 
@@ -694,6 +696,26 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
             "270s, then keeps editing the same message with chat.update.",
           ].join(" "),
           default: "stream",
+        },
+        taskCard: {
+          type: "object",
+          description:
+            "When the task card opens: on the Nth visible tool call or after N seconds, whichever comes first.",
+          required: false,
+          fields: {
+            minToolCalls: {
+              type: "number",
+              description: `Visible tool calls before the card opens, an integer in [${TASK_CARD_MIN_TOOL_CALLS.min}, ${TASK_CARD_MIN_TOOL_CALLS.max}].`,
+              default: TASK_CARD_MIN_TOOL_CALLS.default,
+              required: false,
+            },
+            openAfterSeconds: {
+              type: "number",
+              description: `Seconds after the turn starts before the card opens anyway, an integer in [${TASK_CARD_OPEN_AFTER_SECONDS.min}, ${TASK_CARD_OPEN_AFTER_SECONDS.max}].`,
+              default: TASK_CARD_OPEN_AFTER_SECONDS.default,
+              required: false,
+            },
+          },
         },
       },
     },

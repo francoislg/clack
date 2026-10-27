@@ -27,7 +27,7 @@ import type { FollowUpCommand } from "../../changes/types.js";
 import type { SlackDeliveryContext } from "./changeAction.js";
 import { finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
 import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
-import type { StreamEvent } from "../../streaming/types.js";
+import type { StreamerLike } from "./delivery/types.js";
 import type { UserRole } from "../../roles.js";
 
 export interface ChangeThreadActionsDeps {
@@ -46,12 +46,7 @@ export interface ChangeThreadActionsDeps {
     threadTs: string;
     userId: string;
     thinkingTitle?: string;
-  }) => {
-    start: () => Promise<boolean>;
-    stop: () => Promise<void>;
-    handleEvent: (event: StreamEvent) => void;
-    hasFailed: boolean;
-  };
+  }) => Pick<StreamerLike, "start" | "stop" | "handleEvent" | "hasFailed" | "isUncommitted">;
   finalizeStreamedWorkflow: typeof finalizeStreamedWorkflow;
   getActiveChange: (sessionId: string) => ActiveChangeState | undefined;
   getAdoptedAwayRef: (sessionId: string) => SessionRef | undefined;
@@ -171,7 +166,7 @@ export async function triggerFollowUp(
     await client.chat.postMessage({
       channel: streamChannel,
       thread_ts: streamThreadTs,
-      text: `Follow-up action failed unexpectedly: ${deps.errorMessage(error)}`,
+      text: t("errors.follow_up_failed_unexpectedly", { error: deps.errorMessage(error) }),
     });
   }
 }

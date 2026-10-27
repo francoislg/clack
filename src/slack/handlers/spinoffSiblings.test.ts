@@ -158,6 +158,8 @@ describe("provisionSpinoffSiblings", () => {
     );
 
     expect(startChangeWorkflow).toHaveBeenCalledTimes(2);
+    // The failed sibling's streamer is stopped, so its commit timer cannot open a card later.
+    expect(streamerStub.stop).toHaveBeenCalledTimes(1);
   });
 
   it("cross-links the parent and sibling threads", async () => {

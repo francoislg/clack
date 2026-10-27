@@ -21,7 +21,8 @@ import type { ChangeRequest, ChangePlan, ChangeResult, TriggerType } from "../..
 import { startChangeWorkflow, type WorkflowDeps } from "../../changes/workflow.js";
 import { maybeOfferRecovery } from "./changeThreadActions.js";
 import { provisionSpinoffSiblings } from "./spinoffSiblings.js";
-import { type SlackStreamer, finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
+import { finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
+import type { StreamerLike } from "./delivery/types.js";
 import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamEvent } from "../../streaming/types.js";
 import type { UserRole } from "../../roles.js";
@@ -50,12 +51,7 @@ export interface ChangeActionDeps {
     threadTs: string;
     userId: string;
     thinkingTitle: string;
-  }) => {
-    start: () => Promise<boolean>;
-    stop: () => Promise<void>;
-    handleEvent: (event: StreamEvent) => void;
-    hasFailed: boolean;
-  };
+  }) => Pick<StreamerLike, "start" | "stop" | "handleEvent" | "hasFailed" | "isUncommitted">;
   finalizeStreamedWorkflow: (
     streamer: ReturnType<ChangeActionDeps["createStreamer"]>,
     client: App["client"],
@@ -78,8 +74,7 @@ export const defaultChangeActionDeps: ChangeActionDeps = {
   errorMessage,
   setAttentionLevel,
   createStreamer: createConfiguredStreamer,
-  finalizeStreamedWorkflow: (streamer, client, channel, threadTs, result, context) =>
-    finalizeStreamedWorkflow(streamer as SlackStreamer, client, channel, threadTs, result, context),
+  finalizeStreamedWorkflow,
   provisionSpinoffSiblings,
 };
 
@@ -243,6 +238,7 @@ function createNoopChangeStreamer(): ReturnType<ChangeActionDeps["createStreamer
     stop: async () => {},
     handleEvent: () => {},
     hasFailed: false,
+    isUncommitted: false,
   };
 }
 

@@ -1,10 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import type { Block, KnownBlock, PlanBlock, TaskCardBlock } from "@slack/types";
-import { SlackStreamer, type SlackStreamerLogger } from "./slackStreamer.js";
+import {
+  SlackStreamer,
+  type SlackStreamerLogger,
+  type SlackStreamerOptions,
+} from "./slackStreamer.js";
 import {
   makeClient,
   makeMockChatStreamer,
   makeSlackError,
+  OPEN_ON_FIRST_TOOL,
   type MockChatStreamer,
 } from "./slackStreamerTestHelpers.js";
 import type { MockSlackClient } from "../slack/testSlackClient.js";
@@ -33,7 +38,11 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-function setup(opts?: { transport?: TaskCardTransport; deferUntilFirstTask?: boolean }): {
+/** `taskCard: undefined` builds the default streamer; omitted, the card opens on the first call. */
+function setup(opts?: {
+  transport?: TaskCardTransport;
+  taskCard?: SlackStreamerOptions["taskCard"];
+}): {
   streamer: SlackStreamer;
   chatStreamer: MockChatStreamer;
   client: MockSlackClient;
@@ -41,16 +50,24 @@ function setup(opts?: { transport?: TaskCardTransport; deferUntilFirstTask?: boo
   const chatStreamer = makeMockChatStreamer();
   chatStreamer.append.mockResolvedValue({ ok: true, ts: TS });
   const client = makeClient({ chatStreamer });
+  const taskCard = opts && "taskCard" in opts ? opts.taskCard : OPEN_ON_FIRST_TOOL;
   const streamer = new SlackStreamer({
     client,
     channel: "C_CHAN",
     threadTs: "1234.5678",
     teamId: "T_TEAM",
     logger,
-    deferUntilFirstTask: opts?.deferUntilFirstTask,
+    ...(taskCard && { taskCard }),
     taskCardTransport: opts?.transport ?? "streamThenUpdate",
   });
   return { streamer, chatStreamer, client };
+}
+
+/** Starts the stream and opens its card before any tool call, through the commit timer. */
+async function startOpen(streamer: SlackStreamer): Promise<void> {
+  await streamer.start();
+  await vi.advanceTimersByTimeAsync(OPEN_ON_FIRST_TOOL.openAfterSeconds * 1000);
+  await flush();
 }
 
 function updateArgs(client: MockSlackClient, index: number): UpdateArgs {
@@ -91,7 +108,7 @@ function startTool(streamer: SlackStreamer, taskId: string): void {
 describe("SlackStreamer taskCardTransport", () => {
   it("default transport never stops the stream or updates the message", async () => {
     const { streamer, chatStreamer, client } = setup({ transport: "stream" });
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
@@ -103,7 +120,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("streams until the handover, then seals the stream and renders the card", async () => {
     const { streamer, chatStreamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
 
     await vi.advanceTimersByTimeAsync(HANDOVER_MS - 1);
@@ -123,7 +140,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("routes tool events to chat.update after the handover", async () => {
     const { streamer, chatStreamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     const appendsAtHandover = chatStreamer.append.mock.calls.length;
     const updatesAtHandover = client.chat.update.mock.calls.length;
@@ -141,7 +158,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("keepalive ticks after the handover update the elapsed-decorated title", async () => {
     const { streamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     const updatesAtHandover = client.chat.update.mock.calls.length;
@@ -155,7 +172,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("stop({ blocks }) after the handover finalizes with the card and the answer", async () => {
     const { streamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
 
     const answer: KnownBlock = { type: "section", text: { type: "mrkdwn", text: "Answer" } };
@@ -173,7 +190,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("an idle keepalive tick after the handover makes no chat.update", async () => {
     const { streamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     const updatesAtHandover = client.chat.update.mock.calls.length;
 
@@ -185,7 +202,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("stop() after the handover force-completes in-flight tasks in one final update", async () => {
     const { streamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     const updatesAtHandover = client.chat.update.mock.calls.length;
@@ -199,7 +216,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("hands over instead of rolling over when a recoverable append fails", async () => {
     const { streamer, chatStreamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     chatStreamer.append.mockRejectedValueOnce(makeSlackError("message_not_in_streaming_state"));
 
     startTool(streamer, "task-a");
@@ -215,7 +232,7 @@ describe("SlackStreamer taskCardTransport", () => {
   it("fails when chat.update rejects", async () => {
     const { streamer, client } = setup();
     client.chat.update.mockRejectedValue(new Error("boom"));
-    await streamer.start();
+    await startOpen(streamer);
 
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
 
@@ -227,21 +244,41 @@ describe("SlackStreamer taskCardTransport", () => {
     );
   });
 
-  it("with deferUntilFirstTask, hands over 270s after the card commits", async () => {
-    const { streamer, chatStreamer, client } = setup({ deferUntilFirstTask: true });
-    await streamer.start();
+  it("hands over 270s after the card commits", async () => {
+    const { streamer, chatStreamer, client } = setup({ taskCard: undefined });
+    expect(await streamer.start()).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(HANDOVER_MS + 30_000);
-    expect(chatStreamer.stop).not.toHaveBeenCalled();
-    expect(client.chat.update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(chatStreamer.append).not.toHaveBeenCalled();
 
-    startTool(streamer, "task-a");
+    for (const taskId of ["task-a", "task-b", "task-c", "task-d", "task-e"]) {
+      startTool(streamer, taskId);
+    }
+    expect(streamer.isUncommitted).toBe(false);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS - 1);
     expect(chatStreamer.stop).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
     expect(chatStreamer.stop).toHaveBeenCalledTimes(1);
     expect(updateArgs(client, 0).ts).toBe(TS);
+  });
+
+  it("the handover's plan block carries the calls replayed at commit", async () => {
+    const { streamer, client } = setup({ taskCard: { minToolCalls: 2, openAfterSeconds: 600 } });
+    expect(await streamer.start()).toBe(true);
+
+    startTool(streamer, "task-a");
+    streamer.handleEvent({ type: "tool_end", taskId: "task-a" });
+    startTool(streamer, "task-b");
+    expect(streamer.isUncommitted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(HANDOVER_MS);
+
+    const plan = planOf(updateArgs(client, 0));
+    expect(plan.tasks.map((task) => task.task_id)).toEqual(["__thinking__", "task-a", "task-b"]);
+    expect(plan.tasks[1].status).toBe("complete");
+    expect(plan.tasks[2].status).toBe("in_progress");
+    await streamer.stop();
   });
 
   it("stop() racing an in-flight handover ends in one final update and no append", async () => {
@@ -252,7 +289,7 @@ describe("SlackStreamer taskCardTransport", () => {
         releaseStop = () => resolve({ ok: true });
       }),
     );
-    await streamer.start();
+    await startOpen(streamer);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     expect(chatStreamer.stop).toHaveBeenCalledTimes(1);
     const appendsBeforeStop = chatStreamer.append.mock.calls.length;
@@ -274,7 +311,7 @@ describe("SlackStreamer taskCardTransport", () => {
     const { streamer, chatStreamer, client } = setup();
     chatStreamer.append.mockRejectedValueOnce(makeSlackError("message_not_in_streaming_state"));
 
-    await streamer.start();
+    await startOpen(streamer);
 
     expect(client.chatStream).toHaveBeenCalledTimes(2);
     expect(chatStreamer.stop).not.toHaveBeenCalled();
@@ -298,7 +335,7 @@ describe("SlackStreamer taskCardTransport", () => {
           rejectB = reject;
         }),
       );
-    await streamer.start();
+    await startOpen(streamer);
     expect(streamer.getMessageTs()).toBeUndefined();
 
     startTool(streamer, "task-a");
@@ -329,7 +366,7 @@ describe("SlackStreamer taskCardTransport", () => {
         releaseUpdate = () => resolve({ ok: true });
       }),
     );
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     expect(client.chat.update).toHaveBeenCalledTimes(1);
@@ -347,7 +384,7 @@ describe("SlackStreamer taskCardTransport", () => {
     const { streamer, chatStreamer, client } = setup();
     const error = new Error("already sealed");
     chatStreamer.stop.mockRejectedValue(error);
-    await streamer.start();
+    await startOpen(streamer);
 
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
 
@@ -362,7 +399,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("stop() before the handover seals the stream once and cancels the handover timer", async () => {
     const { streamer, chatStreamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     startTool(streamer, "task-a");
     await vi.advanceTimersByTimeAsync(HANDOVER_MS - 30_000);
 
@@ -377,7 +414,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("fails when the final chat.update after a handover rejects", async () => {
     const { streamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
     expect(streamer.hasFailed).toBe(false);
     client.chat.update.mockRejectedValueOnce(new Error("boom"));
@@ -390,7 +427,7 @@ describe("SlackStreamer taskCardTransport", () => {
 
   it("an in-flight append failing after the handover flushes instead of handing over again", async () => {
     const { streamer, chatStreamer, client } = setup();
-    await streamer.start();
+    await startOpen(streamer);
     let rejectAppend: (error: Error) => void = () => {};
     chatStreamer.append.mockReturnValueOnce(
       new Promise((_, reject) => {
@@ -416,7 +453,7 @@ describe("SlackStreamer taskCardTransport", () => {
   it("fails the handover when the stream never reported a message ts", async () => {
     const { streamer, chatStreamer, client } = setup();
     chatStreamer.append.mockResolvedValue({ ok: true });
-    await streamer.start();
+    await startOpen(streamer);
 
     await vi.advanceTimersByTimeAsync(HANDOVER_MS);
 
@@ -440,7 +477,7 @@ describe("SlackStreamer taskCardTransport", () => {
           resolveContinuation = () => resolve({ ok: true, ts: "999.000" });
         }),
       );
-    await streamer.start();
+    await startOpen(streamer);
     expect(streamer.getMessageTs()).toBeUndefined();
 
     startTool(streamer, "task-a");

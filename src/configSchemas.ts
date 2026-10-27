@@ -23,6 +23,8 @@ export const VALID_ROLES: readonly UserRole[] = ["member", "dev", "admin", "owne
 export const VALID_MERGE_STRATEGIES = ["squash", "merge", "rebase"] as const;
 export const VALID_DM_TYPES = ["assistant", "classic", "agent"] as const;
 export const TASK_CARD_TRANSPORTS = ["stream", "streamThenUpdate"] as const;
+export const TASK_CARD_MIN_TOOL_CALLS = { min: 1, max: 50, default: 5 } as const;
+export const TASK_CARD_OPEN_AFTER_SECONDS = { min: 5, max: 600, default: 30 } as const;
 const MAX_SUGGESTED_PROMPTS = 4;
 const MAX_ADDITIONAL_MESSAGES_MIN = 1;
 const MAX_ADDITIONAL_MESSAGES_MAX = 10;
@@ -340,18 +342,20 @@ export const skillPluginsZod = z.unknown().transform((raw, ctx): Config["skillPl
 export const USER_SKILL_MAX_BODY_CHARS_MIN = 1_000;
 export const USER_SKILL_MAX_BODY_CHARS_MAX = 200_000;
 
-const USER_SKILLS_MAX_BODY_CHARS_ERROR = `Config 'userSkills.maxBodyChars' must be an integer in [${USER_SKILL_MAX_BODY_CHARS_MIN}, ${USER_SKILL_MAX_BODY_CHARS_MAX}]`;
+/** An integer in `[min, max]`, every failure reported as one message naming the config path. */
+function boundedIntZod(path: string, bounds: { readonly min: number; readonly max: number }) {
+  const error = `Config '${path}' must be an integer in [${bounds.min}, ${bounds.max}]`;
+  return z.number({ error }).int({ error }).min(bounds.min, { error }).max(bounds.max, { error });
+}
 
 export const userSkillsZod: z.ZodType<Config["userSkills"]> = z
   .strictObject(
     {
       enabled: z.boolean({ error: "Config 'userSkills.enabled' must be a boolean" }),
-      maxBodyChars: z
-        .number({ error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
-        .int({ error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
-        .min(USER_SKILL_MAX_BODY_CHARS_MIN, { error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
-        .max(USER_SKILL_MAX_BODY_CHARS_MAX, { error: USER_SKILLS_MAX_BODY_CHARS_ERROR })
-        .optional(),
+      maxBodyChars: boundedIntZod("userSkills.maxBodyChars", {
+        min: USER_SKILL_MAX_BODY_CHARS_MIN,
+        max: USER_SKILL_MAX_BODY_CHARS_MAX,
+      }).optional(),
     },
     {
       error: (issue) =>
@@ -953,6 +957,24 @@ export const streamingZod = z
           error: `Config 'streaming.taskCardTransport' must be one of: ${TASK_CARD_TRANSPORTS.join(", ")}`,
         })
         .default("stream"),
+      taskCard: z
+        .strictObject(
+          {
+            minToolCalls: boundedIntZod(
+              "streaming.taskCard.minToolCalls",
+              TASK_CARD_MIN_TOOL_CALLS,
+            ).default(TASK_CARD_MIN_TOOL_CALLS.default),
+            openAfterSeconds: boundedIntZod(
+              "streaming.taskCard.openAfterSeconds",
+              TASK_CARD_OPEN_AFTER_SECONDS,
+            ).default(TASK_CARD_OPEN_AFTER_SECONDS.default),
+          },
+          { error: "Config 'streaming.taskCard' must be an object" },
+        )
+        .default({
+          minToolCalls: TASK_CARD_MIN_TOOL_CALLS.default,
+          openAfterSeconds: TASK_CARD_OPEN_AFTER_SECONDS.default,
+        }),
     },
     { error: "Config 'streaming' must be an object" },
   )

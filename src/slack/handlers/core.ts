@@ -44,7 +44,7 @@ import { addDeliveryReactions } from "../messageReactions.js";
 import { storeDmCoordinates } from "../dmResponse.js";
 import { executeAndDeliver } from "./handlerResponse.js";
 import { holdWorkingStatus, isWorkingStatusSurface } from "../agentSessionStatus.js";
-import { isAddressedTrigger, isProactiveTrigger, type TriggerType } from "../../changes/types.js";
+import { isAddressedTrigger, type TriggerType } from "../../changes/types.js";
 import type { SlackFileBase } from "../slackFileBase.js";
 import {
   readerGatesOf,
@@ -418,12 +418,6 @@ export interface ProcessMessageParams {
    * its `sdkSessionId` — so Claude keeps the conversation's context.
    */
   resumeSessionId?: string;
-  /** Open the progress card deferred — hidden until the turn's first visible tool task, and never
-   *  shown when the turn skips or answers without one. Defaults to deferring the proactive
-   *  triggers (`autoRespond`, `threadReply`, `channelReply`) and every working-indicator surface,
-   *  whose agent session status shows the turn is underway; a caller whose borrowed trigger type
-   *  doesn't match whether anyone is waiting overrides it. */
-  deferProgress?: boolean;
   /**
    * Whether the turn was aimed at Clack by its author. Absent → `isAddressedTrigger(triggerType)`.
    * Background investigation rounds pass `false`.
@@ -1162,10 +1156,6 @@ async function runTurn(
       silentThinking: silentThinking || session.deliveryMode === "invisible",
       silent: ctx.silent,
       preAnalysis: ctx.preAnalysis,
-      deferProgress:
-        params.deferProgress ??
-        (isProactiveTrigger(triggerType) ||
-          isWorkingStatusSurface(triggerType, config.directMessages.dmType)),
       ...(turnRequesterId !== undefined && { requesterId: turnRequesterId }),
       ...(turnConnections !== undefined && { connections: turnConnections }),
     });
@@ -1249,9 +1239,6 @@ export async function startThreadConversation(
       messageText: params.prompt,
       threadTs: params.threadTs,
       triggerType: "autoRespond",
-      // Show progress eagerly: it borrows `triggerType: "autoRespond"` while the user who clicked
-      // the plugin button is waiting.
-      deferProgress: false,
       additionalSystemPrompt:
         params.additionalSystemPrompt !== undefined
           ? `${audienceLine}\n\n${params.additionalSystemPrompt}`

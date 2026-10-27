@@ -11,7 +11,7 @@ export interface StreamerLike {
   getMessageTs(): string | undefined;
   getAllMessageTss(): string[];
   readonly hasFailed: boolean;
-  /** True while a deferred streamer has not yet opened its card (nothing posted to Slack). */
+  /** True while the streamer has not yet committed and opened its card (nothing posted to Slack). */
   readonly isUncommitted: boolean;
 }
 

@@ -150,8 +150,14 @@ export const VALID_DM_TYPES: readonly DmType[] = ["assistant", "classic", "agent
 
 export type TaskCardTransport = (typeof TASK_CARD_TRANSPORTS)[number];
 
+export interface TaskCardThresholds {
+  minToolCalls: number;
+  openAfterSeconds: number;
+}
+
 export interface StreamingConfig {
   taskCardTransport: TaskCardTransport;
+  taskCard: TaskCardThresholds;
 }
 
 export interface DirectMessagesConfig {

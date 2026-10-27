@@ -3,7 +3,9 @@
 ## Purpose
 
 Abstract the mechanism for delivering a turn's response (streaming card finalization or silent post) and managing progress surfaces, enabling runtime switching between delivery modes and decoupling response delivery from streamer state management.
+
 ## Requirements
+
 ### Requirement: Delivery Handler Abstraction
 
 The system SHALL deliver a turn's progress surface and final primary response through a `DeliveryHandler` abstraction with exactly four operations — `windUp()`, `handleEvent(event)`, `deliver(payload)`, `windDown(opts?)`. A handler SHALL own ONLY the progress surface and how the final primary blocks land; the mode-agnostic concerns SHALL remain in the orchestrator and operate on the `ts` returned by `deliver`.
@@ -15,11 +17,11 @@ The system SHALL deliver a turn's progress surface and final primary response th
 
 ### Requirement: Delivery Handler Operations
 
-`windUp()` SHALL open the handler's surface (streaming: post and start the live card, or in deferred mode construct it without posting until it commits, per `deferred-progress-surface`; silent: nothing). `handleEvent(event)` SHALL apply a progress tick. `deliver(payload)` SHALL land the answer and return `{ ok: true, ts?, notified }` or `{ ok: false, error }`, where `notified` reports whether the delivery itself produced a Slack notification.
+`windUp()` SHALL open the handler's surface (streaming: construct the live card uncommitted, posting nothing until it commits, per `deferred-progress-surface`; silent: nothing). `handleEvent(event)` SHALL apply a progress tick. `deliver(payload)` SHALL land the answer and return `{ ok: true, ts?, notified }` or `{ ok: false, error }`, where `notified` reports whether the delivery itself produced a Slack notification.
 
 #### Scenario: Deferred streaming handler posts nothing at windUp
 
-- **GIVEN** a streaming handler wound up in deferred mode
+- **GIVEN** a streaming handler that has been wound up
 - **WHEN** `windUp()` returns and no committing event has arrived
 - **THEN** no Slack message and no progress card exist
 - **AND** `deliver(payload)` from that uncommitted state posts the final blocks via `chat.postMessage` at the landing target and returns `notified: true`
@@ -97,8 +99,8 @@ The system SHALL select a turn's initial handler from the resolved session's `de
 #### Scenario: A handler installed mid-run receives subsequent events
 
 - **GIVEN** a turn that started with the silent handler
-- **WHEN** `setDelivery(streaming)` runs mid-turn and a later tool event is emitted
-- **THEN** the new streaming handler receives that event and reflects it on its card
+- **WHEN** `setDelivery(streaming)` runs mid-turn and later tool events are emitted
+- **THEN** the new streaming handler receives those events and commits per the commit predicate, counting only events after the switch
 - **AND** events emitted before the switch are not retroactively shown
 
 #### Scenario: setDelivery tears down the old surface before opening the new one
@@ -110,63 +112,10 @@ The system SHALL select a turn's initial handler from the resolved session's `de
 
 #### Scenario: Switching away from an uncommitted deferred surface leaves no trace
 
-- **GIVEN** a proactive turn whose deferred streaming surface has not committed
+- **GIVEN** a turn whose streaming surface has not committed
 - **WHEN** `setDelivery(silent)` runs
 - **THEN** the teardown posts nothing and deletes nothing
 - **AND** the silent handler delivers the turn
-
-### Requirement: Streaming Surface Deferral Decision
-
-When the streaming handler is selected, the system SHALL decide whether its surface opens immediately or **deferred** (see `deferred-progress-surface`) from an explicit caller-supplied flag defaulting to immediate. The message-processing entry point SHALL set that flag from the incoming turn's trigger type — proactive triggers defer, user-initiated triggers do not — unless its caller supplies an explicit override, which takes precedence.
-
-#### Scenario: Deferral decided from the incoming trigger type
-
-- **GIVEN** a message-processing turn resolved to the streaming handler
-- **WHEN** the incoming turn's trigger type is `autoRespond`, `threadReply`, or `channelReply`
-- **THEN** the streaming handler's surface is wound up in deferred mode
-- **WHEN** the incoming turn's trigger type is any other value
-- **THEN** the streaming handler's surface is wound up immediately as before
-
-#### Scenario: Deferral is independent of deliveryMode
-
-- **GIVEN** a proactive turn whose resolved session has `deliveryMode: "invisible"`
-- **WHEN** the turn starts
-- **THEN** the silent handler is selected (deferral does not apply — there is no progress surface to defer)
-
-### Requirement: Deferral Flag Overrides
-
-A caller reusing a proactive trigger type for session semantics while a human is waiting (the plugin SDK's thread-conversation start) SHALL override the deferral flag to immediate; one reusing a user-initiated trigger type for a turn nobody is waiting on (the investigation engine's background rounds) SHALL override it to deferred. Button-click continuations of an existing session SHALL NOT derive the flag from the session's stored trigger type.
-
-#### Scenario: Investigation background round defers
-
-- **GIVEN** the investigation engine runs a background round with a user-initiated trigger type
-- **WHEN** the turn starts with the streaming handler
-- **THEN** the streaming handler's surface is wound up in deferred mode
-
-#### Scenario: Button continuation of a proactive session opens immediately
-
-- **GIVEN** a session originally created by an `autoRespond`, `threadReply`, or `channelReply` trigger
-- **WHEN** a user clicks a choice, retry, or follow-up button that continues that session
-- **THEN** the streaming handler's surface is wound up immediately, with the "Acknowledged, working on it..." task
-- **AND** the session's stored trigger type does not cause deferral
-
-#### Scenario: SDK thread conversation opens immediately
-
-- **GIVEN** a plugin calls `sdk.startThreadConversation` (e.g. from the trivia "Tell me more" button), which processes the turn with trigger type `autoRespond`
-- **WHEN** the turn starts
-- **THEN** the streaming handler's surface is wound up immediately, with the "Acknowledged, working on it..." task
-- **AND** the borrowed `autoRespond` trigger type does not cause deferral
-
-### Requirement: Deferral Governs Only The Initial windUp
-
-The deferral flag SHALL govern only the turn's initial `windUp()`: a later explicit `setDelivery(streaming)` (e.g. via `switch_delivery_context`) SHALL always open immediately, since that call is itself the decision to show a surface.
-
-#### Scenario: A mid-run switch into streaming opens immediately
-
-- **GIVEN** a proactive turn running with the silent handler
-- **WHEN** `setDelivery(streaming)` runs mid-turn
-- **THEN** the new streaming surface opens immediately rather than deferring
-- **AND** the switch is an explicit request for a visible surface, so the commit predicate does not gate it
 
 ### Requirement: post_top_level Reuses windDown
 
@@ -204,4 +153,3 @@ The landing target of a turn's primary response — in-thread (a `thread_ts`) ve
 - **THEN** both turns deliver their primary response into thread `T`: the choice of handler (streaming vs. silent) does not affect where the primary response lands
 - **AND** the only observable difference is the presence or absence of the live progress card
 - **AND** the handler choice governs only whether a live progress surface is shown (and, as an internal consequence, whether the final answer is finalized in place on that surface or posted fresh)
-

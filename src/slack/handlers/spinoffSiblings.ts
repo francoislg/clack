@@ -176,24 +176,30 @@ async function provisionOne(
     await client.chat.postMessage({ channel, thread_ts: siblingTs, text });
   };
 
-  const result = await deps.startChangeWorkflow(
-    request,
-    plan,
-    session.sessionId,
-    streamer.handleEvent,
-    undefined,
-    onAck,
-    { bypassUserCap: true },
-  );
-
-  await deps.finalizeStreamedWorkflow(
-    streamer,
-    client,
-    channel,
-    siblingTs,
-    result,
-    "Change request",
-  );
+  let result: ChangeResult;
+  try {
+    result = await deps.startChangeWorkflow(
+      request,
+      plan,
+      session.sessionId,
+      streamer.handleEvent,
+      undefined,
+      onAck,
+      { bypassUserCap: true },
+    );
+    await deps.finalizeStreamedWorkflow(
+      streamer,
+      client,
+      channel,
+      siblingTs,
+      result,
+      "Change request",
+    );
+  } catch (error) {
+    // Stop the streamer so its timers die with the run; the caller logs and moves on.
+    await streamer.stop();
+    throw error;
+  }
 
   // A sibling may itself spin off further slices — same machinery, one more level.
   if (result.success && result.spinoffs && result.spinoffs.length > 0) {

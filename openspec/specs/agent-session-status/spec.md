@@ -52,32 +52,16 @@ The system SHALL set the thread's agent session `processing` before the pre-anal
 The system SHALL keep the agent session `processing` from the start of a turn on a covered surface until the turn ends, whether it answers, skips, errors or is stopped, and SHALL then set it `active`. The indicator SHALL stay on while the task card is open.
 
 #### Scenario: Indicator alone before the first visible tool
-- **WHEN** a thread turn has not yet run a visible tool
+- **WHEN** a thread turn's task card has not committed (fewer than `minToolCalls` visible tools so far, within `openAfterSeconds`)
 - **THEN** the agent session is `processing` and no task card is posted
 
 #### Scenario: Indicator stays while the card streams
-- **WHEN** the first visible tool opens the task card
+- **WHEN** the task card commits and opens
 - **THEN** the agent session stays `processing` until the turn ends
 
 #### Scenario: Turn end returns to active
 - **WHEN** the turn delivers an answer, calls `skip_response`, errors, or is stopped
 - **THEN** the agent session is set to `active`
-
-### Requirement: Indicator Replaces The Acknowledgement Card
-
-On a covered surface, the system SHALL defer the task card until the first visible tool by default, button continuations included, so the indicator replaces the immediate "Acknowledged, working on it…" card. A caller's explicit `deferProgress` SHALL still win.
-
-#### Scenario: Mention answered without tools
-- **WHEN** an @mention turn answers without running a visible tool
-- **THEN** no task card or acknowledgement is posted, only the indicator and then the answer
-
-#### Scenario: Retry on a covered surface defers
-- **WHEN** a Retry button turn runs in a `threadReply` or `mentions` session
-- **THEN** its task card opens only on the first visible tool
-
-#### Scenario: Uncovered surface keeps the immediate card
-- **WHEN** a reaction or `assistant` DM turn starts
-- **THEN** the task card opens immediately with its acknowledgement row
 
 ### Requirement: One Indicator Per Thread
 
@@ -132,3 +116,15 @@ The system SHALL subscribe to `agent_session_stopped`. On that event the system 
 #### Scenario: Queued turns survive the stop
 - **WHEN** a user clicks Stop on a run that has queued turns behind it
 - **THEN** the queued turns start as they do when a run ends
+
+### Requirement: Indicator Is The Only Sign Of Work Before The Card
+
+On a covered surface, the indicator SHALL be the turn's only sign of work until the task card commits per `deferred-progress-surface`, button continuations included. No immediate "Acknowledged, working on it…" card SHALL be posted.
+
+#### Scenario: Mention answered before the card commits
+- **WHEN** an @mention turn answers before its task card commits
+- **THEN** no task card or acknowledgement is posted, only the indicator and then the answer
+
+#### Scenario: Retry on a covered surface waits for the commit predicate
+- **WHEN** a Retry button turn runs in a `threadReply` or `mentions` session
+- **THEN** its task card opens only when the commit predicate is met

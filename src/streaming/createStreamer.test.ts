@@ -34,11 +34,31 @@ describe("createConfiguredStreamer", () => {
     expect(streamer).toBe(vi.mocked(SlackStreamer).mock.instances[0]);
   });
 
-  it("defaults to the stream transport when streaming config is absent", () => {
+  it("passes the configured task-card opening thresholds", () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({
+        streaming: {
+          taskCardTransport: "stream",
+          taskCard: { minToolCalls: 3, openAfterSeconds: 45 },
+        },
+      }),
+    );
+
+    createConfiguredStreamer(opts);
+
+    expect(SlackStreamer).toHaveBeenCalledWith({
+      ...opts,
+      taskCardTransport: "stream",
+      taskCard: { minToolCalls: 3, openAfterSeconds: 45 },
+    });
+  });
+
+  it("defaults to the stream transport and passes no taskCard when streaming config is absent", () => {
     vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
 
     createConfiguredStreamer(opts);
 
     expect(SlackStreamer).toHaveBeenCalledWith({ ...opts, taskCardTransport: "stream" });
+    expect(vi.mocked(SlackStreamer).mock.calls[0]?.[0]).not.toHaveProperty("taskCard");
   });
 });

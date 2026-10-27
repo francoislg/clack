@@ -710,6 +710,8 @@ export const fr: Partial<Record<StringKey, string>> = {
     "Ce fil est occupé par les questions d'autres personnes. Republiez une fois la réponse en cours terminée.",
   "errors.change_failed_unexpectedly":
     "La demande de changement a échoué de façon inattendue : {error}",
+  "errors.follow_up_failed_unexpectedly":
+    "L'action de suivi a échoué de façon inattendue : {error}",
   "errors.change_permission_denied":
     "Vous n'avez pas la permission de démarrer des changements. Rôle dev requis ou supérieur.",
   "errors.change_expired": "Désolé, cette demande de changement a expiré. Veuillez réessayer.",
@@ -881,6 +883,12 @@ export const fr: Partial<Record<StringKey, string>> = {
   "streamer.plan_title": "Progression",
   "streamer.tool_label_checking": "Vérification de {name}",
   "streamer.tool_label_running": "Exécution de {tool}",
+  "streamer.workflow_complete": "{label} terminé : {url}",
+  "streamer.workflow_complete_no_url": "{label} terminé.",
+  "streamer.workflow_cancelled": "Cette session de travail a été annulée par <@{userId}>",
+  "streamer.workflow_cancelled_with_reason":
+    "Cette session de travail a été annulée par <@{userId}> : {reason}",
+  "streamer.workflow_failed": "{label} a échoué : {error}",
 
   // ─── Scheduled reminder attribution ────────────────────────────────
   "reminder.attribution_prefix": "🔔 Rappel de {user} :",

@@ -85,7 +85,8 @@
   "allowPublicSearch": false,
   "slackAccessMode": "requester",
   "streaming": {
-    "taskCardTransport": "stream"
+    "taskCardTransport": "stream",
+    "taskCard": { "minToolCalls": 5, "openAfterSeconds": 30 }
   },
   "userSkills": {
     "enabled": false,

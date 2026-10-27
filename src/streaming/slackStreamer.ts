@@ -12,8 +12,9 @@ import {
 import type { StreamEvent } from "./types.js";
 import { unfurlOptions } from "../slack/unfurlOptions.js";
 import { t } from "../i18n/t.js";
-import type { TaskCardTransport } from "../config.js";
+import type { TaskCardThresholds, TaskCardTransport } from "../config.js";
 import { CardUpdater } from "./cardUpdater.js";
+import { TASK_CARD_MIN_TOOL_CALLS, TASK_CARD_OPEN_AFTER_SECONDS } from "../configSchemas.js";
 
 type ToolStartEvent = Extract<StreamEvent, { type: "tool_start" }>;
 type ToolEndEvent = Extract<StreamEvent, { type: "tool_end" }>;
@@ -50,12 +51,8 @@ export interface SlackStreamerOptions {
   teamId?: string;
   /** Custom title for the thinking task once tools start (defaults to "Analyzing…"). */
   thinkingTitle?: string;
-  /**
-   * When true, `start()` constructs the chat-stream handle but posts nothing (no thinking
-   * task, no keepalive) until the first `tool_start` whose label is visible and can no longer
-   * be hidden by its args; until then the stream is "uncommitted".
-   */
-  deferUntilFirstTask?: boolean;
+  /** When the card opens: on the `minToolCalls`-th qualifying tool call or `openAfterSeconds` after `start()`, whichever comes first. */
+  taskCard?: TaskCardThresholds;
   /**
    * How the task card reaches Slack (default `"stream"`). `"stream"` streams it for the whole
    * run. `"streamThenUpdate"` streams it, then after `HANDOVER_AFTER_MS` (or when the stream
@@ -68,6 +65,11 @@ export interface SlackStreamerOptions {
 
 /**
  * Manages a Slack chat stream with plan blocks for showing Claude's tool call progress.
+ *
+ * Nothing is posted until the stream commits: on the `taskCard.minToolCalls`-th qualifying tool
+ * call (visible label, args that can no longer hide it) or `taskCard.openAfterSeconds` after
+ * `start()`, whichever comes first. The commit replays every buffered tool event as one opening
+ * append.
  *
  * Two transports: `"stream"` appends task chunks to the chat stream for the whole run, rolling
  * over to a new message when Slack expires the stream. `"streamThenUpdate"` also mirrors the
@@ -95,8 +97,17 @@ export class SlackStreamer {
   private thinkingFinalized = false;
   private failed = false;
   private stopped = false;
-  private committed: boolean;
-  /** Set by `commit()`: the next append is the one that creates the deferred stream's message. */
+  private committed = false;
+  private readonly minToolCalls: number;
+  private readonly openAfterMs: number;
+  private commitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Tool events received while uncommitted, replayed in order by `commit()`. */
+  private pendingEvents: Array<{ event: ToolStartEvent | ToolEndEvent; at: number }> = [];
+  /** SDK task ids of the qualifying tool calls seen while uncommitted. */
+  private qualifyingTaskIds = new Set<string>();
+  /** Set during `commit()`'s replay: appends collect their chunks here instead of sending. */
+  private collecting: TaskUpdateChunk[] | null = null;
+  /** Set by `commit()`: the next append is the one that creates the stream's opening message. */
   private openingPending = false;
   /** That opening append while in flight. Until it resolves the stream has no `ts`, and
    *  `ChatStreamer` answers any concurrent append or stop with a second `chat.startStream` — a
@@ -156,7 +167,9 @@ export class SlackStreamer {
     this.userId = opts.userId;
     this.teamId = opts.teamId;
     this.thinkingTitle = opts.thinkingTitle ?? t("streamer.analyzing");
-    this.committed = !opts.deferUntilFirstTask;
+    this.minToolCalls = opts.taskCard?.minToolCalls ?? TASK_CARD_MIN_TOOL_CALLS.default;
+    this.openAfterMs =
+      (opts.taskCard?.openAfterSeconds ?? TASK_CARD_OPEN_AFTER_SECONDS.default) * 1000;
     this.logger = opts.logger ?? defaultLogger;
     this.updater =
       opts.taskCardTransport === "streamThenUpdate"
@@ -171,31 +184,15 @@ export class SlackStreamer {
 
   /**
    * Start the chat stream. Call this before handling any events.
-   * Shows a "Thinking" task immediately, unless `deferUntilFirstTask` is set — then the stream
-   * handle is opened but nothing is posted (no thinking task, no keepalive) until the first
-   * committing tool — see `commit()`.
+   * Opens the stream handle but posts nothing (no thinking task, no keepalive) until the stream
+   * commits — see `commit()` — and arms the `openAfterSeconds` commit timer.
    * Returns false if the stream failed to start (caller should use fallback).
    */
   async start(): Promise<boolean> {
     try {
       this.chatStreamer = await this.openChatStream();
       this.generation++;
-      if (!this.committed) return true;
-
-      await this.append([
-        {
-          type: "task_update",
-          id: SlackStreamer.THINKING_TASK_ID,
-          title: t("streamer.acknowledged"),
-          status: "in_progress",
-        },
-      ]);
-
-      const now = Date.now();
-      this.lastEventAt = now;
-      this.lastKeepaliveTickAt = now;
-      this.startKeepalive();
-      this.startHandoverTimer();
+      this.armCommitTimer();
       return true;
     } catch (error) {
       this.logger.error("Failed to start chat stream:", error);
@@ -362,6 +359,16 @@ export class SlackStreamer {
 
     this.lastEventAt = Date.now();
 
+    if (!this.committed) {
+      if (event.type === "text") return;
+      this.pendingEvents.push({ event, at: this.lastEventAt });
+      if (event.type === "tool_start" && this.qualifies(event)) {
+        this.qualifyingTaskIds.add(event.taskId);
+        if (this.qualifyingTaskIds.size >= this.minToolCalls) this.commit();
+      }
+      return;
+    }
+
     switch (event.type) {
       case "tool_start":
         this.onToolStart(event);
@@ -378,12 +385,6 @@ export class SlackStreamer {
     const label = getToolLabel(event.toolName, event.toolArgs);
     const hasArgs = Object.keys(event.toolArgs).length > 0;
 
-    // A deferred stream opens only on a task whose label is visible and can no longer be hidden by its args.
-    if (!this.committed) {
-      if (label === null || (!hasArgs && hasConditionalHiddenRule(event.toolName))) return;
-      this.commit();
-    }
-
     // A follow-up tool_start for a task already on the card — acted on only once real args arrive.
     const existingSlackId = this.taskSlack.get(event.taskId);
     if (existingSlackId) {
@@ -394,6 +395,12 @@ export class SlackStreamer {
     }
     if (label === null) return;
     this.openTask(event, label, hasArgs);
+  }
+
+  /** A tool call counts toward the commit when its label is visible and its args can no longer hide it. */
+  private qualifies(event: ToolStartEvent): boolean {
+    if (getToolLabel(event.toolName, event.toolArgs) === null) return false;
+    return Object.keys(event.toolArgs).length > 0 || !hasConditionalHiddenRule(event.toolName);
   }
 
   /** A re-emit whose real args hide the tool (a conditionalHidden rule) — take it back off the card. */
@@ -631,6 +638,7 @@ export class SlackStreamer {
    * Stop the stream and finalize the message.
    */
   async stop(opts?: { markdownText?: string; blocks?: (KnownBlock | Block)[] }): Promise<void> {
+    this.clearCommitTimer();
     this.stopKeepalive();
     this.clearHandoverTimer();
 
@@ -705,7 +713,7 @@ export class SlackStreamer {
     return this.failed;
   }
 
-  /** Whether a deferred stream is still uncommitted — opened but nothing posted yet. */
+  /** Whether the stream is still uncommitted — opened but nothing posted yet. */
   get isUncommitted(): boolean {
     return !this.committed;
   }
@@ -757,16 +765,77 @@ export class SlackStreamer {
   }
 
   /**
-   * Open a deferred stream on its first visible task: begin posting and start the keepalive.
-   * Appends nothing itself — the first-task branch in `openTask` prepends the thinking row
-   * via `!this.thinkingFinalized`.
+   * Commit the stream: replay every buffered tool event (each at its original time, so replayed
+   * tasks keep their start time) into one opening append, then start the keepalive and the
+   * handover timer. With no visible task yet, the opening carries the "Acknowledged" thinking row.
    */
   private commit(): void {
     this.committed = true;
     this.openingPending = true;
+    this.clearCommitTimer();
+
+    const opening = this.replayPendingEvents();
+    this.ensureThinkingRow(opening);
+    this.append(opening);
+
     this.lastKeepaliveTickAt = Date.now();
     this.startKeepalive();
     this.startHandoverTimer();
+  }
+
+  /** Run every buffered tool event through the live handlers, each at its original time, and
+   *  return the chunks they produced instead of sending them. */
+  private replayPendingEvents(): TaskUpdateChunk[] {
+    const latestEventAt = this.lastEventAt;
+    const collected: TaskUpdateChunk[] = [];
+    this.collecting = collected;
+    try {
+      for (const { event, at } of this.pendingEvents) {
+        this.lastEventAt = at;
+        if (event.type === "tool_start") this.onToolStart(event);
+        else this.onToolEnd(event);
+      }
+    } finally {
+      // A throwing handler must not leave later appends captured here instead of sent.
+      this.lastEventAt = this.pendingEvents.length > 0 ? latestEventAt : Date.now();
+      this.collecting = null;
+      this.pendingEvents = [];
+    }
+    return collected;
+  }
+
+  /** An opening with no visible task yet leads with the "Acknowledged" thinking row. */
+  private ensureThinkingRow(chunks: TaskUpdateChunk[]): void {
+    if (this.thinkingFinalized) return;
+    if (chunks.some((chunk) => chunk.id === SlackStreamer.THINKING_TASK_ID)) return;
+    chunks.unshift({
+      type: "task_update",
+      id: SlackStreamer.THINKING_TASK_ID,
+      title: t("streamer.acknowledged"),
+      status: "in_progress",
+    });
+  }
+
+  private armCommitTimer(): void {
+    this.commitTimer = setTimeout(() => {
+      this.commitTimer = null;
+      if (this.committed || this.stopped || this.failed || !this.chatStreamer) return;
+      // A throw here would escape the timer as an uncaught exception, so it fails the stream instead.
+      try {
+        this.commit();
+      } catch (error) {
+        this.logger.error("Task card commit failed:", error, this.streamDiagnostics());
+        this.failUpdate();
+      }
+    }, this.openAfterMs);
+    this.commitTimer.unref();
+  }
+
+  private clearCommitTimer(): void {
+    if (this.commitTimer) {
+      clearTimeout(this.commitTimer);
+      this.commitTimer = null;
+    }
   }
 
   private startKeepalive(): void {
@@ -846,6 +915,10 @@ export class SlackStreamer {
   }
 
   private async append(chunks: TaskUpdateChunk[]): Promise<void> {
+    if (this.collecting) {
+      this.collecting.push(...chunks);
+      return;
+    }
     this.updater?.apply(chunks);
     if (this.openingPending) {
       this.openingPending = false;
@@ -1066,10 +1139,17 @@ export function fmtElapsed(ms: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
+function cancelledMessage(by: { userId: string; reason?: string }): string {
+  return by.reason
+    ? t("streamer.workflow_cancelled_with_reason", { userId: by.userId, reason: by.reason })
+    : t("streamer.workflow_cancelled", { userId: by.userId });
+}
+
 /** The streamer surface `finalizeStreamedWorkflow` touches — `SlackStreamer` satisfies it. */
 export interface FinalizableStreamer {
   stop: (opts?: { markdownText?: string }) => Promise<void>;
   readonly hasFailed: boolean;
+  readonly isUncommitted: boolean;
 }
 
 /**
@@ -1092,31 +1172,27 @@ export async function finalizeStreamedWorkflow(
   options: { suppressUnfurls?: boolean } = {},
 ): Promise<void> {
   const unfurl = unfurlOptions(options.suppressUnfurls);
+  // A failed stream leaves a frozen card and an uncommitted one posted nothing: either way the
+  // card can't carry the final state, so it goes out as a plain thread reply.
+  const noCard = (): boolean => streamer.hasFailed || streamer.isUncommitted;
   if (result.success) {
     await streamer.stop();
-    // If the streamer died mid-run, the frozen in-progress task is all the
-    // user sees. Post a plain thread reply so they still get a final-state
-    // confirmation (the PR URL if available).
-    if (streamer.hasFailed) {
-      const message = result.prUrl ? `${label} complete: ${result.prUrl}` : `${label} complete.`;
+    if (noCard()) {
+      const message = result.prUrl
+        ? t("streamer.workflow_complete", { label, url: result.prUrl })
+        : t("streamer.workflow_complete_no_url", { label });
       await client.chat.postMessage({ channel, thread_ts: threadTs, text: message, ...unfurl });
     }
-  } else if (result.cancelled && result.cancelledBy) {
-    const reason = result.cancelledBy.reason ? `: ${result.cancelledBy.reason}` : "";
-    const message = `This work session was cancelled by <@${result.cancelledBy.userId}>${reason}`;
-    if (streamer.hasFailed) {
-      await streamer.stop();
-      await client.chat.postMessage({ channel, thread_ts: threadTs, text: message, ...unfurl });
-    } else {
-      await streamer.stop({ markdownText: message });
-    }
+    return;
+  }
+  const message =
+    result.cancelled && result.cancelledBy
+      ? cancelledMessage(result.cancelledBy)
+      : t("streamer.workflow_failed", { label, error: String(result.error) });
+  if (noCard()) {
+    await streamer.stop();
+    await client.chat.postMessage({ channel, thread_ts: threadTs, text: message, ...unfurl });
   } else {
-    const message = `${label} failed: ${result.error}`;
-    if (streamer.hasFailed) {
-      await streamer.stop();
-      await client.chat.postMessage({ channel, thread_ts: threadTs, text: message, ...unfurl });
-    } else {
-      await streamer.stop({ markdownText: message });
-    }
+    await streamer.stop({ markdownText: message });
   }
 }

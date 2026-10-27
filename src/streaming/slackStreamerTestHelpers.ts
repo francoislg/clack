@@ -2,6 +2,9 @@ import { vi } from "vitest";
 import { WebClient } from "@slack/web-api";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 
+/** Opens the card on the first qualifying tool call, or on the commit timer 600s after start(). */
+export const OPEN_ON_FIRST_TOOL = { minToolCalls: 1, openAfterSeconds: 600 } as const;
+
 /** A real `ChatStreamer` (via `WebClient.chatStream`) with every method a vitest mock. */
 export function makeMockChatStreamer() {
   const streamer = vi.mockObject(

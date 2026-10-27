@@ -683,6 +683,7 @@ export const en = {
   "errors.thread_busy":
     "This thread is busy with other people's questions. Post again once the current answer is in.",
   "errors.change_failed_unexpectedly": "Change request failed unexpectedly: {error}",
+  "errors.follow_up_failed_unexpectedly": "Follow-up action failed unexpectedly: {error}",
   "errors.change_permission_denied":
     "You don't have permission to start changes. Requires dev role or higher.",
   "errors.change_expired": "Sorry, this change request has expired. Please try again.",
@@ -847,6 +848,12 @@ export const en = {
   "streamer.plan_title": "Progress",
   "streamer.tool_label_checking": "Checking {name}",
   "streamer.tool_label_running": "Running {tool}",
+  "streamer.workflow_complete": "{label} complete: {url}",
+  "streamer.workflow_complete_no_url": "{label} complete.",
+  "streamer.workflow_cancelled": "This work session was cancelled by <@{userId}>",
+  "streamer.workflow_cancelled_with_reason":
+    "This work session was cancelled by <@{userId}>: {reason}",
+  "streamer.workflow_failed": "{label} failed: {error}",
 
   // ─── Scheduled reminder attribution ────────────────────────────────
   "reminder.attribution_prefix": "🔔 Reminder from {user}:",

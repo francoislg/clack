@@ -2528,71 +2528,11 @@ describe("executeAndDeliver — seedChannelReplyThreadHandoff", () => {
 });
 
 // ============================================================================
-// executeAndDeliver — deferred progress (deferProgress)
+// executeAndDeliver — streamer creation
 // ============================================================================
 
-describe("executeAndDeliver — deferred progress", () => {
-  it("passes deferUntilFirstTask: true to createStreamer when deferProgress is true", async () => {
-    const client = makeClient();
-    await executeAndDeliver({
-      client,
-      session: makeSession(),
-      sessionInfo: makeSessionInfo(),
-      claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
-      deps,
-    });
-
-    assert.equal(mockCreateStreamer.mock.calls.length, 1);
-    const opts = mockCreateStreamer.mock.calls[0][0];
-    assert.equal(opts.deferUntilFirstTask, true);
-  });
-
-  it("passes deferUntilFirstTask: false when deferProgress is omitted off the indicator surfaces", async () => {
-    const client = makeClient();
-    await executeAndDeliver({
-      client,
-      session: makeSession(),
-      sessionInfo: makeSessionInfo({ triggerType: "reactions" }),
-      claudeOptions: makeClaudeOptions(),
-      deps,
-    });
-
-    assert.equal(mockCreateStreamer.mock.calls.length, 1);
-    const opts = mockCreateStreamer.mock.calls[0][0];
-    assert.equal(opts.deferUntilFirstTask, false);
-  });
-
-  it("defers by default when the turn holds the working indicator (a button continuation)", async () => {
-    const client = makeClient();
-    await executeAndDeliver({
-      client,
-      session: makeSession(),
-      sessionInfo: makeSessionInfo({ triggerType: "mentions" }),
-      claudeOptions: makeClaudeOptions(),
-      deps,
-    });
-
-    const opts = mockCreateStreamer.mock.calls[0][0];
-    assert.equal(opts.deferUntilFirstTask, true);
-  });
-
-  it("honors an explicit deferProgress: false on an indicator surface", async () => {
-    const client = makeClient();
-    await executeAndDeliver({
-      client,
-      session: makeSession(),
-      sessionInfo: makeSessionInfo({ triggerType: "mentions" }),
-      claudeOptions: makeClaudeOptions(),
-      deferProgress: false,
-      deps,
-    });
-
-    const opts = mockCreateStreamer.mock.calls[0][0];
-    assert.equal(opts.deferUntilFirstTask, false);
-  });
-
-  it("never creates a streamer for a silentThinking turn, even with deferProgress", async () => {
+describe("executeAndDeliver — streamer creation", () => {
+  it("never creates a streamer for a silentThinking turn", async () => {
     const client = makeClient();
     await executeAndDeliver({
       client,
@@ -2600,14 +2540,13 @@ describe("executeAndDeliver — deferred progress", () => {
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
       silentThinking: true,
-      deferProgress: true,
       deps,
     });
 
     assert.equal(mockCreateStreamer.mock.calls.length, 0);
   });
 
-  it("opens a mid-run switch into streaming WITHOUT deferring", async () => {
+  it("builds the streamer at a mid-run switch into streaming", async () => {
     mockAskClaude.mockImplementationOnce(async (_session, options) => {
       await options?.deliveryControl?.switchTo("streamer");
       return { success: true, answer: "now working" };
@@ -2620,24 +2559,20 @@ describe("executeAndDeliver — deferred progress", () => {
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
       silentThinking: true,
-      deferProgress: true,
       deps,
     });
 
-    // The silent turn opened no card; the switch is the first streamer creation, and an explicit
-    // switch into streaming shows a card immediately (never defers).
+    // The silent turn opened no card; the switch is the first streamer creation.
     assert.equal(mockCreateStreamer.mock.calls.length, 1);
-    const opts = mockCreateStreamer.mock.calls[0][0];
-    assert.equal(opts.deferUntilFirstTask, false);
   });
 });
 
 // ============================================================================
-// executeAndDeliver — uncommitted deferred streamer
+// executeAndDeliver — uncommitted streamer
 // ============================================================================
 
-describe("executeAndDeliver — uncommitted deferred streamer", () => {
-  it("lands blocks via chat.postMessage without stopping the streamer or pinging", async () => {
+describe("executeAndDeliver — uncommitted streamer", () => {
+  it("lands blocks via chat.postMessage without finalizing the streamer or pinging", async () => {
     resetStreamerInstance({ isUncommitted: true });
     // A committed streamer would ping only after 60s with the pref on; make both true so this
     // test proves the notified:true short-circuit, not just the default gate.
@@ -2658,7 +2593,6 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
       session: makeSession(),
       sessionInfo: makeSessionInfo({ threadTs: "1700000000.000001" }),
       claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
       deps,
     });
 
@@ -2673,8 +2607,12 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
     assert.equal(arg.thread_ts, "1700000000.000001");
     assert.deepEqual(arg.blocks, blocks);
 
-    // An uncommitted streamer has no card to finalize.
-    assert.equal(mockStreamerStop.mock.calls.length, 0);
+    // An uncommitted streamer has no card to finalize; stop() only cancels its commit timer.
+    assert.ok(
+      mockStreamerStop.mock.calls.length > 0 &&
+        mockStreamerStop.mock.calls.every((c) => c[0] === undefined),
+      "the streamer is only ever stopped without arguments (the card is never finalized)",
+    );
 
     // notified:true → no response-ready follow-up ping.
     const ping = mockPostMessage.mock.calls.find((c) =>
@@ -2683,7 +2621,7 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
     assert.equal(ping, undefined);
   });
 
-  it("skip: no stop, no chat.delete, no chat.postMessage", async () => {
+  it("skip: no finalize, no chat.delete, no chat.postMessage", async () => {
     resetStreamerInstance({ isUncommitted: true });
     mockAskClaude.mockImplementationOnce(async () => ({
       success: true,
@@ -2697,16 +2635,19 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
       session: makeSession(),
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
       deps,
     });
 
-    assert.equal(mockStreamerStop.mock.calls.length, 0);
+    assert.ok(
+      mockStreamerStop.mock.calls.length > 0 &&
+        mockStreamerStop.mock.calls.every((c) => c[0] === undefined),
+      "the streamer is only ever stopped without arguments (the card is never finalized)",
+    );
     assert.equal(mockChatDelete.mock.calls.length, 0);
     assert.equal(mockPostMessage.mock.calls.length, 0);
   });
 
-  it("cancelled: no stop, no chat.delete, no chat.postMessage", async () => {
+  it("cancelled: no finalize, no chat.delete, no chat.postMessage", async () => {
     resetStreamerInstance({ isUncommitted: true });
     mockAskClaude.mockImplementationOnce(async () => ({
       success: false,
@@ -2720,16 +2661,19 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
       session: makeSession(),
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
       deps,
     });
 
-    assert.equal(mockStreamerStop.mock.calls.length, 0);
+    assert.ok(
+      mockStreamerStop.mock.calls.length > 0 &&
+        mockStreamerStop.mock.calls.every((c) => c[0] === undefined),
+      "the streamer is only ever stopped without arguments (the card is never finalized)",
+    );
     assert.equal(mockChatDelete.mock.calls.length, 0);
     assert.equal(mockPostMessage.mock.calls.length, 0);
   });
 
-  it("error: no stop, but chat.postMessage carries the error", async () => {
+  it("error: no finalize, but chat.postMessage carries the error", async () => {
     resetStreamerInstance({ isUncommitted: true });
     mockAskClaude.mockImplementationOnce(async () => ({
       success: false,
@@ -2744,18 +2688,21 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
       session: makeSession(),
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
       deps,
     });
 
-    assert.equal(mockStreamerStop.mock.calls.length, 0);
+    assert.ok(
+      mockStreamerStop.mock.calls.length > 0 &&
+        mockStreamerStop.mock.calls.every((c) => c[0] === undefined),
+      "the streamer is only ever stopped without arguments (the card is never finalized)",
+    );
     const errorPost = mockPostMessage.mock.calls.find((c) =>
       (c[0] as { text?: string }).text?.includes("crashed"),
     );
     assert.ok(errorPost, "expected the error message posted via chat.postMessage");
   });
 
-  it("switchTo('invisible') mid-run: no stop, no delete, silent handler delivers", async () => {
+  it("switchTo('invisible') mid-run: no finalize, no delete, silent handler delivers", async () => {
     resetStreamerInstance({ isUncommitted: true });
     mockAskClaude.mockImplementationOnce(async (_session, options) => {
       await options?.deliveryControl?.switchTo("invisible");
@@ -2768,11 +2715,14 @@ describe("executeAndDeliver — uncommitted deferred streamer", () => {
       session: makeSession({ deliveryMode: "streamer" }),
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
-      deferProgress: true,
       deps,
     });
 
-    assert.equal(mockStreamerStop.mock.calls.length, 0);
+    assert.ok(
+      mockStreamerStop.mock.calls.length > 0 &&
+        mockStreamerStop.mock.calls.every((c) => c[0] === undefined),
+      "the streamer is only ever stopped without arguments (the card is never finalized)",
+    );
     assert.equal(mockChatDelete.mock.calls.length, 0);
     const delivered = mockPostMessage.mock.calls.find(
       (c) => (c[0] as { text?: string }).text === "casual now",

@@ -156,38 +156,7 @@ describe("StreamingDelivery", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("windUp calls makeStreamer(true) when constructed with defer:true", async () => {
-    const { streamer } = makeStreamerMock();
-    const { client } = makeClient();
-    const makeStreamer = vi.fn(async () => streamer);
-    const handler = new StreamingDelivery({
-      client,
-      targetChannel: "C1",
-      targetThread: "T1",
-      defer: true,
-      makeStreamer,
-    });
-
-    await handler.windUp();
-    expect(makeStreamer).toHaveBeenCalledWith(true);
-  });
-
-  it("windUp calls makeStreamer(false) when defer is omitted", async () => {
-    const { streamer } = makeStreamerMock();
-    const { client } = makeClient();
-    const makeStreamer = vi.fn(async () => streamer);
-    const handler = new StreamingDelivery({
-      client,
-      targetChannel: "C1",
-      targetThread: "T1",
-      makeStreamer,
-    });
-
-    await handler.windUp();
-    expect(makeStreamer).toHaveBeenCalledWith(false);
-  });
-
-  it("deliver with an uncommitted streamer posts fresh and never stops the streamer", async () => {
+  it("deliver with an uncommitted streamer posts fresh and stops the streamer without arguments", async () => {
     const { streamer, mock } = makeStreamerMock({ isUncommitted: true });
     const { client, postMessage } = makeClient();
     const handler = new StreamingDelivery({
@@ -206,10 +175,11 @@ describe("StreamingDelivery", () => {
       thread_ts: "T1",
       blocks: SECTION,
     });
-    expect(mock.stop).not.toHaveBeenCalled();
+    expect(mock.stop).toHaveBeenCalledTimes(1);
+    expect(mock.stop).toHaveBeenCalledWith();
   });
 
-  it("windDown({ discard: true }) with an uncommitted streamer stops nothing and deletes nothing", async () => {
+  it("windDown({ discard: true }) with an uncommitted streamer stops the streamer and deletes nothing", async () => {
     const { streamer, mock } = makeStreamerMock({ isUncommitted: true, allMessageTss: [] });
     const { client, remove } = makeClient();
     const handler = new StreamingDelivery({
@@ -221,11 +191,12 @@ describe("StreamingDelivery", () => {
     await handler.windUp();
 
     await handler.windDown({ discard: true });
-    expect(mock.stop).not.toHaveBeenCalled();
+    expect(mock.stop).toHaveBeenCalledTimes(1);
+    expect(mock.stop).toHaveBeenCalledWith();
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("windDown() without discard with an uncommitted streamer stops nothing", async () => {
+  it("windDown() without discard with an uncommitted streamer stops the streamer and deletes nothing", async () => {
     const { streamer, mock } = makeStreamerMock({ isUncommitted: true });
     const { client, remove } = makeClient();
     const handler = new StreamingDelivery({
@@ -237,7 +208,8 @@ describe("StreamingDelivery", () => {
     await handler.windUp();
 
     await handler.windDown();
-    expect(mock.stop).not.toHaveBeenCalled();
+    expect(mock.stop).toHaveBeenCalledTimes(1);
+    expect(mock.stop).toHaveBeenCalledWith();
     expect(remove).not.toHaveBeenCalled();
   });
 });

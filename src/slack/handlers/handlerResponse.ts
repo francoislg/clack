@@ -155,13 +155,6 @@ export interface ExecuteAndDeliverParams {
    * GitHub-side effects still happen. See the `silent-change-execution` capability.
    */
   silent?: boolean;
-  /**
-   * Open the streaming progress card deferred — nothing is posted until the turn's first visible
-   * tool task, and an answer with no visible tool lands without a card. Defaults to whether the
-   * turn holds the working indicator, whose agent session status shows the turn is underway.
-   * Governs only the initial handler; a mid-run switch into streaming always opens immediately.
-   */
-  deferProgress?: boolean;
   /** Pre-analysis verdict from the autoRespond gate for THIS turn. Stamped onto the appended
    *  `SessionAssistantMessage` so the per-turn decision trail is preserved on disk. */
   preAnalysis?: string;
@@ -211,10 +204,7 @@ export async function executeAndDeliver(params: ExecuteAndDeliverParams): Promis
       : undefined;
 
   try {
-    return await deliverTurn({
-      ...params,
-      deferProgress: params.deferProgress ?? workingHold !== undefined,
-    });
+    return await deliverTurn(params);
   } finally {
     workingHold?.release();
   }
@@ -230,7 +220,6 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
     abortController,
     silentThinking = false,
     silent = false,
-    deferProgress = false,
     preAnalysis,
     requesterId,
     connections,
@@ -247,7 +236,7 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
   // streaming surface is actually opened — at turn start for streamer mode, or at a mid-run
   // switch into streamer mode. Slack's streaming API requires a human recipient, so fall back
   // to the bot's own user id when the session user is a bot (e.g. a Sentry-triggered run).
-  const makeStreamer = async (defer: boolean): Promise<SlackStreamer> => {
+  const makeStreamer = async (): Promise<SlackStreamer> => {
     let streamUserId = sessionInfo.userId;
     if (userInfo?.isBot || sessionInfo.userId === "auto-respond") {
       const authResult = await client.auth.test();
@@ -258,13 +247,12 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
       channel: targetChannel,
       threadTs: targetThread,
       userId: streamUserId,
-      deferUntilFirstTask: defer,
     });
   };
 
   // A `silent` run posts nothing at all (NullDelivery). Otherwise `silentThinking` picks the
   // no-progress-card SilentDelivery, and the default is the live StreamingDelivery.
-  const handlerFor = (thinkingSilent: boolean, defer: boolean): DeliveryHandler =>
+  const handlerFor = (thinkingSilent: boolean): DeliveryHandler =>
     silent
       ? new NullDelivery()
       : thinkingSilent
@@ -276,14 +264,14 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
               await deps.updateSession(session.sessionId, { responseTs: ts });
             },
           })
-        : new StreamingDelivery({ client, targetChannel, targetThread, makeStreamer, defer });
+        : new StreamingDelivery({ client, targetChannel, targetThread, makeStreamer });
 
   const ctx: DeliveryContext = {
     client,
     session,
     sessionInfo,
     claudeOptions,
-    current: handlerFor(silentThinking, deferProgress),
+    current: handlerFor(silentThinking),
     targetChannel,
     targetThread,
     alreadyDelivered: false,
@@ -311,8 +299,7 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
     switchTo: async (mode) => {
       if (ctx.alreadyDelivered) return; // this turn's surface is already finalized
       if (mode === currentMode) return; // idempotent
-      // An explicit switch into streaming is itself the decision to show a card, so it never defers.
-      await setDelivery(handlerFor(mode === "invisible", false));
+      await setDelivery(handlerFor(mode === "invisible"));
       currentMode = mode;
       try {
         await deps.setDeliveryMode(session.sessionId, mode);

@@ -52,6 +52,7 @@ const mockCreateStreamer = vi.fn(() => ({
   stop: mockStreamerStop,
   handleEvent: mockStreamerHandleEvent,
   hasFailed: false,
+  isUncommitted: false,
 }));
 const mockFinalizeStreamedWorkflow = vi.fn<ChangeActionDeps["finalizeStreamedWorkflow"]>(
   async () => {},
@@ -233,6 +234,7 @@ beforeEach(() => {
     stop: mockStreamerStop,
     handleEvent: mockStreamerHandleEvent,
     hasFailed: false,
+    isUncommitted: false,
   }));
   mockFinalizeStreamedWorkflow.mockImplementation(async () => {});
 
