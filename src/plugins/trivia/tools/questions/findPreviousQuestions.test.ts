@@ -967,3 +967,55 @@ describe("find_previous_questions — phase stamp provenance", () => {
     assert.equal(Object.prototype.hasOwnProperty.call(row, "phase"), false);
   });
 });
+
+describe("find_previous_questions — resultGuidance", () => {
+  const GUIDANCE = "# Rules for this result";
+  let data: FakeTriviaDataLayer;
+
+  beforeEach(() => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    data = createTriviaDataLayer(sdk).dataLayer;
+    data.forGame(FIXTURE_GAME_NAME).loadQuestions.mockResolvedValue([
+      {
+        id: "q1",
+        category: "Science",
+        statement: "Water boils at 100 degrees Celsius",
+        isTrue: true,
+        emojis: ["🔬"],
+        createdAt: 1,
+      },
+    ]);
+  });
+
+  it("appends the guidance after the payload of a successful result", async () => {
+    const tool = createFindPreviousQuestionsTool(data, fixtureGetGames, {
+      resultGuidance: GUIDANCE,
+    });
+    const result = await tool.handler(fullArgs({ keywords: ["water"], match: "any" }), SESSION);
+
+    assert.equal(result.content.length, 2);
+    assert.deepEqual(result.content[1], { type: "text", text: GUIDANCE });
+    assert.equal(parseToolResult(result).count, 1);
+  });
+
+  it("appends the guidance to an error result", async () => {
+    const tool = createFindPreviousQuestionsTool(data, fixtureGetGames, {
+      resultGuidance: GUIDANCE,
+    });
+    const result = await tool.handler(fullArgs({ recentBatchFromNow: 1 }), SESSION);
+
+    assert.equal(result.isError, true);
+    assert.equal(result.content.length, 2);
+    assert.deepEqual(result.content[1], { type: "text", text: GUIDANCE });
+  });
+
+  it("returns the payload alone without guidance", async () => {
+    const tool = createFindPreviousQuestionsTool(data, fixtureGetGames);
+    const success = await tool.handler(fullArgs({ keywords: ["water"], match: "any" }), SESSION);
+    const failure = await tool.handler(fullArgs({ recentBatchFromNow: 1 }), SESSION);
+
+    assert.equal(success.content.length, 1);
+    assert.equal(failure.content.length, 1);
+  });
+});

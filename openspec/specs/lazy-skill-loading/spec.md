@@ -2,7 +2,9 @@
 
 ## Purpose
 Lazy-load Claude Code skill plugins on demand via `load_skill` tool, reducing baseline token cost. Plugins tagged `lazyLoad: true` in the `skillPlugins` registry are excluded from `--plugin-dir` at session start — their skill frontmatter never enters the baseline. A compact catalog in the user prompt advertises available lazy packs; `list_skill_pack_skills` browses a pack's skills; `load_skill` returns a specific SKILL.md body on demand. Loads persist on the session so repeats short-circuit across resumes.
+
 ## Requirements
+
 ### Requirement: Skill Plugin Registry in config.json
 
 The system SHALL accept an optional `skillPlugins` registry in `data/config.json`, keyed by plugin name (the directory name under `data/skill-plugins/`). Each entry SHALL declare `lazyLoad: boolean`; when `lazyLoad: true`, the entry SHALL also declare `description: string` (a human-readable summary rendered in the AVAILABLE SKILL PACKS catalog). The parser SHALL reject malformed entries at startup.
@@ -356,12 +358,24 @@ Successful `load_skill` invocations SHALL be recorded on the session as a `loade
 
 ### Requirement: Fallback Instruction for Skill() Misuse
 
-The baseline `integrations.md` SHALL include a rule instructing Claude that if it calls `Skill("<name>")` and receives an "unknown skill" error, it SHOULD inspect the AVAILABLE SKILL PACKS catalog and try `load_skill("<pack>", "<name>")` before giving up.
+The AVAILABLE SKILL PACKS catalog block SHALL state, whenever it lists at least one pack, that the listed packs' skills are not `Skill("<name>")` names, and that a `Skill("<name>")` call answered with an "unknown skill" error SHALL lead Claude to check the listed packs and try `load_skill("<pack>", "<name>")` before giving up.
 
 #### Scenario: Fallback rule present in default configuration
 
+- **GIVEN** at least one lazy skill pack is listed
+- **WHEN** the AVAILABLE SKILL PACKS block is built
+- **THEN** it contains the `Skill()`-vs-`load_skill` distinction and the fallback behavior
+
+#### Scenario: Rule absent without packs
+
+- **GIVEN** no lazy skill pack is listed
+- **WHEN** the prompt is built
+- **THEN** the fallback rule does not appear
+
+#### Scenario: Baseline instructions don't repeat it
+
 - **WHEN** `data/default_configuration/user/integrations.md` is read
-- **THEN** the content includes a section describing the `Skill()`-vs-`load_skill` distinction and the fallback behavior
+- **THEN** it does not describe skill packs
 
 ### Requirement: Skill-plugin manifest read is schema-driven
 
@@ -376,4 +390,3 @@ Skill-plugin discovery SHALL parse a plugin's manifest JSON against a narrow zod
 
 - **WHEN** a well-formed plugin manifest is present
 - **THEN** the discovered plugin info matches the pre-migration result
-

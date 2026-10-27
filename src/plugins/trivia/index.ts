@@ -45,6 +45,8 @@ import { createUnlockQuestionsTool } from "./tools/lock/unlockQuestions.js";
 import { createRemindUnplayedTool } from "./tools/reminders/remindUnplayed.js";
 import { createRemoveCheatTool } from "./tools/answers/removeCheat.js";
 import {
+  CHEATING_CHECK_RULES,
+  FOLLOW_UP_GUIDANCE,
   SEASONS_ADMIN_ADDENDUM,
   TRIVIA_CHECK_INSTRUCTION,
   TRIVIA_GAMES_ADMIN_INSTRUCTION,
@@ -148,9 +150,15 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
       sdk.registerInlineTool(minRole, tool, mapping, options),
   };
 
-  // Cheating-detection and follow-up guidance for game-thread turns, where no trivia group is
-  // loaded. It calls `find_previous_questions` and `save_cheating`, so both are inline too.
+  // Cheating-check trigger for every turn, where no trivia group is loaded. It calls
+  // `find_previous_questions`, whose inline instance returns the rules for judging the result;
+  // those rules call `save_cheating`, so both are inline too.
   sdk.addInlineInstruction("user", "trivia-check", TRIVIA_CHECK_INSTRUCTION);
+  inline.registerTool(
+    "member",
+    createFindPreviousQuestionsTool(data, undefined, { resultGuidance: CHEATING_CHECK_RULES }),
+    sdk.t("label.find_previous"),
+  );
   // Hidden from Slack task cards — the recorded user must not see this fire.
   sdk.registerInlineTool("member", createSaveCheatingTool(data, sdk), {
     label: "Reviewing response",
@@ -214,10 +222,11 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
 
   // trivia:play — player questions about games, scores and past questions.
   const play = sdk.registerToolGroup("play", { description: getTriviaPlayDescription() });
+  play.addInstruction("user", "follow-ups", FOLLOW_UP_GUIDANCE);
   play.registerTool("member", createRetrieveScoresTool(data), sdk.t("label.retrieve_scores"));
   play.registerTool("member", createExplainCascadeTool(data), sdk.t("label.explain_cascade"));
 
-  registerOn([inline, rounds, play], "member", findPreviousQuestions, sdk.t("label.find_previous"));
+  registerOn([rounds, play], "member", findPreviousQuestions, sdk.t("label.find_previous"));
   registerOn([management, play], "member", listGames, sdk.t("label.list_games"));
   // The game crons run these, and so do the interactive admin flows the admin instructions walk
   // through: replacing or topping up a question (get_ideas → save_question → post_questions),

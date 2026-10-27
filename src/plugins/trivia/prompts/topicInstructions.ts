@@ -7,8 +7,7 @@
  * and take precedence over these defaults. Hot-reload via the existing configWatcher.
  *
  * What stays inline in scheduledPrompts.ts (NOT moved here, because it couples to tool
- * contracts or detection logic that must not drift per workspace):
- * - Cheating-detection guidance.
+ * contracts that must not drift per workspace):
  * - FOUR-BLOCK question layout (header/section/card/context) shared by all answersFormat
  *   variants — the answer buttons are appended by `post_questions`, not by the prompt.
  * - Reveal block structure (per-bucket sections branched on `voters.revealResponses`,

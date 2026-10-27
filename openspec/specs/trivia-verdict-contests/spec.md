@@ -7,11 +7,21 @@ How Clack responds when a player contests how a revealed trivia question was sco
 
 ### Requirement: Contest Guidance Text
 
-The Trivia plugin SHALL define one follow-ups section, carried by the `trivia-check` instruction as its own top-level section, that governs how Clack responds when a player disputes a revealed verdict. The text SHALL direct Clack to treat the reveal-time verdict as one judgment, not the only valid one, and evaluate the contest on its own merits.
+The Trivia plugin SHALL define one follow-ups section that governs how Clack responds when a player disputes a revealed verdict, carried by each posted question thread's creation context and registered as an instruction of the `trivia:play` group. The text SHALL direct Clack to treat the reveal-time verdict as one judgment, not the only valid one, and evaluate the contest on its own merits.
 
 #### Scenario: Dispute phrasings engage the guidance
 - **WHEN** a player writes "I'm contesting", "why did you refuse my answer", or "that should count" about a revealed verdict
 - **THEN** Clack responds under the follow-ups section
+
+#### Scenario: Guidance reaches a contest in the question's thread
+- **GIVEN** a question thread posted with the current creation context
+- **WHEN** a player contests the revealed verdict in that thread
+- **THEN** the follow-ups section is in the turn's context without any attach
+
+#### Scenario: Guidance reaches a contest elsewhere
+- **WHEN** a player contests a revealed verdict in a DM or an @mention outside the question's thread
+- **THEN** attaching `trivia:play` loads the follow-ups section
+- **AND** `trivia:play`'s catalog description names contesting a verdict and asking how other players answered
 
 #### Scenario: Contested answer is re-checked against the question
 - **WHEN** a player contests a revealed verdict

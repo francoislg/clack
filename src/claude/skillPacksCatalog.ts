@@ -50,6 +50,9 @@ export function buildSkillPacksCatalog(
     lines.push(
       "When a question matches one of these packs, call list_skill_pack_skills first to see available skills, then load_skill for the specific skill that applies.",
     );
+    lines.push(
+      'These pack skills are not Skill("<name>") names — if Skill("<name>") reports an unknown skill, check these packs and try load_skill("<pack>", "<name>") before giving up.',
+    );
   }
 
   if (userSkillEntries.length > 0) {

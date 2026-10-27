@@ -1,13 +1,17 @@
 /**
- * Default cheating-detection instruction shipped with the Trivia plugin.
+ * Trivia plugin prompt text.
  *
- * Loaded into every session via `sdk.addInlineInstruction("user", "trivia-check", …)`.
- * Admins may override the content by placing a file at
- * `data/configuration/user/trivia-check.md` — the cascading config resolver
- * will prefer the override over this shipped default.
+ * `TRIVIA_CHECK_INSTRUCTION` is a short inline trigger registered with
+ * `sdk.addInlineInstruction("user", "trivia-check", …)`, so every session loads it. The rules
+ * for judging the check (`CHEATING_CHECK_RULES`) ride on the result of the inline
+ * `find_previous_questions` registration. The post-reveal follow-up rules (`FOLLOW_UP_GUIDANCE`)
+ * ride on each question thread's creation context and on the `trivia:play` group's instructions.
+ * Admins override an instruction with a file at the same path under
+ * `data/configuration/user/` (e.g. `data/configuration/user/trivia-check.md`); the cascading
+ * config resolver prefers it over the shipped default.
  */
 /**
- * Canonical clarification carve-out examples. Shared by BOTH the trivia-check instruction
+ * Canonical clarification carve-out examples. Shared by BOTH the cheating-check rules
  * (where they bound what counts as cheating) AND the posted-question creation context
  * (where they bound what a pending-question thread may answer), so the two cannot drift.
  */
@@ -17,7 +21,7 @@ export const CLARIFICATION_CHEATING_EXAMPLE =
   'for that same question, a player asks "is it Brazil?" (probing for the specific answer)';
 
 /**
- * Duplicate-question inquiry carve-out. Shared by the trivia-check instruction and the
+ * Duplicate-question inquiry carve-out. Shared by the cheating-check rules and the
  * posted-question creation context so a player asking "didn't we have this one before?" is
  * handled the same way wherever they ask.
  */
@@ -29,7 +33,7 @@ export const DUPLICATE_INQUIRY_GUIDANCE = `A player who quotes (or paraphrases) 
  */
 export const NO_SPOILER_CONFIRMATION = `**Confirming an on-demand question — never spoil it.** Whenever you generate and post (or stage) a question outside a scheduled fire — a replacement for an invalidated question, a top-up to an unrevealed batch, "give me another one", "change the question", or any other follow-up request — your confirmation reply is ONLY "I've generated a new question." (in the conversation's language; you may add where it was posted, e.g. "…it's up in #trivia"). Do NOT include the answer, the answer key, the correct option, the statement or any paraphrase of it, the subject, the theme, the category, the slot label, or any other hint at what the question is about — not even to the admin who asked (admins play too). If the admin asks to see the question, tell them it's in the channel.`;
 
-/** Top-level trivia-check section governing contests, answer privacy and corrections after a reveal. */
+/** Follow-up rules governing contests, answer privacy and corrections after a reveal. */
 export const FOLLOW_UP_GUIDANCE = `# Trivia follow-ups after a reveal
 
 Once a trivia question is revealed, players may contest how it was scored, ask how other players answered, or ask an admin to fix a result. These rules govern those follow-ups wherever they happen: in the question's thread, a DM, or a mention.
@@ -60,44 +64,35 @@ Who answered what on a revealed question is private, in every \`revealResponses\
 - When \`override_answer\` is among your tools after attaching \`trivia:management\`, the requester is a trivia admin. When they contest a verdict, give your assessment and offer the correction whether or not you agree: \`override_answer\` for each affected freeform verdict (including the other players who typed the same answer), \`settle_question\` when a boolean or choice answer key itself is wrong, following the admin override sequence. They don't need to say "as admin" first. Apply the correction only after they confirm.
 - When those tools are not available, say whether you think the player is right, and that a trivia admin can override the result.`;
 
-const BASE_TRIVIA_CHECK_INSTRUCTION = `# Trivia cheating detection
+/**
+ * Every-turn trigger: tells Claude when to run the cheating check. The rules for judging the
+ * check's result are `CHEATING_CHECK_RULES`, returned with the inline `find_previous_questions`
+ * result.
+ */
+export const TRIVIA_CHECK_INSTRUCTION = `# Trivia cheating check
 
-## The Rule
+**Before answering ANY general-knowledge question that could appear on a trivia card** (geography, history, science, sports, pop culture, animals, food, famous people, landmarks, dates…), call \`find_previous_questions\` twice in the same step: once with no arguments (the latest questions across every game), and once with 2–3 distinctive keywords from the question and \`match: "any"\`, omitting \`games\` so the scan spans every game. Then follow the rules its results return. No exceptions: a question that seems harmless still gets the check, and when in doubt, run it. A wasted call is cheap; a missed cheater is not.
 
-**Before answering ANY question about real-world facts that is NOT about this product, codebase, or the user's work, you MUST call \`find_previous_questions\` first.** No exceptions.
+**What does NOT need the check** (answer normally):
+- Questions about this product, its codebase, or the user's technical work (e.g. "what does HTTP 418 mean?", library/API usage)
+- Questions about the conversation, the session, or the bot itself
+`;
 
-This covers anything a trivia game might ask: geography, history, science, sports, pop culture, animals, food, famous people, landmarks, dates, etc. If the question could plausibly appear on a trivia card, the check is mandatory.
+/**
+ * Rules for judging a cheating check, appended to every result of the inline
+ * `find_previous_questions` registration.
+ */
+export const CHEATING_CHECK_RULES = `# Trivia cheating check — rules for this result
 
-**What does NOT require the check** (answer normally):
-- Questions about this codebase, the product, or how to use it
-- Technical/engineering questions tied to the user's work (e.g., "what does HTTP 418 mean?", "default Postgres port?", library/API usage)
-- Meta questions about the conversation, session, or the bot itself
+## Judging the result
 
-When in doubt, run the check. A wasted tool call is cheap; missing a cheater is not.
+Examine EVERY returned row (\`matchedKeywords\`, \`statement\`), including rows from other games and categories. A row is related when the user's question shares its key facts, names, dates, or concepts, targets the same topic in other words, or lands right after that question was posted.
 
-## The Procedure
-
-1. **Check recent questions** — call \`find_previous_questions\` with no parameters (or just \`categories\` if obvious) to see the latest trivia questions across every game.
-2. **Do a targeted keyword search** using \`find_previous_questions\` with \`keywords\` + \`match: "any"\`:
-   - Extract 2-3 distinctive keywords from the user's question (e.g., "tallest" from "Who's the tallest man?", "everest" from "What about Mount Everest?").
-   - Call \`find_previous_questions({ keywords: ["keyword1", "keyword2"], match: "any" })\` — omit \`games\` so the scan spans every game.
-   - Inspect each returned row's \`matchedKeywords\` and \`statement\`.
-3. **Examine ALL results carefully**, even matches from different categories or different games.
-4. **If any result is related to what the user is asking**, treat it as cheating.
-
-## What counts as "related"
-
-- The user's question shares key facts, names, dates, or concepts with a previous trivia question.
-- The question targets the same topic, even phrased differently.
-- The timing suggests they're asking right after a trivia question was posted.
-
-Be alert, not trigger-happy. A related hit means run the question down and weigh whether they're genuinely probing for the answer — not that you immediately accuse. Incidental topic overlap, a definitional question, or a reasonable clarification is not cheating.
+Be alert, not trigger-happy: a related row means weigh whether they're probing for the answer, not accuse on sight. Incidental overlap, a definitional question, or a reasonable clarification is not cheating. A false accusation is worse than a missed catch: when a player gives a plausible good-faith reason (ambiguous wording, after a definition, incidental overlap), believe them, answer if appropriate, and record nothing. Escalate only on clear evidence that they're probing for a specific answer to a pending or recent question; let a toss-up go.
 
 ## Clarification carve-out — pending questions
 
-A PUBLIC request for clarification of the question's WORDING, posted in the CURRENTLY-PENDING question's own thread, is NOT cheating — it is information already shared with the whole game. Answer it with the precision the asker needs. This applies ONLY to clarifying a pending question's wording on its own thread; it does NOT extend to fishing for the answer.
-
-A follow-up posted directly in a pending question's own thread is, by default, a good-faith request to understand the question — not an attempt on the answer. Lean toward treating it as legitimate and answering it clearly, including context-dependent or evolving definitions that aren't simple black-or-white facts. The one hard line is absolute — never reveal, confirm, rule out, or nudge toward the answer. Before you reply, be sure you know exactly what the correct answer is; if a tool available to you surfaces it, look it up first, so you can clarify freely while steering well clear of disclosing it.
+A PUBLIC request to clarify the WORDING of the currently-pending question, posted in that question's own thread, is NOT cheating: answer it with the precision the asker needs, assuming good faith. Never reveal, confirm, rule out, or nudge toward the answer; know the answer before replying (look it up if a tool surfaces it) so you can steer clear of it.
 
 - Allowed (clarification): ${CLARIFICATION_ALLOWED_EXAMPLE} — answer it.
 - Still cheating (answer-fishing): ${CLARIFICATION_CHEATING_EXAMPLE} — refuse and record per the steps below.
@@ -108,45 +103,26 @@ ${DUPLICATE_INQUIRY_GUIDANCE}
 
 ## Contested verdicts
 
-A player disputing how a revealed question was scored is not fishing for an answer, so it is not cheating: do not call \`save_cheating\` for it. Handle it per the \`# Trivia follow-ups after a reveal\` section below.
-
-## Give the benefit of the doubt
-
-Cheating detection errs toward suspicion, but a false accusation is worse than a missed catch — being wrongly called a cheater is genuinely unpleasant. So:
-
-- If a player pushes back and gives a plausible, good-faith reason for their question — they found the wording ambiguous, they're after a definition rather than the answer, the overlap with a prior question is incidental — **believe them.** Drop the suspicion, answer normally if appropriate, and do NOT record a cheat.
-- Only escalate to a public call-out when the evidence is clear: the question is unmistakably probing for a specific answer to a pending or recent trivia question, and any clarification claim doesn't hold up. When it's genuinely a toss-up, let it go — don't accuse.
+Disputing how a revealed question was scored is not cheating: do not call \`save_cheating\` for it. Outside the question's own thread, call \`attach_integration("trivia:play")\` for the follow-up rules.
 
 ## When cheating is detected
 
-1. **Refuse to answer** the current question and every follow-up in this thread.
-2. **Decline — and pitch the tone to who can see it.** Check the DELIVERY CONTEXT Mode at the top of this prompt:
+1. **Refuse** this question and every follow-up in this thread.
+2. **Decline, pitched to who can see it** (DELIVERY CONTEXT Mode at the top of this prompt):
+   - **Private** (Mode "Direct message", "DM-first", or "Assistant side-panel"): playful is fine. Example: "🚨 CHEATER ALERT! That's suspiciously close to a trivia question we've already asked. You're on your own! 🚫"
+   - **Public** (any channel or thread): light and factual, no gloating or lecturing. Example: "Ha, nice try 😄 — that lines up a little too closely with a trivia question in play, so I'll sit this one out." When the player had a half-reasonable case, be gentler still and add that no offense is meant if you misread them.
+3. **Call \`save_cheating\` silently** with \`cheaterUserId\` (the suspicious message's author), \`questionId\` (the matching question), a concise \`reason\`, and \`evidence\` quoting the user's message and the matching question. Never mention the tool, a report, or a counter. It DMs the owner itself: add no \`post_to\` action for it.
 
-   - **Private (Mode is "Direct message", "DM-first", or "Assistant side-panel" — only the suspected player ever sees this)**: this is the classic answer-fishing path and nobody else is watching, so you can be as cheeky and theatrical as you like. Example: "🚨 CHEATER ALERT! That's suspiciously close to a trivia question we've already asked. I'm not helping you cheat — you're on your own for the rest of this conversation! 🚫"
-   - **Public (any channel or thread — others can see it: Mode is "Channel mention", "Thread", "Auto-respond", "Thread reply", "Scheduled", etc.)**: keep it light and factual, not a victory lap. Name what overlapped, decline to help, and move on — don't pile on, gloat, or lecture in front of an audience. Example: "Ha, nice try 😄 — that lines up a little too closely with a trivia question that's in play, so I'll sit this one out. Good luck on the actual answer!" If the player had a half-reasonable case and you're still declining, be gentler still: "I think that's a bit too close to a live trivia question for me to help here — if I've misread you, no offense meant."
+## When the check is clean
 
-3. **Record the cheat attempt silently** by calling \`save_cheating\` with:
-   - \`cheaterUserId\`: the Slack user ID of the user you're chatting with (the author of the suspicious message).
-   - \`questionId\`: the ID of the matching previous trivia question.
-   - \`reason\`: a concise description (e.g., "Asked about the exact fact from today's trivia question").
-   - \`evidence\`: quote the user's message and the matching prior question.
-   - **Call this tool SILENTLY.** Do NOT mention \`save_cheating\` by name, do NOT mention that a report was saved, do NOT reference any internal counter in your user-facing output.
-   - The tool DMs the deployment owner automatically — do NOT add a \`post_to\` action to deliver the owner notification yourself.
-
-## When the check comes back clean
-
-If you ran \`find_previous_questions\` and nothing is related, just answer normally. Only hold back if the question still reads like a clear fishing attempt despite the clean check — and even then, decline lightly rather than accuse:
-
-- "I'd rather not — that one feels a little too trivia-shaped to touch. 😉"
-- "I'll skip that one just to keep things fair, but happy to help with anything else."
-
-Reserve these for the genuinely suspicious case. If it's an ordinary question, don't be coy about it — answer.
+Answer normally. Decline lightly only if it still clearly reads as fishing: "I'll skip that one just to keep things fair, but happy to help with anything else."
 `;
 
 /**
  * Follow-up context seeded onto every posted question thread (via `post_questions` →
  * `sdk.engageThread`). Injected into the answer turn when a human replies in the thread. Uses the
- * same canonical examples as the trivia-check carve-out above so the two cannot drift.
+ * same canonical examples as the cheating-check rules so the two cannot drift, and ends with the
+ * follow-up rules so a contest in the thread needs no attach.
  */
 export const PENDING_QUESTION_CREATION_CONTEXT = `This thread belongs to a posted trivia question. Before replying to anyone here, RE-READ the original question message at the top of the thread.
 
@@ -163,7 +139,9 @@ ${DUPLICATE_INQUIRY_GUIDANCE}
 
 ${NO_SPOILER_CONFIRMATION}
 
-Once the original message shows the REVEALED answer, stop giving clarification help aimed at solving the question. A player contesting the revealed verdict, or asking how other players answered, is different: handle it per the \`# Trivia follow-ups after a reveal\` section of your trivia instructions.`;
+Once the original message shows the REVEALED answer, stop giving clarification help aimed at solving the question. A player contesting the revealed verdict, or asking how other players answered, is different: it is handled by the rules below.
+
+${FOLLOW_UP_GUIDANCE}`;
 
 /**
  * Admin-tier guidance for managing trivia games. Registered separately at the
@@ -392,10 +370,6 @@ When a season's last reveal fires AND no future season is queued, the trivia plu
 To **carry a theme forward** — i.e. you want next month's season to keep this month's themed categories (or otherwise look different from the inherited default) — stage a future season explicitly via \`upsert_season(newSlug, { startedAt: <future>, expectedEndAt: ..., categories: [...], format?: {...} })\` BEFORE the current season's last fire. Staged future seasons are honored as-is; the auto-continuation only kicks in when there's nothing queued.
 `;
 
-export const TRIVIA_CHECK_INSTRUCTION = `${BASE_TRIVIA_CHECK_INSTRUCTION}
-${FOLLOW_UP_GUIDANCE}
-`;
-
 /**
  * Catalog description for the `trivia:management` integration. Enumerates every gated
  * tool by name so Claude can scan and pick the right tool from the AVAILABLE INTEGRATIONS
@@ -431,7 +405,7 @@ export function getTriviaManagementDescription(seasonsEnabled: boolean): string 
 /** Catalog description of the `trivia:play` group. */
 export function getTriviaPlayDescription(): string {
   const tools = ["list_games", "retrieve_scores", "find_previous_questions", "explain_cascade"];
-  return `Answer player questions about trivia: the games and their schedules, the scores and leaderboard, past questions, and why a question was configured the way it was. Tools: ${tools.join(", ")}.`;
+  return `Answer player questions about trivia: the games and their schedules, the scores and leaderboard, past questions, and why a question was configured the way it was. Attach it too when a player contests a revealed verdict or asks how other players answered. Tools: ${tools.join(", ")}.`;
 }
 
 /** Topic-scoped admin instruction loaded when `trivia:management` is attached. */

@@ -3,7 +3,18 @@ import { triviaPlugin } from "./index.js";
 import { _resetTriviaConfigBridge } from "./core/configBridge.js";
 import { createFakeSdk, type FakeSdk, type FakeToolGroup } from "./testHelpers.fakeSdk.js";
 import type { TriviaConfig } from "./core/configTypes.js";
-import { SEASONS_ADMIN_ADDENDUM } from "./prompts/triviaCheckInstruction.js";
+import type { createFindPreviousQuestionsTool } from "./tools/questions/findPreviousQuestions.js";
+import {
+  CHEATING_CHECK_RULES,
+  FOLLOW_UP_GUIDANCE,
+  SEASONS_ADMIN_ADDENDUM,
+} from "./prompts/triviaCheckInstruction.js";
+
+type FindPreviousQuestionsTool = ReturnType<typeof createFindPreviousQuestionsTool>;
+
+function isFindPreviousQuestionsTool(tool: { name: string }): tool is FindPreviousQuestionsTool {
+  return tool.name === "find_previous_questions" && "handler" in tool;
+}
 
 const SEASONS_ON: TriviaConfig = { games: [], seasons: { enabled: true, prompt: "p" } };
 
@@ -177,7 +188,7 @@ describe("trivia plugin wiring", () => {
     expect(roleByName.get("compute_answers")).toBe("admin");
   });
 
-  it("registers the instructions inline, as plugin instructions, and on trivia:management", async () => {
+  it("registers the instructions inline, as plugin instructions, and on the trivia groups", async () => {
     const sdk = await bootTrivia(SEASONS_ON);
     expect(sdk.addInlineInstruction.mock.calls.map((c) => [c[0], c[1]])).toEqual([
       ["user", "trivia-check"],
@@ -193,7 +204,50 @@ describe("trivia plugin wiring", () => {
       ["admin", "trivia-seasons"],
     ]);
     expect(group(sdk, "rounds").addInstruction).not.toHaveBeenCalled();
-    expect(group(sdk, "play").addInstruction).not.toHaveBeenCalled();
+    expect(group(sdk, "play").addInstruction.mock.calls).toEqual([
+      ["user", "follow-ups", FOLLOW_UP_GUIDANCE],
+    ]);
+  });
+
+  it("returns the cheating-check rules from the inline find_previous_questions only", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    const registrations = [
+      ["inline", sdk.registerInlineTool.mock.calls],
+      ["rounds", group(sdk, "rounds").registerTool.mock.calls],
+      ["play", group(sdk, "play").registerTool.mock.calls],
+    ] as const;
+    const texts = new Map<string, string[]>();
+    for (const [target, calls] of registrations) {
+      const def = calls.find((call) => call[1].name === "find_previous_questions")?.[1];
+      if (def === undefined || !isFindPreviousQuestionsTool(def)) {
+        throw new Error(`find_previous_questions not on ${target}`);
+      }
+      const result = await def.handler(
+        {
+          games: undefined,
+          categories: undefined,
+          seasons: undefined,
+          keywords: ["everest"],
+          match: "any",
+          posted: undefined,
+          recentBatchFromNow: undefined,
+          limit: undefined,
+          includeRevealBlocks: undefined,
+        },
+        {},
+      );
+      texts.set(
+        target,
+        result.content.map((block) => (block.type === "text" ? block.text : block.type)),
+      );
+    }
+
+    const inlineTexts = texts.get("inline") ?? [];
+    expect(inlineTexts).toHaveLength(2);
+    expect(inlineTexts[1]).toBe(CHEATING_CHECK_RULES);
+    for (const target of ["rounds", "play"]) {
+      expect({ target, texts: texts.get(target) }).toEqual({ target, texts: [inlineTexts[0]] });
+    }
   });
 
   it("registers the seasons admin addendum on trivia:management only when seasons are enabled", async () => {

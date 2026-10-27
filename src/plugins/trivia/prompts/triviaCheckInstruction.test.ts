@@ -1,6 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
+  CHEATING_CHECK_RULES,
   getTriviaManagementDescription,
   getTriviaPlayDescription,
   TRIVIA_MANAGEMENT_INSTRUCTION,
@@ -42,33 +43,31 @@ describe("FOLLOW_UP_GUIDANCE", () => {
   }
 });
 
-describe("trivia-check instruction — cheating and follow-up sections", () => {
+describe("TRIVIA_CHECK_INSTRUCTION — the every-turn trigger", () => {
   const instruction = TRIVIA_CHECK_INSTRUCTION;
 
-  it("has the cheating section before the follow-ups section, both as top-level headings", () => {
-    const lines = instruction.split("\n");
-    const cheatingLine = lines.indexOf("# Trivia cheating detection");
-    const followUpLine = lines.indexOf(FOLLOW_UP_HEADING);
-    assert.ok(cheatingLine >= 0);
-    assert.ok(followUpLine > cheatingLine);
+  it("stays under 1,500 bytes", () => {
+    assert.ok(Buffer.byteLength(instruction, "utf8") < 1500);
   });
 
-  it("contains FOLLOW_UP_GUIDANCE exactly once", () => {
-    assert.equal(instruction.split(FOLLOW_UP_GUIDANCE).length - 1, 1);
+  it("directs a latest-questions call and a keyword call, then following their rules", () => {
+    assert.ok(instruction.startsWith("# Trivia cheating check\n"));
+    assert.ok(instruction.includes("`find_previous_questions`"));
+    assert.match(instruction, /once with no arguments \(the latest questions across every game\)/);
+    assert.ok(instruction.includes('`match: "any"`'));
+    assert.match(instruction, /follow the rules its results return/);
+    assert.match(instruction, /No exceptions/);
   });
 
-  it("keeps contest rules out of the cheating section and points to the follow-ups section", () => {
-    const cheatingSection = instruction.slice(0, instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`));
-    assert.ok(!cheatingSection.includes("Evaluate every turn fresh"));
-    assert.ok(
-      cheatingSection.includes(
-        "Handle it per the `# Trivia follow-ups after a reveal` section below.",
-      ),
-    );
+  it("names what does not need the check", () => {
+    assert.match(instruction, /What does NOT need the check/);
+    assert.match(instruction, /codebase/);
+    assert.match(instruction, /the conversation, the session, or the bot itself/);
   });
 
-  it("ends with the follow-ups section", () => {
-    assert.ok(instruction.trimEnd().endsWith(FOLLOW_UP_GUIDANCE));
+  it("does not carry the follow-ups section", () => {
+    assert.ok(!instruction.includes(FOLLOW_UP_GUIDANCE));
+    assert.ok(!instruction.includes(FOLLOW_UP_HEADING));
   });
 
   it("carries no admin season-management guidance", () => {
@@ -76,24 +75,47 @@ describe("trivia-check instruction — cheating and follow-up sections", () => {
     assert.ok(!instruction.includes("upsert_season"));
     assert.ok(!instruction.includes("delete_season"));
   });
+});
 
-  it("TRIVIA_CHECK_INSTRUCTION carries the follow-ups section", () => {
-    assert.ok(TRIVIA_CHECK_INSTRUCTION.includes(FOLLOW_UP_GUIDANCE));
+describe("CHEATING_CHECK_RULES", () => {
+  it("starts with its own heading", () => {
+    assert.ok(CHEATING_CHECK_RULES.startsWith("# Trivia cheating check — rules for this result\n"));
+  });
+
+  it("carries both carve-outs", () => {
+    assert.ok(CHEATING_CHECK_RULES.includes(CLARIFICATION_ALLOWED_EXAMPLE));
+    assert.ok(CHEATING_CHECK_RULES.includes(CLARIFICATION_CHEATING_EXAMPLE));
+    assert.ok(CHEATING_CHECK_RULES.includes(DUPLICATE_INQUIRY_GUIDANCE));
+  });
+
+  it("records a detected attempt silently with save_cheating and adds no post_to", () => {
+    assert.ok(CHEATING_CHECK_RULES.includes("`save_cheating`"));
+    assert.match(CHEATING_CHECK_RULES, /add no `post_to`/);
+    assert.doesNotMatch(CHEATING_CHECK_RULES, /add a `post_to`/);
+  });
+
+  it("sends contests elsewhere to trivia:play, not to save_cheating", () => {
+    assert.match(CHEATING_CHECK_RULES, /attach_integration\("trivia:play"\)/);
+    assert.match(CHEATING_CHECK_RULES, /not cheating: do not call `save_cheating`/);
+    assert.ok(!CHEATING_CHECK_RULES.includes(FOLLOW_UP_GUIDANCE));
+  });
+
+  it("pitches the decline to the delivery mode", () => {
+    assert.match(CHEATING_CHECK_RULES, /\*\*Private\*\*.*playful is fine/);
+    assert.match(CHEATING_CHECK_RULES, /\*\*Public\*\*.*light and factual, no gloating/);
+  });
+
+  it("gives a plausible good-faith reason the benefit of the doubt", () => {
+    assert.match(CHEATING_CHECK_RULES, /A false accusation is worse than a missed catch/);
+    assert.match(CHEATING_CHECK_RULES, /believe them/);
   });
 });
 
 describe("pending-question context — post-reveal follow-ups", () => {
-  it("points to the follow-ups section of the trivia instructions", () => {
-    assert.ok(
-      PENDING_QUESTION_CREATION_CONTEXT.includes(
-        "per the `# Trivia follow-ups after a reveal` section of your trivia instructions",
-      ),
-    );
-  });
-
-  it("does not embed the follow-up guidance", () => {
-    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes(FOLLOW_UP_GUIDANCE));
-    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes("Evaluate every turn fresh"));
+  it("embeds the follow-up guidance in place of a pointer", () => {
+    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(FOLLOW_UP_GUIDANCE));
+    assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes("it is handled by the rules below."));
+    assert.ok(!PENDING_QUESTION_CREATION_CONTEXT.includes("of your trivia instructions"));
   });
 
   it("still carries the clarification examples", () => {
@@ -107,8 +129,8 @@ describe("pending-question context — post-reveal follow-ups", () => {
 });
 
 describe("duplicate-question inquiry carve-out", () => {
-  it("is carried by both the trivia-check instruction and the pending-question context", () => {
-    assert.ok(TRIVIA_CHECK_INSTRUCTION.includes(DUPLICATE_INQUIRY_GUIDANCE));
+  it("is carried by both the cheating-check rules and the pending-question context", () => {
+    assert.ok(CHEATING_CHECK_RULES.includes(DUPLICATE_INQUIRY_GUIDANCE));
     assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(DUPLICATE_INQUIRY_GUIDANCE));
   });
 
@@ -157,10 +179,10 @@ describe("no-spoiler confirmation for on-demand questions", () => {
 });
 
 describe("clarification carve-out (anti-cheat ⇄ creation context consistency)", () => {
-  it("the trivia-check instruction carves out pending-question clarifications", () => {
-    assert.match(TRIVIA_CHECK_INSTRUCTION, /Clarification carve-out/i);
-    assert.ok(TRIVIA_CHECK_INSTRUCTION.includes(CLARIFICATION_ALLOWED_EXAMPLE));
-    assert.ok(TRIVIA_CHECK_INSTRUCTION.includes(CLARIFICATION_CHEATING_EXAMPLE));
+  it("the cheating-check rules carve out pending-question clarifications", () => {
+    assert.match(CHEATING_CHECK_RULES, /Clarification carve-out/i);
+    assert.ok(CHEATING_CHECK_RULES.includes(CLARIFICATION_ALLOWED_EXAMPLE));
+    assert.ok(CHEATING_CHECK_RULES.includes(CLARIFICATION_CHEATING_EXAMPLE));
   });
 
   it("the posted-question creation context uses the SAME canonical examples (cannot drift)", () => {
@@ -280,6 +302,11 @@ describe("getTriviaPlayDescription", () => {
       assert.ok(getTriviaPlayDescription().includes(name));
     });
   }
+
+  it("names contesting a revealed verdict and asking how other players answered", () => {
+    assert.match(getTriviaPlayDescription(), /contests a revealed verdict/);
+    assert.match(getTriviaPlayDescription(), /asks how other players answered/);
+  });
 });
 
 describe("TRIVIA_MANAGEMENT_INSTRUCTION — correcting an already-posted batch", () => {

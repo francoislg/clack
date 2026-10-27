@@ -53,6 +53,23 @@ describe("buildSkillPacksCatalog", () => {
     assert.ok(/call list_skill_pack_skills first/i.test(out));
   });
 
+  it("tells Claude to fall back to load_skill when Skill() reports an unknown skill", () => {
+    const out = buildSkillPacksCatalog({
+      x: { lazyLoad: true, description: "X pack" },
+    });
+    assert.ok(
+      out.includes(
+        'These pack skills are not Skill("<name>") names — if Skill("<name>") reports an unknown skill, check these packs and try load_skill("<pack>", "<name>") before giving up.',
+      ),
+    );
+  });
+
+  it("omits the Skill() fallback line when no lazy pack is listed", () => {
+    const out = buildSkillPacksCatalog(undefined, [{ slug: "copy-improver", description: "X" }]);
+    assert.ok(out.includes("USER SKILLS"));
+    assert.ok(!out.includes('These pack skills are not Skill("<name>") names'));
+  });
+
   describe("user skills subsection", () => {
     it("renders USER SKILLS subsection alongside lazy packs", () => {
       const out = buildSkillPacksCatalog({ x: { lazyLoad: true, description: "X pack" } }, [

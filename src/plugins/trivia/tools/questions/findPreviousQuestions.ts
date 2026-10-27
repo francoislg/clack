@@ -95,10 +95,24 @@ function toSearchResult(
   return { ...result, ...handler.buildSearchResult(q) };
 }
 
+interface FindPreviousQuestionsOptions {
+  /** Text appended as an extra content block to every result, errors included. */
+  resultGuidance?: string;
+}
+
+type ToolTextResult = { content: { type: "text"; text: string }[]; isError?: true };
+
 export function createFindPreviousQuestionsTool(
   data: TriviaDataLayer,
   getGamesFn: GetGamesFn = defaultGetGames,
+  options: FindPreviousQuestionsOptions = {},
 ) {
+  const { resultGuidance } = options;
+  const withGuidance = <R extends ToolTextResult>(result: R): R =>
+    resultGuidance === undefined
+      ? result
+      : { ...result, content: [...result.content, { type: "text", text: resultGuidance }] };
+
   return tool(
     "find_previous_questions",
     [
@@ -191,7 +205,7 @@ export function createFindPreviousQuestionsTool(
             }
           }
         } catch (err) {
-          return errorResult(err instanceof Error ? err.message : String(err));
+          return withGuidance(errorResult(err instanceof Error ? err.message : String(err)));
         }
         inScopeGames = [...requestedGames];
       } else {
@@ -199,14 +213,16 @@ export function createFindPreviousQuestionsTool(
       }
 
       if (args.recentBatchFromNow !== undefined && requestedGames.length !== 1) {
-        return errorResult(
-          'recentBatchFromNow requires exactly one game; pass `games: ["<name>"]`.',
+        return withGuidance(
+          errorResult('recentBatchFromNow requires exactly one game; pass `games: ["<name>"]`.'),
         );
       }
 
       if (args.recentBatchFromNow !== undefined && args.posted === false) {
-        return errorResult(
-          "`recentBatchFromNow` requires posted questions (postedAt and batchId must be set), but `posted: false` filters those out — the combination would always return empty. Drop `posted: false` or omit `recentBatchFromNow`.",
+        return withGuidance(
+          errorResult(
+            "`recentBatchFromNow` requires posted questions (postedAt and batchId must be set), but `posted: false` filters those out — the combination would always return empty. Drop `posted: false` or omit `recentBatchFromNow`.",
+          ),
         );
       }
 
@@ -362,7 +378,7 @@ export function createFindPreviousQuestionsTool(
 
         const selected = ranked[args.recentBatchFromNow - 1];
         if (!selected) {
-          return textResult({ questions: [], count: 0, total: 0 });
+          return withGuidance(textResult({ questions: [], count: 0, total: 0 }));
         }
 
         const batchQuestions = [...selected.items]
@@ -377,11 +393,13 @@ export function createFindPreviousQuestionsTool(
             ),
           );
 
-        return textResult({
-          questions: batchQuestions,
-          count: batchQuestions.length,
-          total: selected.items.length,
-        });
+        return withGuidance(
+          textResult({
+            questions: batchQuestions,
+            count: batchQuestions.length,
+            total: selected.items.length,
+          }),
+        );
       }
 
       const sorted = filtered
@@ -396,7 +414,9 @@ export function createFindPreviousQuestionsTool(
           ),
         );
 
-      return textResult({ questions: sorted, count: sorted.length, total: filtered.length });
+      return withGuidance(
+        textResult({ questions: sorted, count: sorted.length, total: filtered.length }),
+      );
     },
   );
 }

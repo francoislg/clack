@@ -163,90 +163,6 @@ The Trivia plugin SHALL maintain a `cheats.json` file inside each registered gam
 - **THEN** the plugin creates the file with a one-element array
 - **AND** creates the parent data directory if missing
 
-### Requirement: Owner Notification Driven By Trivia-Check Instruction
-
-The Trivia plugin SHALL NOT itself send Slack messages when a cheat is recorded. Instead, the `trivia-check` instruction (loaded into every session's system prompt — see below) SHALL direct Claude, upon detecting a cheat attempt in an interactive session, to (a) call `save_cheating`, and (b) DM the configured owner via `submit_response` + `post_to`. Scheduled trivia runs are unrelated to cheat detection and do NOT call `save_cheating`.
-
-#### Scenario: Interactive detection triggers owner DM via instruction
-
-- **WHEN** Claude, following `trivia-check` guidance, determines a user is attempting to extract trivia answers
-- **THEN** Claude calls `save_cheating` with the required arguments
-- **AND** issues a playful refusal to the user
-- **AND** DMs the configured owner a cheat-alert via `submit_response` with a `post_to` action (channel = owner user ID, auto = true)
-
-#### Scenario: Scheduled runs do not invoke save_cheating
-
-- **WHEN** the scheduled `process_responses` run executes
-- **THEN** it does NOT call `save_cheating`
-- **AND** its prompt does NOT include cheat-detection steps or owner-DM directives
-
-#### Scenario: Plugin SDK remains free of messaging primitives
-
-- **WHEN** the plugin records a cheat
-- **THEN** it does not invoke any Slack API directly
-- **AND** the `ClackSdk` interface exposed to plugins provides no messaging methods
-
-### Requirement: Trivia-Check Instruction Ships With Plugin
-
-The Trivia plugin SHALL register a `trivia-check` inline instruction via `sdk.addInlineInstruction("user", "trivia-check", ...)` so that every session (any role) has cheating-detection guidance loaded in its system prompt. The instruction SHALL include a **clarification carve-out** and SHALL reference the `data/configuration/user/trivia-check.md` override pattern; the plugin's shipped content serves only as the default layer.
-
-#### Scenario: Instruction directs the detection steps
-
-- **WHEN** the instruction content is read
-- **THEN** it directs Claude to (1) call the inline `find_previous_questions` before answering any fact-seeking request that could relate to a past trivia question
-- **AND** (2) treat matches as cheating: refuse to answer further in the thread, call `save_cheating` (an inline tool, `mcp__trivia__save_cheating`) with the cheater's user ID, the related question ID, a concise `reason`, and quoted `evidence`
-- **AND** (3) after calling `save_cheating`, DM the configured owner a formatted cheat-alert via `submit_response` with a `post_to` action (`channel: <owner-user-id>`, `auto: true`)
-- **AND** (4) call the user out with a playful refusal message
-
-#### Scenario: Clarification carve-out scope and examples
-
-- **WHEN** the carve-out is read
-- **THEN** it states that a PUBLIC request for more detail about the CURRENTLY-PENDING question, posted in that question's OWN thread, is legitimate and SHALL be answered — such a request is public information already shared with the whole game, not an attempt to extract a hidden answer
-- **AND** it is scoped to the pending question's own thread only, and does NOT extend to fishing for the answer itself
-- **AND** it includes one allowed example — Allowed (clarification): for the pending question "What is the largest country in South America?", a player asks "do you mean by area or by population?" — answer it
-- **AND** one still-cheating example — Still cheating (answer-fishing): for that same pending question, a player asks "is it Brazil?" (or otherwise probes for the specific answer) — refuse and record per the steps above
-
-#### Scenario: Examples match the posting context
-
-- **WHEN** the carve-out examples are compared with the clarification follow-up context that `trivia-question-posting` attaches to a posted question thread
-- **THEN** they match, so the two cannot drift
-
-#### Scenario: Override pattern lets admins customize
-
-- **WHEN** admins customize the instruction per deployment
-- **THEN** the `data/configuration/user/trivia-check.md` override pattern lets them change the wording or the owner ID via the cascading config resolver
-
-#### Scenario: Plugin registers trivia-check as a user-tier instruction
-
-- **WHEN** the trivia plugin loads
-- **THEN** the SDK records an inline instruction with role `user` and filename `trivia__trivia-check.md` (plugin-prefixed)
-- **AND** the content appears in the virtual defaults layer of the cascading config resolver
-
-#### Scenario: User configuration override takes precedence
-
-- **GIVEN** `data/configuration/user/trivia-check.md` exists with custom content
-- **WHEN** a session resolves its `user`-tier instructions
-- **THEN** the user-override file wins over the plugin-shipped default (standard cascading resolver behavior)
-
-#### Scenario: Instruction invokes save_cheating on detection
-
-- **WHEN** Claude, following trivia-check guidance, determines a user is cheating
-- **THEN** it calls `save_cheating` with the required arguments before issuing any user-facing refusal
-- **AND** subsequently DMs the configured owner via `submit_response` + `post_to`
-
-#### Scenario: Clarification on a pending question is answered, not flagged
-
-- **GIVEN** a pending trivia question's own thread
-- **WHEN** a player publicly asks for clarification of the question's wording (e.g. "do you mean by area or by population?")
-- **THEN** Clack answers the clarification
-- **AND** does not call `save_cheating` for that message
-
-#### Scenario: Answer-fishing in the same thread is still cheating
-
-- **GIVEN** the same pending question thread
-- **WHEN** a player probes for the specific answer (e.g. "is it Brazil?")
-- **THEN** Clack refuses and records the cheat per the detection steps
-
 ### Requirement: `remove_cheat` admin tool removes a report and decrements the counter
 
 The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` role and registered on the `trivia:management` on-demand group (`mcp__trivia_management__remove_cheat`), that removes cheat report(s) from a game's `cheats.json` and reverses their effect on the global cumulative `cheatAttempts` counter. Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owner DM).
@@ -339,21 +255,80 @@ Any MCP tool that exposes the contents of any game's `cheats.json` — directly 
 - **THEN** the deployment owner DM is delivered as before
 - **AND** no role gate on read tooling is applied to that DM (it is a server-initiated message, not a tool result)
 
-### Requirement: Trivia-Check Instruction Carries Contest Guidance
+### Requirement: save_cheating notifies the owner
 
-The `trivia-check` instruction SHALL carry the follow-ups section defined by `trivia-verdict-contests` as its own top-level section, after and separate from the cheating-detection section, so a contest raised anywhere is handled the same way. The cheating-detection section SHALL state that disputing a revealed verdict is not cheating, point to the follow-ups section, and SHALL NOT lead to `save_cheating`.
+The Trivia plugin SHALL notify the configured owner of a recorded cheat from the `save_cheating` tool itself. The cheating-check rules SHALL direct Claude to call `save_cheating` silently on a detected cheat attempt in an interactive session and SHALL NOT direct it to add a `post_to` action for the owner. Scheduled trivia runs are unrelated to cheat detection and do NOT call `save_cheating`.
 
-#### Scenario: Instruction embeds the shared contest guidance
-- **WHEN** the trivia plugin registers the `trivia-check` instruction
-- **THEN** its content has a cheating-detection top-level section and a separate follow-ups top-level section carrying the follow-ups text
-- **AND** the follow-ups section is not nested under the cheating-detection section
+#### Scenario: Interactive detection records and notifies through the tool
 
-#### Scenario: Cheating rules point to the follow-ups section
-- **WHEN** the cheating-detection section is read
-- **THEN** it states that disputing a revealed verdict is not cheating and refers to the follow-ups section
+- **WHEN** Claude, following the cheating-check rules, determines a user is attempting to extract trivia answers
+- **THEN** Claude calls `save_cheating` with the required arguments
+- **AND** declines to help the user
+- **AND** adds no `post_to` action addressed to the owner
+
+#### Scenario: Scheduled runs do not invoke save_cheating
+
+- **WHEN** a scheduled trivia run executes
+- **THEN** it does NOT call `save_cheating`
+- **AND** its prompt does NOT include cheat-detection steps
+
+### Requirement: Trivia-check instruction is a trigger
+
+The Trivia plugin SHALL register a `trivia-check` inline instruction via `sdk.addInlineInstruction("user", "trivia-check", ...)` that every session loads. It SHALL be a short trigger directing Claude, before answering any general-knowledge question that could appear on a trivia card, to call the inline `find_previous_questions` with distinctive keywords and to follow the rules returned in its result. Admins override it at `data/configuration/user/trivia-check.md`.
+
+#### Scenario: Instruction is a trigger
+
+- **WHEN** the instruction content is read
+- **THEN** it directs Claude to call `find_previous_questions` with keywords before answering a general-knowledge question, with no exception for questions that seem harmless
+- **AND** to make, in the same step, a call with no arguments that returns the latest questions across every game
+- **AND** it names what does not need the check: questions about the product, the codebase, the user's technical work, or the conversation itself
+- **AND** it directs Claude to follow the rules the tool's result returns
+
+#### Scenario: Instruction stays small
+
+- **WHEN** the plugin registers the instruction
+- **THEN** its content is under 1,500 bytes
+
+#### Scenario: Plugin registers trivia-check as a user-tier instruction
+
+- **WHEN** the trivia plugin loads
+- **THEN** the SDK records an inline instruction with role `user` and filename `trivia__trivia-check.md`
+
+#### Scenario: User configuration override takes precedence
+
+- **GIVEN** `data/configuration/user/trivia-check.md` exists with custom content
+- **WHEN** a session resolves its `user`-tier instructions
+- **THEN** the override wins over the plugin-shipped default
+
+### Requirement: Cheating-check rules
+
+The Trivia plugin SHALL define one cheating-check rules text, returned with the inline `find_previous_questions` result. It SHALL tell Claude how to judge whether a returned question is related, the clarification and duplicate-inquiry carve-outs, to give a plausible good-faith reason the benefit of the doubt, how to decline by delivery mode, and to call `save_cheating` silently on a detected attempt.
+
+#### Scenario: Clarification carve-out scope and examples
+
+- **WHEN** the rules are read
+- **THEN** they state that a public request to clarify the wording of the currently-pending question, posted in that question's own thread, is answered and is not cheating
+- **AND** they include the allowed example ("do you mean by area or by population?" for "What is the largest country in South America?") and the still-cheating example ("is it Brazil?")
+
+#### Scenario: Examples match the posting context
+
+- **WHEN** the carve-out examples are compared with those in the question-thread creation context
+- **THEN** they match, so the two cannot drift
 
 #### Scenario: Contesting a revealed verdict is not cheating
 
-- **GIVEN** a revealed trivia question
-- **WHEN** a player @mentions Clack to contest their verdict on it
-- **THEN** Clack evaluates the contest and does not call `save_cheating` for that message
+- **WHEN** the rules are read
+- **THEN** they state that disputing a revealed verdict is not cheating and does not lead to `save_cheating`
+- **AND** they direct Claude, outside the question's own thread, to attach `trivia:play` for the follow-up rules
+
+#### Scenario: Decline pitched to the audience
+
+- **WHEN** the rules describe declining a detected attempt
+- **THEN** a private delivery mode (direct message, DM-first, assistant side panel) allows a playful refusal
+- **AND** a public mode calls for a light, factual decline with no gloating
+
+#### Scenario: Clarification on a pending question is answered, not flagged
+
+- **GIVEN** a pending trivia question's own thread
+- **WHEN** a player publicly asks for clarification of the question's wording
+- **THEN** Clack answers the clarification and does not call `save_cheating`

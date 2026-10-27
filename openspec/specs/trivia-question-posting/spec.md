@@ -990,7 +990,7 @@ When `post_questions` posts a question message, it SHALL engage that message's t
 
 ### Requirement: Question-thread creationContext guides replies by question state
 
-The question thread's `creationContext` SHALL instruct Clack, on each human reply in the thread, to re-read the ORIGINAL question message before responding and to answer according to whether that message still shows the question as pending or shows the revealed answer. For a revealed question, it SHALL refer Clack to the follow-ups section of the `trivia-check` instruction.
+The question thread's `creationContext` SHALL instruct Clack, on each human reply in the thread, to re-read the ORIGINAL question message before responding and to answer according to whether that message still shows the question as pending or shows the revealed answer. It SHALL embed the follow-ups section defined by `trivia-verdict-contests`, which governs a revealed question.
 
 #### Scenario: Pending question leans toward clarification
 
@@ -1004,7 +1004,12 @@ The question thread's `creationContext` SHALL instruct Clack, on each human repl
 - **GIVEN** the original message shows the revealed answer
 - **WHEN** a human replies in the thread
 - **THEN** the `creationContext` directs Clack to stop giving clarification help aimed at answering the question
-- **AND** to keep discussing and evaluating the revealed verdict when a player contests it, per the follow-ups section of `trivia-check`
+- **AND** to keep discussing and evaluating the revealed verdict when a player contests it, per the follow-ups section it embeds
+
+#### Scenario: Follow-ups section is embedded
+
+- **WHEN** `post_questions` engages a posted question's thread
+- **THEN** the `creationContext` it registers contains the follow-ups section text
 
 ### Requirement: Question-thread creationContext matches the cheating-detection carve-out
 
