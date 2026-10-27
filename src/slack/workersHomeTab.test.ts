@@ -9,8 +9,10 @@ import type {
 } from "../workers/index.js";
 import { _setLanguageOverrideForTesting } from "../i18n/t.js";
 import {
+  buildRepoLines,
   buildWorkersSection,
   formatWorkerCounts,
+  WORKERS_MODAL_MAX_BLOCKS,
   type WorkersSectionDeps,
 } from "./workersHomeTab.js";
 
@@ -228,6 +230,7 @@ describe("buildWorkersSection (reusable mode)", () => {
     const [c] = containers(buildWorkersSection(deps));
     expect(c.is_collapsible).toBe(true);
     expect(c.default_collapsed).toBe(true);
+    expect(c.width).toBe("full");
   });
 
   it("expands a quarantined repo with the Discard button inside its children", () => {
@@ -289,7 +292,7 @@ describe("buildWorkersSection (reusable mode)", () => {
     expect(c.subtitle?.text).toBe("🛠️ 3 busy · 📑 2 queued");
   });
 
-  it("caps 14 lines at 10 children, urgent lines first, with a 'more' context", () => {
+  it("caps 14 lines at 10 children, urgent lines first, with a 'View all' overflow", () => {
     const workers = Array.from({ length: 13 }, (_, i) =>
       worker({ id: `worker-${i + 1}`, status: "busy" }),
     );
@@ -298,8 +301,28 @@ describe("buildWorkersSection (reusable mode)", () => {
     const [c] = containers(buildWorkersSection(deps));
     expect(c.child_blocks).toHaveLength(10);
     expect(childText(c.child_blocks[0])).toContain("`worker-q`");
-    expect(childText(c.child_blocks[9])).toBe("…and 5 more");
-    expect(c.child_blocks[9].type).toBe("context");
+    const more = c.child_blocks[9];
+    expect(childText(more)).toBe("…and 5 more");
+    expect(more).toMatchObject({
+      type: "section",
+      accessory: {
+        type: "button",
+        text: { type: "plain_text", text: "View all" },
+        action_id: "clack_workers_view_all",
+        value: "alpha",
+      },
+    });
+  });
+
+  it("caps 11 quarantined workers at 9 lines plus a '2 more' child", () => {
+    const workers = Array.from({ length: 11 }, (_, i) =>
+      worker({ id: `worker-${i + 1}`, status: "quarantined" }),
+    );
+    reusable(repoSnapshot({ quarantined: 11, workers }));
+    const [c] = containers(buildWorkersSection(deps));
+    expect(c.child_blocks).toHaveLength(10);
+    expect(c.child_blocks.slice(0, 9).every((b) => childText(b).includes("worker-"))).toBe(true);
+    expect(childText(c.child_blocks[9])).toBe("…and 2 more");
   });
 
   it("ends with a divider", () => {
@@ -333,5 +356,76 @@ describe("formatWorkerCounts", () => {
     });
     expect(text.length).toBeLessThanOrEqual(150);
     expect(text).toContain("999 idle");
+  });
+
+  it("keeps all six reusable counts at 999 within 150 characters in French", () => {
+    _setLanguageOverrideForTesting("fr");
+    const text = formatWorkerCounts({
+      idle: 999,
+      busy: 999,
+      initializing: 999,
+      quarantined: 999,
+      failed: 999,
+      queued: 999,
+    });
+    expect(text.length).toBeLessThanOrEqual(150);
+    expect(text).toContain("999 inactif(s)");
+  });
+});
+
+describe("buildRepoLines", () => {
+  it("returns every reusable line for the repo, Discard buttons and queued lines included", () => {
+    const workers = Array.from({ length: 11 }, (_, i) =>
+      worker({ id: `worker-${i + 1}`, status: i === 0 ? "quarantined" : "busy" }),
+    );
+    reusable(
+      repoSnapshot({
+        repo: "alpha",
+        workers,
+        queued: [{ sessionId: "sess-1", branch: "feat/q", enqueuedAt: new Date("2026-04-01") }],
+      }),
+      repoSnapshot({ repo: "beta", workers: [worker({ id: "worker-b" })] }),
+    );
+    const lines = buildRepoLines(deps, "alpha");
+    expect(lines).toHaveLength(12);
+    expect(lines[0]).toMatchObject({
+      type: "section",
+      accessory: { action_id: "clack_clear_quarantine", value: "alpha/worker-1" },
+    });
+    expect(JSON.stringify(lines)).toContain("feat/q");
+    expect(JSON.stringify(lines)).not.toContain("worker-b");
+  });
+
+  it("returns only that repo's changes in disposable mode", () => {
+    getActiveWorkers.mockReturnValue([
+      change({ id: "a", repo: "zeta", description: "Z1" }),
+      change({ id: "b", repo: "alpha", description: "A1" }),
+      change({ id: "c", repo: "zeta", description: "Z2" }),
+    ]);
+    const lines = buildRepoLines(deps, "zeta");
+    expect(lines).toHaveLength(2);
+    expect(sectionTexts(lines).join("\n")).toContain("Z1");
+    expect(sectionTexts(lines).join("\n")).toContain("Z2");
+    expect(sectionTexts(lines).join("\n")).not.toContain("A1");
+  });
+
+  it("returns [] for an unknown repo", () => {
+    reusable(repoSnapshot({ repo: "alpha", workers: [worker()] }));
+    expect(buildRepoLines(deps, "nope")).toEqual([]);
+  });
+
+  it("caps 120 lines at the modal limit, ending with a 'not shown' line", () => {
+    const workers = Array.from({ length: 120 }, (_, i) =>
+      worker({ id: `worker-${i + 1}`, status: "busy" }),
+    );
+    reusable(repoSnapshot({ repo: "alpha", workers }));
+    const lines = buildRepoLines(deps, "alpha");
+    expect(lines).toHaveLength(WORKERS_MODAL_MAX_BLOCKS);
+    expect(WORKERS_MODAL_MAX_BLOCKS).toBe(100);
+    const last = lines[lines.length - 1];
+    expect(last).toMatchObject({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: "…and 21 more not shown" }],
+    });
   });
 });

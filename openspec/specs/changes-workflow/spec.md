@@ -433,8 +433,8 @@ The system SHALL provide real-time visibility into change execution progress, in
 #### Scenario: Active workers display
 - **GIVEN** a user with dev role views the Home tab
 - **WHEN** there are active change sessions
-- **THEN** the Home tab shows a "Active Workers" section
-- **AND** each worker shows: status, description, branch, repo, user, and PR link (if available)
+- **THEN** the Home tab Workers section groups them into one collapsible container per repo
+- **AND** each worker line shows: status, description, branch, repo, user, and PR link (if available)
 - **AND** cancelled workers display with a distinct emoji and "Cancelled" label
 
 #### Scenario: Cancellation metadata persisted
@@ -444,10 +444,10 @@ The system SHALL provide real-time visibility into change execution progress, in
 - **AND** status is set to `"cancelled"` (distinct from `"failed"`)
 
 #### Scenario: Pool state visible when reusable folders enabled
-- **GIVEN** `reusableFolders.enabled` is `true` and the viewer is admin or owner
+- **GIVEN** `reusableFolders.enabled` is `true` and the viewer is dev or higher
 - **WHEN** the Home Tab renders
-- **THEN** a "Worker Pool" section is shown listing per-repo slot counts (idle, busy, initializing, quarantined) and queue depth
-- **AND** the disposable-mode Active Workers section is hidden when the pool is enabled
+- **THEN** the Workers section shows one container per repo whose subtitle lists the repo's non-zero slot counts (idle, busy, initializing, quarantined, failed) and queue depth
+- **AND** the disposable-mode active-change lines are not shown when the pool is enabled
 
 ### Requirement: Cancelled Change Status
 

@@ -10,11 +10,16 @@ import type {
 } from "@slack/types";
 import { convertMarkdownToSlack, splitForSlack } from "../claude/formatting.js";
 import type {
+  AuthoredContainerBlock,
   AuthoredRichTextCell,
   AuthoredTableBlock,
   AuthoredTableCell,
   Block,
+  ContainerChildBlock,
+  PreparedBlock,
+  PreparedContainerBlock,
 } from "./blockSchema.js";
+import { toRichTextWithEmoji } from "./richText.js";
 
 const SECTION_TEXT_LIMIT = 3000;
 
@@ -145,6 +150,61 @@ function prepareCarousel(block: CarouselBlock): CarouselBlock {
   return { ...block, elements: block.elements.map(prepareCard) };
 }
 
+/**
+ * Prepare a container for delivery: each child goes through the same per-type
+ * preparation as a top-level block (a section child may split into several),
+ * the mrkdwn `subtitle` is converted to Slack mrkdwn, and the plain-string
+ * `title` is replaced by `rich_text_title` with `:emoji:` tokens rendered.
+ * Every other field passes through unchanged.
+ */
+export function prepareContainer(block: AuthoredContainerBlock): PreparedContainerBlock {
+  const { title, ...rest } = block;
+  const out: PreparedContainerBlock = {
+    ...rest,
+    child_blocks: block.child_blocks.flatMap(prepareChildBlock),
+    rich_text_title: toRichTextWithEmoji(title),
+  };
+  if (block.subtitle) {
+    out.subtitle = { ...block.subtitle, text: convertMarkdownToSlack(block.subtitle.text) };
+  }
+  return out;
+}
+
+function prepareChildBlock(block: ContainerChildBlock): ContainerChildBlock[] {
+  switch (block.type) {
+    case "section":
+      return prepareSection(block);
+    case "context":
+      return [prepareContext(block)];
+    case "divider":
+    case "header":
+    case "image":
+      // No markdown conversion: header uses plain_text, image has no mrkdwn
+      // text fields, and divider has nothing. Shallow-copy preserves any
+      // passthrough optional fields verbatim.
+      return [{ ...block }];
+  }
+}
+
+function prepareBlock(block: Block): PreparedBlock[] {
+  switch (block.type) {
+    case "section":
+    case "context":
+    case "divider":
+    case "header":
+    case "image":
+      return prepareChildBlock(block);
+    case "markdown":
+      return [prepareMarkdown(block)];
+    case "card":
+      return [prepareCard(block)];
+    case "carousel":
+      return [prepareCarousel(block)];
+    case "container":
+      return [prepareContainer(block)];
+  }
+}
+
 // ============================================================================
 // Public API
 // ============================================================================
@@ -153,41 +213,15 @@ function prepareCarousel(block: CarouselBlock): CarouselBlock {
  * Prepare a Claude-authored blocks array for delivery to Slack:
  *   - Convert internal markdown to Slack mrkdwn on schema-known text fields
  *     (section.text of type mrkdwn, context elements of type mrkdwn,
- *     section.fields items of type mrkdwn).
- *   - Split oversize section text (> 3000 chars) into multiple section blocks.
+ *     section.fields items of type mrkdwn, card and container subtitles).
+ *   - Split oversize section text (> 3000 chars) into multiple section blocks,
+ *     inside containers too.
+ *   - Turn a container's `title` into its `rich_text_title`.
  *   - Leave header text (plain_text), image fields, and any passthrough
  *     optional fields (block_id, confirm, accessibility_label, …) untouched.
  *
  * Returns a NEW array — does not mutate the input.
  */
-export function prepareBlocks(blocks: readonly Block[]): Block[] {
-  const out: Block[] = [];
-  for (const block of blocks) {
-    switch (block.type) {
-      case "section":
-        out.push(...prepareSection(block));
-        break;
-      case "context":
-        out.push(prepareContext(block));
-        break;
-      case "markdown":
-        out.push(prepareMarkdown(block));
-        break;
-      case "card":
-        out.push(prepareCard(block));
-        break;
-      case "carousel":
-        out.push(prepareCarousel(block));
-        break;
-      case "divider":
-      case "header":
-      case "image":
-        // No markdown conversion: header uses plain_text, image has no mrkdwn
-        // text fields, and divider has nothing. Shallow-copy preserves any
-        // passthrough optional fields verbatim.
-        out.push({ ...block });
-        break;
-    }
-  }
-  return out;
+export function prepareBlocks(blocks: readonly Block[]): PreparedBlock[] {
+  return blocks.flatMap(prepareBlock);
 }

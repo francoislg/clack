@@ -28,4 +28,4 @@ Rules:
 - Include the message link **only when the tool gave you a permalink.** Some entries have none (scheduled runs have no triggering message, and a pruned session leaves nothing to link to) — omit the link for those rather than guessing at a URL. Never assemble a permalink yourself.
 - When an ID is missing, fall back to the plain display name or channel name. Never invent an ID to make a link.
 
-For full guidance on composing a response as Slack Block Kit blocks (`section`, `header`, `context`, `divider`, `image`, `markdown`, `card`, `carousel`), see `block-kit-formatting.md`. User and channel mentions above work inside any `mrkdwn` text field of a section/context block.
+For full guidance on composing a response as Slack Block Kit blocks (`section`, `header`, `context`, `divider`, `image`, `markdown`, `card`, `carousel`, `container`), see `block-kit-formatting.md`. User and channel mentions above work inside any `mrkdwn` text field of a section/context block.

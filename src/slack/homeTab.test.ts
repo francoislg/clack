@@ -19,6 +19,7 @@ import {
   buildMcpModalView,
   buildPluginsModalView,
   buildStatusModalView,
+  buildWorkersModalView,
   buildHelpSection,
   buildSettingsModal,
   buildUserSelectModal,
@@ -896,6 +897,61 @@ describe("buildConfigurationSection", () => {
       return text.includes("Chat with me");
     });
     assert.equal(chatHint, undefined);
+  });
+});
+
+describe("buildWorkersModalView", () => {
+  beforeEach(() => {
+    setDefaultMocks("member");
+  });
+
+  function depsWithRepo(repo: string): HomeTabDeps {
+    return {
+      ...makeDeps(),
+      getWorkerPoolSnapshot: () => ({
+        reusable: true,
+        byRepo: [
+          {
+            repo,
+            idle: 1,
+            busy: 0,
+            initializing: 0,
+            quarantined: 0,
+            failed: 0,
+            queueDepth: 0,
+            workers: [
+              {
+                id: "worker-7",
+                status: "idle",
+                currentBranch: "feat/x",
+                claimedBy: null,
+                setupComplete: true,
+                setupVersionHash: null,
+                lastUsedAt: new Date("2026-04-01"),
+                createdAt: new Date("2026-04-01"),
+              },
+            ],
+            queued: [],
+          },
+        ],
+      }),
+    };
+  }
+
+  it("is a workers_modal_view modal holding the repo's lines", () => {
+    const view = buildWorkersModalView("api", depsWithRepo("api"));
+    assert.equal(view.type, "modal");
+    assert.equal(view.callback_id, "workers_modal_view");
+    assert.ok(isModalView(view));
+    assert.equal(view.title?.text, "Workers: api");
+    assert.ok(JSON.stringify(view.blocks).includes("worker-7"));
+  });
+
+  it("keeps the title within 24 characters for a long repo name", () => {
+    const repo = "a-very-long-repository-name";
+    const view = buildWorkersModalView(repo, depsWithRepo(repo));
+    assert.ok(isModalView(view));
+    assert.ok((view.title?.text.length ?? 0) <= 24);
   });
 });
 

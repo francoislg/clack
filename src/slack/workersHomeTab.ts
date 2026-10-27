@@ -70,14 +70,23 @@ interface RepoLine {
   urgent: boolean;
 }
 
-function capLines(lines: RepoLine[]): ChildBlock[] {
+// Slack caps a modal at 100 blocks.
+export const WORKERS_MODAL_MAX_BLOCKS = 100;
+
+function capLines(repo: string, lines: RepoLine[]): ChildBlock[] {
   if (lines.length <= MAX_CHILD_BLOCKS) return lines.map((l) => l.block);
   const ordered = [...lines.filter((l) => l.urgent), ...lines.filter((l) => !l.urgent)];
   const kept = ordered.slice(0, MAX_CHILD_BLOCKS - 1).map((l) => l.block);
   const hiddenCount = ordered.length - kept.length;
-  const more: ContextBlock = {
-    type: "context",
-    elements: [{ type: "mrkdwn", text: t("home.workers.more_lines", { count: hiddenCount }) }],
+  const more: SectionBlock = {
+    type: "section",
+    text: { type: "mrkdwn", text: t("home.workers.more_lines", { count: hiddenCount }) },
+    accessory: {
+      type: "button",
+      text: { type: "plain_text", text: t("home.workers.view_all") },
+      action_id: "clack_workers_view_all",
+      value: repo,
+    },
   };
   return [...kept, more];
 }
@@ -100,9 +109,10 @@ function repoContainer(
       ],
     },
     ...(counts ? { subtitle: { type: "mrkdwn" as const, text: counts } } : {}),
+    width: "full",
     is_collapsible: true,
     default_collapsed: !needsAttention,
-    child_blocks: capLines(lines),
+    child_blocks: capLines(repo, lines),
   };
 }
 
@@ -226,6 +236,36 @@ function reusableContainer(repo: WorkerPoolRepoSnapshot): ContainerBlock {
   });
   const needsAttention = repo.quarantined > 0 || repo.failed > 0;
   return repoContainer(repo.repo, counts, needsAttention, reusableLines(repo));
+}
+
+function allRepoLines(deps: WorkersSectionDeps, repo: string): KnownBlock[] {
+  const snapshot = deps.getWorkerPoolSnapshot();
+  if (!snapshot.reusable) {
+    return deps
+      .getActiveWorkers()
+      .filter((w) => w.repo === repo)
+      .map(changeLine);
+  }
+  const entry = snapshot.byRepo.find((r) => r.repo === repo);
+  return entry ? reusableLines(entry).map((l) => l.block) : [];
+}
+
+/**
+ * Every line block for one repo, uncapped by the container limit, for the
+ * "View all" modal. Past the modal's block limit, the last slot becomes a
+ * "not shown" line. Returns `[]` for an unknown repo.
+ */
+export function buildRepoLines(deps: WorkersSectionDeps, repo: string): KnownBlock[] {
+  const blocks = allRepoLines(deps, repo);
+  if (blocks.length <= WORKERS_MODAL_MAX_BLOCKS) return blocks;
+  const kept = blocks.slice(0, WORKERS_MODAL_MAX_BLOCKS - 1);
+  const notShown: ContextBlock = {
+    type: "context",
+    elements: [
+      { type: "mrkdwn", text: t("home.workers.not_shown", { count: blocks.length - kept.length }) },
+    ],
+  };
+  return [...kept, notShown];
 }
 
 /**

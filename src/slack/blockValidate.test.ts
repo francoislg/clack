@@ -1,6 +1,12 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { BlockSchema, type AuthoredTableBlock, type Block } from "./blockSchema.js";
+import {
+  BlockSchema,
+  type AuthoredContainerBlock,
+  type AuthoredTableBlock,
+  type Block,
+  type ContainerChildBlock,
+} from "./blockSchema.js";
 import { validateBlocks, validateTable } from "./blockValidate.js";
 
 describe("validateBlocks — totals", () => {
@@ -793,5 +799,116 @@ describe("validateBlocks — carousel", () => {
     const error = validateBlocks([block]).find((e) => e.field === "blocks[0].elements[1].title");
     assert.ok(error, "expected a path-prefixed error for the oversize child card title");
     assert.equal(error.currentLength, 151);
+  });
+});
+
+describe("validateBlocks — container", () => {
+  const divider: ContainerChildBlock = { type: "divider" };
+
+  function makeContainer(overrides: Partial<AuthoredContainerBlock> = {}): AuthoredContainerBlock {
+    return { type: "container", title: "Deploys", child_blocks: [divider], ...overrides };
+  }
+
+  it("accepts a container with a title and one child", () => {
+    assert.deepEqual(validateBlocks([makeContainer()]), []);
+  });
+
+  it("rejects an empty title", () => {
+    const errors = validateBlocks([makeContainer({ title: "" })]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].title");
+    assert.match(errors[0].message, /blocks\[0\] \(container\) requires a non-empty `title`/);
+  });
+
+  it("rejects a 151-char title, naming the length and the limit", () => {
+    const errors = validateBlocks([makeContainer({ title: "t".repeat(151) })]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].title");
+    assert.equal(errors[0].currentLength, 151);
+    assert.equal(errors[0].limit, 150);
+    assert.match(errors[0].message, /\(151 chars\) exceeds the 150-char limit/);
+  });
+
+  it("rejects a 170-char subtitle", () => {
+    const errors = validateBlocks([
+      makeContainer({ subtitle: { type: "mrkdwn", text: "s".repeat(170) } }),
+    ]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].subtitle.text");
+    assert.equal(errors[0].currentLength, 170);
+    assert.equal(errors[0].limit, 150);
+  });
+
+  it("rejects a container with no children", () => {
+    const errors = validateBlocks([makeContainer({ child_blocks: [] })]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].child_blocks");
+    assert.equal(errors[0].currentLength, 0);
+    assert.match(errors[0].message, /between 1 and 10/);
+  });
+
+  it("rejects a container with 11 children", () => {
+    const errors = validateBlocks([
+      makeContainer({ child_blocks: Array.from({ length: 11 }, () => divider) }),
+    ]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].child_blocks");
+    assert.equal(errors[0].currentLength, 11);
+    assert.equal(errors[0].limit, 10);
+  });
+
+  it("validates each child with its own validator under the child path", () => {
+    const errors = validateBlocks([
+      { type: "divider" },
+      makeContainer({
+        child_blocks: [
+          divider,
+          { type: "header", text: { type: "plain_text", text: "h".repeat(151) } },
+        ],
+      }),
+    ]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[1].child_blocks[1].text.text");
+    assert.match(errors[0].message, /^blocks\[1\]\.child_blocks\[1\] \(header\)/);
+    assert.equal(errors[0].limit, 150);
+  });
+
+  it("counts a container's children toward the 50-block total", () => {
+    const blocks: Block[] = [
+      ...Array.from({ length: 44 }, (): Block => ({ type: "divider" })),
+      makeContainer({ child_blocks: Array.from({ length: 6 }, () => divider) }),
+    ];
+    assert.equal(blocks.length, 45);
+    const errors = validateBlocks(blocks);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks");
+    assert.equal(errors[0].currentLength, 51);
+    assert.match(errors[0].message, /Total block count \(51\)/);
+  });
+
+  it("rejects an oversized child section under the child path", () => {
+    const longSection: ContainerChildBlock = {
+      type: "section",
+      text: { type: "mrkdwn", text: "x".repeat(3500) },
+    };
+    const errors = validateBlocks([makeContainer({ child_blocks: [divider, longSection] })]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].child_blocks[1].text.text");
+    assert.equal(errors[0].currentLength, 3500);
+  });
+
+  it("accepts inapplicable field combinations", () => {
+    assert.deepEqual(validateBlocks([makeContainer({ default_collapsed: true })]), []);
+    assert.deepEqual(
+      validateBlocks([makeContainer({ is_collapsible: true, has_header_divider: true })]),
+      [],
+    );
+  });
+
+  it("reports a whitespace-only title as empty", () => {
+    const errors = validateBlocks([makeContainer({ title: "   " })]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].field, "blocks[0].title");
+    assert.match(errors[0].message, /non-empty `title`/);
   });
 });

@@ -2271,6 +2271,13 @@ describe("createSubmitResponseTool", () => {
       assert.ok(shapeKeys.includes("attention_level"));
     });
 
+    it("blocks description names container in the curated subset", () => {
+      const toolDef = createSubmitResponseTool(makeDeps());
+      const description = toolDef.inputSchema.blocks.description ?? "";
+
+      assert.ok(description.includes("container"), "blocks description should name container");
+    });
+
     it("skip-only schema accepts a skip response without an attention_level field", async () => {
       const deps = makeDeps({ allowSkip: true, allowAttentionLevel: false });
       const result = await callToolRaw(deps, {

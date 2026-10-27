@@ -1,6 +1,11 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { BlockSchema, ALLOWED_BLOCK_TYPES, tableBlockSchema } from "./blockSchema.js";
+import {
+  BlockSchema,
+  ALLOWED_BLOCK_TYPES,
+  ALLOWED_CONTAINER_CHILD_TYPES,
+  tableBlockSchema,
+} from "./blockSchema.js";
 
 describe("BlockSchema.parse — allowed block types", () => {
   it("accepts a minimal divider", () => {
@@ -317,6 +322,7 @@ describe("ALLOWED_BLOCK_TYPES", () => {
     assert.deepEqual([...ALLOWED_BLOCK_TYPES].sort(), [
       "card",
       "carousel",
+      "container",
       "context",
       "divider",
       "header",
@@ -332,5 +338,74 @@ describe("ALLOWED_BLOCK_TYPES", () => {
 
   it("does not include table (tables are a sibling parameter)", () => {
     assert.equal((ALLOWED_BLOCK_TYPES as readonly string[]).includes("table"), false);
+  });
+});
+
+describe("BlockSchema.parse — container", () => {
+  function containerWith(child: object) {
+    return { type: "container", title: "Deploys", child_blocks: [child] };
+  }
+
+  function firstIssue(input: object): { message: string; path: PropertyKey[] } {
+    const result = BlockSchema.safeParse(input);
+    assert.equal(result.success, false);
+    const issue = result.success ? undefined : result.error.issues[0];
+    return { message: issue?.message ?? "", path: issue?.path ?? [] };
+  }
+
+  it("accepts a container with curated children and its optional fields", () => {
+    const parsed = BlockSchema.parse({
+      type: "container",
+      title: ":rocket: Deploys",
+      subtitle: { type: "mrkdwn", text: "Last *24h*" },
+      child_blocks: [
+        { type: "header", text: { type: "plain_text", text: "Prod" } },
+        { type: "section", text: { type: "mrkdwn", text: "All green" } },
+        { type: "divider" },
+        { type: "context", elements: [{ type: "mrkdwn", text: "via CI" }] },
+        { type: "image", image_url: "https://example.com/a.png", alt_text: "graph" },
+      ],
+      is_collapsible: true,
+      default_collapsed: true,
+      width: "wide",
+      has_header_divider: true,
+    });
+    assert.equal(parsed.type, "container");
+    if (parsed.type === "container") {
+      assert.equal(parsed.child_blocks.length, 5);
+      assert.equal(parsed.width, "wide");
+    }
+  });
+
+  it("rejects a nested container", () => {
+    const { message, path } = firstIssue(
+      containerWith({ type: "container", title: "Inner", child_blocks: [{ type: "divider" }] }),
+    );
+    assert.deepEqual(path, ["child_blocks", 0, "type"]);
+    assert.equal(
+      message,
+      'Block type "container" is not allowed inside a container. Allowed child types: divider, header, section, context, image.',
+    );
+  });
+
+  it("rejects an actions child with a pointer at the top-level actions field", () => {
+    const { message } = firstIssue(containerWith({ type: "actions", elements: [] }));
+    assert.match(message, /Buttons can't go inside a container/);
+    assert.match(message, /top-level `actions: Action\[\]` field/);
+  });
+
+  it("rejects a markdown child with a pointer at section mrkdwn", () => {
+    const { message } = firstIssue(containerWith({ type: "markdown", text: "**hi**" }));
+    assert.match(message, /Markdown blocks can't go inside a container/);
+    assert.match(message, /`section` block with mrkdwn text/);
+  });
+});
+
+describe("ALLOWED_CONTAINER_CHILD_TYPES", () => {
+  it("lists the child types a container accepts", () => {
+    assert.deepEqual(
+      [...ALLOWED_CONTAINER_CHILD_TYPES],
+      ["divider", "header", "section", "context", "image"],
+    );
   });
 });

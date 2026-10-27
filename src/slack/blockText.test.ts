@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import type { Block } from "./blockSchema.js";
+import type { Block, PreparedBlock } from "./blockSchema.js";
 import { extractDisplayText } from "./blockText.js";
 
 describe("extractDisplayText", () => {
@@ -121,5 +121,43 @@ describe("extractDisplayText", () => {
       },
     ];
     assert.equal(extractDisplayText(blocks), "A\n\nB\n\nB body");
+  });
+
+  it("walks a container's title, subtitle and children", () => {
+    const blocks: Block[] = [
+      {
+        type: "container",
+        title: ":rocket: Deploys",
+        subtitle: { type: "mrkdwn", text: "Last 24h" },
+        child_blocks: [
+          { type: "header", text: { type: "plain_text", text: "Prod" } },
+          { type: "divider" },
+          { type: "section", text: { type: "mrkdwn", text: "All green" } },
+        ],
+      },
+    ];
+    assert.equal(extractDisplayText(blocks), ":rocket: Deploys\n\nLast 24h\n\nProd\n\nAll green");
+  });
+
+  it("reads a prepared container's rich_text_title", () => {
+    const blocks: PreparedBlock[] = [
+      {
+        type: "container",
+        rich_text_title: {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [
+                { type: "emoji", name: "rocket" },
+                { type: "text", text: " Deploys" },
+              ],
+            },
+          ],
+        },
+        child_blocks: [{ type: "section", text: { type: "mrkdwn", text: "All green" } }],
+      },
+    ];
+    assert.equal(extractDisplayText(blocks), ":rocket: Deploys\n\nAll green");
   });
 });

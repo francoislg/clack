@@ -10,6 +10,9 @@ import type {
   RawTextElement,
   CardBlock,
   CarouselBlock,
+  ContainerBlock,
+  MrkdwnElement,
+  RichTextBlock,
 } from "@slack/types";
 
 // ============================================================================
@@ -281,16 +284,6 @@ const carouselBlockSchema = z.looseObject({
     .max(10),
 });
 
-/**
- * Runtime validator for the curated Slack Block Kit subset Claude may author
- * inside the `blocks` array on `submit_response` and `post_to` actions.
- *
- * Explicitly NOT included: `actions` (driven by the structured
- * `actions: Action[]` field on `submit_response`, not authored in `blocks`),
- * and non-message block types like `input`, `rich_text` (top-level — note
- * that rich_text appears as a CELL type inside `table`), `file`, `video`,
- * `alert`, `card`, `carousel`, `context_actions`, `plan`, `task_card`.
- */
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 interface MaybeTaggedInput {
@@ -304,6 +297,78 @@ function readTypeTag(input: JsonValue | undefined): JsonValue | undefined {
   return undefined;
 }
 
+// ----------------------------------------------------------------------------
+// Container block
+// ----------------------------------------------------------------------------
+// Groups child blocks under a title, optionally collapsible. Children are a
+// curated subset (no nested containers, no actions, no markdown). The title is
+// authored as a plain string and converted to Slack's `rich_text_title` (with
+// `:emoji:` tokens rendered) by `prepareContainer`. Length and child-count
+// limits live in `validateContainer` so the errors are actionable.
+
+/** The block types allowed inside a container's `child_blocks`. */
+export const ALLOWED_CONTAINER_CHILD_TYPES = [
+  "divider",
+  "header",
+  "section",
+  "context",
+  "image",
+] as const;
+
+const containerChildBlockSchema = z
+  .discriminatedUnion(
+    "type",
+    [
+      dividerBlockSchema,
+      headerBlockSchema,
+      sectionBlockSchema,
+      contextBlockSchema,
+      imageBlockSchema,
+    ],
+    {
+      error: (issue) => {
+        if (issue.code === "invalid_union") {
+          const actualType = readTypeTag(issue.input as JsonValue | undefined);
+          if (actualType === "actions") {
+            return "Buttons can't go inside a container — use the top-level `actions: Action[]` field instead.";
+          }
+          if (actualType === "markdown") {
+            return "Markdown blocks can't go inside a container — use a `section` block with mrkdwn text instead.";
+          }
+          const allowed = ALLOWED_CONTAINER_CHILD_TYPES.join(", ");
+          return `Block type ${JSON.stringify(actualType)} is not allowed inside a container. Allowed child types: ${allowed}.`;
+        }
+        return undefined;
+      },
+    },
+  )
+  .meta({ id: "SlackContainerChildBlock" });
+
+const containerBlockSchema = z.looseObject({
+  type: z.literal("container"),
+  title: z.string(),
+  subtitle: mrkdwnTextSchema.optional(),
+  child_blocks: z.array(containerChildBlockSchema),
+  is_collapsible: z.boolean().optional(),
+  default_collapsed: z.boolean().optional(),
+  width: z.enum(["narrow", "standard", "wide", "full"]).optional(),
+  has_header_divider: z.boolean().optional(),
+});
+
+/**
+ * Runtime validator for the curated Slack Block Kit subset Claude may author
+ * inside the `blocks` array on `submit_response` and `post_to` actions:
+ * `divider`, `header`, `section`, `context`, `image`, `markdown`, `card`,
+ * `carousel`, and `container` (whose `child_blocks` take `divider`, `header`,
+ * `section`, `context` and `image`).
+ *
+ * Explicitly NOT included: `actions` (driven by the structured
+ * `actions: Action[]` field on `submit_response`, not authored in `blocks`),
+ * `table` and `data_visualization` (top-level sibling parameters), and
+ * non-message block types like `input`, `rich_text` (top-level — note that
+ * rich_text appears as a CELL type inside `table`), `file`, `video`, `alert`,
+ * `context_actions`, `plan`, `task_card`.
+ */
 // Custom error message for unknown block types — makes the Zod error
 // actionable at the source (names the offending type and lists allowed
 // types) so the model doesn't have to infer what went wrong from a generic
@@ -327,6 +392,7 @@ export const BlockSchema = z
       markdownBlockSchema,
       cardBlockSchema,
       carouselBlockSchema,
+      containerBlockSchema,
     ],
     {
       error: (issue) => {
@@ -395,6 +461,32 @@ export interface AuthoredImageBlock {
   block_id?: string;
 }
 
+/** A block allowed inside a container's `child_blocks`. */
+export type ContainerChildBlock =
+  | DividerBlock
+  | HeaderBlock
+  | SectionBlock
+  | ContextBlock
+  | AuthoredImageBlock;
+
+/**
+ * Container block as Claude may author it: a plain-string `title` (with
+ * `:emoji:` tokens) that `prepareContainer` turns into Slack's `rich_text_title`.
+ */
+export interface AuthoredContainerBlock extends Omit<
+  ContainerBlock,
+  "title" | "rich_text_title" | "subtitle" | "child_blocks" | "icon"
+> {
+  title: string;
+  subtitle?: MrkdwnElement;
+  child_blocks: ContainerChildBlock[];
+}
+
+/** Container block as delivered to Slack: `title` replaced by `rich_text_title`. */
+export type PreparedContainerBlock = Omit<AuthoredContainerBlock, "title"> & {
+  rich_text_title: RichTextBlock;
+};
+
 /**
  * The curated subset of Slack Block Kit blocks Claude may author inside
  * `blocks`. Types are Slack's own — the Zod schema above validates runtime
@@ -409,7 +501,11 @@ export type Block =
   | AuthoredImageBlock
   | MarkdownBlock
   | CardBlock
-  | CarouselBlock;
+  | CarouselBlock
+  | AuthoredContainerBlock;
+
+/** A block after `prepareBlocks`: the authored types, with containers in their delivered shape. */
+export type PreparedBlock = Exclude<Block, AuthoredContainerBlock> | PreparedContainerBlock;
 
 /** The curated type names as a runtime list — useful for error messages. */
 export const ALLOWED_BLOCK_TYPES = [
@@ -421,4 +517,5 @@ export const ALLOWED_BLOCK_TYPES = [
   "markdown",
   "card",
   "carousel",
+  "container",
 ] as const;

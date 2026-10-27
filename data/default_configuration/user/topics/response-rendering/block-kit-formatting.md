@@ -10,6 +10,7 @@ Your `submit_response` takes a `blocks` array — a list of Slack Block Kit bloc
 - `markdown` — full GitHub-flavored markdown rendered server-side. `text` is a string. Slack splits oversize content automatically. **Cumulative cap of 12,000 chars across ALL `markdown` blocks** in one response.
 - `card` — compact, scannable summary card for an entity (a repo, a PR, a session). Optional fields: `hero_image` and `icon` (each `{ type: "image", image_url, alt_text }`), `title` / `subtitle` / `body` (each `{ type: "mrkdwn", text }`). At least one of `hero_image`, `title`, `body` must be present. **Limits: title ≤ 150, subtitle ≤ 150, body ≤ 200 chars.** **Cards do NOT accept inline `actions` in v1** — interactive buttons go through the top-level `actions: Action[]` field on `submit_response`.
 - `carousel` — ordered list of 1–10 child `card` blocks. Use for side-by-side entity comparisons (multiple PRs, multiple repos). Each child obeys the same card limits.
+- `container` — a titled card grouping 1–10 child blocks, optionally collapsible. Fields: `title` (plain string, ≤150 chars; `:emoji:` shortcodes and Unicode emoji both render), optional `subtitle` (`{ type: "mrkdwn", text }`, ≤150 chars), `child_blocks` (1–10 of `divider`, `header`, `section`, `context`, `image` — no `markdown`, `card`, `carousel`, nested `container`, or buttons), optional `is_collapsible`, `default_collapsed` (needs `is_collapsible: true`), `width` (`narrow` | `standard` | `wide` | `full`), `has_header_divider` (non-collapsible only). Each child counts toward the 50-block message limit.
 
 Tables and charts are NOT in this list. They are exposed as separate top-level `table` / `chart` parameters on `submit_response` (and on `post_to`) — see the Tabular data and Charts sections below.
 
@@ -20,6 +21,12 @@ Use `card` for compact summaries of a single entity that scan well in a Slack fe
 Use `carousel` when you have multiple entities of the same shape to present side-by-side: top 3 PRs, recent sessions, repos under review. Don't use a carousel for a single card — just emit the card.
 
 If you need an interactive button on a card (jump to PR, start a change), use the top-level `actions: Action[]` field on `submit_response`. Card-internal action buttons are deferred — schema validation rejects an `actions` field on a card.
+
+### When to use container
+
+Use a `container` to tuck secondary detail under a short answer — sources, raw output, a step-by-step breakdown, a long list — in a collapsed container (`is_collapsible: true, default_collapsed: true`) titled for what's inside (e.g. "Sources", "Full query output"); or to group a few related blocks under one heading. Keep the answer itself outside the container so it reads at a glance.
+
+Don't wrap a short answer in a container, don't use one per paragraph, and don't hide anything the user asked for directly. Buttons still go in the top-level `actions` field.
 
 ### When to use which prose block
 

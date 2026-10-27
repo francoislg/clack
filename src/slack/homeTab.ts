@@ -18,7 +18,7 @@ import { getMigrationErrors } from "../migrations/admin.js";
 import { discoverSkillPluginInfo } from "../skillPlugins.js";
 import { type UserSkill } from "../userSkills.js";
 import { buildUserSkillsSection } from "./userSkillsHomeTab.js";
-import { buildWorkersSection } from "./workersHomeTab.js";
+import { buildRepoLines, buildWorkersSection } from "./workersHomeTab.js";
 import { slackDate } from "./slackDate.js";
 import { getRules, type AutoRespondRule } from "../autoRespond.js";
 import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "../sessions.js";
@@ -2183,6 +2183,15 @@ export function buildSkillsModalView(userId: string, role: UserRole, skills: Use
 export function buildInvestigationsModalView(deps: HomeTabDeps = defaultHomeTabDeps): View {
   const blocks = buildInvestigationsSection(deps);
   return wrapListModal("investigations_modal_view", t("investigations.home_section_title"), blocks);
+}
+
+export function buildWorkersModalView(repo: string, deps: HomeTabDeps = defaultHomeTabDeps): View {
+  return wrapListModal(
+    "workers_modal_view",
+    truncate(t("home.workers.modal_title", { repo }), 24),
+    buildRepoLines(deps, repo),
+    t("home.workers.no_workers_for_repo"),
+  );
 }
 
 export function buildMcpModalView(deps: HomeTabDeps = defaultHomeTabDeps): View {

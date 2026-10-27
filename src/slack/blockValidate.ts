@@ -1,8 +1,10 @@
 import type {
   AuthoredChartBlock,
+  AuthoredContainerBlock,
   AuthoredTableBlock,
   AuthoredTableCell,
   Block,
+  ContainerChildBlock,
 } from "./blockSchema.js";
 
 // ============================================================================
@@ -36,6 +38,11 @@ const CARD_SUBTITLE_LIMIT = 150;
 const CARD_BODY_LIMIT = 200;
 const CAROUSEL_MIN_ELEMENTS = 1;
 const CAROUSEL_MAX_ELEMENTS = 10;
+// Slack container block limits.
+const CONTAINER_TITLE_LIMIT = 150;
+const CONTAINER_SUBTITLE_LIMIT = 150;
+const CONTAINER_MIN_CHILDREN = 1;
+const CONTAINER_MAX_CHILDREN = 10;
 // Slack data_visualization (chart) constraints.
 const CHART_TITLE_LIMIT = 50;
 const CHART_LABEL_LIMIT = 20;
@@ -69,14 +76,14 @@ function withLinksAsLabels(text: string): string {
 
 function validateHeader(
   block: Extract<Block, { type: "header" }>,
-  i: number,
+  path: string,
 ): BlockValidationError[] {
   const text = block.text.text;
   if (text.length <= HEADER_TEXT_LIMIT) return [];
   return [
     {
-      field: `blocks[${i}].text.text`,
-      message: `blocks[${i}] (header) text.text (${text.length} chars) exceeds the ${HEADER_TEXT_LIMIT}-char limit. Shorten the header.`,
+      field: `${path}.text.text`,
+      message: `${path} (header) text.text (${text.length} chars) exceeds the ${HEADER_TEXT_LIMIT}-char limit. Shorten the header.`,
       currentLength: text.length,
       limit: HEADER_TEXT_LIMIT,
     },
@@ -85,15 +92,15 @@ function validateHeader(
 
 function validateContext(
   block: Extract<Block, { type: "context" }>,
-  i: number,
+  path: string,
 ): BlockValidationError[] {
   const errors: BlockValidationError[] = [];
   const elements = block.elements;
 
   if (elements.length > CONTEXT_MAX_ELEMENTS) {
     errors.push({
-      field: `blocks[${i}].elements`,
-      message: `blocks[${i}] (context) has ${elements.length} elements, exceeding the ${CONTEXT_MAX_ELEMENTS}-element limit.`,
+      field: `${path}.elements`,
+      message: `${path} (context) has ${elements.length} elements, exceeding the ${CONTEXT_MAX_ELEMENTS}-element limit.`,
       currentLength: elements.length,
       limit: CONTEXT_MAX_ELEMENTS,
     });
@@ -104,9 +111,9 @@ function validateContext(
       const visibleLength = (el.type === "mrkdwn" ? withLinksAsLabels(el.text) : el.text).length;
       if (visibleLength > CONTEXT_TEXT_LIMIT) {
         errors.push({
-          field: `blocks[${i}].elements[${ei}].text`,
+          field: `${path}.elements[${ei}].text`,
           message:
-            `blocks[${i}] (context) element[${ei}] text (${visibleLength} visible chars) exceeds ` +
+            `${path} (context) element[${ei}] text (${visibleLength} visible chars) exceeds ` +
             `the ${CONTEXT_TEXT_LIMIT}-char limit. Keep context to a short secondary line; ` +
             "move longer text into a section block.",
           currentLength: visibleLength,
@@ -121,15 +128,15 @@ function validateContext(
 
 function validateSection(
   block: Extract<Block, { type: "section" }>,
-  i: number,
+  path: string,
 ): BlockValidationError[] {
   const errors: BlockValidationError[] = [];
   const text = block.text?.text ?? "";
 
   if (text.length > SECTION_TEXT_LIMIT) {
     errors.push({
-      field: `blocks[${i}].text.text`,
-      message: `blocks[${i}] (section) text.text (${text.length} chars) exceeds the ${SECTION_TEXT_LIMIT}-char limit. prepareBlocks should have split this — if you see this error, the text could not be split (e.g., an unbreakable single token).`,
+      field: `${path}.text.text`,
+      message: `${path} (section) text.text (${text.length} chars) exceeds the ${SECTION_TEXT_LIMIT}-char limit. Shorten it or split it across several section blocks.`,
       currentLength: text.length,
       limit: SECTION_TEXT_LIMIT,
     });
@@ -139,8 +146,8 @@ function validateSection(
   if (fields !== undefined) {
     if (fields.length < SECTION_FIELDS_MIN || fields.length > SECTION_FIELDS_MAX) {
       errors.push({
-        field: `blocks[${i}].fields`,
-        message: `blocks[${i}] (section) has ${fields.length} fields — must be between ${SECTION_FIELDS_MIN} and ${SECTION_FIELDS_MAX} inclusive.`,
+        field: `${path}.fields`,
+        message: `${path} (section) has ${fields.length} fields — must be between ${SECTION_FIELDS_MIN} and ${SECTION_FIELDS_MAX} inclusive.`,
         currentLength: fields.length,
         limit: SECTION_FIELDS_MAX,
       });
@@ -149,8 +156,8 @@ function validateSection(
       const ft = f.text;
       if (ft.length > SECTION_FIELD_TEXT_LIMIT) {
         errors.push({
-          field: `blocks[${i}].fields[${fi}].text`,
-          message: `blocks[${i}] (section) fields[${fi}] text (${ft.length} chars) exceeds the ${SECTION_FIELD_TEXT_LIMIT}-char limit.`,
+          field: `${path}.fields[${fi}].text`,
+          message: `${path} (section) fields[${fi}] text (${ft.length} chars) exceeds the ${SECTION_FIELD_TEXT_LIMIT}-char limit.`,
           currentLength: ft.length,
           limit: SECTION_FIELD_TEXT_LIMIT,
         });
@@ -160,8 +167,8 @@ function validateSection(
 
   if (block.text === undefined && fields === undefined) {
     errors.push({
-      field: `blocks[${i}]`,
-      message: `blocks[${i}] (section) must have either a \`text\` field or a \`fields\` array.`,
+      field: path,
+      message: `${path} (section) must have either a \`text\` field or a \`fields\` array.`,
       currentLength: 0,
       limit: 0,
     });
@@ -526,21 +533,21 @@ function imageSourceError(field: string, message: string): BlockValidationError[
 
 function validateImageSource(
   block: Extract<Block, { type: "image" }>,
-  i: number,
+  path: string,
 ): BlockValidationError[] {
   const { image_url: imageUrl, slack_file: slackFile } = block;
 
   if (imageUrl !== undefined && slackFile !== undefined) {
     return imageSourceError(
-      `blocks[${i}]`,
-      `blocks[${i}] (image) has both \`image_url\` and \`slack_file\` — provide exactly one.`,
+      path,
+      `${path} (image) has both \`image_url\` and \`slack_file\` — provide exactly one.`,
     );
   }
   if (imageUrl !== undefined) {
     if (imageUrl.length > 0) return [];
     return imageSourceError(
-      `blocks[${i}].image_url`,
-      `blocks[${i}] (image) requires a non-empty \`image_url\`.`,
+      `${path}.image_url`,
+      `${path} (image) requires a non-empty \`image_url\`.`,
     );
   }
   if (slackFile !== undefined) {
@@ -548,27 +555,27 @@ function validateImageSource(
     const hasFileUrl = !!slackFile.url && slackFile.url.length > 0;
     if (hasId === hasFileUrl) {
       return imageSourceError(
-        `blocks[${i}].slack_file`,
-        `blocks[${i}] (image) \`slack_file\` needs exactly one of \`id\` or \`url\` (the file's \`url_private\`/\`permalink\`).`,
+        `${path}.slack_file`,
+        `${path} (image) \`slack_file\` needs exactly one of \`id\` or \`url\` (the file's \`url_private\`/\`permalink\`).`,
       );
     }
     return [];
   }
   return imageSourceError(
-    `blocks[${i}].image_url`,
-    `blocks[${i}] (image) needs either \`image_url\` (a public URL) or \`slack_file\` (a stored Slack file via \`{ id }\` or \`{ url }\`).`,
+    `${path}.image_url`,
+    `${path} (image) needs either \`image_url\` (a public URL) or \`slack_file\` (a stored Slack file via \`{ id }\` or \`{ url }\`).`,
   );
 }
 
 function validateImage(
   block: Extract<Block, { type: "image" }>,
-  i: number,
+  path: string,
 ): BlockValidationError[] {
-  const errors: BlockValidationError[] = validateImageSource(block, i);
+  const errors: BlockValidationError[] = validateImageSource(block, path);
   if (block.alt_text.length === 0) {
     errors.push({
-      field: `blocks[${i}].alt_text`,
-      message: `blocks[${i}] (image) requires a non-empty \`alt_text\` for accessibility.`,
+      field: `${path}.alt_text`,
+      message: `${path} (image) requires a non-empty \`alt_text\` for accessibility.`,
       currentLength: 0,
       limit: 0,
     });
@@ -577,8 +584,8 @@ function validateImage(
   const extras = Object.keys(block).filter((k) => !ALLOWED_IMAGE_KEYS.has(k));
   if (extras.length > 0) {
     errors.push({
-      field: `blocks[${i}]`,
-      message: `blocks[${i}] (image) has unsupported field(s): ${extras.map((k) => `\`${k}\``).join(", ")}. Slack logs an \`ignored_extra_attributes_for_image_block\` warning for these — remove them. Allowed fields: \`type\`, \`image_url\`, \`slack_file\`, \`alt_text\`, \`title\`, \`block_id\`.`,
+      field: path,
+      message: `${path} (image) has unsupported field(s): ${extras.map((k) => `\`${k}\``).join(", ")}. Slack logs an \`ignored_extra_attributes_for_image_block\` warning for these — remove them. Allowed fields: \`type\`, \`image_url\`, \`slack_file\`, \`alt_text\`, \`title\`, \`block_id\`.`,
       currentLength: extras.length,
       limit: 0,
     });
@@ -751,16 +758,89 @@ function validateCarousel(
   return errors;
 }
 
+// ----------------------------------------------------------------------------
+// Container
+// ----------------------------------------------------------------------------
+
+function validateContainerChild(child: ContainerChildBlock, path: string): BlockValidationError[] {
+  switch (child.type) {
+    case "header":
+      return validateHeader(child, path);
+    case "context":
+      return validateContext(child, path);
+    case "section":
+      return validateSection(child, path);
+    case "image":
+      return validateImage(child, path);
+    case "divider":
+      return [];
+  }
+}
+
+function validateContainer(block: AuthoredContainerBlock, i: number): BlockValidationError[] {
+  const errors: BlockValidationError[] = [];
+  const title = block.title;
+
+  if (title.trim().length === 0) {
+    errors.push({
+      field: `blocks[${i}].title`,
+      message: `blocks[${i}] (container) requires a non-empty \`title\`.`,
+      currentLength: 0,
+      limit: CONTAINER_TITLE_LIMIT,
+    });
+  } else if (title.length > CONTAINER_TITLE_LIMIT) {
+    errors.push({
+      field: `blocks[${i}].title`,
+      message: `blocks[${i}] (container) title (${title.length} chars) exceeds the ${CONTAINER_TITLE_LIMIT}-char limit. Shorten the title.`,
+      currentLength: title.length,
+      limit: CONTAINER_TITLE_LIMIT,
+    });
+  }
+
+  const subtitle = block.subtitle?.text ?? "";
+  if (subtitle.length > CONTAINER_SUBTITLE_LIMIT) {
+    errors.push({
+      field: `blocks[${i}].subtitle.text`,
+      message: `blocks[${i}] (container) subtitle.text (${subtitle.length} chars) exceeds the ${CONTAINER_SUBTITLE_LIMIT}-char limit. Shorten the subtitle.`,
+      currentLength: subtitle.length,
+      limit: CONTAINER_SUBTITLE_LIMIT,
+    });
+  }
+
+  const children = block.child_blocks;
+  if (children.length < CONTAINER_MIN_CHILDREN || children.length > CONTAINER_MAX_CHILDREN) {
+    errors.push({
+      field: `blocks[${i}].child_blocks`,
+      message: `blocks[${i}] (container) has ${children.length} child_blocks — must be between ${CONTAINER_MIN_CHILDREN} and ${CONTAINER_MAX_CHILDREN} inclusive. Move blocks out or into a second container.`,
+      currentLength: children.length,
+      limit: CONTAINER_MAX_CHILDREN,
+    });
+  }
+
+  children.forEach((child, ci) => {
+    errors.push(...validateContainerChild(child, `blocks[${i}].child_blocks[${ci}]`));
+  });
+
+  return errors;
+}
+
+// Counts each container child toward the message's block total, the
+// conservative reading of Slack's limit.
+function deliveredBlockCount(blocks: readonly Block[]): number {
+  return blocks.reduce(
+    (n, block) => n + (block.type === "container" ? 1 + block.child_blocks.length : 1),
+    0,
+  );
+}
+
 // ============================================================================
 // Public API
 // ============================================================================
 
 /**
  * Validate a Claude-authored blocks array (already parsed via BlockSchema)
- * against Slack's per-block limits. Designed to be called AFTER `prepareBlocks`
- * has split oversize sections AND AFTER action-button blocks have been
- * appended — so the total-block-count check reflects the final delivered
- * message.
+ * against Slack's per-block limits, as authored: `submit_response` validates
+ * before delivery runs `prepareBlocks`.
  *
  * Returns an empty array on success, or a list of per-violation errors with
  * Claude-actionable messages (block index, field path, current length, limit).
@@ -768,11 +848,12 @@ function validateCarousel(
 export function validateBlocks(blocks: readonly Block[]): BlockValidationError[] {
   const errors: BlockValidationError[] = [];
 
-  if (blocks.length > TOTAL_BLOCKS_LIMIT) {
+  const totalBlocks = deliveredBlockCount(blocks);
+  if (totalBlocks > TOTAL_BLOCKS_LIMIT) {
     errors.push({
       field: "blocks",
-      message: `Total block count (${blocks.length}) exceeds the ${TOTAL_BLOCKS_LIMIT}-block limit. Reduce the number of blocks (note: this count includes appended action-button blocks).`,
-      currentLength: blocks.length,
+      message: `Total block count (${totalBlocks}) exceeds the ${TOTAL_BLOCKS_LIMIT}-block limit. Reduce the number of blocks (note: this count includes appended action-button blocks and each container's child_blocks).`,
+      currentLength: totalBlocks,
       limit: TOTAL_BLOCKS_LIMIT,
     });
   }
@@ -782,18 +863,19 @@ export function validateBlocks(blocks: readonly Block[]): BlockValidationError[]
   let cumulativeMarkdownLength = 0;
 
   blocks.forEach((block, i) => {
+    const path = `blocks[${i}]`;
     switch (block.type) {
       case "header":
-        errors.push(...validateHeader(block, i));
+        errors.push(...validateHeader(block, path));
         break;
       case "context":
-        errors.push(...validateContext(block, i));
+        errors.push(...validateContext(block, path));
         break;
       case "section":
-        errors.push(...validateSection(block, i));
+        errors.push(...validateSection(block, path));
         break;
       case "image":
-        errors.push(...validateImage(block, i));
+        errors.push(...validateImage(block, path));
         break;
       case "markdown":
         cumulativeMarkdownLength += block.text.length;
@@ -803,6 +885,9 @@ export function validateBlocks(blocks: readonly Block[]): BlockValidationError[]
         break;
       case "carousel":
         errors.push(...validateCarousel(block, i));
+        break;
+      case "container":
+        errors.push(...validateContainer(block, i));
         break;
       case "divider":
         // Shape-only; nothing to validate beyond the schema parse.

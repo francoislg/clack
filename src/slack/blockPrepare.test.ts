@@ -1,7 +1,12 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import type { RichTextBlock } from "@slack/types";
-import type { AuthoredTableBlock, Block } from "./blockSchema.js";
+import type {
+  AuthoredContainerBlock,
+  AuthoredTableBlock,
+  Block,
+  PreparedContainerBlock,
+} from "./blockSchema.js";
 import { prepareBlocks, prepareTable } from "./blockPrepare.js";
 
 describe("prepareBlocks — pass-throughs", () => {
@@ -435,5 +440,127 @@ describe("prepareBlocks — card and carousel", () => {
     }
     assert.equal(result[0].elements[0].title?.text, "<https://x|a>");
     assert.equal(result[0].elements[1].title?.text, "plain");
+  });
+});
+
+describe("prepareBlocks — container", () => {
+  function prepareOne(block: AuthoredContainerBlock): PreparedContainerBlock {
+    const [result] = prepareBlocks([block]);
+    if (result.type !== "container") {
+      assert.fail("expected container block");
+    }
+    return result;
+  }
+
+  it("converts markdown in a child section the same way as a top-level section", () => {
+    const section: Block = {
+      type: "section",
+      text: { type: "mrkdwn", text: "**bold** [docs](https://example.com)" },
+    };
+    const [topLevel] = prepareBlocks([section]);
+    const result = prepareOne({ type: "container", title: "Deploys", child_blocks: [section] });
+    const [child] = result.child_blocks;
+    const childText = child.type === "section" ? child.text?.text : undefined;
+    assert.equal(childText, topLevel.type === "section" ? topLevel.text?.text : undefined);
+    assert.notEqual(childText, "**bold** [docs](https://example.com)");
+    assert.match(childText ?? "", /<https:\/\/example\.com\|docs>/);
+  });
+
+  it("splits a 3500-char child section into several children", () => {
+    const para = "x".repeat(698);
+    const text = [para, para, para, para, para].join("\n\n");
+    assert.equal(text.length, 3498);
+    const result = prepareOne({
+      type: "container",
+      title: "Deploys",
+      child_blocks: [{ type: "divider" }, { type: "section", text: { type: "mrkdwn", text } }],
+    });
+    assert.ok(result.child_blocks.length > 2, `got ${result.child_blocks.length} children`);
+    assert.equal(result.child_blocks[0].type, "divider");
+    for (const child of result.child_blocks.slice(1)) {
+      assert.equal(child.type, "section");
+      if (child.type === "section" && child.text) {
+        assert.ok(child.text.text.length <= 3000);
+      }
+    }
+  });
+
+  it("converts the mrkdwn subtitle", () => {
+    const result = prepareOne({
+      type: "container",
+      title: "Deploys",
+      subtitle: { type: "mrkdwn", text: "See [log](https://example.com)" },
+      child_blocks: [{ type: "divider" }],
+    });
+    assert.equal(result.subtitle?.text, "See <https://example.com|log>");
+  });
+
+  it("replaces title with rich_text_title, rendering :emoji: tokens", () => {
+    const result = prepareOne({
+      type: "container",
+      title: ":rocket: Deploys",
+      child_blocks: [{ type: "divider" }],
+    });
+    assert.equal("title" in result, false);
+    assert.deepEqual(result.rich_text_title, {
+      type: "rich_text",
+      elements: [
+        {
+          type: "rich_text_section",
+          elements: [
+            { type: "emoji", name: "rocket" },
+            { type: "text", text: " Deploys" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("passes is_collapsible, default_collapsed and width through", () => {
+    const result = prepareOne({
+      type: "container",
+      title: "Deploys",
+      child_blocks: [{ type: "divider" }],
+      is_collapsible: true,
+      default_collapsed: true,
+      width: "full",
+      block_id: "deploys",
+    });
+    assert.equal(result.is_collapsible, true);
+    assert.equal(result.default_collapsed, true);
+    assert.equal(result.width, "full");
+    assert.equal(result.block_id, "deploys");
+  });
+
+  it("passes inapplicable field combinations through as authored", () => {
+    const uncollapsible = prepareOne({
+      type: "container",
+      title: "Deploys",
+      child_blocks: [{ type: "divider" }],
+      default_collapsed: true,
+    });
+    assert.equal(uncollapsible.default_collapsed, true);
+    assert.equal(uncollapsible.is_collapsible, undefined);
+
+    const collapsible = prepareOne({
+      type: "container",
+      title: "Deploys",
+      child_blocks: [{ type: "divider" }],
+      is_collapsible: true,
+      has_header_divider: true,
+    });
+    assert.equal(collapsible.is_collapsible, true);
+    assert.equal(collapsible.has_header_divider, true);
+  });
+
+  it("passes has_header_divider through on a non-collapsible container", () => {
+    const result = prepareOne({
+      type: "container",
+      title: "Deploys",
+      child_blocks: [{ type: "divider" }],
+      has_header_divider: true,
+    });
+    assert.equal(result.has_header_divider, true);
+    assert.equal(result.is_collapsible, undefined);
   });
 });
