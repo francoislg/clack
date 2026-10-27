@@ -25,6 +25,7 @@ export const VALID_DM_TYPES = ["assistant", "classic", "agent"] as const;
 export const TASK_CARD_TRANSPORTS = ["stream", "streamThenUpdate"] as const;
 export const TASK_CARD_MIN_TOOL_CALLS = { min: 1, max: 50, default: 5 } as const;
 export const TASK_CARD_OPEN_AFTER_SECONDS = { min: 5, max: 600, default: 30 } as const;
+export const WARM_POOL_SIZE = { min: 1, max: 3, default: 2 } as const;
 const MAX_SUGGESTED_PROMPTS = 4;
 const MAX_ADDITIONAL_MESSAGES_MIN = 1;
 const MAX_ADDITIONAL_MESSAGES_MAX = 10;
@@ -1009,6 +1010,21 @@ export const toolLoadingZod = z
     { error: "Config 'toolLoading' must be an object" },
   )
   .optional();
+
+/** The `claudeCode.warmPool` block: pre-started CLI processes for fresh-conversation turns. */
+export const warmPoolZod = z
+  .strictObject(
+    {
+      enabled: z
+        .boolean({ error: "Config 'claudeCode.warmPool.enabled' must be a boolean" })
+        .default(true),
+      size: boundedIntZod("claudeCode.warmPool.size", WARM_POOL_SIZE).default(
+        WARM_POOL_SIZE.default,
+      ),
+    },
+    { error: "Config 'claudeCode.warmPool' must be an object" },
+  )
+  .prefault({});
 
 // ---------------------------------------------------------------------------
 // Manifest config schema

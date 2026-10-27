@@ -3,7 +3,7 @@
  * `clackSession` (`src/claude/query.ts`), which install the credential guard and build the
  * CLI environment from the agent allowlist.
  *
- * - The SDK's run entry points (`query`, `unstable_v2_*`) are value-imported only by
+ * - The SDK's run entry points (`query`, `prewarm`, `startup`, `unstable_v2_*`) are value-imported only by
  *   `src/claude/query.ts`. Namespace imports, dynamic imports and `export … from` of the SDK
  *   are rejected everywhere, since they reach the same entry points.
  * - No source file spreads `process.env` (`...process.env`) into the options of a child
@@ -51,7 +51,9 @@ const DYNAMIC_IMPORT_RE = new RegExp(
 );
 
 function isRunEntryPoint(name: string): boolean {
-  return name === "query" || name.startsWith("unstable_v2_");
+  return (
+    name === "query" || name === "prewarm" || name === "startup" || name.startsWith("unstable_v2_")
+  );
 }
 
 /** Run entry points a source file pulls from the SDK as values. */
@@ -90,6 +92,7 @@ describe("Agent SDK run entry points", () => {
     expect(sdkRunImports(`import {\n  unstable_v2_createSession,\n} from "${SDK}";`)).toEqual([
       "unstable_v2_createSession",
     ]);
+    expect(sdkRunImports(`import { prewarm } from "${SDK}";`)).toEqual(["prewarm"]);
     expect(sdkRunImports(`import type { query } from "${SDK}";`)).toEqual([]);
     expect(sdkRunImports(`import { type query, tool } from "${SDK}";`)).toEqual([]);
     expect(sdkRunImports(`import * as sdk from "${SDK}";`)).toEqual(["* (namespace import)"]);

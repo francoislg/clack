@@ -6,6 +6,7 @@ import { buildQueryContext } from "../tools/context.js";
 import type { BuildQueryContextParams } from "../tools/context.js";
 import type { QueryToolContext } from "../tools/types.js";
 import { stub } from "../testStubs.js";
+import type { spareKey as realSpareKey, WarmPool } from "./warmPool.js";
 
 // Mock buildQueryContext at the boundary to capture what userId is passed.
 vi.mock("../tools/context.js", async (importOriginal) => {
@@ -110,6 +111,15 @@ vi.mock("./query.js", async (importOriginal) => {
   return { ...actual, clackSession: vi.fn<typeof actual.clackSession>() };
 });
 
+vi.mock("./warmPool.js", () => ({
+  spareKey: vi.fn<typeof realSpareKey>(() => "key-1"),
+  warmPool: {
+    claim: vi.fn<WarmPool["claim"]>(() => ({ miss: "disabled" })),
+    noteColdStart: vi.fn<WarmPool["noteColdStart"]>(),
+    discardAll: vi.fn<WarmPool["discardAll"]>(),
+  },
+}));
+
 import type { SDKMessage, SDKResultError, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import { updateSession, updatePrivateConversation } from "../sessions.js";
 import { askClaude, buildQuerySetup } from "./index.js";
@@ -126,6 +136,9 @@ import { resolveTurnConnections } from "../tools/pluginConnectionGate.js";
 import type { ClackQueryToolsResult } from "../tools/types.js";
 import { clackSession, type ClackSessionRun } from "./query.js";
 import { createRunHandle } from "./runHandle.js";
+import { spareKey, warmPool } from "./warmPool.js";
+import { createWarmSpareMock } from "./testWarmSpare.js";
+import { logger } from "../logger.js";
 import {
   getByThread,
   getRunRequester,
@@ -725,5 +738,96 @@ describe("askClaude conversation selection", () => {
     expect(updatePrivateConversation).toHaveBeenCalledWith("sess-123", "U_SPEAKER", {
       sdkSessionId: "priv-2",
     });
+  });
+});
+
+describe("askClaude warm spares", () => {
+  const OTHER_ACCESS = {
+    requesterId: "U_OTHER",
+    conversation: "channel" as const,
+    addressed: true,
+    usableFeatures: new Set<string>(),
+    sharedResources: new Map(),
+    featureStatus: new Map(),
+    unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetActiveRuns();
+    stubBuildQueryContext();
+    vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+    vi.mocked(spareKey).mockReturnValue("key-1");
+    vi.mocked(clackSession).mockImplementation(() => makePendingRun());
+  });
+
+  it("runs a fresh conversation on the claimed spare", async () => {
+    const info = vi.spyOn(logger, "info");
+    const spare = createWarmSpareMock({ claimed: new Promise<never>(() => {}) });
+    vi.mocked(warmPool.claim).mockReturnValue({ spare });
+
+    await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+    const params = lastClackSessionParams();
+    expect(params.spare).toBe(spare);
+    expect(spareKey).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "sess-123", cwd: "/tmp/repos" }),
+    );
+    expect(spareKey).toHaveBeenCalledWith(params.options);
+    expect(warmPool.claim).toHaveBeenCalledWith("key-1");
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      expect.stringContaining("Warm spare claimed for session sess-123"),
+    );
+  });
+
+  it("starts cold and seeds the pool when no spare is ready", async () => {
+    const info = vi.spyOn(logger, "info");
+    vi.mocked(warmPool.claim).mockReturnValue({ miss: "no spare" });
+
+    await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+    const params = lastClackSessionParams();
+    expect(params).not.toHaveProperty("spare");
+    expect(warmPool.noteColdStart).toHaveBeenCalledWith("key-1", params.options);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringContaining("Cold start for session sess-123: no spare"),
+    );
+  });
+
+  it("starts cold without seeding the pool when it is disabled", async () => {
+    vi.mocked(warmPool.claim).mockReturnValue({ miss: "disabled" });
+
+    await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+    expect(lastClackSessionParams()).not.toHaveProperty("spare");
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+  });
+
+  it("never claims for a resumed turn", async () => {
+    await askClaude(makeSession({ sdkSessionId: "shared-1" }), {
+      requester: { userId: "U_OTHER" },
+    });
+
+    const params = lastClackSessionParams();
+    expect(params.resumeSessionId).toBe("shared-1");
+    expect(params).not.toHaveProperty("spare");
+    expect(warmPool.claim).not.toHaveBeenCalled();
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+  });
+
+  it("never claims for a forked turn", async () => {
+    vi.mocked(resolveTurnConnections).mockResolvedValue(DM_ACCESS);
+
+    await askClaude(makeSession({ sdkSessionId: "shared-1" }), {
+      requester: { userId: "U_SPEAKER" },
+    });
+
+    const params = lastClackSessionParams();
+    expect(params).toEqual(expect.objectContaining({ forkSession: true }));
+    expect(params).not.toHaveProperty("spare");
+    expect(warmPool.claim).not.toHaveBeenCalled();
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
   });
 });

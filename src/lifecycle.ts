@@ -54,6 +54,7 @@ import { relocatePluginSecrets } from "./pluginSecretsRelocation.js";
 import { registerCredentialSecrets } from "./secretRegistration.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
+import { warmPool } from "./claude/warmPool.js";
 
 // ---------------------------------------------------------------------------
 // Dependency Injection
@@ -78,6 +79,7 @@ export interface LifecycleDeps {
   stopSyncScheduler: typeof stopSyncScheduler;
   startCleanupScheduler: typeof startCleanupScheduler;
   stopCleanupScheduler: typeof stopCleanupScheduler;
+  discardWarmSpares: () => void;
   getSlackClient: typeof getSlackClient;
   ensureWorktreeDirectories: typeof ensureWorktreeDirectories;
   startCompletionMonitor: typeof startCompletionMonitor;
@@ -134,6 +136,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   stopSyncScheduler,
   startCleanupScheduler,
   stopCleanupScheduler,
+  discardWarmSpares: () => warmPool.discardAll(),
   getSlackClient,
   ensureWorktreeDirectories,
   startCompletionMonitor,
@@ -260,6 +263,7 @@ function stopSchedulers(deps: LifecycleDeps = defaultLifecycleDeps): void {
   deps.stopCompletionMonitor();
   deps.stopSyncScheduler();
   deps.stopCleanupScheduler();
+  deps.discardWarmSpares();
 }
 
 // ---------------------------------------------------------------------------
@@ -317,7 +321,7 @@ export function requestSoftRestart(
  * 1. Move any credentials left in the legacy credentials folder under data/, then reload env vars from the credentials
  *    directory's .env (dotenv with override)
  * 2. Reload config — if this fails, abort without side effects
- * 3. Stop all schedulers and watchers
+ * 3. Stop all schedulers and watchers, and close the warm spares
  * 4. Reset all module caches
  * 4.5. Re-install pinned MCP servers
  * 4.6. Reload Clack plugins (instructions + tools + tool mappings)

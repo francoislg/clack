@@ -85,6 +85,7 @@ function createMockDeps() {
     vi.fn<LifecycleDeps["startManagedFilesSweepScheduler"]>();
   const mockStopManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["stopManagedFilesSweepScheduler"]>();
+  const mockDiscardWarmSpares = vi.fn<LifecycleDeps["discardWarmSpares"]>();
 
   const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
   const mockClearPluginPermissions = vi.fn<LifecycleDeps["clearPluginPermissions"]>();
@@ -142,6 +143,7 @@ function createMockDeps() {
     mockCheckUserSkillSizes,
     mockStartManagedFilesSweepScheduler,
     mockStopManagedFilesSweepScheduler,
+    mockDiscardWarmSpares,
   };
 
   const deps: LifecycleDeps = {
@@ -163,6 +165,7 @@ function createMockDeps() {
     stopSyncScheduler: mockStopSyncScheduler,
     startCleanupScheduler: mockStartCleanupScheduler,
     stopCleanupScheduler: mockStopCleanupScheduler,
+    discardWarmSpares: mockDiscardWarmSpares,
     getSlackClient: mockGetSlackClient,
     ensureWorktreeDirectories: mockEnsureWorktreeDirectories,
     startCompletionMonitor: mockStartCompletionMonitor,
@@ -326,6 +329,14 @@ describe("restartAll", () => {
         mocks.mockStartManagedFilesSweepScheduler.mock.invocationCallOrder[0]!,
       "the old scheduler stops before the new one starts",
     );
+  });
+
+  it("discards the warm spares once", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockDiscardWarmSpares.mock.calls.length, 1);
   });
 
   it("re-installs pinned MCP servers after resetting caches", async () => {
@@ -632,6 +643,16 @@ describe("restartAll", () => {
     assert.ok(result.warnings.some((w) => w.includes("clone failed")));
     // Schedulers should still have been restarted
     assert.equal(mocks.mockStartSyncScheduler.mock.calls.length, 1);
+  });
+});
+
+describe("stopAll", () => {
+  it("discards the warm spares once", () => {
+    const { deps, mocks } = createMockDeps();
+
+    stopAll(deps);
+
+    assert.equal(mocks.mockDiscardWarmSpares.mock.calls.length, 1);
   });
 });
 

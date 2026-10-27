@@ -1,5 +1,6 @@
 import { type McpServerConfig, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { clackSession } from "./query.js";
+import { clackSession, type SandboxedOptions, type WarmSpare } from "./query.js";
+import { spareKey, warmPool } from "./warmPool.js";
 import type { ClaudeRunDriver, ClaudeRunHandle } from "./runHandle.js";
 import {
   register as registerActiveRun,
@@ -607,6 +608,29 @@ export function handleQueryError(
 }
 
 /**
+ * Claim a warm spare for a run that starts a fresh conversation, logging the outcome. A run that
+ * gets none seeds the pool for its key; resumed and forked runs never claim.
+ */
+function claimWarmSpare(
+  sessionId: string,
+  conversation: ConversationChoice,
+  options: SandboxedOptions,
+): WarmSpare | undefined {
+  if (conversation.resumeId || conversation.fork) return undefined;
+  const key = spareKey(options);
+  const result = warmPool.claim(key);
+  if ("spare" in result) {
+    logger.info(`Warm spare claimed for session ${sessionId}`);
+    return result.spare;
+  }
+  if (result.miss !== "disabled") {
+    logger.info(`Cold start for session ${sessionId}: ${result.miss}`);
+    warmPool.noteColdStart(key, options);
+  }
+  return undefined;
+}
+
+/**
  * Start a Claude run for the given session. Returns a `ClaudeRunHandle` whose
  * `futureResponse` resolves with the final `ClaudeResponse` once the run terminates.
  *
@@ -665,11 +689,26 @@ export async function askClaude(
     }
   }
 
+  const runOptions: SandboxedOptions = {
+    cwd: reposDir,
+    executable: detectRuntime(),
+    systemPrompt,
+    model,
+    permissionMode: "bypassPermissions",
+    tools: ["Read", "Glob", "Grep", "Skill", "WebSearch", "ToolSearch"],
+    plugins: discoverEagerSkillPlugins(),
+    mcpServers,
+    title: session.sessionId,
+    stderr: (data) => stderrLines.push(data),
+  };
+  const spare = claimWarmSpare(session.sessionId, conversation, runOptions);
+
   const run = clackSession({
     prompt: userPrompt,
     ...(fallbackPrompt !== undefined && { fallbackPrompt }),
     resumeSessionId: conversation.resumeId,
     ...(conversation.fork && { forkSession: true }),
+    ...(spare && { spare }),
     onSessionId: (id) => {
       pendingSessionIdSave = saveConversationState(session.sessionId, conversation, {
         sdkSessionId: id,
@@ -707,17 +746,7 @@ export async function askClaude(
         logger.warn(`Failed to re-attach connection MCP servers: ${errorMessage(err)}`);
       });
     },
-    options: {
-      cwd: reposDir,
-      executable: detectRuntime(),
-      systemPrompt,
-      model,
-      permissionMode: "bypassPermissions",
-      tools: ["Read", "Glob", "Grep", "Skill", "WebSearch", "ToolSearch"],
-      plugins: discoverEagerSkillPlugins(),
-      mcpServers,
-      stderr: (data) => stderrLines.push(data),
-    },
+    options: runOptions,
   });
   runRef = run;
 

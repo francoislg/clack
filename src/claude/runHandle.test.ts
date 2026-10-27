@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createRunHandle } from "./runHandle.js";
 
@@ -141,6 +141,38 @@ describe("createRunHandle — stop", () => {
     await h.driver.stop();
     await h.driver.stop();
     assert.equal(count, 1);
+  });
+});
+
+describe("createRunHandle — abortController option", () => {
+  it("uses the passed controller as driver.abortController", () => {
+    const controller = new AbortController();
+    const driver = createRunHandle({
+      push: vi.fn(),
+      closeInput: vi.fn(),
+      abortController: controller,
+    });
+    assert.equal(driver.abortController, controller);
+  });
+
+  it("stop() aborts the passed controller and fires onTerminal once", async () => {
+    const controller = new AbortController();
+    const onTerminal = vi.fn();
+    const driver = createRunHandle({
+      push: vi.fn(),
+      closeInput: vi.fn(),
+      onTerminal,
+      abortController: controller,
+    });
+    await driver.stop();
+    assert.equal(controller.signal.aborted, true);
+    expect(onTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates a fresh, not-aborted controller when none is passed", () => {
+    const h = makeDriver();
+    assert.ok(h.driver.abortController instanceof AbortController);
+    assert.equal(h.driver.abortController.signal.aborted, false);
   });
 });
 

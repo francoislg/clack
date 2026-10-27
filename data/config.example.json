@@ -69,7 +69,11 @@
     "cleanupIntervalMinutes": 5
   },
   "claudeCode": {
-    "model": "sonnet"
+    "model": "sonnet",
+    "warmPool": {
+      "enabled": true,
+      "size": 2
+    }
   },
   "slack": {
     "fetchAndStoreUsername": false,

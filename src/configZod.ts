@@ -25,6 +25,7 @@ import {
   submitResponseZod,
   streamingZod,
   toolLoadingZod,
+  warmPoolZod,
   testerZod,
   cronCatchUpZod,
   backupZod,
@@ -251,6 +252,7 @@ export function validateConfig(config: unknown, slackAuth: SlackAuthConfig): Con
       workerModel: claudeCodeRaw ? optStr(claudeCodeRaw.workerModel) : undefined,
       preAnalysisModel: claudeCodeRaw ? optStr(claudeCodeRaw.preAnalysisModel) : undefined,
       watchMcpConfig: claudeCodeRaw ? boolOr(claudeCodeRaw.watchMcpConfig, false) : false,
+      warmPool: parseOrThrow(warmPoolZod, claudeCodeRaw?.warmPool),
     },
     changesWorkflow: cwRaw
       ? {

@@ -99,6 +99,16 @@ A reaction session (`isReactionSession`, `src/sessions.ts`) stays with its react
 
 The auto-respond rule's `attentionLevel` is settable from the Home Tab Add/Edit Rule modal and shown in the rule summary. It governs **thread follow-up** only: a rule without `preAnalysisContext` always fires on its triggering message, and with one the level only tunes the screen's lean (`"always"` capped to `"high"`), so `"always"` is the unfiltered rung, not the reliable one.
 
+### Warm session pool
+
+On by default: `claudeCode.warmPool = { enabled, size }` (fail-fast zod; an absent block is `{ enabled: true, size: 2 }`; `size` integer in [1, 3]; `enabled: false` → fully inert). A warm spare is a Claude Code CLI process parked with the SDK's alpha `prewarm()`, so a query turn that starts a **fresh** SDK conversation skips CLI startup (about 1.4–2 s in production). `src/claude/warmPool.ts` decides which spares exist; the SDK owns each process.
+
+- **Prewarm vs claim:** `prewarmSpare` (`src/claude/query.ts`, the only `prewarm` caller) starts a spare with the options fixed for a process's life (`buildSpareOptions`: system prompt, built-in tools, skill plugins, permission mode, the agent sandbox). `clackSession`'s `spare` path claims it with the per-session half (`cwd`, `model`, `permissionMode`, `title`, and the current `CLAUDE_CODE_OAUTH_TOKEN`), attaches the turn's session-start MCP servers with `setMcpServers`, and only then sends the prompt.
+- **Who claims:** `askClaude` (`claimWarmSpare`), for a run with no resume target and no fork. Resumed and forked conversations, worker runs and `clackQuery` runs always spawn cold. A spare matches by `spareKey` (SHA-256 of the options fixed at prewarm: system prompt, skill plugin paths, built-in tools, permission mode, runtime), so a role, language, instruction or plugin change stops matching.
+- **Fallback:** a refused claim, a dead spare or a failed attach closes the spare and runs the turn cold with the same prompt (`option_not_applied` is only logged: the session already runs). Every fresh turn logs a claim or a cold start with its reason.
+- **Refill and discard:** a claim, and a cold fresh turn whose key no spare holds, start a spare for that key after `REFILL_DELAY_MS` (5 s), evicting the least recently used one at `size`. `stopSchedulers` (soft restart and shutdown) calls `discardAll()`.
+- **Cost:** about 250 MB per parked spare inside the clack container.
+
 ### Two Processing Modes
 
 1. **Query mode** — `processMessage()` in `src/slack/handlers/core.ts` orchestrates Q&A sessions. Claude calls tools from `src/tools/query/` and `src/tools/actions/`, then must call `submit_response` to deliver its answer.

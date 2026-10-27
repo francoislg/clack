@@ -15,6 +15,7 @@ import {
   TASK_CARD_OPEN_AFTER_SECONDS,
   TOOL_LOADING_BUDGET_KIB,
   TASK_CARD_TRANSPORTS,
+  WARM_POOL_SIZE,
 } from "../../configSchemas.js";
 
 const thinkingBlock = (where: string): SchemaFor<ThinkingFeedbackConfig> => ({
@@ -329,6 +330,26 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
           description: "Reload mcp.json on disk changes without restarting Clack.",
           default: false,
           required: false,
+        },
+        warmPool: {
+          type: "object",
+          description:
+            "Keep pre-started Claude Code processes so a turn that starts a new conversation skips CLI startup. About 250 MB of memory per spare.",
+          required: false,
+          fields: {
+            enabled: {
+              type: "boolean",
+              description: "Turn the warm pool on.",
+              default: true,
+              required: false,
+            },
+            size: {
+              type: "number",
+              description: `Spare processes kept ready, an integer in [${WARM_POOL_SIZE.min}, ${WARM_POOL_SIZE.max}].`,
+              default: WARM_POOL_SIZE.default,
+              required: false,
+            },
+          },
         },
       },
     },

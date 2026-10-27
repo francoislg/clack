@@ -1,10 +1,13 @@
-import { describe, it, beforeEach, expect, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type {
+  McpSetServersResult,
+  prewarm as sdkPrewarm,
   query as sdkQuery,
   Query,
   SDKMessage,
   SDKUserMessage,
+  SpareProcess,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
 import { buildAgentEnv } from "../agentSandbox/agentEnv.js";
@@ -12,9 +15,18 @@ import { createCredentialGuard } from "../agentSandbox/credentialGuard.js";
 import { buildWorkerBashGuardHook } from "../changes/workerBashGuard.js";
 import { getSecureDirSync } from "../secureDir.js";
 import { getClaudeConfigDir } from "../config.js";
-import { clackQuery, clackSession, type QueryDeps, defaultQueryDeps } from "./query.js";
+import {
+  buildSpareOptions,
+  CLAIM_TIMEOUT_MS,
+  clackQuery,
+  clackSession,
+  prewarmSpare,
+  type QueryDeps,
+  defaultQueryDeps,
+} from "./query.js";
 import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
 import { logger } from "../logger.js";
+import { createWarmSpareMock } from "./testWarmSpare.js";
 
 vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn() }));
 vi.mock(import("../config.js"), async (importOriginal) => ({
@@ -417,6 +429,22 @@ describe("clackQuery", () => {
 
     const args = mockQuery.mock.calls[0]![0] as QueryCallArg;
     assert.equal(args.options.resume, undefined);
+  });
+
+  it("sets the default session title when the caller gives none", () => {
+    mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
+
+    clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
+
+    assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "clack");
+  });
+
+  it("passes the caller's session title through unchanged", () => {
+    mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
+
+    clackQuery({ options: { tools: [], title: "S123" }, prompt: "test" }, makeDeps());
+
+    assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "S123");
   });
 });
 
@@ -1030,5 +1058,506 @@ describe("clackSession", () => {
     const response = await run.futureResponse;
     assert.equal(response.success, true);
     assert.equal(run.status, "settled");
+  });
+
+  it("sets the default session title when the caller gives none", async () => {
+    mockQuery.mockImplementation(() =>
+      makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
+    );
+
+    const run = clackSession({ options: { tools: [] }, prompt: "test" }, makeDeps());
+    await collectMessages(run.messages);
+
+    assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "clack");
+  });
+
+  it("passes the caller's session title through unchanged", async () => {
+    mockQuery.mockImplementation(() =>
+      makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
+    );
+
+    const run = clackSession({ options: { tools: [], title: "S123" }, prompt: "test" }, makeDeps());
+    await collectMessages(run.messages);
+
+    assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "S123");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Warm spares
+// ---------------------------------------------------------------------------
+
+const ATTACHED: McpSetServersResult = { added: [], removed: [], errors: {} };
+const MCP_SERVERS = { github: { type: "http" as const, url: "https://example.test/mcp" } };
+
+/** A Query for a spare's `claim` to return, with its `setMcpServers` mock. */
+function makeClaimedQuery(
+  items: ReadonlyArray<MessageFixture> = [makeInitMessage("warm-id"), makeResultMessage("done")],
+) {
+  const setMcpServers = vi.fn<Query["setMcpServers"]>().mockResolvedValue(ATTACHED);
+  const claimedQuery = Object.assign(makeMockQuery(items), { setMcpServers });
+  const claim = vi.fn<SpareProcess["claim"]>().mockReturnValue(claimedQuery);
+  return { claim, setMcpServers, claimedQuery };
+}
+
+function firstText(msg: SDKUserMessage | undefined): string {
+  const content = msg?.message.content;
+  if (Array.isArray(content) && content[0] && "text" in content[0]) return content[0].text;
+  return assert.fail("Expected text content block");
+}
+
+async function readFirst(prompt: string | AsyncIterable<SDKUserMessage>): Promise<string> {
+  if (typeof prompt === "string") return assert.fail("Expected AsyncIterable prompt");
+  const next = await prompt[Symbol.asyncIterator]().next();
+  return firstText(next.done ? undefined : next.value);
+}
+
+describe("clackSession on a warm spare", () => {
+  beforeEach(() => {
+    mockQuery = vi.fn<typeof sdkQuery>();
+    mockQuery.mockImplementation(() =>
+      makeMockQuery([makeInitMessage("cold-id"), makeResultMessage("done")]),
+    );
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
+  it("throws at the call when combined with resumeSessionId", () => {
+    const spare = createWarmSpareMock();
+
+    expect(() =>
+      clackSession(
+        { prompt: "test", options: { tools: [] }, resumeSessionId: "prev", spare },
+        makeDeps(),
+      ),
+    ).toThrow(/cannot resume/);
+  });
+
+  it("throws at the call when combined with forkSession", () => {
+    const spare = createWarmSpareMock();
+
+    expect(() =>
+      clackSession(
+        { prompt: "test", options: { tools: [] }, forkSession: true, spare },
+        makeDeps(),
+      ),
+    ).toThrow(/cannot resume or fork/);
+  });
+
+  it("falls back to a cold run with the same prompt when the claim never settles", async () => {
+    vi.useFakeTimers();
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: new Promise<never>(() => {}),
+    });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    const drain = collectMessages(run.messages);
+    await vi.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
+    const messages = await drain;
+
+    expect(spare.process.close).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(await readFirst(mockQuery.mock.calls[0]![0].prompt)).toBe("hello");
+    expect(messages).toEqual([makeInitMessage("cold-id"), makeResultMessage("done")]);
+  });
+
+  it("still runs cold when closing the refused spare throws", async () => {
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: Promise.reject(new Error("settings_not_applied: x")),
+      close: vi.fn<SpareProcess["close"]>(() => {
+        throw new Error("close failed");
+      }),
+    });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    await collectMessages(run.messages);
+
+    expect(spare.process.close).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start a cold run when stopped while the claim is pending", async () => {
+    let rejectClaim: (error: Error) => void = () => {};
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: new Promise<never>((_, reject) => {
+        rejectClaim = reject;
+      }),
+    });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    const drain = collectMessages(run.messages);
+    await new Promise((resolve) => setImmediate(resolve));
+    const stopped = run.stop("x");
+    rejectClaim(new Error("aborted"));
+    await drain;
+    await stopped;
+
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("closes an unclaimed spare when the run stops before messages are iterated", async () => {
+    const spare = createWarmSpareMock({ claim: makeClaimedQuery().claim });
+    const onTerminal = vi.fn<() => void>();
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [] }, spare, onTerminal },
+      makeDeps(),
+    );
+    await run.stop("x");
+
+    expect(spare.process.close).toHaveBeenCalledTimes(1);
+    expect(spare.process.claim).not.toHaveBeenCalled();
+    expect(onTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds onQuery only after the claim settles and the servers attach", async () => {
+    const { claim, setMcpServers, claimedQuery } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+    const onQuery = vi.fn<(query: Query) => void>();
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare, onQuery },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    expect(setMcpServers).toHaveBeenCalledBefore(onQuery);
+    expect(onQuery).toHaveBeenCalledTimes(1);
+    expect(onQuery).toHaveBeenCalledWith(claimedQuery);
+  });
+
+  it("binds onQuery only to the cold query when the servers fail to attach", async () => {
+    const { claim, setMcpServers, claimedQuery } = makeClaimedQuery();
+    setMcpServers.mockRejectedValue(new Error("connect failed"));
+    const spare = createWarmSpareMock({ claim });
+    const onQuery = vi.fn<(query: Query) => void>();
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare, onQuery },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    const coldQuery = mockQuery.mock.results[0]?.value;
+    assert.ok(coldQuery, "Expected a cold query");
+    expect(onQuery).toHaveBeenCalledTimes(1);
+    expect(onQuery).toHaveBeenCalledWith(coldQuery);
+    expect(onQuery).not.toHaveBeenCalledWith(claimedQuery);
+  });
+
+  it("logs a claim refusal as the fallback reason", async () => {
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: Promise.reject(new Error("settings_not_applied: x")),
+    });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    await collectMessages(run.messages);
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("claim refused"));
+  });
+
+  it("logs an MCP attach failure as the fallback reason", async () => {
+    const { claim, setMcpServers } = makeClaimedQuery();
+    setMcpServers.mockResolvedValue({ ...ATTACHED, errors: { github: "connect failed" } });
+    const spare = createWarmSpareMock({ claim });
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("attach failure"));
+  });
+
+  it("claims with the held input stream and the per-session options", async () => {
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-token");
+    const { claim } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+
+    const run = clackSession(
+      {
+        prompt: "hello",
+        options: {
+          tools: [],
+          cwd: "/repos",
+          model: "opus",
+          permissionMode: "bypassPermissions",
+          title: "S1",
+        },
+        spare,
+      },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    const params = claim.mock.calls[0]![0];
+    expect(params.options).toEqual({
+      cwd: "/repos",
+      model: "opus",
+      permissionMode: "bypassPermissions",
+      title: "S1",
+      env: { CLAUDE_CODE_OAUTH_TOKEN: "oauth-token" },
+    });
+    expect(await readFirst(params.prompt)).toBe("hello");
+  });
+
+  it("claims without env when no OAuth token is set", async () => {
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+    const { claim } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], cwd: "/repos" }, spare },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    expect(claim.mock.calls[0]![0].options).toEqual({ cwd: "/repos", title: "clack" });
+  });
+
+  it("attaches the run's MCP servers before releasing the initial prompt", async () => {
+    const { claim, setMcpServers } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+    let resolveAttach: ((result: McpSetServersResult) => void) | undefined;
+    setMcpServers.mockReturnValue(
+      new Promise((resolve) => {
+        resolveAttach = resolve;
+      }),
+    );
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare },
+      makeDeps(),
+    );
+    const drain = collectMessages(run.messages);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(setMcpServers).toHaveBeenCalledWith(MCP_SERVERS);
+    const prompt = claim.mock.calls[0]![0].prompt;
+    if (typeof prompt === "string") assert.fail("Expected AsyncIterable prompt");
+    let released = false;
+    const next = prompt[Symbol.asyncIterator]()
+      .next()
+      .then((result) => {
+        released = true;
+        return result;
+      });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(released).toBe(false);
+
+    resolveAttach?.(ATTACHED);
+    const result = await next;
+    expect(firstText(result.done ? undefined : result.value)).toBe("hello");
+    await drain;
+  });
+
+  it("hands the claimed Query to onQuery and yields its messages", async () => {
+    const { claim, claimedQuery } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+    const onQuery = vi.fn<(query: Query) => void>();
+    const onSessionId = vi.fn<(sessionId: string) => void>();
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [] }, spare, onQuery, onSessionId },
+      makeDeps(),
+    );
+    const messages = await collectMessages(run.messages);
+
+    expect(onQuery).toHaveBeenCalledWith(claimedQuery);
+    expect(messages).toEqual([makeInitMessage("warm-id"), makeResultMessage("done")]);
+    expect(onSessionId).toHaveBeenCalledWith("warm-id");
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a cold run when the claim is refused", async () => {
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: Promise.reject(new Error("settings_not_applied: x")),
+    });
+    const close = spare.process.close;
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare },
+      makeDeps(),
+    );
+    const messages = await collectMessages(run.messages);
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    const args = mockQuery.mock.calls[0]![0];
+    expect(args.options?.mcpServers).toBe(MCP_SERVERS);
+    expect(await readFirst(args.prompt)).toBe("hello");
+    expect(messages).toEqual([makeInitMessage("cold-id"), makeResultMessage("done")]);
+  });
+
+  it("falls back to a cold run when an MCP server fails to attach", async () => {
+    const { claim, setMcpServers } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+    const close = spare.process.close;
+    setMcpServers.mockResolvedValue({ ...ATTACHED, errors: { github: "connect failed" } });
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], mcpServers: MCP_SERVERS }, spare },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    const args = mockQuery.mock.calls[0]![0];
+    expect(args.options?.mcpServers).toBe(MCP_SERVERS);
+    expect(await readFirst(args.prompt)).toBe("hello");
+  });
+
+  it("keeps the warm run when only an option was not applied", async () => {
+    const spare = createWarmSpareMock({
+      claim: makeClaimedQuery().claim,
+      claimed: Promise.reject(new Error("option_not_applied: model")),
+    });
+    const close = spare.process.close;
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    const messages = await collectMessages(run.messages);
+
+    expect(close).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(messages).toEqual([makeInitMessage("warm-id"), makeResultMessage("done")]);
+  });
+
+  it("uses the spare's abort controller, which stop() aborts", async () => {
+    const spare = createWarmSpareMock({ claim: makeClaimedQuery().claim });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+
+    expect(run.abortController).toBe(spare.abortController);
+    await run.stop();
+    expect(spare.abortController.signal.aborted).toBe(true);
+  });
+
+  it("routes the spare's stderr to the run's stderr callback", async () => {
+    const spare = createWarmSpareMock({ claim: makeClaimedQuery().claim });
+    const routeStderr = spare.routeStderr;
+    const stderr = vi.fn<(data: string) => void>();
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [], stderr }, spare },
+      makeDeps(),
+    );
+    await collectMessages(run.messages);
+
+    expect(routeStderr).toHaveBeenCalledWith(stderr);
+  });
+});
+
+describe("buildSpareOptions", () => {
+  it("drops the per-session options and sandboxes the rest", () => {
+    const abortController = new AbortController();
+    const stderr = vi.fn<(data: string) => void>();
+
+    const result = buildSpareOptions(
+      {
+        tools: ["Read"],
+        cwd: "/repos",
+        model: "opus",
+        title: "S1",
+        mcpServers: MCP_SERVERS,
+        stderr: vi.fn<(data: string) => void>(),
+        maxTurns: 3,
+      },
+      abortController,
+      stderr,
+    );
+
+    for (const key of ["cwd", "model", "title", "mcpServers"] as const) {
+      expect(result).not.toHaveProperty(key);
+    }
+    expect(result.stderr).toBe(stderr);
+    expect(result.abortController).toBe(abortController);
+    expect(result.tools).toEqual(["Read"]);
+    expect(result.maxTurns).toBe(3);
+    expect(result.hooks).toEqual({ PreToolUse: [GUARD] });
+    expect(result.env).toBe(BUILT_ENV);
+    expect(result.verbatimPrompts).toBe(true);
+    expect(result.persistSession).toBe(true);
+    expect(result).not.toHaveProperty("allowDangerouslySkipPermissions");
+  });
+
+  it("drops resume, forkSession and continue", () => {
+    const result = buildSpareOptions(
+      { tools: [], resume: "prev", forkSession: true, continue: true },
+      new AbortController(),
+      () => {},
+    );
+
+    for (const key of ["resume", "forkSession", "continue"] as const) {
+      expect(result).not.toHaveProperty(key);
+    }
+  });
+
+  it("allows skipping permissions only for bypassPermissions", () => {
+    const build = (permissionMode: "bypassPermissions" | "default") =>
+      buildSpareOptions({ tools: [], permissionMode }, new AbortController(), () => {});
+
+    expect(build("bypassPermissions").allowDangerouslySkipPermissions).toBe(true);
+    expect(build("default")).not.toHaveProperty("allowDangerouslySkipPermissions");
+  });
+});
+
+describe("prewarmSpare", () => {
+  let prewarm: ReturnType<typeof vi.fn<typeof sdkPrewarm>>;
+  let spareProcess: SpareProcess;
+
+  beforeEach(() => {
+    spareProcess = createWarmSpareMock().process;
+    prewarm = vi.fn<typeof sdkPrewarm>().mockResolvedValue(spareProcess);
+  });
+
+  function prewarmOptions() {
+    const options = prewarm.mock.calls[0]?.[0]?.options;
+    assert.ok(options, "Expected prewarm to be called with options");
+    return options;
+  }
+
+  it("prewarms with the spare options and returns the process and its controller", async () => {
+    const spare = await prewarmSpare(
+      { tools: ["Read"], cwd: "/repos", mcpServers: MCP_SERVERS },
+      prewarm,
+    );
+
+    expect(prewarm).toHaveBeenCalledTimes(1);
+    const options = prewarmOptions();
+    expect(options).not.toHaveProperty("cwd");
+    expect(options).not.toHaveProperty("mcpServers");
+    expect(options.hooks?.PreToolUse?.[0]).toBe(GUARD);
+    expect(options.abortController).toBe(spare.abortController);
+    expect(spare.process).toBe(spareProcess);
+  });
+
+  it("drops stderr until a sink is routed, then forwards it", async () => {
+    const spare = await prewarmSpare({ tools: [] }, prewarm);
+    const stderr = prewarmOptions().stderr;
+    assert.ok(stderr, "Expected a stderr callback");
+    const sink = vi.fn<(data: string) => void>();
+
+    stderr("before");
+    spare.routeStderr(sink);
+    stderr("after");
+
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink).toHaveBeenCalledWith("after");
+  });
+
+  it("rejects options the sandbox does not cover before prewarming", async () => {
+    await expect(prewarmSpare({ tools: ["Bash"] }, prewarm)).rejects.toThrow(/worker bash guard/);
+    expect(prewarm).not.toHaveBeenCalled();
   });
 });

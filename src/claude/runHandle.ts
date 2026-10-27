@@ -128,6 +128,12 @@ export interface CreateRunHandleOptions {
    * need cleanup tied to lifecycle (e.g., active-runs registry deregistration).
    */
   onTerminal?: () => void;
+
+  /**
+   * Controller the run's `stop()` aborts. Defaults to a new one; a run on a pre-started CLI
+   * process passes the controller that process was started with.
+   */
+  abortController?: AbortController;
 }
 
 /**
@@ -135,7 +141,7 @@ export interface CreateRunHandleOptions {
  * to "settled" or "stopped" exactly once.
  */
 export function createRunHandle(options: CreateRunHandleOptions): ClaudeRunDriver {
-  const abortController = new AbortController();
+  const abortController = options.abortController ?? new AbortController();
 
   let status: ClaudeRunStatus = "running";
   let stopReason: string | undefined;

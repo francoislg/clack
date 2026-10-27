@@ -58,6 +58,8 @@ export interface ClaudeCodeConfig {
   /** Model for the auto-respond pre-analysis classifier. Falls back to `"sonnet"` when unset. */
   preAnalysisModel?: string;
   watchMcpConfig?: boolean;
+  /** Pre-started CLI processes for fresh-conversation query turns. Absent → off. */
+  warmPool?: { enabled: boolean; size: number };
 }
 
 export interface SlackAppConfig {
