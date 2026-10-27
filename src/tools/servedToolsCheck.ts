@@ -109,9 +109,10 @@ async function listTools(server: McpSdkServerConfigWithInstance): Promise<void> 
 }
 
 /**
- * Lists each server through the Agent SDK's own MCP server — the same conversion a session
- * runs. The listing is all-or-nothing: one tool schema the converter can't handle fails it,
- * and Claude then sees no tool on that server at all.
+ * Lists each server through the Agent SDK's own MCP server, as a session does. A server whose
+ * listing fails shows Claude none of its tools. A single tool whose input schema can't convert
+ * to JSON Schema doesn't fail the listing: the SDK leaves it out with a process warning, which
+ * `droppedToolWarnings.ts` reports.
  */
 export async function findUnlistableToolServers(
   servers: ToolServer[],

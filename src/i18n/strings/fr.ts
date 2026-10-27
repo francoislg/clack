@@ -494,7 +494,12 @@ export const fr: Partial<Record<StringKey, string>> = {
   "sandbox.mcp_unlistable.dm_footer":
     "Les serveurs MCP stdio ne reçoivent que l'environnement autorisé, plus leur propre `env` de mcp.json. Ajoutez toute variable nécessaire à un serveur dans son entrée `env`.",
   "tools.unlistable.dm_footer":
-    "Un schéma d'entrée d'outil sur chaque serveur ne peut pas être converti pour Claude, ce qui masque tous les outils de ce serveur. La cause est dans le code (souvent un `z.record` ou un `.default()` dans un schéma d'outil) — il faut un correctif et un déploiement.",
+    "La liste a échoué sur chaque serveur, ce qui cache à Claude tous ses outils. La cause est dans le code — il faut un correctif et un déploiement.",
+  "tools.dropped.dm_title":
+    ":rotating_light: {count} outil(s) exclu(s) de la liste d'outils de leur serveur — Claude ne peut pas les voir",
+  "tools.dropped.dm_entry": "• `{tool}` : {detail}",
+  "tools.dropped.dm_footer":
+    "Le schéma d'entrée de chaque outil ne peut pas être converti en JSON Schema (par exemple un champ `z.bigint`, `z.date`, `z.map` ou `z.custom`). Les autres outils du serveur se chargent quand même. La cause est dans le code — il faut un correctif et un déploiement.",
   "tools.inline_budget.dm_title":
     ":warning: {count} budget(s) de contexte dépassé(s) — chaque session charge ceci avant son premier message",
   "tools.inline_budget.dm_entry":

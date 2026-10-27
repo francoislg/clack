@@ -2,6 +2,7 @@ import { config as dotenvConfig } from "dotenv";
 import { join } from "path";
 import { testMCP } from "./claude/testMcp.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
+import { startDroppedToolWarningWatch } from "./tools/droppedToolWarnings.js";
 import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
 import { checkTokenScopes } from "./slack/scopeDriftCheck.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
@@ -93,6 +94,7 @@ console.log(`[startup] ENABLE_TOOL_SEARCH=${process.env.ENABLE_TOOL_SEARCH}`);
 
 async function main(): Promise<void> {
   logger.startup("Starting Clack...");
+  startDroppedToolWarningWatch();
 
   // Step 1: Load and validate configuration
   logger.debug("Loading configuration...");

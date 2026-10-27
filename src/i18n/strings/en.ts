@@ -477,7 +477,12 @@ export const en = {
   "sandbox.mcp_unlistable.dm_footer":
     "Stdio MCP servers get only the allowlisted environment plus their own `env` from mcp.json. Add any variable a server needs to its `env` entry.",
   "tools.unlistable.dm_footer":
-    "A tool input schema on each server can't be converted for Claude, which hides every tool on that server. The cause is in code (often a `z.record` or `.default()` in a tool schema) — it needs a fix and a deploy.",
+    "Listing failed on each server, which hides every tool on it from Claude. The cause is in code — it needs a fix and a deploy.",
+  "tools.dropped.dm_title":
+    ":rotating_light: {count} tool(s) left out of their server's tool list — Claude can't see them",
+  "tools.dropped.dm_entry": "• `{tool}`: {detail}",
+  "tools.dropped.dm_footer":
+    "Each tool's input schema can't be converted to JSON Schema (for example a `z.bigint`, `z.date`, `z.map` or `z.custom` field). The server's other tools still load. The cause is in code — it needs a fix and a deploy.",
   "tools.inline_budget.dm_title":
     ":warning: {count} context budget(s) exceeded — every session loads this before its first message",
   "tools.inline_budget.dm_entry":

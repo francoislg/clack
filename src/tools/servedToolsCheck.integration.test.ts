@@ -2,33 +2,44 @@ import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { findUnlistableToolServers } from "./servedToolsCheck.js";
+import { findUnlistableToolServers, listServedTools } from "./servedToolsCheck.js";
 
 // Drives the real Agent SDK MCP server: the listing the check performs is the SDK's own
-// conversion, so a shape that converter can't handle must surface as a failure here.
+// conversion, so what it lists here is what a session sees.
 
-function serverWith(name: string, shape: z.ZodRawShape) {
+function serverWith(name: string, tools: Array<[string, z.ZodRawShape]>) {
   return {
     name,
     server: createSdkMcpServer({
       name,
       version: "1.0.0",
-      tools: [tool("probe", "", shape, async () => ({ content: [] }))],
+      tools: tools.map(([toolName, shape]) =>
+        tool(toolName, "", shape, async () => ({ content: [] })),
+      ),
     }),
   };
 }
 
 describe("findUnlistableToolServers over the real SDK server", () => {
-  it("flags a server whose tool schema breaks tools/list and passes a healthy one", async () => {
+  it("lists a healthy server and a server with a z.record input", async () => {
     const failures = await findUnlistableToolServers([
-      serverWith("healthy", { id: z.string() }),
-      serverWith("broken", { byKey: z.record(z.string(), z.string()) }),
+      serverWith("healthy", [["probe", { id: z.string() }]]),
+      serverWith("record", [["probe", { byKey: z.record(z.string(), z.string()) }]]),
     ]);
 
+    assert.deepEqual(failures, []);
+  });
+
+  it("lists a server without the tool whose input can't convert to JSON Schema", async () => {
+    const tools: Array<[string, z.ZodRawShape]> = [
+      ["kept", { id: z.string() }],
+      ["dropped", { big: z.bigint() }],
+    ];
+
+    assert.deepEqual(await findUnlistableToolServers([serverWith("bigint", tools)]), []);
     assert.deepEqual(
-      failures.map((f) => f.name),
-      ["broken"],
+      (await listServedTools(serverWith("bigint", tools).server)).map((t) => t.name),
+      ["kept"],
     );
-    assert.match(failures[0].error, /Cannot read properties of undefined/);
   });
 });

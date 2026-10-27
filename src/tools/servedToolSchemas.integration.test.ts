@@ -19,6 +19,7 @@ import type { ClackSdkDeps } from "../plugins-sdk/sdk.js";
 import type { SessionContext } from "../sessions.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { buildQueryContext, buildWorkerContext, type BuildQueryContextParams } from "./context.js";
+import { DROPPED_TOOL_WARNING_CODE } from "./droppedToolWarnings.js";
 import { buildClackTools } from "./server.js";
 import {
   BASELINE_INSTRUCTIONS_BUDGET_BYTES,
@@ -47,9 +48,9 @@ import type { DeliverFn, DeliveryControl } from "./types.js";
 // Proves every served tool's ADVERTISED input schema agrees with the validator enforcing it.
 // Both the `tools/list` JSON and the `tools/call` validation come from the Agent SDK's bundled
 // MCP server, running a different zod copy over our schemas — so a shape can list cleanly yet
-// reject what it advertises (a `.default()` field rejected as "nonoptional", a `z.preprocess`
-// field enforced but never listed as required), or crash the listing and hide every tool on
-// its server (`z.record`). Every toolset is built with every gate open, and each tool is called
+// reject what it advertises, or fail to convert to JSON Schema, which leaves its tool out of
+// the server's list with a process warning. Every toolset is built with every gate open, and
+// each tool is called
 // with args generated purely from its served schema. Handlers are swapped for a stub at server
 // creation, so the calls exercise the schema layer only — never a tool's side effects.
 
@@ -312,8 +313,13 @@ describe("served MCP tool schemas", () => {
   const clients: Client[] = [];
   const listingFailures: string[] = [];
   const tools: ServedTool[] = [];
+  const droppedToolWarnings: string[] = [];
 
   beforeAll(async () => {
+    const onWarning = (warning: Error & { code?: string }): void => {
+      if (warning.code === DROPPED_TOOL_WARNING_CODE) droppedToolWarnings.push(warning.message);
+    };
+    process.on("warning", onWarning);
     pluginsDir = await mkdtemp(join(tmpdir(), "served-tool-schemas-"));
     await mkdir(join(pluginsDir, "trivia"), { recursive: true });
     await writeFile(
@@ -358,7 +364,10 @@ describe("served MCP tool schemas", () => {
         });
       }
     }
-  });
+    // Process warnings are emitted on a later tick; let any pending one arrive.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    process.off("warning", onWarning);
+  }, 60_000);
 
   afterAll(async () => {
     await Promise.all(clients.map((client) => client.close()));
@@ -390,6 +399,10 @@ describe("served MCP tool schemas", () => {
 
   it("lists every server's tools", () => {
     assert.deepEqual(listingFailures, []);
+  });
+
+  it("leaves no tool out of its server's list for an unconvertible input schema", () => {
+    assert.deepEqual(droppedToolWarnings, []);
   });
 
   it("serves every tool each plugin registers", () => {

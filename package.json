@@ -32,7 +32,7 @@
     "format:check": "oxfmt --check src/ scripts/ fixtures/ vitest.config.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.280",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.311",
     "@anthropic-ai/sdk": "^0.126.0",
     "@giphy/js-fetch-api": "^5.8.0",
     "@google/genai": "^2.23.0",
