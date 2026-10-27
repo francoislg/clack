@@ -489,7 +489,7 @@ The `PROCESS_REVEAL_INSTRUCTIONS` constant SHALL open with the Game Show Present
 
 ### Requirement: requiredTools per spec
 
-The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec containing ONLY tools called on 100% of valid runs of that spec (the `submit_response` gate force-calls every listed tool, so a conditional tool would be forced on runs where it does not apply).
+The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec containing ONLY tools called on 100% of valid runs of that spec (the `submit_response` gate force-calls every listed tool, so a conditional tool would be forced on runs where it does not apply). Listed tools SHALL use their `trivia:rounds` full names (`mcp__trivia_rounds__<tool>`).
 
 #### Scenario: Conditional question-path tools are not required
 
@@ -502,25 +502,25 @@ The `buildGameSpecs` function SHALL emit `requiredTools` for each cron spec cont
 - **WHEN** `buildGameSpecs` produces a `<game>:reveal` spec
 - **THEN** `compute_answers` is required because it is the only tool called on every reveal (including an empty batch)
 - **AND** `refresh_question_cards`, `end_season`, `settle_question`, and `set_reveal_narrative` are not required because the reveal prompt invokes each only conditionally
-- **AND** `submit_answers`, `process_reveal_answers`, and `start_new_season` do not appear (removed/renamed)
+- **AND** `submit_answers`, `process_reveal_answers`, and `start_new_season` do not appear (no such tools exist)
 
 #### Scenario: Non-flexible question spec requires get_ideas and post_questions
 
 - **WHEN** `buildGameSpecs` produces the `main:question` spec for a non-flexible game
-- **THEN** `requiredTools` equals `["mcp__trivia__get_ideas", "mcp__trivia__post_questions"]`
-- **AND** it does NOT include `"mcp__trivia__save_question"` or `"mcp__trivia__find_previous_questions"`
+- **THEN** `requiredTools` equals `["mcp__trivia_rounds__get_ideas", "mcp__trivia_rounds__post_questions"]`
+- **AND** it does NOT include `"mcp__trivia_rounds__save_question"` or `"mcp__trivia_rounds__find_previous_questions"`
 
 #### Scenario: Flexible question spec omits post_questions
 
 - **WHEN** `buildGameSpecs` produces the question spec for a game with `format.flexible === true`
-- **THEN** `requiredTools` equals `["mcp__trivia__get_ideas"]`
-- **AND** it does NOT include `"mcp__trivia__post_questions"`
+- **THEN** `requiredTools` equals `["mcp__trivia_rounds__get_ideas"]`
+- **AND** it does NOT include `"mcp__trivia_rounds__post_questions"`
 
 #### Scenario: Reveal spec requires only compute_answers
 
 - **WHEN** `buildGameSpecs` produces the `main:reveal` spec
-- **THEN** `requiredTools` equals `["mcp__trivia__compute_answers"]`
-- **AND** it does NOT include `"mcp__trivia__refresh_question_cards"`, `"mcp__trivia__end_season"`, `"mcp__trivia__settle_question"`, `"mcp__trivia__set_reveal_narrative"`, `"mcp__trivia__submit_answers"`, or `"mcp__trivia__process_reveal_answers"`
+- **THEN** `requiredTools` equals `["mcp__trivia_rounds__compute_answers"]`
+- **AND** it does NOT include `"mcp__trivia_rounds__refresh_question_cards"`, `"mcp__trivia_rounds__end_season"`, `"mcp__trivia_management__settle_question"`, `"mcp__trivia_rounds__set_reveal_narrative"`, `"mcp__trivia_rounds__submit_answers"`, or `"mcp__trivia_rounds__process_reveal_answers"`
 - **AND** the list is identical whether or not seasons are enabled for the game
 
 ### Requirement: Reveal prompt branches on reveals.length
@@ -620,7 +620,7 @@ A blocking migration SHALL run at boot to convert pre-existing dispatcher-style 
 #### Scenario: Operators re-create inline legacy jobs
 
 - **WHEN** an inline fat-prompt legacy job fires after the upgrade
-- **THEN** it fails at the first `mcp__trivia__*` tool call because the tool requires a `game` argument the inline prompt does not pass
+- **THEN** it cannot call any game-round tool: the job does not name `trivia:rounds`, so no `mcp__trivia_rounds__*` tool is in its tool list
 - **AND** operators delete and re-create such jobs by adding entries to `config.trivia.games[]`
 
 #### Scenario: Dispatcher pair migrates cleanly
@@ -636,7 +636,7 @@ A blocking migration SHALL run at boot to convert pre-existing dispatcher-style 
 - **WHEN** the migration runs
 - **THEN** the job is NOT migrated
 - **AND** the job persists in `cron-jobs.json`
-- **AND** on its next scheduled fire, the first `mcp__trivia__*` tool call returns a "missing game argument" Zod error
+- **AND** on its next scheduled fire, no `mcp__trivia_rounds__*` tool is in its tool list, because its persisted `attachedTopics` does not name `trivia:rounds`
 - **AND** the run aborts without writing any per-game data
 
 #### Scenario: Migration is idempotent
@@ -919,7 +919,7 @@ When a reveal entry's `correct` bucket is empty (no player answered correctly), 
 
 ### Requirement: Trivia Plugin Self-Disables When Crons Are Off
 
-The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before performing any registrations. When the capability is `false`, the plugin SHALL call `sdk.error` exactly once with a reason naming `config.cron.enabled`, then return from init without calling `sdk.reconcileCronJobs`, `sdk.registerTool`, `sdk.addInstruction`, `sdk.addTopicInstruction`, or `sdk.registerIntegration`.
+The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before any registration. When it is `false`, the plugin SHALL call `sdk.error` once with a reason naming `config.cron.enabled`, then return without calling `sdk.reconcileCronJobs`, `sdk.registerInlineTool`, `sdk.registerToolGroup`, `sdk.registerCronToolGroup`, `sdk.addInlineInstruction`, `sdk.addPluginInstruction`, or `sdk.registerIntegration`.
 
 #### Scenario: Reason text names the config key
 
@@ -933,7 +933,7 @@ The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before 
 - **WHEN** the trivia plugin's init runs
 - **THEN** the plugin calls `sdk.error` once with the documented reason text
 - **AND** the plugin returns
-- **AND** no trivia tools are registered
+- **AND** no trivia tools or tool groups are registered
 - **AND** no trivia instructions are registered
 - **AND** no trivia integrations are registered
 - **AND** `data/state/cron-jobs.json` is unchanged with respect to trivia entries
@@ -943,7 +943,7 @@ The trivia plugin's init function SHALL inspect `sdk.capabilities.crons` before 
 - **GIVEN** `config.cron.enabled` is `true`
 - **WHEN** the trivia plugin's init runs
 - **THEN** the plugin SHALL NOT call `sdk.error` due to the cron capability
-- **AND** all trivia tools, instructions, integrations, and cron specs SHALL register as they do today
+- **AND** all trivia inline tools, tool groups (`trivia:rounds`, `trivia:management`, `trivia:play`), instructions, integrations, and cron specs register
 
 #### Scenario: Plugin status visible to admin
 

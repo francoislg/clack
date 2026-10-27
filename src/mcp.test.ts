@@ -23,6 +23,7 @@ import {
 } from "./mcp.js";
 import type { McpServerRegistry } from "./config.js";
 import { logger } from "./logger.js";
+import { CORE_TOOL_GROUPS } from "./tools/coreToolGroups.js";
 import type { McpCredentialGuard } from "./mcpCredentialCheck.js";
 
 vi.mock(import("./secureDir.js"), async (importOriginal) => ({
@@ -624,6 +625,15 @@ describe("resetMcpCache", () => {
 // resolveEffectiveRegistry
 // ---------------------------------------------------------------------------
 
+function coreGroupEntries(): McpServerRegistry {
+  return Object.fromEntries(
+    CORE_TOOL_GROUPS.map((group) => [
+      `clack:${group.key}`,
+      { alwaysLoad: false, description: group.description },
+    ]),
+  );
+}
+
 describe("resolveEffectiveRegistry", () => {
   it("passes through a fully-mapped registry with no unmapped warnings", () => {
     const configRegistry: McpServerRegistry = {
@@ -640,8 +650,36 @@ describe("resolveEffectiveRegistry", () => {
     assert.deepEqual(result.registry, {
       ...configRegistry,
       "response-rendering": DEFAULT_RESPONSE_RENDERING_REGISTRY_ENTRY,
+      ...coreGroupEntries(),
     });
     assert.deepEqual(result.unmapped, []);
+  });
+
+  it("always injects one built-in entry per core tool group (not unmapped)", () => {
+    const result = resolveEffectiveRegistry({
+      configRegistry: {},
+      mcpServerNames: [],
+      githubAutoInjected: false,
+    });
+
+    for (const group of CORE_TOOL_GROUPS) {
+      assert.deepEqual(result.registry[`clack:${group.key}`], {
+        alwaysLoad: false,
+        description: group.description,
+      });
+    }
+    assert.deepEqual(result.unmapped, []);
+  });
+
+  it("does not override an explicit core tool group registry entry", () => {
+    const explicit = { alwaysLoad: false, description: "Custom scheduling" };
+    const result = resolveEffectiveRegistry({
+      configRegistry: { "clack:scheduling": explicit },
+      mcpServerNames: [],
+      githubAutoInjected: false,
+    });
+
+    assert.deepEqual(result.registry["clack:scheduling"], explicit);
   });
 
   it("always injects the built-in response-rendering entry (instructions-only, not unmapped)", () => {

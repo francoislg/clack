@@ -7,9 +7,13 @@ export const giphyPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     en: { "label.find_gif": "Finding a GIF — {query}" },
     fr: { "label.find_gif": "Recherche d'un GIF — {query}" },
   });
-  sdk.addInstruction("user", "usage", GIPHY_USAGE_INSTRUCTION);
+  const gifs = sdk.registerToolGroup("gifs", {
+    description:
+      "Giphy GIF search (find_gif): use it to add a real GIF to a celebratory or playful reply.",
+  });
+  gifs.addInstruction("user", "usage", GIPHY_USAGE_INSTRUCTION);
 
-  sdk.registerTool(
+  gifs.registerTool(
     "member",
     createFindGifTool(defaultFindGifDeps((key) => sdk.secrets.get(key))),
     sdk.t("label.find_gif"),

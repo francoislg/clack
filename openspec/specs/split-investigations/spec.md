@@ -70,7 +70,7 @@ When the feature is enabled, the system SHALL register a `reaction_added` handle
 
 ### Requirement: Conversational entry points
 
-The system SHALL expose a `start_investigation` tool (all roles, query mode, enabled-gated) accepting a surface (`"channel" | "dm"`), an optional thread reference (defaulting to the current thread), and an optional subject. Claude SHALL use it when a user asks to investigate on the side or to continue the conversation in the investigations channel or in DM.
+The system SHALL expose a `start_investigation` tool (all roles, query mode, enabled-gated) on the core group `clack:investigations`, in a turn's tool list once that group is loaded, accepting a surface (`"channel" | "dm"`), an optional thread reference (defaulting to the current thread), and an optional subject. Claude SHALL use it when a user asks to investigate on the side or to continue the conversation in the investigations channel or in DM.
 
 #### Scenario: Fast return with the main-thread permalink
 
@@ -96,7 +96,7 @@ The system SHALL expose a `start_investigation` tool (all roles, query mode, ena
 #### Scenario: Investigate on the side
 
 - **WHEN** a user in a thread asks Clack to investigate on the side and the channel surface is available
-- **THEN** Claude calls `start_investigation` with the current thread
+- **THEN** Claude loads `clack:investigations` if it is not loaded and calls `start_investigation` with the current thread
 - **AND** replies in the origin thread with the investigation link
 
 #### Scenario: Tool returns before the first round completes
@@ -121,6 +121,12 @@ The system SHALL expose a `start_investigation` tool (all roles, query mode, ena
 
 - **WHEN** no investigations channel is configured and a user asks to continue in DM
 - **THEN** the DM bootstrap proceeds normally
+
+#### Scenario: Tools absent until the group loads
+
+- **WHEN** the feature is enabled and a turn has not loaded `clack:investigations` (attached through `attach_integration("clack:investigations")`, pre-attached, or resumed)
+- **THEN** `start_investigation`, `follow_thread`, `unfollow_thread`, `list_followed_threads` and `close_investigation` are not in the turn's tool list
+- **AND** the investigate reaction still starts an investigation, since it calls the bootstrap without any tool
 
 ### Requirement: Surface-agnostic bootstrap
 
@@ -343,7 +349,7 @@ Every investigation round, regardless of trigger, SHALL first drain each followe
 
 ### Requirement: Lifecycle tools
 
-The system SHALL expose `follow_thread` (add a thread to the current investigation with a mode), `unfollow_thread`, `list_followed_threads`, and `close_investigation` on investigation-session tool schemas (all roles, enabled-gated). `close_investigation` SHALL remove the investigation from the open index, immediately stopping event routing; the session and its history remain on disk.
+The system SHALL expose `follow_thread`, `unfollow_thread`, `list_followed_threads`, and `close_investigation` (all roles, enabled-gated) on the core group `clack:investigations`, in a turn's tool list once that group is loaded. `follow_thread` SHALL add a thread to the current investigation with a mode. `close_investigation` SHALL remove the investigation from the open index, immediately stopping event routing; the session and its history remain on disk.
 
 #### Scenario: Following an additional thread
 

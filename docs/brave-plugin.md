@@ -4,7 +4,7 @@ The `brave-image-search` plugin gives Claude a `find_image` tool backed by the [
 
 ## Behavior
 
-- **Search**: one MCP tool, `mcp__brave_image_search__find_image({ query })`, returns a multimodal result — a **data-mode image block** (the downloaded image, base64) for Claude to inspect, plus a text block with `{ source, subjectId, title, imageUrl, license, attribution, format }`.
+- **Search**: one MCP tool, `mcp__brave-image-search_search__find_image({ query })`, in the on-demand `brave-image-search:search` group (pre-attached by trivia's question and prep runs), returns a multimodal result — a **data-mode image block** (the downloaded image, base64) for Claude to inspect, plus a text block with `{ source, subjectId, title, imageUrl, license, attribution, format }`.
 - **Result filtering**: the plugin picks the first top-10 result whose image is renderable (JPEG/PNG/WebP/GIF); SVGs and oddities are skipped. If none qualify it returns `notFound`.
 - **subjectId**: `brave:<first-12-hex-of-sha256(imageUrl)>` — deterministic per image URL (used by trivia for dedup). Brave has no stable native ID.
 - **License is always `"unknown"`**: Brave returns search results, not licensing metadata. `attribution` is `via <source-page-domain>` (e.g. `via imdb.com`), falling back to `via Brave Search`.

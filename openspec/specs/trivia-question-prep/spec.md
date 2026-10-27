@@ -3,7 +3,9 @@
 ## Purpose
 
 The trivia plugin's optional question pre-staging workflow. When a game is configured with `prepCron`, Claude runs a scheduled pre-cron that generates questions asynchronously into a staged pool, with the question-posting cron then checking the pool at fire time and falling back to inline generation for any missing slots.
+
 ## Requirements
+
 ### Requirement: Optional prep cron on TriviaGame
 
 The Trivia plugin SHALL accept an optional `prepCron: string` field on `TriviaGame`. When present, the field SHALL be a valid cron expression evaluated in the game's declared `timezone`, validated by the parser via the existing cron-expression validator. When absent, the game SHALL keep the two-cron behavior (question + reveal only).
@@ -14,16 +16,16 @@ The Trivia plugin SHALL accept an optional `prepCron: string` field on `TriviaGa
 - **WHEN** the trivia plugin loads and calls `buildGameSpecs(games)`
 - **THEN** the returned spec list contains exactly three specs for game `main`: `main:prep`, `main:question`, `main:reveal`
 - **AND** the prep spec is channelless (no `channel` field)
-- **AND** the prep spec's `requiredTools` is `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"]` — it does NOT include `mcp__trivia__save_question` (a full pool legitimately no-ops, calling `save_question` zero times) or `mcp__trivia__post_questions`
+- **AND** the prep spec's `requiredTools` is `["mcp__trivia_rounds__get_ideas", "mcp__trivia_rounds__find_previous_questions"]` — it does NOT include `mcp__trivia_rounds__save_question` (a full pool legitimately no-ops, calling `save_question` zero times) or `mcp__trivia_rounds__post_questions`
 - **AND** the prep spec's `submitResponseMode` is `"skipped"`
-- **AND** the prep spec's `attachedTopics` includes `"trivia"`
+- **AND** the prep spec's `toolGroups` holds the `trivia:rounds` handle, and its `attachedTopics` names `commons-image-search:search`, `brave-image-search:search`, `coverart-image-search:search` and `tmdb-image-search:search` but not `trivia`, whose plugin topic loads implicitly
 
 #### Scenario: Game without prepCron emits two cron specs
 
 - **GIVEN** `config.trivia.games[0]` has no `prepCron` field
 - **WHEN** `buildGameSpecs` is called
 - **THEN** the returned spec list contains exactly two specs for that game: `<name>:question` and `<name>:reveal`
-- **AND** the question spec's `requiredTools` includes `mcp__trivia__post_questions` when the game is not flexible
+- **AND** the question spec's `requiredTools` includes `mcp__trivia_rounds__post_questions` when the game is not flexible
 
 #### Scenario: Malformed prepCron is dropped with a warning
 
@@ -136,7 +138,7 @@ Stranded staged questions belonging to a closed season SHALL remain on disk unto
 
 ### Requirement: Prep cron required-tools list is the always-run discovery pair
 
-The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of exactly `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"]` — the two read-only discovery calls the prep prompt makes on every run (the staged-pool check and the idea roll). It SHALL NOT include `mcp__trivia__save_question` or `mcp__trivia__post_questions`.
+The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of exactly `["mcp__trivia_rounds__get_ideas", "mcp__trivia_rounds__find_previous_questions"]` — the two read-only discovery calls the prep prompt makes on every run (the staged-pool check and the idea roll). It SHALL NOT include `mcp__trivia_rounds__save_question` or `mcp__trivia_rounds__post_questions`.
 
 #### Scenario: Why save_question is not required
 
@@ -153,8 +155,8 @@ The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of 
 
 - **GIVEN** the prep cron spec has been emitted
 - **WHEN** its `requiredTools` is inspected
-- **THEN** it equals `["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"]`
-- **AND** it does NOT include `mcp__trivia__save_question` or `mcp__trivia__post_questions`
+- **THEN** it equals `["mcp__trivia_rounds__get_ideas", "mcp__trivia_rounds__find_previous_questions"]`
+- **AND** it does NOT include `mcp__trivia_rounds__save_question` or `mcp__trivia_rounds__post_questions`
 
 #### Scenario: Full-pool prep fire terminates without save_question
 
@@ -162,4 +164,3 @@ The cron spec emitted for `<name>:prep` SHALL declare a `requiredTools` list of 
 - **WHEN** the run generates no new questions and calls `submit_response({ skip_response: true })`
 - **THEN** the required-tools gate does NOT block termination on a missing `save_question` call
 - **AND** the run terminates cleanly without fabricating a question
-

@@ -6,15 +6,15 @@ The google plugin's Calendar features: separate read and edit connection feature
 ## Requirements
 
 ### Requirement: Calendar features
-When `features.calendar` is on, the plugin SHALL register feature `calendar` (label "Google Calendar (read)", scopes `calendar.events.readonly`, `calendar.calendarlist.readonly` and `calendar.freebusy` under `https://www.googleapis.com/auth/`). When `features.calendarEdit` is on, it SHALL register feature `calendar-edit` (label "Google Calendar (edit)", scope `calendar.events`). Every Calendar tool SHALL require its feature and call Google only through `sdk.connections.fetch`.
+When `features.calendar` is on, the plugin SHALL register feature `calendar` (label "Google Calendar (read)", scopes `calendar.events.readonly`, `calendar.calendarlist.readonly`, `calendar.freebusy`). When `features.calendarEdit` is on, it SHALL register feature `calendar-edit` (label "Google Calendar (edit)", scope `calendar.events`). Every Calendar tool SHALL be on the on-demand group `google:calendar`, require its feature, and call Google only through `sdk.connections.fetch`.
 
 #### Scenario: Read only
 - **WHEN** a user ticks only Google Calendar (read) and connects
-- **THEN** the read tools are available on their addressed turns and the edit tools are not
+- **THEN** on their addressed turns `google:calendar` is in the catalog, and after `attach_integration("google:calendar")` the read tools are available as `mcp__google_calendar__*` and the edit tools are not
 
 #### Scenario: Edit only
 - **WHEN** a user ticks only Google Calendar (edit)
-- **THEN** the edit tools are available and the read tools are offered as a connect stub
+- **THEN** after `attach_integration("google:calendar")` the edit tools are available and the read tools are offered as a connect stub
 
 ### Requirement: Calendar data stays with the requester
 No Calendar tool SHALL declare share-in-thread: every call SHALL use the requester's own connection, and no Calendar resource SHALL be recorded on the session's access grants.

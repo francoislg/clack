@@ -43,7 +43,7 @@ curl -s -H "x-status-token: $STATUS_TOKEN" 'localhost:8787/prompt?role=dev&topic
 | Param | Values | Default | Meaning |
 |---|---|---|---|
 | `role` | `member` `dev` `admin` `owner` | `member` | Role tier whose instruction cascade is rendered |
-| `topics` | comma-separated topic names | none | Pre-attached topics (e.g. `idler`, `trivia` — same names as `attach_integration`) |
+| `topics` | comma-separated topic names | none | Pre-attached topics (e.g. `clack:scheduling`, `trivia:management`, or a plugin's implicit topic such as `idler`) |
 | `changesWorkflow` | `1` | off | Render with the Changes Workflow instruction set enabled |
 | `workMode` | `1` | off | Render the worker-mode variant |
 

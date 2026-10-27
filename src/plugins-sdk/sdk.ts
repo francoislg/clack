@@ -148,7 +148,7 @@ export interface ConnectionShareInThread {
   resourceId: (value: string) => string | null;
 }
 
-/** Options for `registerTool`. */
+/** Options for `registerInlineTool` and `ToolGroupHandle.registerTool`. */
 export interface RegisterToolOptions {
   /**
    * The connection the tool needs: a provider key and one of this plugin's feature keys. The
@@ -163,22 +163,23 @@ export interface RegisterToolOptions {
 }
 
 /**
- * Handle returned by `sdk.registerMcpServer` (and exposed for the always-on default at
- * `sdk.mcpServer`). Binds tools and topic instructions to the named server so the
- * three-way coupling (server + tools + topic instructions) is structural rather than
- * string-keyed.
+ * Handle returned by `sdk.registerToolGroup` (on-demand) and `sdk.registerCronToolGroup`
+ * (cron-only). Binds tools and topic instructions to the group's MCP server, and is what a
+ * `CronJobSpec.toolGroups` entry names to load the group when the job fires.
  */
-export interface RegisteredMcpServer {
-  /**
-   * Full public name of the server: the plugin name for the default (`trivia`), or
-   * `<pluginName>:<key>` for on-demand servers (`trivia:management`). Stable across
-   * the SDK instance's lifetime.
-   */
+export interface ToolGroupHandle {
+  /** Full public name, `<pluginName>:<key>` — `"trivia:rounds"`. */
   readonly fullName: string;
+  /** Name of the plugin that registered the group. */
+  readonly pluginName: string;
   /**
-   * Bind a tool to this server. Same signature as `sdk.registerTool` minus the integration
-   * option (membership is decided by which server's handle you call this on).
+   * `"onDemand"`: listed in the AVAILABLE INTEGRATIONS catalog and attachable with
+   * `attach_integration`. `"cron"`: loaded only through a cron spec's `toolGroups`.
    */
+  readonly kind: "onDemand" | "cron";
+  /** Fully-qualified MCP name of one of the group's tools — `mcp__<plugin>_<key>__<tool>`. */
+  toolName(tool: string): string;
+  /** Bind a tool to this group. Same signature as `sdk.registerInlineTool`. */
   registerTool<T extends AnyZodRawShape>(
     minRole: UserRole,
     tool: PluginToolDefinition<T>,
@@ -186,28 +187,35 @@ export interface RegisteredMcpServer {
     options?: RegisterToolOptions,
   ): void;
   /**
-   * Add a topic instruction whose topic name is this server's full public name. For the
-   * default server (`sdk.mcpServer`), the topic name equals the plugin name; for an on-demand
-   * server, it equals `<pluginName>:<key>`.
+   * Add an instruction file loaded whenever the group is loaded. Stored as a virtual default at
+   * `topics/<pluginName>:<key>/<pluginName>__<filename>.md`; admins override it with a file at
+   * the same path under `data/configuration/<role>/`.
    */
-  addTopicInstruction(role: RoleDir, filename: string, content: string): void;
+  addInstruction(role: RoleDir, filename: string, content: string): void;
 }
 
 /**
- * What `sdk.registerMcpServer` records on the plugin's load result. Consumed by the
- * effective-MCP-registry merge at boot and by `buildClackTools` when assembling the
- * per-server SDK config.
+ * What a plugin's group registration records on its load result. Consumed by the
+ * effective-MCP-registry merge at boot (on-demand groups only) and by `buildClackTools` when
+ * assembling the per-server SDK config.
  */
-export interface PluginMcpServerSpec {
-  /** Suffix passed to `registerMcpServer("management", ...)` — `"management"`. */
-  key: string;
-  /** Full public name, `<pluginName>:<key>` — `"trivia:management"`. */
-  fullName: string;
-  /** When `true`, the server is part of the session-start baseline. Default `false`. */
-  autoload: boolean;
-  /** Description shown in the AVAILABLE INTEGRATIONS catalog. */
-  description: string;
-}
+export type PluginMcpServerSpec =
+  | {
+      /** Suffix passed at registration — `"management"`. */
+      key: string;
+      /** Full public name, `<pluginName>:<key>` — `"trivia:management"`. */
+      fullName: string;
+      kind: "onDemand";
+      /** Description shown in the AVAILABLE INTEGRATIONS catalog. */
+      description: string;
+    }
+  | {
+      /** Suffix passed at registration — `"rounds"`. */
+      key: string;
+      /** Full public name, `<pluginName>:<key>` — `"trivia:rounds"`. */
+      fullName: string;
+      kind: "cron";
+    };
 
 /**
  * Single-turn Claude call routed through `clackQuery` — inherits the
@@ -339,12 +347,20 @@ export interface CronJobSpec {
   /**
    * Topic names that SHALL be pre-attached to the Claude session when this job fires.
    * Pre-attached topics surface their `topics/<topic>/*.md` instruction files (including
-   * plugin virtual defaults registered via `addTopicInstruction`) in the system prompt
+   * plugin virtual defaults registered via `addPluginInstruction` or a tool group's
+   * `addInstruction`) in the system prompt
    * from the first turn — Claude does not need to call `attach_integration`. Omit (or
    * pass an empty array) to leave the resulting `CronJob.attachedTopics` unset.
    * See the `plugin-topic-instructions` capability.
    */
   attachedTopics?: string[];
+  /**
+   * Tool groups of this plugin (on-demand or cron-only handles) loaded at session start when
+   * the job fires. Each handle is persisted by its full name, after `attachedTopics`. A spec
+   * holding another plugin's handle is skipped with a logged warning. Core groups, other
+   * plugins' groups and external MCP servers go in `attachedTopics` instead.
+   */
+  toolGroups?: ToolGroupHandle[];
   /** Tool tier for core and other plugins' tools when the job fires; default "member". The plugin's own tools are always available and admin tools never are. */
   role?: PluginJobRole;
   /**
@@ -563,31 +579,47 @@ export interface ClackSdk {
    * call order and surface on the Home Tab's `Status > Plugins` section.
    */
   error(reason: string): void;
-  addInstruction(role: RoleDir, filename: string, content: string): void;
   /**
-   * Register topic-scoped instruction content. The file is stored as a virtual default at
-   * `topics/<topic>/<pluginName>__<filename>.md` and is loaded only when the named topic is
-   * active for a session — either pre-attached via `CronJobSpec.attachedTopics` or runtime-
-   * attached via `attach_integration`. Admins override by placing a file at
-   * `data/configuration/<role>/topics/<topic>/<pluginName>__<filename>.md` (same precedence
-   * rule as baseline plugin instruction overrides). See the `plugin-topic-instructions`
-   * capability for full semantics.
+   * Register baseline instruction content, loaded on every turn. Stored as a virtual default at
+   * `<pluginName>__<filename>.md`; admins override it with a file at the same path under
+   * `data/configuration/<role>/`.
    */
-  addTopicInstruction(role: RoleDir, topic: string, filename: string, content: string): void;
+  addInlineInstruction(role: RoleDir, filename: string, content: string): void;
   /**
-   * Register an MCP tool with a minimum role requirement and a Slack task card mapping.
-   * Shorthand for `sdk.mcpServer.registerTool(...)` — the tool is bound to the plugin's
-   * always-on default server (`mcp__<plugin>__*`). For on-demand tools, capture a handle
-   * from `sdk.registerMcpServer(...)` and call `handle.registerTool(...)` instead.
+   * Register instruction content for the plugin's own topic (topic name = plugin name), loaded
+   * whenever one of the plugin's groups is loaded. Stored as a virtual default at
+   * `topics/<pluginName>/<pluginName>__<filename>.md`; admins override it with a file at the
+   * same path under `data/configuration/<role>/`.
+   */
+  addPluginInstruction(role: RoleDir, filename: string, content: string): void;
+  /**
+   * Register a tool available on every turn the role gate admits, on the plugin's inline server
+   * (`mcp__<plugin>__<tool>`).
    * @param mapping — Display label for Slack task cards. Either a template string with `{argName}` interpolation,
    *   or an object with `label`, optional `group`, and optional `itemDetail`.
    */
-  registerTool<T extends AnyZodRawShape>(
+  registerInlineTool<T extends AnyZodRawShape>(
     minRole: UserRole,
     tool: PluginToolDefinition<T>,
     mapping: ToolMapping,
     options?: RegisterToolOptions,
   ): void;
+  /** Fully-qualified MCP name of one of the plugin's inline tools — `mcp__<plugin>__<tool>`. */
+  inlineToolName(tool: string): string;
+  /**
+   * Declare an on-demand tool group. Its tools load when Claude calls
+   * `attach_integration("<plugin>:<name>")` (or the session resumes with it attached) or when a
+   * cron spec names the handle in `toolGroups`. `name` SHALL be non-empty, SHALL NOT contain `:`
+   * and SHALL be unique among this plugin's groups of both kinds; `description` (shown in the
+   * AVAILABLE INTEGRATIONS catalog) SHALL be non-blank. Violations throw.
+   */
+  registerToolGroup(name: string, options: { description: string }): ToolGroupHandle;
+  /**
+   * Declare a cron-only tool group. Its tools load only when a cron spec names the handle in
+   * `toolGroups`; it never appears in the catalog and is never attachable. Same name rules as
+   * `registerToolGroup`. A cron group none of the plugin's reconciled specs names is a load error.
+   */
+  registerCronToolGroup(name: string): ToolGroupHandle;
   /**
    * Declare a connection provider (OAuth endpoints, client secret key names, account checks,
    * API hosts). The key belongs to this plugin; a key another plugin registered is refused.
@@ -623,28 +655,6 @@ export interface ClackSdk {
    * id) are listed for Claude with `reader`, one of this plugin's registered tools.
    */
   registerRefKind(spec: PluginRefKindSpec): RegisterRefKindResult;
-  /**
-   * Always-on default MCP server for this plugin. Tools registered via the SDK shorthand
-   * `sdk.registerTool(...)` are equivalent to `sdk.mcpServer.registerTool(...)`. The full
-   * name is the plugin name (`trivia`), and tools land at `mcp__<plugin>__<tool>`.
-   */
-  readonly mcpServer: RegisteredMcpServer;
-  /**
-   * Declare an on-demand named MCP server scoped to this plugin. Tools bound to the
-   * returned handle become available only after `attach_integration("<plugin>:<name>")`
-   * (or when the session resumes with the integration already attached).
-   *
-   * `name` SHALL NOT contain `:` (the SDK auto-prefixes with the plugin name to produce
-   * the full public name `<plugin>:<name>`). `name` SHALL be non-empty and SHALL NOT
-   * collide with a previously-registered on-demand server.
-   *
-   * `autoload` defaults to `false` (on-demand). Set to `true` to make the server part
-   * of the session-start baseline alongside `mcp__<plugin>__*`.
-   */
-  registerMcpServer(
-    name: string,
-    options: { autoload?: boolean; description: string },
-  ): RegisteredMcpServer;
   readFile(path: string): Promise<string | null>;
   /**
    * Raw-bytes counterpart to `readFile`, scoped to this plugin's data directory with the
@@ -907,9 +917,10 @@ export interface RegisteredTool {
   name: string;
   minRole: UserRole;
   /**
-   * Which SDK server hosts this tool. `undefined` = the plugin's always-on default server
-   * (`mcp__<plugin>__*`). Otherwise the suffix of an on-demand server registered via
-   * `sdk.registerMcpServer(serverKey, ...)` — tool ends up at `mcp__<plugin>_<serverKey>__*`.
+   * Which SDK server hosts this tool. `undefined` = the plugin's inline server
+   * (`mcp__<plugin>__*`, `sdk.registerInlineTool`). Otherwise the key of a tool group registered
+   * via `sdk.registerToolGroup(serverKey, ...)` or `sdk.registerCronToolGroup(serverKey)` — tool
+   * ends up at `mcp__<plugin>_<serverKey>__*`.
    */
   serverKey?: string;
   /** The connection the tool needs; `feature` is the full feature id `<plugin>:<key>`. */
@@ -943,18 +954,18 @@ export interface PluginLoadResult {
   instructions: RegisteredInstruction[];
   tools: RegisteredTool[];
   /**
-   * On-demand SDK servers declared via `sdk.registerMcpServer(...)`. Each entry becomes
-   * an entry in the effective MCP registry and (via `buildClackTools`) a separate SDK
-   * server that `attach_integration` can load on demand. The plugin's always-on default
-   * server (`mcp__<plugin>__*`) is implicit and NOT listed here — it's assembled from
-   * tools with `serverKey === undefined`.
+   * Tool groups declared via `sdk.registerToolGroup(...)` (on-demand) and
+   * `sdk.registerCronToolGroup(...)` (cron-only). Each becomes (via `buildClackTools`) a separate
+   * SDK server; on-demand groups are also entries in the effective MCP registry that
+   * `attach_integration` can load. The plugin's inline server (`mcp__<plugin>__*`) is implicit
+   * and NOT listed here — it's assembled from tools with `serverKey === undefined`.
    */
   mcpServers: PluginMcpServerSpec[];
   /** Tool name → mapping entry for Slack task cards. */
   toolMappings: Map<string, ToolMapping>;
   /** Connection feature key → tool mapping for the servers bound to it. */
   connectionToolMappings: Map<string, ToolMappingConfig>;
-  /** Dedicated MCP server hosting this plugin's tools, namespaced under the plugin's name. */
+  /** Dedicated MCP server hosting this plugin's inline tools, namespaced under the plugin's name. */
   mcpServer: McpSdkServerConfigWithInstance;
   /**
    * Load-time errors recorded by `sdk.error(reason)` calls during plugin init, in call

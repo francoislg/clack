@@ -6,7 +6,7 @@ Provides an `admin_delete_message` tool that allows admin users to delete a Slac
 ## Requirements
 
 ### Requirement: Delete Clack Message by URL
-The system SHALL provide an `admin_delete_message` tool that allows admin users to delete a message posted by Clack, identified by its Slack permalink URL.
+The system SHALL provide an `admin_delete_message` tool that allows admin users to delete a message posted by Clack, identified by its Slack permalink URL. The tool SHALL be registered on the core group `clack:admin` and be in a turn's tool list once that group is loaded.
 
 #### Scenario: Successful deletion of a top-level message
 - **WHEN** an admin calls `admin_delete_message` with a valid Slack permalink to a top-level message posted by Clack
@@ -41,3 +41,8 @@ The system SHALL provide an `admin_delete_message` tool that allows admin users 
 #### Scenario: Invalid URL
 - **WHEN** an admin calls `admin_delete_message` with a string that is not a valid Slack permalink
 - **THEN** the system returns an error indicating the URL could not be parsed as a Slack message link
+
+#### Scenario: Tools absent until the group loads
+- **WHEN** an admin's turn has not loaded `clack:admin` (attached through `attach_integration("clack:admin")`, pre-attached, or resumed)
+- **THEN** `admin_delete_message` is not in the turn's tool list
+- **AND** after `attach_integration("clack:admin")` it is

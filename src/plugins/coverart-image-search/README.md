@@ -1,8 +1,9 @@
 # coverart-image-search
 
 Album-cover image source for visual trivia, backed by **MusicBrainz** (release-group search) +
-the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(query)`, on the
-plugin's always-on default server (`mcp__coverart-image-search__find_album`). Trivia discovers it
+the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(query)`, in the
+on-demand `coverart-image-search:search` group (`mcp__coverart-image-search_search__find_album`),
+pre-attached by trivia's question and prep runs. Trivia discovers it
 by DESCRIPTION — a keyless album-cover source, good for "what album is this cover?".
 
 ## Why this source

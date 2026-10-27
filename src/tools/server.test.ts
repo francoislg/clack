@@ -18,7 +18,8 @@ import {
   isResponseRenderingAttached,
 } from "./server.js";
 import { McpServerManager } from "../claude/mcpServerManager.js";
-import type { QueryToolContext } from "./types.js";
+import type { DeliveryControl, QueryToolContext } from "./types.js";
+import { SkillsManager } from "../claude/skillsManager.js";
 import { makeWorkerCtx } from "./worker/testCtx.js";
 import type { Config } from "../config.js";
 import type { UserRole } from "../roles.js";
@@ -547,8 +548,8 @@ describe("buildClackTools — integration-gated plugin tools", () => {
       { ...makeRegisteredPluginTool(toolC), minRole: "admin" },
     ];
     base.mcpServers = [
-      { key: "foo", fullName: "trivia:foo", autoload: false, description: "foo server" },
-      { key: "bar", fullName: "trivia:bar", autoload: false, description: "bar server" },
+      { key: "foo", fullName: "trivia:foo", kind: "onDemand", description: "foo server" },
+      { key: "bar", fullName: "trivia:bar", kind: "onDemand", description: "bar server" },
     ];
     return base;
   }
@@ -632,6 +633,54 @@ describe("buildClackTools — integration-gated plugin tools", () => {
       makeQueryCtx({ ...attached([]), preAttachedTopics: ["trivia:foo"], role: "dev" }),
     );
     assert.equal(result.toolNames.includes("mcp__trivia_foo__tool_a"), false);
+  });
+
+  function pluginWithCronGroup(): PluginLoadResult {
+    const roundTool = tool("lock_round", "in rounds", { x: z.string().optional() }, async () => ({
+      content: [{ type: "text" as const, text: "ok" }],
+    }));
+    const base = stubPlugin("trivia", [roundTool]);
+    base.tools = [{ ...makeRegisteredPluginTool(roundTool), serverKey: "rounds" }];
+    base.mcpServers = [{ key: "rounds", fullName: "trivia:rounds", kind: "cron" }];
+    return base;
+  }
+
+  it("loads a cron group the plugin turn pre-attaches", () => {
+    setLoadedPlugins({ results: [pluginWithCronGroup()] });
+    const result = buildClackTools(
+      makeQueryCtx({ preAttachedTopics: ["trivia:rounds"], pluginActor: "trivia" }),
+    );
+    expect(result.mcpServers.trivia_rounds).toBeDefined();
+    expect(result.toolNames).toContain("mcp__trivia_rounds__lock_round");
+  });
+
+  it("never loads or registers a cron group for an interactive turn that names it", () => {
+    setLoadedPlugins({ results: [pluginWithCronGroup()] });
+    const manager = new McpServerManager({}, {});
+    const result = buildClackTools(
+      makeQueryCtx({
+        role: "owner",
+        mcpManager: manager,
+        session: {
+          sessionId: "sess-1",
+          channelId: "C1",
+          messageTs: "1",
+          threadTs: "1",
+          userId: "U1",
+          trigger: { type: "mentions", userId: "U1", messageTs: "1", messageText: "rounds" },
+          messages: [],
+          threadContext: [],
+          errors: [],
+          lastActivity: Date.now(),
+          createdAt: Date.now(),
+          triggerType: "mentions",
+          attachedIntegrations: ["trivia:rounds"],
+        },
+      }),
+    );
+    expect(result.mcpServers.trivia_rounds).toBeUndefined();
+    expect(result.toolNames).not.toContain("mcp__trivia_rounds__lock_round");
+    expect(manager.getIntegrationServer("trivia:rounds")).toBeUndefined();
   });
 });
 
@@ -1471,9 +1520,9 @@ describe("isResponseRenderingAttached", () => {
 describe("buildClackTools — admin tool redactions", () => {
   it("keys the declared redactions of the admin tools by full MCP name", () => {
     const { toolRedactions } = buildClackTools(makeQueryCtx({ role: "admin" }));
-    expect(toolRedactions.get("mcp__clack__admin_set_env")).toEqual({ args: ["value"] });
-    expect(toolRedactions.get("mcp__clack__admin_write_file")).toEqual({ args: ["content"] });
-    expect(toolRedactions.get("mcp__clack__admin_read_file")).toEqual({ result: true });
+    expect(toolRedactions.get("mcp__clack_admin__admin_set_env")).toEqual({ args: ["value"] });
+    expect(toolRedactions.get("mcp__clack_admin__admin_write_file")).toEqual({ args: ["content"] });
+    expect(toolRedactions.get("mcp__clack_admin__admin_read_file")).toEqual({ result: true });
   });
 });
 
@@ -1790,5 +1839,261 @@ describe("buildClackTools — search_messages gating", () => {
     });
     const result = buildClackTools(ctx);
     assert.ok(result.toolNames.includes("search_messages"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Core tool groups (inline `clack` server + `clack_<key>` group servers)
+// ---------------------------------------------------------------------------
+
+describe("buildClackTools — core tool groups", () => {
+  const INLINE = [
+    "submit_response",
+    "attach_integration",
+    "list_skill_pack_skills",
+    "load_skill",
+    "recall",
+    "remember",
+    "forget",
+    "list_repositories",
+    "git_log",
+    "deepen_history",
+    "random_roll",
+    "fetch_slack_message",
+    "fetch_channel_messages",
+    "view_slack_file",
+    "find_user",
+    "find_channel",
+    "find_emoji",
+    "describe_emoji",
+    "search_messages",
+    "switch_delivery_context",
+    "add_reaction",
+    "remove_reaction",
+    "upload_file",
+    "stop_tracking",
+    "find_pull_requests",
+    "find_recent_interactions",
+    "update_user",
+    "unshare_connection_resource",
+    "propose_change",
+    "request_update",
+    "cancel_worker_run",
+    "run_test",
+  ];
+  const GROUPS: Record<string, string[]> = {
+    clack_scheduling: [
+      "schedule_reminder",
+      "list_reminders",
+      "cancel_reminder",
+      "create_scheduled_message",
+      "list_scheduled_messages",
+      "get_scheduled_message",
+      "get_scheduled_message_runs",
+      "cancel_scheduled_message",
+      "update_scheduled_message",
+      "run_scheduled_message_now",
+    ],
+    clack_admin: [
+      "admin_read_file",
+      "admin_write_file",
+      "admin_describe_config_file",
+      "admin_restart_app",
+      "admin_set_env",
+      "admin_list_env",
+      "admin_set_role",
+      "admin_delete_message",
+      "admin_list_error_reports",
+      "admin_read_error_report",
+      "list_config_files",
+      "read_config_file",
+      "get_session_trace",
+      "propose_config_update",
+    ],
+    "clack_auto-respond": [
+      "list_auto_respond_rules",
+      "add_auto_respond_rule",
+      "update_auto_respond_rule",
+      "toggle_auto_respond_rule",
+      "delete_auto_respond_rule",
+    ],
+    clack_investigations: [
+      "start_investigation",
+      "follow_thread",
+      "unfollow_thread",
+      "list_followed_threads",
+      "close_investigation",
+    ],
+    "clack_skills-authoring": [
+      "list_user_skills",
+      "propose_skill_create",
+      "propose_skill_update",
+      "propose_skill_disable",
+      "propose_skill_restore",
+    ],
+    "clack_slack-files": [
+      "read_canvas",
+      "create_canvas",
+      "edit_canvas",
+      "read_list",
+      "get_list_item",
+      "add_list_items",
+      "update_list_items",
+      "delete_list_items",
+      "create_list",
+    ],
+    clack_history: [
+      "find_sessions",
+      "find_session_transcript",
+      "get_conversation_stats",
+      "find_changes",
+      "resolve_review_thread",
+      "archive",
+      "get_archived",
+      "prune_archive",
+    ],
+  };
+  const PUBLIC_NAMES = Object.keys(GROUPS).map((server) => server.replace("clack_", "clack:"));
+
+  function registeredNames(instance: object): string[] {
+    const registered: unknown = Reflect.get(instance, "_registeredTools");
+    assert.ok(typeof registered === "object" && registered !== null);
+    return Object.keys(registered).sort();
+  }
+
+  function everyGateOpen(
+    role: UserRole,
+    attachedIntegrations: string[],
+    manager: McpServerManager,
+  ): QueryToolContext {
+    const deliveryControl: DeliveryControl = { switchTo: vi.fn<DeliveryControl["switchTo"]>() };
+    return makeQueryCtx({
+      role,
+      config: Object.assign({} as Config, {
+        allowPublicSearch: true,
+        canvases: { mode: "write" },
+        lists: { mode: "write" },
+        investigations: { enabled: true, emoji: "mag" },
+        userSkills: { enabled: true },
+        tester: { enabled: true },
+      }),
+      changesWorkflowEnabled: true,
+      cronUserSchedules: true,
+      slackClient: new WebClient("xoxb-test"),
+      deliveryControl,
+      mcpManager: manager,
+      skillsManager: new SkillsManager(new Map(), {}),
+      connectionAccess: { ...NO_CONNECTION_ACCESS, requesterId: "U1" },
+      session: {
+        sessionId: "sess-1",
+        channelId: "C1",
+        messageTs: "1",
+        threadTs: "1",
+        userId: "U1",
+        trigger: { type: "scheduled", prompt: "q" },
+        messages: [],
+        threadContext: [],
+        errors: [],
+        lastActivity: Date.now(),
+        createdAt: Date.now(),
+        triggerType: "scheduled",
+        attachedIntegrations,
+        accessGrants: [
+          {
+            kind: "connectionResource",
+            feature: "google:docs",
+            id: "doc-1",
+            grantedBy: "U1",
+            grantedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+  }
+
+  beforeEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+  afterEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+
+  it("serves the inline set on clack and each group's tools on clack_<key> for an owner", () => {
+    const manager = new McpServerManager({}, {});
+    const result = buildClackTools(everyGateOpen("owner", PUBLIC_NAMES, manager));
+
+    expect(registeredNames(result.mcpServers.clack.instance)).toEqual([...INLINE].sort());
+    for (const [server, tools] of Object.entries(GROUPS)) {
+      const groupServer = result.mcpServers[server];
+      assert.ok(groupServer, `expected ${server} in mcpServers`);
+      expect(registeredNames(groupServer.instance)).toEqual([...tools].sort());
+    }
+  });
+
+  it("records a group tool's redaction under mcp__clack_<key>__<tool>", () => {
+    const manager = new McpServerManager({}, {});
+    const result = buildClackTools(everyGateOpen("owner", PUBLIC_NAMES, manager));
+
+    expect(result.toolRedactions.get("mcp__clack_admin__admin_set_env")).toEqual({
+      args: ["value"],
+    });
+    expect(result.toolRedactions.has("mcp__clack__admin_set_env")).toBe(false);
+  });
+
+  it("registers clack:admin for attach and leaves it out of mcpServers until attached", () => {
+    const manager = new McpServerManager({}, {});
+    const register = vi.spyOn(manager, "registerIntegrationServer");
+
+    const detached = buildClackTools(everyGateOpen("owner", [], manager));
+
+    expect(detached.mcpServers.clack_admin).toBeUndefined();
+    expect(register).toHaveBeenCalledWith(
+      "clack:admin",
+      expect.objectContaining({ name: "clack_admin" }),
+    );
+
+    const attached = buildClackTools(everyGateOpen("owner", ["clack:admin"], manager));
+    expect(attached.mcpServers.clack_admin?.name).toBe("clack_admin");
+  });
+
+  it("loads a group the turn pre-attaches", () => {
+    const ctx = {
+      ...everyGateOpen("owner", [], new McpServerManager({}, {})),
+      preAttachedTopics: ["clack:scheduling"],
+    };
+
+    expect(buildClackTools(ctx).mcpServers.clack_scheduling?.name).toBe("clack_scheduling");
+  });
+
+  it("marks clack:admin unavailable for a member turn", () => {
+    const manager = new McpServerManager({}, {});
+    const mark = vi.spyOn(manager, "markGroupUnavailable");
+
+    const result = buildClackTools(everyGateOpen("member", ["clack:admin"], manager));
+
+    expect(mark).toHaveBeenCalledWith("clack:admin");
+    expect(manager.isGroupUnavailable("clack:admin")).toBe(true);
+    expect(result.mcpServers.clack_admin).toBeUndefined();
+  });
+
+  it("keeps an instructions-only plugin group available and marks an all-gated one unavailable for a member turn", () => {
+    const adminTool = tool("admin_only", "admin only", { x: z.string().optional() }, async () => ({
+      content: [{ type: "text" as const, text: "ok" }],
+    }));
+    const plugin = stubPlugin("trivia", [adminTool]);
+    plugin.tools = [
+      { ...makeRegisteredPluginTool(adminTool), minRole: "admin", serverKey: "gated" },
+    ];
+    plugin.mcpServers = [
+      { key: "notes", fullName: "trivia:notes", kind: "onDemand", description: "notes only" },
+      { key: "gated", fullName: "trivia:gated", kind: "onDemand", description: "admin tools" },
+    ];
+    setLoadedPlugins({ results: [plugin] });
+    const manager = new McpServerManager({}, {});
+
+    buildClackTools(makeQueryCtx({ role: "member", mcpManager: manager }));
+
+    expect(manager.isGroupUnavailable("trivia:notes")).toBe(false);
+    expect(manager.isGroupUnavailable("trivia:gated")).toBe(true);
   });
 });

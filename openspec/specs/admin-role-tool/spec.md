@@ -7,7 +7,7 @@ MCP tool for admins to set user roles via conversation, using the role hierarchy
 
 ### Requirement: admin_set_role Tool
 
-The system SHALL provide an `admin_set_role` tool that sets a user's role with automatic cascading.
+The system SHALL provide an `admin_set_role` tool that sets a user's role with automatic cascading. The tool SHALL be registered on the core group `clack:admin` and be in a turn's tool list once that group is loaded.
 
 #### Scenario: Promote user to admin
 - **WHEN** Claude calls `admin_set_role` with `user` (Slack user ID) and `role` set to `"admin"`
@@ -36,6 +36,11 @@ The system SHALL provide an `admin_set_role` tool that sets a user's role with a
 
 #### Scenario: Tool role gating
 - **WHEN** the tool server is built for a user with admin or owner role
-- **THEN** `admin_set_role` is registered
+- **THEN** `admin_set_role` is registered on `clack:admin`
 - **WHEN** the tool server is built for a user with member or dev role
 - **THEN** `admin_set_role` is NOT registered
+
+#### Scenario: Tools absent until the group loads
+- **WHEN** an admin's turn has not loaded `clack:admin` (attached through `attach_integration("clack:admin")`, pre-attached, or resumed)
+- **THEN** `admin_set_role` is not in the turn's tool list
+- **AND** after `attach_integration("clack:admin")` it is

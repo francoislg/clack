@@ -8,11 +8,11 @@ import {
   buildProcessRevealInstructions,
 } from "./scheduledPrompts.js";
 import {
-  getTriviaCheckInstruction,
   TRIVIA_CHECK_INSTRUCTION,
   TRIVIA_MANAGEMENT_INSTRUCTION,
   TRIVIA_GAMES_ADMIN_INSTRUCTION,
   PENDING_QUESTION_CREATION_CONTEXT,
+  SEASONS_ADMIN_ADDENDUM,
 } from "./triviaCheckInstruction.js";
 
 const REVEAL = buildProcessRevealInstructions();
@@ -26,8 +26,7 @@ const ALL_PROMPTS: Array<[string, string]> = [
   ["LOCK_QUESTIONS_INSTRUCTIONS", LOCK_QUESTIONS_INSTRUCTIONS],
   ["buildProcessRevealInstructions()", REVEAL],
   ["TRIVIA_CHECK_INSTRUCTION", TRIVIA_CHECK_INSTRUCTION],
-  ["getTriviaCheckInstruction(true)", getTriviaCheckInstruction(true)],
-  ["getTriviaCheckInstruction(false)", getTriviaCheckInstruction(false)],
+  ["SEASONS_ADMIN_ADDENDUM", SEASONS_ADMIN_ADDENDUM],
   ["TRIVIA_MANAGEMENT_INSTRUCTION", TRIVIA_MANAGEMENT_INSTRUCTION],
   ["TRIVIA_GAMES_ADMIN_INSTRUCTION", TRIVIA_GAMES_ADMIN_INSTRUCTION],
   ["PENDING_QUESTION_CREATION_CONTEXT", PENDING_QUESTION_CREATION_CONTEXT],

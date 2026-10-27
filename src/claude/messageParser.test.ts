@@ -930,14 +930,14 @@ describe("ClaudeMessageParser", () => {
     it("stores [redacted] for each declared arg, whatever its content", async () => {
       const redacting = new ClaudeMessageParser(
         undefined,
-        new Map([["mcp__clack__admin_set_env", { args: ["value"] }]]),
+        new Map([["mcp__clack_admin__admin_set_env", { args: ["value"] }]]),
       );
       await redacting.process(
         assistantMsg([
           {
             type: "tool_use",
             id: "tu_env",
-            name: "mcp__clack__admin_set_env",
+            name: "mcp__clack_admin__admin_set_env",
             input: { key: "API_KEY", value: "short" },
           },
         ]),
@@ -954,14 +954,14 @@ describe("ClaudeMessageParser", () => {
     it("stores [redacted] for the whole result when the tool declares it", async () => {
       const redacting = new ClaudeMessageParser(
         undefined,
-        new Map([["mcp__clack__admin_read_file", { result: true }]]),
+        new Map([["mcp__clack_admin__admin_read_file", { result: true }]]),
       );
       await redacting.process(
         assistantMsg([
           {
             type: "tool_use",
             id: "tu_read",
-            name: "mcp__clack__admin_read_file",
+            name: "mcp__clack_admin__admin_read_file",
             input: { path: "config.json" },
           },
         ]),
@@ -1010,7 +1010,7 @@ describe("ClaudeMessageParser", () => {
         (e) => {
           events.push(e);
         },
-        new Map([["mcp__clack__admin_set_env", { args: ["value"] }]]),
+        new Map([["mcp__clack_admin__admin_set_env", { args: ["value"] }]]),
       );
 
       await redacting.process(
@@ -1018,7 +1018,7 @@ describe("ClaudeMessageParser", () => {
           {
             type: "tool_use",
             id: "tu_env",
-            name: "mcp__clack__admin_set_env",
+            name: "mcp__clack_admin__admin_set_env",
             input: { key: `K_${SECRET}`, value: "plain" },
           },
         ]),
@@ -1048,11 +1048,11 @@ describe("ClaudeMessageParser", () => {
         (e) => {
           events.push(e);
         },
-        new Map([["mcp__clack__admin_read_file", { result: true }]]),
+        new Map([["mcp__clack_admin__admin_read_file", { result: true }]]),
       );
       await redacting.process(
         assistantMsg([
-          { type: "tool_use", id: "tu_r", name: "mcp__clack__admin_read_file", input: {} },
+          { type: "tool_use", id: "tu_r", name: "mcp__clack_admin__admin_read_file", input: {} },
         ]),
       );
 

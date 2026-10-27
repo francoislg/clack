@@ -24,6 +24,9 @@ import {
 const MANAGEMENT_DESCRIPTION =
   "Manage the casual-talk plugin: candidate channels, small-talk topics, chattiness rate, work hours, and the enabled flag. Tools here mutate `data/plugins/casual-talk/config.json`; changes hot-reload and take effect on the next scheduled tick.";
 
+// Media tool groups (from the gif and image plugins) every chatter fire loads.
+const MEDIA_GROUPS = ["giphy:gifs", "tenor-gif:gifs", "gemini-image:images"];
+
 // Forward jitter applied to every chatter fire so posts don't always land on the quarter-hour.
 // Kept below the fixed 15-minute cadence (see buildCronExpression) so adjacent fires can't overlap.
 const CHATTER_JITTER_MINUTES = 7;
@@ -41,26 +44,22 @@ export const casualTalkPlugin: ClackPlugin = async (sdk: ClackSdk) => {
 
   sdk.registerDictionary({ en: casualTalkEn, fr: casualTalkFr });
 
-  // Persona pre-attached to every casual-talk fire. Admins override at
+  // Persona — a plugin instruction, loaded with every casual-talk fire. Admins override at
   // `data/configuration/user/topics/casual-talk/casual-talk__persona.md`.
-  sdk.addTopicInstruction("user", "casual-talk", "persona", PERSONA_CONTENT);
+  sdk.addPluginInstruction("user", "persona", PERSONA_CONTENT);
 
   // Engagement mechanics — attachable on HIT fires only (the lean cron prompt directs
   // `attach_integration("casual-talk:engagement")` after a winning roll), so the ~90%
-  // miss fires never pay for them. Instructions-only: no tools bound to this server.
-  const engagement = sdk.registerMcpServer("engagement", {
-    autoload: false,
+  // miss fires never pay for them. Instructions-only: no tools bound to this group.
+  const engagement = sdk.registerToolGroup("engagement", {
     description:
       "Casual-talk engagement instructions: channel triage, reacting, posting, and termination mechanics for a hit fire.",
   });
-  engagement.addTopicInstruction("user", "engagement", ENGAGEMENT_CONTENT);
+  engagement.addInstruction("user", "engagement", ENGAGEMENT_CONTENT);
 
-  // On-demand management server — all config-mutation tools live here. Admins call
+  // On-demand management group — all config-mutation tools live here. Admins call
   // `attach_integration("casual-talk:management")` to reveal them.
-  const management = sdk.registerMcpServer("management", {
-    autoload: false,
-    description: MANAGEMENT_DESCRIPTION,
-  });
+  const management = sdk.registerToolGroup("management", { description: MANAGEMENT_DESCRIPTION });
 
   management.registerTool("admin", createSetConfigTool(sdk), "Replacing casual-talk config");
   management.registerTool("admin", createAddChannelTool(sdk), "Adding casual-talk channel — {id}");
@@ -127,9 +126,9 @@ export const casualTalkPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         name: "Casual chatter",
         submitResponseMode: "optional-post-to",
         requiredTools: ["mcp__clack__random_roll"],
-        // Persona only. `response-rendering` (and `casual-talk:engagement`) attach at
-        // hit time per the prompt's on-hit directive — miss fires never load them.
-        attachedTopics: ["casual-talk"],
+        // The media groups a hit fire posts with. `response-rendering` (and
+        // `casual-talk:engagement`) attach at hit time per the prompt's on-hit directive.
+        attachedTopics: [...MEDIA_GROUPS],
         jitterMinutes: CHATTER_JITTER_MINUTES,
       });
     } else if (config.enabled && config.channels.length === 0) {

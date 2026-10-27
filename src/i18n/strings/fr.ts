@@ -495,6 +495,15 @@ export const fr: Partial<Record<StringKey, string>> = {
     "Les serveurs MCP stdio ne reçoivent que l'environnement autorisé, plus leur propre `env` de mcp.json. Ajoutez toute variable nécessaire à un serveur dans son entrée `env`.",
   "tools.unlistable.dm_footer":
     "Un schéma d'entrée d'outil sur chaque serveur ne peut pas être converti pour Claude, ce qui masque tous les outils de ce serveur. La cause est dans le code (souvent un `z.record` ou un `.default()` dans un schéma d'outil) — il faut un correctif et un déploiement.",
+  "tools.inline_budget.dm_title":
+    ":warning: {count} budget(s) de contexte dépassé(s) — chaque session charge ceci avant son premier message",
+  "tools.inline_budget.dm_entry":
+    "• {subject} : {measured} Ko, budget {budget} Ko. Les plus gros : {largest}",
+  "tools.inline_budget.subject_inline_total": "Schémas des outils intégrés (total)",
+  "tools.inline_budget.subject_inline_tool": "Un outil intégré",
+  "tools.inline_budget.subject_baseline_total": "Instructions de base (total)",
+  "tools.inline_budget.dm_footer":
+    "Déplacez les gros outils dans un groupe d'outils à la demande (`registerToolGroup`) et les longs textes dans une instruction de plugin ou de groupe, pour que les sessions ne les chargent qu'au besoin.",
 
   // ─── Portée manquante sur le jeton du bot — DM au propriétaire ─────
   "scopes.missing.dm_title":

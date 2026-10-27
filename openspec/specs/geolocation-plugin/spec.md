@@ -2,22 +2,25 @@
 
 ## Purpose
 Defines the isolated `geolocation` plugin and its single member-tier `geolocate_ip` query tool, which resolves an IP address to country-level data from a local in-memory database. It covers input validation, not-found results for non-public or unknown addresses, and graceful behavior when the database is missing.
+
 ## Requirements
+
 ### Requirement: Isolated Geolocation Plugin
 
-The system SHALL provide a `geolocation` plugin that registers exactly one query tool, `geolocate_ip`, at the `member` role tier. The plugin SHALL declare no cron jobs and no Slack surface (no buttons, DMs, or Home Tab sections), and SHALL import only its own folder, the plugins-sdk façade, third-party packages, and node built-ins.
+The system SHALL provide a `geolocation` plugin that registers exactly one query tool, `geolocate_ip`, at the `member` role tier on its on-demand group `geolocation:lookup`. The plugin SHALL declare no cron jobs and no Slack surface (no buttons, DMs, or Home Tab sections), and SHALL import only its own folder, the plugins-sdk façade, third-party packages, and node built-ins.
 
 #### Scenario: Plugin registers a single member-tier tool
 
 - **WHEN** the `geolocation` plugin is loaded
-- **THEN** it registers the `geolocate_ip` tool on its own MCP server (`mcp__geolocation__geolocate_ip`) at the `member` tier
+- **THEN** it registers the `geolocate_ip` tool through the handle returned by `sdk.registerToolGroup("lookup", { description })` (`mcp__geolocation_lookup__geolocate_ip`) at the `member` tier
 - **AND** it registers no cron jobs and no Slack action or view handlers
 
 #### Scenario: Plugin enabled via config
 
 - **WHEN** `config.plugins` includes `"geolocation"`
 - **AND** `"geolocation"` maps to the plugin function in the built-in registry
-- **THEN** the plugin loads and its tool becomes available to Claude in query mode
+- **THEN** the plugin loads and `geolocation:lookup` is listed in the integrations catalog
+- **AND** its tool becomes available to Claude in query mode after `attach_integration("geolocation:lookup")`
 
 ### Requirement: IP Geolocation Tool Returns Country-Level Data
 
@@ -69,4 +72,3 @@ When the database file is absent at initialization, the plugin SHALL still load 
 - **WHEN** the plugin initializes and `sdk.readFileBuffer` returns `null` for the database file
 - **THEN** the plugin loads without error and constructs no reader
 - **AND** a subsequent `geolocate_ip` call returns an error result stating the database must be installed and where it is expected
-

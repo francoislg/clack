@@ -96,6 +96,19 @@ export function resolveInstructions(
  * behavior when `activeTopics` is empty.
  */
 function resolveBaselineFiles(roleChain: RoleDir[], virtualDefaults?: VirtualDefaults): string {
+  return resolveBaselineFileEntries(roleChain, virtualDefaults)
+    .map((r) => r.content)
+    .join("\n\n");
+}
+
+/**
+ * The baseline files `resolveInstructions` concatenates, one entry per filename with its
+ * resolved content, sorted by filename. Suppressed (whitespace-only) files are left out.
+ */
+export function resolveBaselineFileEntries(
+  roleChain: RoleDir[],
+  virtualDefaults?: VirtualDefaults,
+): Array<{ filename: string; content: string }> {
   const defaultDir = getDefaultConfigurationDir();
   const configDir = getConfigurationDir();
 
@@ -149,7 +162,7 @@ function resolveBaselineFiles(roleChain: RoleDir[], virtualDefaults?: VirtualDef
   }
 
   resolvedContents.sort((a, b) => a.filename.localeCompare(b.filename));
-  return resolvedContents.map((r) => r.content).join("\n\n");
+  return resolvedContents;
 }
 
 /**

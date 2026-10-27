@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { triviaPlugin } from "./index.js";
 import { _resetTriviaConfigBridge } from "./core/configBridge.js";
-import { createFakeSdk, type FakeSdk, type FakeMcpServer } from "./testHelpers.fakeSdk.js";
+import { createFakeSdk, type FakeSdk, type FakeToolGroup } from "./testHelpers.fakeSdk.js";
 import type { TriviaConfig } from "./core/configTypes.js";
+import { SEASONS_ADMIN_ADDENDUM } from "./prompts/triviaCheckInstruction.js";
 
 const SEASONS_ON: TriviaConfig = { games: [], seasons: { enabled: true, prompt: "p" } };
 
@@ -15,12 +16,30 @@ async function bootTrivia(config: TriviaConfig | null = { games: [] }): Promise<
   return sdk;
 }
 
-function managementHandle(sdk: FakeSdk): FakeMcpServer {
-  return sdk.registerMcpServer("management", { autoload: false, description: "" });
+function group(sdk: FakeSdk, name: string): FakeToolGroup {
+  const onDemand = sdk.registerToolGroup.mock.results.find(
+    (_, i) => sdk.registerToolGroup.mock.calls[i][0] === name,
+  );
+  if (onDemand?.type === "return") return onDemand.value;
+  const cron = sdk.registerCronToolGroup.mock.results.find(
+    (_, i) => sdk.registerCronToolGroup.mock.calls[i][0] === name,
+  );
+  if (cron?.type === "return") return cron.value;
+  throw new Error(`plugin never registered the ${name} group`);
 }
 
-function toolNames(handle: FakeMcpServer): string[] {
+function groupDescription(sdk: FakeSdk, name: string): string {
+  const options = sdk.registerToolGroup.mock.calls.find((call) => call[0] === name)?.[1];
+  if (options === undefined) throw new Error(`plugin never registered trivia:${name}`);
+  return options.description;
+}
+
+function toolNames(handle: FakeToolGroup): string[] {
   return handle.registerTool.mock.calls.map((call) => call[1].name);
+}
+
+function inlineToolNames(sdk: FakeSdk): string[] {
+  return sdk.registerInlineTool.mock.calls.map((call) => call[1].name);
 }
 
 /** The trailing "Tools: a, b, c." list of an integration-catalog description. */
@@ -29,99 +48,235 @@ function advertisedTools(description: string): string[] {
   return match === null ? [] : match[1].split(",").map((name) => name.trim());
 }
 
+const ROUNDS_TOOLS = [
+  "get_ideas",
+  "save_question",
+  "find_previous_questions",
+  "find_previous_subjects",
+  "post_questions",
+  "lock_questions",
+  "compute_answers",
+  "set_reveal_narrative",
+  "refresh_question_cards",
+  "settle_question",
+  "remind_unplayed",
+  "end_season",
+];
+
+const MANAGEMENT_TOOLS = [
+  "upsert_game",
+  "delete_game",
+  "set_workspace_config",
+  "add_categories",
+  "remove_categories",
+  "override_answer",
+  "override_question",
+  "settle_question",
+  "remove_cheat",
+  "end_season",
+  "get_question_history",
+  "get_ideas",
+  "save_question",
+  "post_questions",
+  "compute_answers",
+  "set_reveal_narrative",
+  "refresh_question_cards",
+  "unlock_questions",
+  "list_games",
+];
+
+const PLAY_TOOLS = ["list_games", "retrieve_scores", "find_previous_questions", "explain_cascade"];
+
 describe("trivia plugin wiring", () => {
   beforeEach(() => _resetTriviaConfigBridge());
   afterEach(() => _resetTriviaConfigBridge());
 
-  it("registers config-mutation tools on trivia:management and runtime tools on the default server", async () => {
+  it("registers the game-cron tools on the trivia:rounds cron group", async () => {
     const sdk = await bootTrivia(SEASONS_ON);
-    const management = toolNames(managementHandle(sdk));
-    const runtime = toolNames(sdk.mcpServer);
+    expect(sdk.registerCronToolGroup).toHaveBeenCalledWith("rounds");
+    expect(toolNames(group(sdk, "rounds")).sort()).toEqual([...ROUNDS_TOOLS].sort());
+  });
 
-    expect(management.sort()).toEqual(
+  it("registers the admin tools on trivia:management", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    expect(toolNames(group(sdk, "management")).sort()).toEqual(
       [
-        "add_categories",
-        "remove_categories",
-        "upsert_game",
-        "delete_game",
-        "unlock_questions",
-        "set_workspace_config",
+        ...MANAGEMENT_TOOLS,
         "upsert_season",
         "delete_season",
+        "check_season_status",
+        "list_seasons",
       ].sort(),
     );
+    for (const call of group(sdk, "management").registerTool.mock.calls) {
+      const role = call[1].name === "list_games" ? "member" : "admin";
+      expect(call[0], `${call[1].name} keeps its role`).toBe(role);
+    }
+  });
+
+  it("registers the player tools on trivia:play as member", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    const play = group(sdk, "play");
+    expect(toolNames(play).sort()).toEqual([...PLAY_TOOLS].sort());
+    for (const call of play.registerTool.mock.calls) {
+      expect(call[0], `${call[1].name} should be member-accessible`).toBe("member");
+    }
+  });
+
+  it("registers save_cheating and find_previous_questions inline as member", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    expect(inlineToolNames(sdk).sort()).toEqual(["find_previous_questions", "save_cheating"]);
+    for (const call of sdk.registerInlineTool.mock.calls) {
+      expect(call[0]).toBe("member");
+    }
+    expect(
+      sdk.registerInlineTool.mock.calls.find((c) => c[1].name === "save_cheating")?.[2],
+    ).toEqual({ label: "Reviewing response", hidden: true });
+  });
+
+  it("registers a shared tool once per group with the same role and label", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    const registrations = (name: string) =>
+      [
+        ...sdk.registerInlineTool.mock.calls,
+        ...group(sdk, "rounds").registerTool.mock.calls,
+        ...group(sdk, "management").registerTool.mock.calls,
+        ...group(sdk, "play").registerTool.mock.calls,
+      ]
+        .filter((call) => call[1].name === name)
+        .map((call) => [call[0], call[2]]);
+
+    expect(registrations("find_previous_questions")).toHaveLength(3);
+    expect(
+      new Set(registrations("find_previous_questions").map((r) => JSON.stringify(r))).size,
+    ).toBe(1);
     for (const name of [
+      "end_season",
+      "settle_question",
       "get_ideas",
       "save_question",
       "post_questions",
       "compute_answers",
-      "lock_questions",
-      "find_previous_questions",
-      "retrieve_scores",
+      "set_reveal_narrative",
+      "refresh_question_cards",
       "list_games",
-      "list_seasons",
-      "check_season_status",
-      "end_season",
-      "save_cheating",
     ]) {
-      expect(runtime, `${name} should be on the default trivia server`).toContain(name);
+      expect(registrations(name)).toHaveLength(2);
+      expect(new Set(registrations(name).map((r) => JSON.stringify(r))).size).toBe(1);
     }
-    expect(runtime).not.toContain("upsert_season");
-    expect(runtime).not.toContain("unlock_questions");
   });
 
-  it("registers every management tool admin-only, and member read tools as member", async () => {
+  it("keeps the original roles of the runtime tools on trivia:rounds", async () => {
     const sdk = await bootTrivia(SEASONS_ON);
-    for (const call of managementHandle(sdk).registerTool.mock.calls) {
-      expect(call[0], `${call[1].name} should be admin-gated`).toBe("admin");
-    }
-
-    const runtimeRoleByName = new Map(
-      sdk.mcpServer.registerTool.mock.calls.map((call) => [call[1].name, call[0]]),
+    const roleByName = new Map(
+      group(sdk, "rounds").registerTool.mock.calls.map((call) => [call[1].name, call[0]]),
     );
-    for (const name of ["find_previous_questions", "retrieve_scores", "list_games"]) {
-      expect(runtimeRoleByName.get(name), `${name} should be member-accessible`).toBe("member");
+    expect(roleByName.get("find_previous_questions")).toBe("member");
+    expect(roleByName.get("find_previous_subjects")).toBe("member");
+    expect(roleByName.get("get_ideas")).toBe("admin");
+    expect(roleByName.get("compute_answers")).toBe("admin");
+  });
+
+  it("registers the instructions inline, as plugin instructions, and on trivia:management", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    expect(sdk.addInlineInstruction.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+      ["user", "trivia-check"],
+    ]);
+    expect(sdk.addPluginInstruction.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+      ["user", "persona"],
+      ["user", "reveal-tone"],
+      ["user", "finale-tone"],
+    ]);
+    expect(group(sdk, "management").addInstruction.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+      ["admin", "trivia-management"],
+      ["admin", "trivia-games"],
+      ["admin", "trivia-seasons"],
+    ]);
+    expect(group(sdk, "rounds").addInstruction).not.toHaveBeenCalled();
+    expect(group(sdk, "play").addInstruction).not.toHaveBeenCalled();
+  });
+
+  it("registers the seasons admin addendum on trivia:management only when seasons are enabled", async () => {
+    const off = await bootTrivia({ games: [] });
+    expect(group(off, "management").addInstruction.mock.calls.map((c) => c[1])).not.toContain(
+      "trivia-seasons",
+    );
+
+    _resetTriviaConfigBridge();
+
+    const on = await bootTrivia(SEASONS_ON);
+    expect(group(on, "management").addInstruction).toHaveBeenCalledWith(
+      "admin",
+      "trivia-seasons",
+      SEASONS_ADMIN_ADDENDUM,
+    );
+    expect(on.addInlineInstruction.mock.calls[0][2]).not.toContain(SEASONS_ADMIN_ADDENDUM);
+  });
+
+  it("names the find_previous_questions tool bare in the inline trivia-check instruction", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    const content = sdk.addInlineInstruction.mock.calls[0][2];
+    expect(content).toContain("`find_previous_questions`");
+    expect(content).not.toMatch(/mcp__trivia/);
+  });
+
+  it("loads the trivia:rounds group in every reconciled game spec", async () => {
+    const sdk = await bootTrivia({
+      games: [
+        {
+          name: "ops",
+          channel: "C1",
+          questionCron: "0 9 * * 1-5",
+          revealCron: "0 15 * * 1-5",
+          timezone: "America/New_York",
+        },
+      ],
+    });
+    const rounds = group(sdk, "rounds");
+    const specs = sdk.reconcileCronJobs.mock.calls[0][1];
+    expect(specs.length).toBeGreaterThan(0);
+    for (const spec of specs) {
+      expect(spec.toolGroups).toEqual([rounds]);
     }
-    expect(runtimeRoleByName.get("get_ideas")).toBe("admin");
   });
 
   it("advertises an exhaustive and exact tool list in the trivia:management description", async () => {
     const sdk = await bootTrivia(SEASONS_ON);
-    const options = sdk.registerMcpServer.mock.calls.find((call) => call[0] === "management")?.[1];
-    if (options === undefined) throw new Error("plugin never registered trivia:management");
-
-    expect(options.autoload).toBe(false);
-    expect(advertisedTools(options.description).sort()).toEqual(
-      toolNames(managementHandle(sdk)).sort(),
+    expect(advertisedTools(groupDescription(sdk, "management")).sort()).toEqual(
+      toolNames(group(sdk, "management")).sort(),
     );
   });
 
   it("advertises an exhaustive and exact tool list when seasons are disabled", async () => {
     const sdk = await bootTrivia({ games: [] });
-    const options = sdk.registerMcpServer.mock.calls.find((call) => call[0] === "management")?.[1];
-    if (options === undefined) throw new Error("plugin never registered trivia:management");
+    expect(advertisedTools(groupDescription(sdk, "management")).sort()).toEqual(
+      toolNames(group(sdk, "management")).sort(),
+    );
+  });
 
-    expect(advertisedTools(options.description).sort()).toEqual(
-      toolNames(managementHandle(sdk)).sort(),
+  it("advertises an exhaustive and exact tool list in the trivia:play description", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    expect(advertisedTools(groupDescription(sdk, "play")).sort()).toEqual(
+      toolNames(group(sdk, "play")).sort(),
     );
   });
 
   it("gates the season tools on seasons.enabled", async () => {
     const off = await bootTrivia({ games: [] });
-    const offManagement = toolNames(managementHandle(off));
-    expect(offManagement).not.toContain("upsert_season");
-    expect(offManagement).not.toContain("delete_season");
-    expect(toolNames(off.mcpServer)).not.toContain("check_season_status");
-    expect(toolNames(off.mcpServer)).not.toContain("list_seasons");
+    const offManagement = toolNames(group(off, "management"));
+    for (const name of ["upsert_season", "delete_season", "check_season_status", "list_seasons"]) {
+      expect(offManagement).not.toContain(name);
+    }
+    expect(toolNames(group(off, "rounds"))).not.toContain("check_season_status");
 
     _resetTriviaConfigBridge();
 
     const on = await bootTrivia(SEASONS_ON);
-    const onManagement = toolNames(managementHandle(on));
-    expect(onManagement).toContain("upsert_season");
-    expect(onManagement).toContain("delete_season");
-    expect(toolNames(on.mcpServer)).toContain("check_season_status");
-    expect(toolNames(on.mcpServer)).toContain("list_seasons");
+    const onManagement = toolNames(group(on, "management"));
+    for (const name of ["upsert_season", "delete_season", "check_season_status", "list_seasons"]) {
+      expect(onManagement).toContain(name);
+    }
+    expect(toolNames(group(on, "rounds"))).not.toContain("check_season_status");
   });
 
   it("self-disables with a clear error when the cron capability is off", async () => {
@@ -131,8 +286,9 @@ describe("trivia plugin wiring", () => {
     expect(sdk.error).toHaveBeenCalledTimes(1);
     expect(sdk.error.mock.calls[0][0]).toMatch(/Trivia requires the cron scheduler/);
     expect(sdk.error.mock.calls[0][0]).toMatch(/config\.cron\.enabled/);
-    expect(sdk.registerTool).not.toHaveBeenCalled();
-    expect(sdk.registerMcpServer).not.toHaveBeenCalled();
+    expect(sdk.registerInlineTool).not.toHaveBeenCalled();
+    expect(sdk.registerToolGroup).not.toHaveBeenCalled();
+    expect(sdk.registerCronToolGroup).not.toHaveBeenCalled();
     expect(sdk.reconcileCronJobs).not.toHaveBeenCalled();
   });
 });

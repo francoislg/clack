@@ -4,11 +4,11 @@ The `tenor-gif` plugin gives Claude a `find_gif` tool backed by [Tenor](https://
 
 ## Behavior
 
-- **Search**: one MCP tool, `mcp__tenor-gif__find_gif({ query, limit? })`, returns an array of `{ url, previewUrl, title }`.
+- **Search**: one MCP tool, `mcp__tenor-gif_gifs__find_gif({ query, limit? })`, in the on-demand `tenor-gif:gifs` group, returns an array of `{ url, previewUrl, title }`.
 - **SFW only**: every request is sent with Tenor's strictest filter (`contentfilter=high`). Not configurable.
 - **Randomized**: repeated calls with the same query don't return the same GIF — Tenor's `random=true` shuffles results server-side.
 - **Default limit is 1**: the tool returns a single result unless Claude asks for more (up to 10).
-- **Forbidden in reaction (ephemeral) responses**: enforced via Claude's baseline instructions.
+- **Forbidden in reaction (ephemeral) responses**: enforced via the group's instructions, which load with the group.
 - **Attribution**: any message containing a GIF must include `via Tenor` (required by Tenor's Terms of Service).
 - **One GIF per message** maximum.
 

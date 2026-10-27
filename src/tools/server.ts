@@ -176,6 +176,13 @@ import {
   unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
 import { pluginMcpToolName } from "./mcpToolName.js";
+import {
+  CORE_TOOL_GROUPS,
+  coreGroupOfTool,
+  coreGroupPublicName,
+  coreGroupServerName,
+  coreToolFullName,
+} from "./coreToolGroups.js";
 
 // ============================================================================
 // Staged Intent Store
@@ -781,7 +788,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
 
   // --- Plugin tools: per plugin, one always-on SDK server (`mcp__<plugin>__*`) built
   // from tools with no serverKey, plus one SDK server per on-demand handle declared via
-  // `sdk.registerMcpServer(key, ...)` (`mcp__<plugin>_<key>__*`) built from tools whose
+  // `sdk.registerToolGroup(key, ...)` (`mcp__<plugin>_<key>__*`) built from tools whose
   // serverKey matches. On-demand servers are registered with McpServerManager so
   // `attach_integration(<plugin>:<key>)` can attach them mid-session; they're also
   // included in the baseline at session start when the integration is already in
@@ -912,15 +919,27 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     }
 
     for (const spec of plugin.mcpServers) {
+      // A cron group is never attachable: it is built only for a turn that pre-attaches it.
+      if (spec.kind === "cron" && !turnInput.preAttachedTopics.includes(spec.fullName)) continue;
       const toolBucket = byServerKey.get(spec.key) ?? [];
-      if (toolBucket.length === 0) continue;
+      if (toolBucket.length === 0) {
+        // A group registering tools that this turn's gates all exclude is unavailable; an
+        // instructions-only group (no tools at all) stays attachable for its instructions.
+        const registersTools = plugin.tools.some((tool) => tool.serverKey === spec.key);
+        if (spec.kind === "onDemand" && registersTools) {
+          ctx.mcpManager?.markGroupUnavailable(spec.fullName);
+        }
+        continue;
+      }
       const serverMcpName = `${plugin.name}_${spec.key}`;
       const server = createSdkMcpServer({
         name: serverMcpName,
         version: "1.0.0",
         tools: toolBucket,
       });
-      ctx.mcpManager?.registerIntegrationServer(spec.fullName, server);
+      if (spec.kind === "onDemand") {
+        ctx.mcpManager?.registerIntegrationServer(spec.fullName, server);
+      }
       if (pluginServerLoadedAtStart(spec, turnInput)) {
         pluginMcpServers[serverMcpName] = server;
         pluginToolFullNames.push(...(fullNamesByServerKey.get(spec.key) ?? []));
@@ -1109,33 +1128,19 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
 
   const coreToolNames = tools.map((t) => t.name);
   const toolNames = [...coreToolNames, ...pluginToolFullNames];
-  const toolRedactions = collectClackToolRedactions(tools);
+  const toolRedactions = collectClackToolRedactions(tools, coreToolFullName);
   for (const [fullName, redaction] of pluginToolRedactions) {
     toolRedactions.set(fullName, redaction);
   }
 
-  // Wrap every clack core tool so its invocation lands in the recorder under its full MCP name
-  // (`mcp__clack__<tool>`). This gives `submit_response`'s required-tools gate a uniform view of
-  // all tools — built-ins, action tools, plugin tools — without relying on each handler to
-  // self-record. `submit_response` is skipped because its handler already records itself and
-  // the gate needs to observe prior calls when it runs.
-  const wrappedCoreTools = tools.map((tool) =>
-    tool.name === "submit_response"
-      ? tool
-      : wrapToolForRecording(
-          tool,
-          `mcp__clack__${tool.name}`,
-          recorder,
-          toolRedactions.get(`mcp__clack__${tool.name}`),
-        ),
-  );
+  const { inlineTools, toolsByGroup } = splitCoreToolsByGroup(tools, recorder, toolRedactions);
 
   // Diagnostic warning: surface requiredTools entries that don't match any available tool.
   // The gate will still block delivery for these names, but a warning helps the operator
   // catch typos and misconfiguration early.
   if (ctx.requiredTools && ctx.requiredTools.length > 0) {
     const availableFullNames = new Set<string>([
-      ...coreToolNames.map((n) => `mcp__clack__${n}`),
+      ...coreToolNames.map(coreToolFullName),
       ...pluginToolFullNames,
     ]);
     const unknown = ctx.requiredTools.filter((n) => !availableFullNames.has(n));
@@ -1150,11 +1155,14 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const clackMcpServer = createSdkMcpServer({
     name: "clack",
     version: "1.0.0",
-    tools: wrappedCoreTools,
+    tools: inlineTools,
   });
+
+  const coreGroupServers = buildCoreGroupServers(toolsByGroup, ctx);
 
   const mcpServers: Record<string, McpSdkServerConfigWithInstance> = {
     clack: clackMcpServer,
+    ...coreGroupServers,
     ...pluginMcpServers,
   };
 
@@ -1179,15 +1187,85 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   };
 }
 
+/** A core tool as the inline and group servers receive it. */
+type CoreTool = SdkMcpToolDefinition<AnyZodRawShape>;
+
+/**
+ * Wraps every clack core tool so its invocation lands in the recorder under its full MCP name
+ * (`mcp__clack__<tool>` inline, `mcp__clack_<group>__<tool>` grouped), and splits the wrapped
+ * tools into the inline `clack` server's tools and each core group's tools. This gives
+ * `submit_response`'s required-tools gate a uniform view of all tools — built-ins, action
+ * tools, plugin tools — without relying on each handler to self-record. `submit_response` is
+ * not wrapped because its handler already records itself and the gate needs to observe prior
+ * calls when it runs.
+ */
+function splitCoreToolsByGroup(
+  tools: ReadonlyArray<CoreTool>,
+  recorder: ToolCallRecorder,
+  toolRedactions: ReadonlyMap<string, ToolRedaction>,
+): { inlineTools: CoreTool[]; toolsByGroup: Map<string, CoreTool[]> } {
+  const inlineTools: CoreTool[] = [];
+  const toolsByGroup = new Map<string, CoreTool[]>();
+  for (const tool of tools) {
+    const fullName = coreToolFullName(tool.name);
+    const wrapped =
+      tool.name === "submit_response"
+        ? tool
+        : wrapToolForRecording(tool, fullName, recorder, toolRedactions.get(fullName));
+    const groupKey = coreGroupOfTool(tool.name);
+    if (groupKey === undefined) {
+      inlineTools.push(wrapped);
+      continue;
+    }
+    const groupTools = toolsByGroup.get(groupKey) ?? [];
+    groupTools.push(wrapped);
+    toolsByGroup.set(groupKey, groupTools);
+  }
+  return { inlineTools, toolsByGroup };
+}
+
+/**
+ * Builds one server per core group with a tool this turn, registered for
+ * `attach_integration("clack:<key>")`. Returns the servers loaded at session start: those the
+ * session already attached or the turn pre-attaches. A group the turn's gates leave empty is
+ * marked unavailable, so the catalog drops it and an attach is refused.
+ */
+function buildCoreGroupServers(
+  toolsByGroup: ReadonlyMap<string, CoreTool[]>,
+  ctx: QueryToolContext,
+): Record<string, McpSdkServerConfigWithInstance> {
+  const coreGroupServers: Record<string, McpSdkServerConfigWithInstance> = {};
+  const startNames = new Set([
+    ...(ctx.session.attachedIntegrations ?? []),
+    ...(ctx.preAttachedTopics ?? []),
+  ]);
+  for (const group of CORE_TOOL_GROUPS) {
+    const publicName = coreGroupPublicName(group.key);
+    const groupTools = toolsByGroup.get(group.key) ?? [];
+    if (groupTools.length === 0) {
+      ctx.mcpManager?.markGroupUnavailable(publicName);
+      continue;
+    }
+    const serverName = coreGroupServerName(group.key);
+    const server = createSdkMcpServer({ name: serverName, version: "1.0.0", tools: groupTools });
+    ctx.mcpManager?.registerIntegrationServer(publicName, server);
+    if (startNames.has(publicName)) coreGroupServers[serverName] = server;
+  }
+  return coreGroupServers;
+}
+
 /** The tool-definition fields the redaction map reads. */
 type NamedTool = { name: string; redact?: ToolRedaction };
 
-/** Declared redactions of clack-server tools, keyed by full MCP name (`mcp__clack__<tool>`). */
-function collectClackToolRedactions(tools: ReadonlyArray<NamedTool>): Map<string, ToolRedaction> {
+/** Declared redactions of core tools, keyed by full MCP name (`mcp__clack__<tool>` by default). */
+function collectClackToolRedactions(
+  tools: ReadonlyArray<NamedTool>,
+  fullName: (toolName: string) => string = (toolName) => `mcp__clack__${toolName}`,
+): Map<string, ToolRedaction> {
   const toolRedactions = new Map<string, ToolRedaction>();
   for (const tool of tools) {
     if (tool.redact) {
-      toolRedactions.set(`mcp__clack__${tool.name}`, tool.redact);
+      toolRedactions.set(fullName(tool.name), tool.redact);
     }
   }
   return toolRedactions;

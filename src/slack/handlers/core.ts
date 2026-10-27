@@ -30,6 +30,7 @@ import { isChannellessChannelId } from "../../channelless.js";
 import { resolveChannelLabel, resolveUserLabel, slackLink } from "../logContext.js";
 import { getClaudeOptions, type GetClaudeOptionsArgs } from "./changeWorkflowHelper.js";
 import { mergeBuiltinTopics } from "../../claude/builtinTopics.js";
+import { needsSlackFilesTopic, SLACK_FILES_TOPIC } from "../slackFilesTopic.js";
 import { getReactionDelivery } from "../../userPreferences.js";
 import {
   getForChannelMessage as getActiveRunForChannelMessage,
@@ -400,7 +401,7 @@ export interface ProcessMessageParams {
   asOf?: Date;
   /**
    * Topic names to pre-attach for this session — surfaces `topics/<topic>/*.md` instruction
-   * files (including plugin virtual defaults registered via `sdk.addTopicInstruction`) in
+   * files (including plugin virtual defaults registered via `sdk.addPluginInstruction`) in
    * the system prompt from the first turn. Populated by the cron scheduler when the
    * originating job's `attachedTopics` field is set. Only meaningful for scheduled triggers.
    * See the `plugin-topic-instructions` capability.
@@ -1083,7 +1084,7 @@ async function runTurn(
     // 6. Resolve the Slack references of the current message, the original trigger and the
     // thread context into the run's one registry. A plugin ref is kept only when its reader
     // tool is registered for this turn.
-    const preAttachedTopics = mergeBuiltinTopics(triggerType, ctx.preAttachedTopics);
+    const baseTopics = mergeBuiltinTopics(triggerType, ctx.preAttachedTopics);
     const role = claudeOptions.role ?? "member";
     const plugins = deps.getLoadedPlugins().results;
     const connectionAccess = await deps.resolveTurnConnections(
@@ -1107,10 +1108,11 @@ async function runTurn(
         role,
         ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
         attachedIntegrations: session.attachedIntegrations ?? [],
-        preAttachedTopics: preAttachedTopics ?? [],
+        preAttachedTopics: baseTopics ?? [],
       },
       connectionAccess,
     );
+    const readerGates = readerGatesOf(config);
     const availableRefs = await buildRunRefs(
       accessRequestFrom({
         slackClient: client,
@@ -1119,11 +1121,15 @@ async function runTurn(
         noRequester: ctx.noRequester,
         session,
       }),
-      readerGatesOf(config),
+      readerGates,
       runRefSources(params, session),
       deps,
       registeredTools,
     );
+    // A List or canvas reference pre-attaches the Slack-files tool group.
+    const preAttachedTopics = needsSlackFilesTopic(availableRefs.values(), readerGates)
+      ? [...new Set([...(baseTopics ?? []), SLACK_FILES_TOPIC])]
+      : baseTopics;
     const abortController = new AbortController();
 
     return deps.executeAndDeliver({

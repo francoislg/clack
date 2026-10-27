@@ -1,8 +1,8 @@
 /**
- * Integration test for the one question unit scope cannot answer: does a plugin's
- * `registerMcpServer` call, flowing through the REAL SDK factory and plugin
- * harvest, surface as a catalog entry in `resolveEffectiveRegistry()` with no
- * `data/config.json` entry backing it?
+ * Integration test for the one question unit scope cannot answer: do a plugin's
+ * `registerToolGroup` calls, flowing through the REAL SDK factory and plugin
+ * harvest, surface as catalog entries in `resolveEffectiveRegistry()` with no
+ * `data/config.json` entry backing them, while its cron-only group stays out?
  *
  * Everything else this file used to assert — which tools land on which server,
  * role gates, the seasons gate, the crons-capability self-disable — lives at unit
@@ -57,12 +57,11 @@ function flattenLoadedIntegrations(): Array<{
   pluginName: string;
 }> {
   return getLoadedPlugins().results.flatMap((p) =>
-    p.mcpServers.map((s) => ({
-      name: s.fullName,
-      description: s.description,
-      alwaysLoad: s.autoload,
-      pluginName: p.name,
-    })),
+    p.mcpServers.flatMap((s) =>
+      s.kind === "onDemand"
+        ? [{ name: s.fullName, description: s.description, alwaysLoad: false, pluginName: p.name }]
+        : [],
+    ),
   );
 }
 
@@ -79,7 +78,7 @@ describe("trivia plugin — registry-merge pipeline end-to-end", () => {
     setLoadedPlugins({ results: [] });
   });
 
-  it("plugin's registerMcpServer call surfaces in the merged MCP registry", () => {
+  it("plugin's on-demand groups surface in the merged MCP registry; trivia:rounds does not", () => {
     const { registry } = resolveEffectiveRegistry({
       configRegistry: {},
       mcpServerNames: [],
@@ -94,5 +93,8 @@ describe("trivia plugin — registry-merge pipeline end-to-end", () => {
     assert.equal(registry["trivia:management"].alwaysLoad, false);
     assert.match(registry["trivia:management"].description, /upsert_game/);
     assert.match(registry["trivia:management"].description, /remove_categories/);
+    assert.ok(registry["trivia:play"], "trivia:play should be in the registry");
+    assert.match(registry["trivia:play"].description, /retrieve_scores/);
+    assert.equal(registry["trivia:rounds"], undefined, "trivia:rounds is cron-only");
   });
 });

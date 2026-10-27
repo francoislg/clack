@@ -7,11 +7,12 @@ A built-in Clack plugin that integrates Tenor GIF search via the `find_gif` MCP 
 ## Requirements
 
 ### Requirement: GIF plugin registration
-The system SHALL ship a built-in `tenor-gif` plugin that follows the Clack plugin SDK contract and becomes active when `"tenor-gif"` is listed in `data/config.json → plugins`.
+The system SHALL ship a built-in `tenor-gif` plugin that follows the Clack plugin SDK contract and becomes active when `"tenor-gif"` is listed in `data/config.json → plugins`. Its tools and usage instructions SHALL live on the on-demand group `tenor-gif:gifs`, registered with `sdk.registerToolGroup("gifs", { description })`.
 
 #### Scenario: Plugin registered in config
 - **WHEN** `data/config.json` lists `"tenor-gif"` in `plugins` and the bot starts
-- **THEN** the plugin loads, its MCP tools become available as `mcp__tenor-gif__*`, and its baseline instructions are included in the system prompt
+- **THEN** the plugin loads and `tenor-gif:gifs` appears in the integrations catalog with its description
+- **AND** after `attach_integration("tenor-gif:gifs")` (or a cron spec pre-attaching it) its tools are available as `mcp__tenor-gif_gifs__*` and its usage instructions are in the prompt
 
 #### Scenario: Plugin absent from config
 - **WHEN** `"tenor-gif"` is not listed in `plugins`
@@ -62,11 +63,12 @@ The plugin SHALL read its Tenor API key `GIF_TENOR_API_KEY` with `sdk.secrets.ge
 - **THEN** the plugin loads normally but the tool call returns an error result explaining the missing key and pointing to the setup location (`<secure>/plugins/tenor-gif/.env`)
 
 ### Requirement: Baseline usage instructions
-The plugin SHALL inject baseline instructions into the `user` role config (via the plugin SDK's `addInstruction`) that tell Claude when and how to use `find_gif`.
+The plugin SHALL register its usage instructions for the `user` role on the `tenor-gif:gifs` group (via the group handle's `addInstruction`), telling Claude when and how to use `find_gif`. They SHALL load only when the group loads; the plugin SHALL register no inline instruction.
 
 #### Scenario: Instructions loaded
 - **WHEN** the plugin loads
-- **THEN** a file `user/tenor-gif__usage.md` is registered through the plugin SDK and appears in the cascading config resolver's output for every session
+- **THEN** a file `user/topics/tenor-gif:gifs/tenor-gif__usage.md` is registered through the group handle
+- **AND** it appears in the cascading config resolver's output for a session only once `tenor-gif:gifs` is attached or pre-attached
 
 #### Scenario: Required rules present
 - **WHEN** the instructions file is rendered into the system prompt
@@ -77,7 +79,7 @@ The system SHALL prevent GIFs from appearing in reaction-triggered ephemeral res
 
 #### Scenario: Reaction-triggered response
 - **WHEN** Claude is responding to a reaction-trigger and the response is ephemeral (only visible to the reactor)
-- **THEN** the response MUST NOT contain a GIF URL (enforced via the baseline instructions)
+- **THEN** the response MUST NOT contain a GIF URL (enforced via the `tenor-gif:gifs` group instructions, which load with the tool)
 
 #### Scenario: DM or mention response
 - **WHEN** Claude is responding in a DM or @mention trigger mode
@@ -95,4 +97,4 @@ The plugin SHALL require visible Tenor attribution on any message that includes 
 
 #### Scenario: Attribution text present
 - **WHEN** Claude composes a response that includes a `find_gif` URL
-- **THEN** the response body includes the text "via Tenor" (per the baseline instructions)
+- **THEN** the response body includes the text "via Tenor" (per the `tenor-gif:gifs` group instructions)

@@ -14,6 +14,7 @@
 
 import {
   mkdirSync,
+  mkdtempSync,
   writeFileSync,
   readFileSync,
   rmSync,
@@ -21,10 +22,12 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve, join, dirname, relative } from "node:path";
 import { executeMigration } from "../../src/migrations/engine.js";
 import { getPendingMigrations } from "../../src/migrations/engine.js";
 import { migrations } from "../../src/migrations/index.js";
+import { initSecureDir } from "../../src/secureDir.js";
 import type { MigrationTest } from "./types.js";
 
 // --- Import individual migration tests ---
@@ -42,6 +45,7 @@ import { test as test012 } from "./012.js";
 import { test as test014 } from "./014.js";
 import { test as test024 } from "./024.js";
 import { test as test026 } from "./026.js";
+import { test as test027 } from "./027.js";
 
 const allTests: MigrationTest[] = [
   test001,
@@ -58,6 +62,7 @@ const allTests: MigrationTest[] = [
   test014,
   test024,
   test026,
+  test027,
 ];
 
 // --- Config ---
@@ -276,6 +281,9 @@ const VERSION_0_CONFIG: Record<string, unknown> = {
   git: { pullIntervalMinutes: 60, shallowClone: true, cloneDepth: 1 },
   sessions: { cleanupIntervalMinutes: 5 },
   claudeCode: { model: "sonnet" },
+  mcpServers: {
+    scheduling: { alwaysLoad: false, description: "Reminders and scheduled messages" },
+  },
 };
 
 /**
@@ -320,6 +328,11 @@ function validateFinalState(config: Record<string, unknown>): string | null {
     return "threadAutoRespondMaxAgeMinutes field missing after migration 012";
   if (config.threadAutoRespondMaxAgeMinutes !== 60)
     return `threadAutoRespondMaxAgeMinutes should be 60, got: ${config.threadAutoRespondMaxAgeMinutes}`;
+
+  // After migration 027: mcpServers.scheduling removed
+  const servers = config.mcpServers;
+  if (typeof servers === "object" && servers !== null && "scheduling" in servers)
+    return "mcpServers.scheduling should be removed after migration 027";
 
   return null;
 }
@@ -386,6 +399,10 @@ async function main(): Promise<void> {
   const startTime = Date.now();
 
   console.log("=== Migration Test Runner ===\n");
+
+  // The Claude-prompt migrations read the credentials directory; point it at an empty temp dir.
+  process.env.CLACK_SECURE_DIR = mkdtempSync(join(tmpdir(), "clack-migration-tests-secure-"));
+  await initSecureDir();
 
   setup();
 

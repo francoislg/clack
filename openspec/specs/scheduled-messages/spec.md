@@ -2,7 +2,9 @@
 
 ## Purpose
 Scheduled message tools allowing users to schedule, list, and cancel future Slack messages via Claude, with timezone-aware scheduling and a configuration gate.
+
 ## Requirements
+
 ### Requirement: Scheduled Cron-Job Prompt Format Guidance Uses Blocks Vocabulary
 
 Scheduled cron-job prompt text (the `jobs[].prompt` field of `data/state/cron-jobs.json`) SHALL, when it references response formatting, layout, or markdown patterns, use the blocks vocabulary defined in the `clack-tool-response` capability (`header`, `section`, `context`, `divider`, `image`, `fields`).
@@ -204,7 +206,7 @@ Claude SHALL resolve relative time expressions using the requesting user's Slack
 
 ### Requirement: Configuration Gate
 
-The scheduled message tools SHALL only be available when `config.cron.userSchedules` is `true` AND `config.cron.enabled` is `true`. If `config.cron.enabled` is `false` and `config.cron.userSchedules` is `true`, the system SHALL log a warning at config load and treat `userSchedules` as `false` for the lifetime of that boot.
+The scheduled message tools SHALL only be available when `config.cron.userSchedules` is `true` AND `config.cron.enabled` is `true`. They SHALL be registered on the core group `clack:scheduling` and be in a turn's tool list once that group is loaded. If `config.cron.enabled` is `false` and `config.cron.userSchedules` is `true`, the system SHALL log a warning at config load and treat `userSchedules` as `false` for the lifetime of that boot.
 
 #### Scenario: Feature disabled (default)
 
@@ -216,7 +218,8 @@ The scheduled message tools SHALL only be available when `config.cron.userSchedu
 - **WHEN** `config.cron.userSchedules` is `true`
 - **AND** `config.cron.enabled` is `true`
 - **AND** a Slack client is available in the tool context
-- **THEN** the tool server registers all scheduled-message and reminder tools
+- **THEN** the tool server registers all scheduled-message and reminder tools on `clack:scheduling`
+- **AND** they are in the turn's tool list once `clack:scheduling` is loaded: attached through `attach_integration("clack:scheduling")`, pre-attached, or resumed
 
 #### Scenario: Feature enabled but no Slack client
 
@@ -231,6 +234,12 @@ The scheduled message tools SHALL only be available when `config.cron.userSchedu
 - **THEN** the system SHALL log a warning naming both keys
 - **AND** treat `userSchedules` as `false` for all gating decisions during that boot
 - **AND** the persisted config file is NOT rewritten (the value is coerced in-memory only)
+
+#### Scenario: Tools absent until the group loads
+
+- **WHEN** the feature is enabled and a turn has not loaded `clack:scheduling`
+- **THEN** none of the scheduled-message or reminder tools are in the turn's tool list
+- **AND** after `attach_integration("clack:scheduling")` they are
 
 ### Requirement: Cron-jobs load is schema-driven
 
@@ -307,4 +316,3 @@ Existing non-plugin-managed cron jobs missing `attachedTopics` SHALL be stamped 
 - **GIVEN** a plugin-managed cron job with no `attachedTopics`
 - **WHEN** the boot migration runs
 - **THEN** the job is unchanged, because plugin reconcile owns its spec
-

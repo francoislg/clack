@@ -1,9 +1,7 @@
 /**
- * Content registered by the trivia plugin under the `trivia` topic via
- * `sdk.addTopicInstruction("user", "trivia", <filename>, <content>)`. Files load only when
- * a session has the `trivia` topic active — pre-attached by trivia's own cron jobs
- * (`buildGameSpecs` sets `attachedTopics: ["trivia"]`) or runtime-attached via
- * `attach_integration`.
+ * Content registered by the trivia plugin with `sdk.addPluginInstruction("user", …)`. It
+ * loads whenever the `trivia` plugin topic is active: on every trivia cron turn and whenever
+ * a trivia tool group is attached. The bare `trivia` topic cannot be attached directly.
  *
  * Admin overrides live at `data/configuration/user/topics/trivia/trivia__<filename>.md`
  * and take precedence over these defaults. Hot-reload via the existing configWatcher.

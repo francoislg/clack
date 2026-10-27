@@ -1,8 +1,8 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
-  getTriviaCheckInstruction,
   getTriviaManagementDescription,
+  getTriviaPlayDescription,
   TRIVIA_MANAGEMENT_INSTRUCTION,
   TRIVIA_CHECK_INSTRUCTION,
   TRIVIA_GAMES_ADMIN_INSTRUCTION,
@@ -12,6 +12,7 @@ import {
   DUPLICATE_INQUIRY_GUIDANCE,
   NO_SPOILER_CONFIRMATION,
   FOLLOW_UP_GUIDANCE,
+  SEASONS_ADMIN_ADDENDUM,
 } from "./triviaCheckInstruction.js";
 
 const FOLLOW_UP_HEADING = "# Trivia follow-ups after a reveal";
@@ -42,44 +43,38 @@ describe("FOLLOW_UP_GUIDANCE", () => {
 });
 
 describe("trivia-check instruction — cheating and follow-up sections", () => {
-  for (const seasonsEnabled of [false, true]) {
-    describe(`seasons ${seasonsEnabled ? "enabled" : "disabled"}`, () => {
-      const instruction = getTriviaCheckInstruction(seasonsEnabled);
+  const instruction = TRIVIA_CHECK_INSTRUCTION;
 
-      it("has the cheating section before the follow-ups section, both as top-level headings", () => {
-        const lines = instruction.split("\n");
-        const cheatingLine = lines.indexOf("# Trivia cheating detection");
-        const followUpLine = lines.indexOf(FOLLOW_UP_HEADING);
-        assert.ok(cheatingLine >= 0);
-        assert.ok(followUpLine > cheatingLine);
-      });
+  it("has the cheating section before the follow-ups section, both as top-level headings", () => {
+    const lines = instruction.split("\n");
+    const cheatingLine = lines.indexOf("# Trivia cheating detection");
+    const followUpLine = lines.indexOf(FOLLOW_UP_HEADING);
+    assert.ok(cheatingLine >= 0);
+    assert.ok(followUpLine > cheatingLine);
+  });
 
-      it("contains FOLLOW_UP_GUIDANCE exactly once", () => {
-        assert.equal(instruction.split(FOLLOW_UP_GUIDANCE).length - 1, 1);
-      });
+  it("contains FOLLOW_UP_GUIDANCE exactly once", () => {
+    assert.equal(instruction.split(FOLLOW_UP_GUIDANCE).length - 1, 1);
+  });
 
-      it("keeps contest rules out of the cheating section and points to the follow-ups section", () => {
-        const cheatingSection = instruction.slice(
-          0,
-          instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`),
-        );
-        assert.ok(!cheatingSection.includes("Evaluate every turn fresh"));
-        assert.ok(
-          cheatingSection.includes(
-            "Handle it per the `# Trivia follow-ups after a reveal` section below.",
-          ),
-        );
-      });
-    });
-  }
-
-  it("ends with the follow-ups section, after the seasons admin addendum", () => {
-    const instruction = getTriviaCheckInstruction(true);
+  it("keeps contest rules out of the cheating section and points to the follow-ups section", () => {
+    const cheatingSection = instruction.slice(0, instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`));
+    assert.ok(!cheatingSection.includes("Evaluate every turn fresh"));
     assert.ok(
-      instruction.indexOf("## Admin: managing seasons on the timeline") <
-        instruction.indexOf(`\n${FOLLOW_UP_HEADING}\n`),
+      cheatingSection.includes(
+        "Handle it per the `# Trivia follow-ups after a reveal` section below.",
+      ),
     );
+  });
+
+  it("ends with the follow-ups section", () => {
     assert.ok(instruction.trimEnd().endsWith(FOLLOW_UP_GUIDANCE));
+  });
+
+  it("carries no admin season-management guidance", () => {
+    assert.ok(!instruction.includes(SEASONS_ADMIN_ADDENDUM));
+    assert.ok(!instruction.includes("upsert_season"));
+    assert.ok(!instruction.includes("delete_season"));
   });
 
   it("TRIVIA_CHECK_INSTRUCTION carries the follow-ups section", () => {
@@ -220,12 +215,25 @@ describe("getTriviaManagementDescription", () => {
   const ALWAYS_REGISTERED = [
     "upsert_game",
     "delete_game",
-    "unlock_questions",
     "set_workspace_config",
     "add_categories",
     "remove_categories",
+    "override_answer",
+    "override_question",
+    "settle_question",
+    "remove_cheat",
+    "end_season",
+    "get_question_history",
+    "get_ideas",
+    "save_question",
+    "post_questions",
+    "compute_answers",
+    "set_reveal_narrative",
+    "refresh_question_cards",
+    "unlock_questions",
+    "list_games",
   ];
-  const SEASONS_GATED = ["upsert_season", "delete_season"];
+  const SEASONS_GATED = ["upsert_season", "delete_season", "check_season_status", "list_seasons"];
 
   for (const name of ALWAYS_REGISTERED) {
     it(`mentions ${name} regardless of the seasons flag`, () => {
@@ -250,6 +258,28 @@ describe("getTriviaManagementDescription", () => {
   it("flags itself as admin-only", () => {
     assert.match(getTriviaManagementDescription(true), /admin/i);
   });
+});
+
+describe("FOLLOW_UP_GUIDANCE — admin tools need trivia:management", () => {
+  it("tells Claude to attach trivia:management before using the admin tools", () => {
+    assert.match(FOLLOW_UP_GUIDANCE, /attach_integration\("trivia:management"\)/);
+    for (const name of ["get_question_history", "override_answer", "settle_question"]) {
+      assert.ok(FOLLOW_UP_GUIDANCE.includes(`\`${name}\``), name);
+    }
+  });
+});
+
+describe("getTriviaPlayDescription", () => {
+  for (const name of [
+    "list_games",
+    "retrieve_scores",
+    "find_previous_questions",
+    "explain_cascade",
+  ]) {
+    it(`mentions ${name}`, () => {
+      assert.ok(getTriviaPlayDescription().includes(name));
+    });
+  }
 });
 
 describe("TRIVIA_MANAGEMENT_INSTRUCTION — correcting an already-posted batch", () => {

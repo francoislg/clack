@@ -2,15 +2,15 @@
 
 The `giphy` plugin gives Claude a `find_gif` tool backed by [GIPHY](https://giphy.com/) via the official [`@giphy/js-fetch-api`](https://github.com/Giphy/giphy-js/tree/master/packages/fetch-api) SDK. When enabled, Claude can include a GIF URL in its response and Slack unfurls it inline as a Block Kit `image` block.
 
-This is a sibling to the [Tenor plugin](./tenor-plugin.md) — same tool surface, different provider. Use one or the other; loading both registers two distinct MCP servers (`mcp__gif__find_gif` and `mcp__giphy__find_gif`).
+This is a sibling to the [Tenor plugin](./tenor-plugin.md) — same tool surface, different provider. Use one or the other; loading both registers two distinct on-demand groups (`tenor-gif:gifs` with `mcp__tenor-gif_gifs__find_gif`, and `giphy:gifs` with `mcp__giphy_gifs__find_gif`).
 
 ## Behavior
 
-- **Search**: one MCP tool, `mcp__giphy__find_gif({ query, limit? })`, returns an array of `{ url, previewUrl, title }`.
+- **Search**: one MCP tool, `mcp__giphy_gifs__find_gif({ query, limit? })`, in the on-demand `giphy:gifs` group, returns an array of `{ url, previewUrl, title }`.
 - **SFW only**: every request is sent with GIPHY's `rating=g` filter. Not configurable.
 - **Randomized**: GIPHY's search endpoint has no `random=true` flag, so a random `offset` (0–24) is sent with each request to vary results across calls.
 - **Default limit is 1**: the tool returns a single result unless Claude asks for more (up to 10).
-- **Forbidden in reaction (ephemeral) responses**: enforced via Claude's baseline instructions.
+- **Forbidden in reaction (ephemeral) responses**: enforced via the group's instructions, which load with the group.
 - **Attribution**: any message containing a GIF must include a `Powered by GIPHY` note (required by GIPHY's Terms of Service).
 - **One GIF per message** maximum.
 

@@ -7,9 +7,12 @@ export const coverartImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     fr: { "label.find_album": "Recherche de pochettes d'album — {query}" },
   });
 
-  // Registered on the plugin's always-on default server, so the tool resolves to
-  // `mcp__coverart-image-search__find_album` (the SDK keeps the hyphenated server name verbatim)
-  // and is available to trivia's scheduled-run prompt without an `attach_integration` step.
-  // Trivia discovers it by the tool's DESCRIPTION, not its name. No API key, no config required.
-  sdk.registerTool("member", createFindAlbumTool(), sdk.t("label.find_album"));
+  // Registered on the on-demand `coverart-image-search:search` group, so the tool resolves to
+  // `mcp__coverart-image-search_search__find_album`; trivia's question and prep runs pre-attach
+  // the group. Trivia discovers it by the tool's DESCRIPTION, not its name. No API key, no config required.
+  const search = sdk.registerToolGroup("search", {
+    description:
+      "Album cover art search (find_album): a trivia image source for visual questions about music albums.",
+  });
+  search.registerTool("member", createFindAlbumTool(), sdk.t("label.find_album"));
 };

@@ -3,6 +3,7 @@ import { resolve, basename } from "path";
 import { getDefaultConfigurationDir, getConfigurationDir, getConfig } from "../config.js";
 import { getConnectionMcpServers } from "../mcp.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
+import { CORE_TOOL_GROUPS, coreGroupServerName } from "../tools/coreToolGroups.js";
 import type { ToolMapping } from "../plugins-sdk/sdk.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -502,14 +503,19 @@ let cachedServerOverrides: Map<string, ServerOverride> | undefined;
  * Load per-server tool-mapping overrides from `config.mcpServers[name].toolMapping`.
  *
  * Lets several MCP server entries share a single mapping file (`name`) and append
- * an environment label (`label`) to rendered task titles. Cached on first call.
+ * an environment label (`label`) to rendered task titles. Each core tool group server
+ * (`clack_<key>`) has a built-in override to the `clack` mapping, which a config entry with
+ * the same server name replaces. Cached on first call.
  *
- * Returns an empty map if config has not been loaded yet (e.g. in unit tests that
- * exercise `getToolLabel` without booting the app).
+ * Holds only the built-in overrides if config has not been loaded yet (e.g. in unit tests
+ * that exercise `getToolLabel` without booting the app).
  */
 export function loadServerOverrides(): Map<string, ServerOverride> {
   if (cachedServerOverrides) return cachedServerOverrides;
-  const map = new Map<string, ServerOverride>();
+  // Core tool groups are served on `clack_<key>` and labelled from the `clack` mapping.
+  const map = new Map<string, ServerOverride>(
+    CORE_TOOL_GROUPS.map((group) => [coreGroupServerName(group.key), { mappingName: "clack" }]),
+  );
   let registry: Record<string, { toolMapping?: { name: string; label?: string } }> | undefined;
   try {
     registry = getConfig().mcpServers;
@@ -572,7 +578,7 @@ export type ArgEnricher = (args: ToolArgs) => ToolArgs;
 const argEnrichers = new Map<string, ArgEnricher[]>();
 
 /**
- * Register an enricher for a fully-qualified MCP tool name (e.g. `mcp__clack__cancel_scheduled_message`).
+ * Register an enricher for a fully-qualified MCP tool name (e.g. `mcp__clack_scheduling__cancel_scheduled_message`).
  * Registering the same function reference twice for the same tool name is a no-op.
  */
 export function registerArgEnricher(toolName: string, fn: ArgEnricher): void {

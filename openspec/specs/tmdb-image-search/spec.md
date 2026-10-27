@@ -7,7 +7,7 @@ Free-key TMDB MCP tools for visual trivia: `find_movie` / `find_tv` resolve a qu
 
 ### Requirement: Three MCP tools — one per TMDB content kind
 
-The plugin SHALL expose three MCP tools on its always-on default server: `find_movie` (searches movies, returns a textless backdrop scene still), `find_tv` (searches TV series, returns a textless backdrop scene still), and `find_person` (searches people — actors / crew — and returns a profile headshot). Each tool SHALL accept one required argument `query: string`.
+The plugin SHALL expose three MCP tools on its on-demand group `tmdb-image-search:search` (`mcp__tmdb-image-search_search__*`): `find_movie` (searches movies, returns a textless backdrop scene still), `find_tv` (searches TV series, returns a textless backdrop scene still), and `find_person` (searches people — actors / crew — and returns a profile headshot). Each tool SHALL accept one required argument `query: string`.
 
 #### Scenario: Query bounds are checked in-handler
 
@@ -23,7 +23,7 @@ The plugin SHALL expose three MCP tools on its always-on default server: `find_m
 #### Scenario: Movies category routes to find_movie
 
 - **GIVEN** trivia's visual research subflow has the rolled category `"Movies"`
-- **AND** the TMDB plugin's three tools are present in Claude's tool list
+- **AND** the turn loaded `tmdb-image-search:search` (a trivia question or prep spec pre-attaches it via `attachedTopics`, or Claude attached it), so the three tools are in Claude's tool list
 - **WHEN** Claude reads the tool descriptions to pick a tool
 - **THEN** Claude calls `find_movie` (not `find_tv` or `find_person`)
 

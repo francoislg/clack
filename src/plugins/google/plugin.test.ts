@@ -106,6 +106,8 @@ describe("google plugin load", () => {
           expect.objectContaining({ provider: "google", feature: "google:docs" }),
         );
       }
+      expect(result.tools.map((tool) => tool.serverKey)).toEqual([undefined, undefined]);
+      expect(result.mcpServers).toEqual([]);
       expect(result.toolMappings.get("search_drive")).toBe(
         "Searching Google Drive for {query|files}",
       );
@@ -198,6 +200,35 @@ describe("google plugin load", () => {
       expect(ctx.harvest().tools).toEqual([]);
     });
 
+    it("creates no calendar or gmail group when their features are refused", async () => {
+      ctx = setup(
+        configText({
+          ...ENABLED,
+          features: { docs: false, calendar: true, calendarEdit: true, gmail: true },
+        }),
+      );
+      ctx.spies.registerConnectionFeature.mockReturnValue({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().mcpServers).toEqual([]);
+    });
+
+    it("keeps the calendar group when one of its two features registers", async () => {
+      ctx = setup(
+        configText({ ...ENABLED, features: { docs: false, calendar: true, calendarEdit: true } }),
+      );
+      ctx.spies.registerConnectionFeature
+        .mockReturnValueOnce({ ok: true })
+        .mockReturnValueOnce({ ok: false, error: "bad feature" });
+
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().mcpServers).toEqual([
+        expect.objectContaining({ fullName: "google:calendar", kind: "onDemand" }),
+      ]);
+    });
+
     it("records the error and keeps the tools when the ref kind is refused", async () => {
       ctx.spies.registerRefKind.mockReturnValue({ ok: false, error: "bad kind" });
 
@@ -251,7 +282,11 @@ describe("google plugin load", () => {
           expect.objectContaining({ provider: "google", feature: "google:calendar" }),
         );
         expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+        expect(tool.serverKey).toBe("calendar");
       }
+      expect(ctx.harvest().mcpServers.map((server) => server.fullName)).toEqual([
+        "google:calendar",
+      ]);
       expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
     });
 
@@ -287,7 +322,11 @@ describe("google plugin load", () => {
           expect.objectContaining({ provider: "google", feature: "google:calendar-edit" }),
         );
         expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+        expect(tool.serverKey).toBe("calendar");
       }
+      expect(ctx.harvest().mcpServers.map((server) => server.fullName)).toEqual([
+        "google:calendar",
+      ]);
     });
 
     it("maps create_event to its label", async () => {
@@ -326,7 +365,9 @@ describe("google plugin load", () => {
           expect.objectContaining({ provider: "google", feature: "google:gmail" }),
         );
         expect(tool.requiresConnection?.shareInThread).toBeUndefined();
+        expect(tool.serverKey).toBe("gmail");
       }
+      expect(ctx.harvest().mcpServers.map((server) => server.fullName)).toEqual(["google:gmail"]);
       expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
     });
 
@@ -367,6 +408,31 @@ describe("google plugin load", () => {
         "get_email_thread",
       ]);
     });
+
+    it("keeps docs tools inline and puts calendar and gmail tools on their groups", async () => {
+      await googlePlugin(ctx.sdk);
+
+      const result = ctx.harvest();
+      expect(result.tools.map((tool) => [tool.name, tool.serverKey])).toEqual([
+        ["search_drive", undefined],
+        ["read_doc", undefined],
+        ["list_calendars", "calendar"],
+        ["search_calendar", "calendar"],
+        ["get_event", "calendar"],
+        ["find_free_time", "calendar"],
+        ["create_event", "calendar"],
+        ["update_event", "calendar"],
+        ["delete_event", "calendar"],
+        ["list_gmail_labels", "gmail"],
+        ["search_gmail", "gmail"],
+        ["get_email", "gmail"],
+        ["get_email_thread", "gmail"],
+      ]);
+      expect(result.mcpServers).toEqual([
+        expect.objectContaining({ fullName: "google:calendar", kind: "onDemand" }),
+        expect.objectContaining({ fullName: "google:gmail", kind: "onDemand" }),
+      ]);
+    });
   });
 
   describe("enabled with every feature off", () => {
@@ -386,6 +452,7 @@ describe("google plugin load", () => {
       expect(ctx.spies.registerConnectionFeature).not.toHaveBeenCalled();
       expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
       expect(ctx.harvest().tools).toEqual([]);
+      expect(ctx.harvest().mcpServers).toEqual([]);
     });
   });
 

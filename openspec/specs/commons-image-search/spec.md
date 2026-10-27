@@ -7,11 +7,12 @@ Covers the stateless commons-image-search plugin, whose `find_subject` MCP tool 
 
 ### Requirement: Commons image-search MCP tool conforms to the visual-questions external contract
 
-The plugin SHALL expose a single MCP tool `find_subject` on its always-on default server (resolved name `mcp__commons-image-search__find_subject`), with a description that identifies it as a trivia image source. Trivia discovers image sources by description, so the tool name is not load-bearing. The tool SHALL accept one required argument `query: string` (non-empty, ≤ 200 characters).
+The plugin SHALL expose a single MCP tool `find_subject` on its on-demand group `commons-image-search:search` (resolved name `mcp__commons-image-search_search__find_subject`), with a description that identifies it as a trivia image source. Trivia discovers image sources by description, so the tool name is not load-bearing. The tool SHALL accept one required argument `query: string` (non-empty, ≤ 200 characters).
 
 #### Scenario: Tool discovered by its description
 
-- **GIVEN** the plugin is installed and its `find_subject` tool is registered on the always-on default server
+- **GIVEN** the plugin is installed and its `find_subject` tool is registered through the handle returned by `sdk.registerToolGroup("search", { description })`
+- **AND** the turn loaded `commons-image-search:search` (a trivia question or prep spec pre-attaches it via `attachedTopics`, or Claude attached it)
 - **WHEN** trivia's visual-research subflow surveys the available tools
 - **THEN** the tool is treated as an image source because its description identifies it as one, without any match on the tool name
 

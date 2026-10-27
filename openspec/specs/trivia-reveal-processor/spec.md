@@ -3,10 +3,12 @@
 ## Purpose
 
 The trivia plugin exposes a `compute_answers` MCP tool that computes scored answers and a leaderboard snapshot. The tool processes pending trivia questions for a game in default mode (oldest unprocessed) or reprocesses specified questions when an admin re-runs an analysis. It excludes the bot, flagged cheaters, and (for choice questions) multi-react voters from every field of its payload. When seasons are enabled, the tool reports season status (including whether this is the last fire) so the caller can invoke the season close separately via `end_season`.
+
 ## Requirements
+
 ### Requirement: `compute_answers` MCP tool
 
-The trivia plugin SHALL register the reveal-compute tool under the name `compute_answers` (callable as `mcp__trivia__compute_answers`), at the `admin` tier. It SHALL be the renamed successor of `process_reveal_answers`, and every retained requirement in this capability SHALL describe `compute_answers` under that name.
+The trivia plugin SHALL register the reveal-compute tool under the name `compute_answers` on the `trivia:rounds` cron-only group (callable as `mcp__trivia_rounds__compute_answers`), at the `admin` tier. It SHALL be the renamed successor of `process_reveal_answers`, and every retained requirement in this capability SHALL describe `compute_answers` under that name.
 
 The returned payload SHALL have the following shape:
 
@@ -75,7 +77,7 @@ type ProcessRevealResult = {
 #### Scenario: Tool is registered as compute_answers
 
 - **WHEN** the trivia plugin loads
-- **THEN** a tool named `compute_answers` is registered on the trivia MCP server with `minRole: "admin"`, callable as `mcp__trivia__compute_answers`
+- **THEN** a tool named `compute_answers` is registered through the `trivia:rounds` handle with `minRole: "admin"`, callable as `mcp__trivia_rounds__compute_answers`
 - **AND** no tool named `compute_answers` is registered
 
 #### Scenario: Retained scoring behavior is unchanged under the new name
@@ -387,7 +389,7 @@ The selection algorithm SHALL NOT inspect or filter by `season`: a pending batch
 
 ### Requirement: `override_answer` admin tool sets a verdict by hand
 
-The Trivia plugin SHALL expose an `override_answer` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that sets the correctness verdict on a single retained answer row by hand (**override mode**), or restores a previously-overridden row to its machine verdict (**restore mode**). The tool result SHALL report that the verdict was overridden.
+The Trivia plugin SHALL expose an `override_answer` MCP tool, gated to the `admin` role and registered on the `trivia:management` on-demand group (`mcp__trivia_management__override_answer`), that sets the correctness verdict on a single retained answer row by hand (**override mode**), or restores a previously-overridden row to its machine verdict (**restore mode**). The tool result SHALL report that the verdict was overridden.
 
 #### Scenario: Overriding a revealed freeform verdict captures the original
 
@@ -454,8 +456,8 @@ The Trivia plugin SHALL expose an `override_answer` MCP tool, gated to the `admi
 #### Scenario: Tool is admin-gated and always-on
 
 - **WHEN** the trivia plugin loads
-- **THEN** `override_answer` is registered with role `admin`
-- **AND** it is NOT registered behind the `trivia:management` integration (it appears in an admin session's catalog without `attach_integration`)
+- **THEN** `override_answer` is registered with role `admin` through the `trivia:management` handle's `registerTool`
+- **AND** it appears in an admin session's catalog only after `attach_integration("trivia:management")`
 - **AND** a session whose user role is below `admin` does not see the tool in its MCP catalog
 
 ### Requirement: `override_answer` input shapes
@@ -1398,4 +1400,3 @@ In the `compute_answers` / `process_reveal_answers` result, each entry of a free
 
 - **WHEN** a boolean or choice question is revealed
 - **THEN** no voter entry carries `alternateSolve`
-

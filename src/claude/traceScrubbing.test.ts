@@ -50,8 +50,8 @@ describe("recordTraceEntry", () => {
 
     const entry = recordTraceEntry(
       message,
-      { toolUses: [{ name: "mcp__clack__admin_set_env", args: { value: "v" } }] },
-      new Map([["mcp__clack__admin_set_env", redaction]]),
+      { toolUses: [{ name: "mcp__clack_admin__admin_set_env", args: { value: "v" } }] },
+      new Map([["mcp__clack_admin__admin_set_env", redaction]]),
     );
 
     expect(redactArgs).toHaveBeenCalledWith({ value: "v" }, redaction);

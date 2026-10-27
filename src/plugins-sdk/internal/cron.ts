@@ -73,6 +73,16 @@ function validateCronJobSpec(spec: CronJobSpec): string | null {
   return null;
 }
 
+/** `spec.attachedTopics` followed by each `spec.toolGroups` handle's full name, deduped. */
+function topicsWithToolGroups(spec: CronJobSpec): string[] {
+  return [
+    ...new Set([
+      ...(spec.attachedTopics ?? []),
+      ...(spec.toolGroups ?? []).map((handle) => handle.fullName),
+    ]),
+  ];
+}
+
 export function createCronSurface(
   pluginName: string,
   deps: Pick<
@@ -86,6 +96,7 @@ export function createCronSurface(
     | "getSlackClient"
     | "executeCronJob"
   >,
+  onReconciled?: (reconciledSpecCount: number, toolGroupNames: string[]) => void,
 ): Pick<
   ClackSdk,
   "reconcileCronJobs" | "findOwnedCronJobs" | "onDelayedBoot" | "missedRuns" | "runCronJobNow"
@@ -128,8 +139,20 @@ export function createCronSurface(
           if (spec.specKey) invalidSpecKeys.add(spec.specKey);
           continue;
         }
+        const foreign = spec.toolGroups?.find((handle) => handle.pluginName !== pluginName);
+        if (foreign) {
+          logger.warn(
+            `[plugin:${pluginName}] reconcileCronJobs: skipping spec "${spec.specKey}": toolGroups holds "${foreign.fullName}", a group of plugin "${foreign.pluginName}"`,
+          );
+          invalidSpecKeys.add(spec.specKey);
+          continue;
+        }
         validSpecs.push(spec);
       }
+      onReconciled?.(
+        validSpecs.length,
+        validSpecs.flatMap((spec) => (spec.toolGroups ?? []).map((handle) => handle.fullName)),
+      );
 
       const find = deps.findByPluginOwner ?? findByPluginOwner;
       const create = deps.createJob ?? createJob;
@@ -141,6 +164,7 @@ export function createCronSurface(
       const validSpecKeys = new Set(validSpecs.map((s) => s.specKey));
 
       for (const spec of validSpecs) {
+        const attachedTopics = topicsWithToolGroups(spec);
         const match = existingBySpecKey.get(spec.specKey);
         if (match) {
           await update(match.id, {
@@ -165,7 +189,7 @@ export function createCronSurface(
             // attachedTopics: spec absent → clear the persisted field. The spec for
             // plugin-topic-instructions explicitly requires re-reconcile without the field
             // to clear it (declarative ownership), unlike `name` which is preserved on absence.
-            attachedTopics: spec.attachedTopics ?? [],
+            attachedTopics,
             // updateJob treats `null` as "clear" — a spec dropping attentionLevel reverts the
             // job to the default-medium behavior.
             attentionLevel: spec.attentionLevel ?? null,
@@ -199,9 +223,7 @@ export function createCronSurface(
             ...(spec.submitResponseMode ? { submitResponseMode: spec.submitResponseMode } : {}),
             ...(spec.silent ? { silent: spec.silent } : {}),
             ...(spec.skipDates && spec.skipDates.length > 0 ? { skipDates: spec.skipDates } : {}),
-            ...(spec.attachedTopics && spec.attachedTopics.length > 0
-              ? { attachedTopics: spec.attachedTopics }
-              : {}),
+            ...(attachedTopics.length > 0 ? { attachedTopics } : {}),
             ...(spec.attentionLevel ? { attentionLevel: spec.attentionLevel } : {}),
             ...(spec.role ? { role: spec.role } : {}),
             ...(spec.jitterMinutes ? { jitterMinutes: spec.jitterMinutes } : {}),

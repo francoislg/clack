@@ -47,7 +47,7 @@ The system SHALL persist a terminal memory archive at `data/state/memory-archive
 
 ### Requirement: Exact-ID-only retrieval
 
-The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`, returning the lean record or null, exposed to sessions as a `get_archived` tool (gated to dev+ with the system cron actor permitted). Its sole purpose is a point lookup by a caller that already holds the stable key, so completed items never re-pollute the active recall surface.
+The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`, returning the lean record or null, exposed to sessions as a `get_archived` tool (gated to dev+ with the system cron actor permitted) registered on the core group `clack:history` and in a turn's tool list once that group is loaded. Its sole purpose is a point lookup by a caller that already holds the stable key, so completed items never re-pollute the active recall surface.
 
 #### Scenario: No search or listing for consumers
 
@@ -73,9 +73,15 @@ The archive SHALL be retrievable ONLY by exact stable `id` via `getArchived(id)`
 - **WHEN** `recall` is invoked with query "login"
 - **THEN** the archived record is not among the results — recall searches the active store only
 
+#### Scenario: Tools absent until the group loads
+
+- **WHEN** a dev+ turn has not loaded `clack:history` (attached through `attach_integration("clack:history")`, pre-attached, or resumed)
+- **THEN** `archive`, `get_archived` and `prune_archive` are not in the turn's tool list
+- **AND** the daily memory review job lists `clack:history` in its `attachedTopics`, so its fires start with the three tools present
+
 ### Requirement: Atomic distill-and-remove archive tool
 
-The system SHALL provide an `archive(id, leanNote)` operation, available in normal query sessions gated to dev+ roles with the system cron actor permitted, that atomically writes the lean note to the archive AND removes the entry from the active memory store in one operation, so the entry is never present in both stores or neither.
+The system SHALL provide an `archive(id, leanNote)` operation, gated to dev+ roles with the system cron actor permitted, registered on the core group `clack:history` and in a query turn's tool list once that group is loaded, that atomically writes the lean note to the archive AND removes the entry from the active memory store in one operation, so the entry is never present in both stores or neither.
 
 #### Scenario: Archive honours pre-expire vetoes
 
@@ -99,7 +105,7 @@ The system SHALL provide an `archive(id, leanNote)` operation, available in norm
 
 ### Requirement: Age-horizon archive pruning
 
-The system SHALL prune archived records whose `archivedAt` is older than a configurable `archiveRetentionDays` horizon (default 365). Pruning SHALL be mechanical — no external fetch and no Claude involvement — comparing `archivedAt` against the horizon. The prune SHALL be exposed as a `prune_archive` tool (gated to dev+ with the system cron actor permitted) that the daily review invokes as a step.
+The system SHALL prune archived records whose `archivedAt` is older than a configurable `archiveRetentionDays` horizon (default 365). Pruning SHALL be mechanical — no external fetch and no Claude involvement. The prune SHALL be exposed as a `prune_archive` tool (gated to dev+ with the system cron actor permitted) registered on the core group `clack:history`, which the daily review pre-attaches and invokes as a step.
 
 #### Scenario: Record past the retention horizon is pruned
 
@@ -112,3 +118,8 @@ The system SHALL prune archived records whose `archivedAt` is older than a confi
 - **GIVEN** an archived record whose `archivedAt` is within `archiveRetentionDays`
 - **WHEN** the archive prune step runs
 - **THEN** the record is retained
+
+#### Scenario: Pruning compares archivedAt against the horizon
+
+- **WHEN** the prune step decides whether to remove a record
+- **THEN** it compares the record's `archivedAt` against the `archiveRetentionDays` horizon and nothing else

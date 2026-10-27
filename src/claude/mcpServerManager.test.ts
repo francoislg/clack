@@ -61,6 +61,24 @@ function okSetMcpServers(): ReturnType<typeof vi.fn<SetMcpServersFn>> {
 }
 
 describe("McpServerManager", () => {
+  describe("markGroupUnavailable", () => {
+    it("reports a marked group unavailable and others available", () => {
+      const manager = new McpServerManager({}, makeRegistry());
+      manager.markGroupUnavailable("clack:admin");
+
+      assert.equal(manager.isGroupUnavailable("clack:admin"), true);
+      assert.equal(manager.isGroupUnavailable("clack:scheduling"), false);
+    });
+
+    it("keeps the mark per instance", () => {
+      const a = new McpServerManager({}, makeRegistry());
+      const b = new McpServerManager({}, makeRegistry());
+      a.markGroupUnavailable("trivia:rounds");
+
+      assert.equal(b.isGroupUnavailable("trivia:rounds"), false);
+    });
+  });
+
   describe("seedAttached", () => {
     it("marks a name as attached without calling setMcpServers", () => {
       const setMcpServers = okSetMcpServers();

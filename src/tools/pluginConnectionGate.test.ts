@@ -12,6 +12,7 @@ import {
   connectionToolVerdict,
   everyConnectionFeatureAccess,
   NO_CONNECTION_ACCESS,
+  pluginServerLoadedAtStart,
   pluginToolTurnVerdict,
   resolveTurnConnections,
   sharedResourceNote,
@@ -960,7 +961,7 @@ describe("turnPluginToolNames", () => {
       name: "google",
       tools: [plain, devOnly, onDemand, GATED],
       mcpServers: [
-        { key: "management", fullName: "google:management", autoload: false, description: "" },
+        { key: "management", fullName: "google:management", kind: "onDemand", description: "" },
       ],
     });
   }
@@ -1014,6 +1015,42 @@ describe("turnPluginToolNames", () => {
   });
 });
 
+describe("pluginServerLoadedAtStart", () => {
+  const onDemand = {
+    key: "management",
+    fullName: "google:management",
+    kind: "onDemand",
+    description: "d",
+  } as const;
+  const cron = { key: "rounds", fullName: "google:rounds", kind: "cron" } as const;
+
+  it("loads an on-demand group when attached or pre-attached", () => {
+    const none = { attachedIntegrations: [], preAttachedTopics: [] };
+    expect(pluginServerLoadedAtStart(onDemand, none)).toBe(false);
+    expect(
+      pluginServerLoadedAtStart(onDemand, { ...none, attachedIntegrations: ["google:management"] }),
+    ).toBe(true);
+    expect(
+      pluginServerLoadedAtStart(onDemand, { ...none, preAttachedTopics: ["google:management"] }),
+    ).toBe(true);
+  });
+
+  it("loads a cron group only through preAttachedTopics", () => {
+    expect(
+      pluginServerLoadedAtStart(cron, {
+        attachedIntegrations: ["google:rounds"],
+        preAttachedTopics: [],
+      }),
+    ).toBe(false);
+    expect(
+      pluginServerLoadedAtStart(cron, {
+        attachedIntegrations: [],
+        preAttachedTopics: ["google:rounds"],
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("pluginToolTurnVerdict", () => {
   let deps: {
     [K in keyof ConnectionVerdictDeps]: ReturnType<typeof vi.fn<ConnectionVerdictDeps[K]>>;
@@ -1037,7 +1074,7 @@ describe("pluginToolTurnVerdict", () => {
       name: "google",
       tools: [devOnly, onDemand, orphan, GATED],
       mcpServers: [
-        { key: "management", fullName: "google:management", autoload: false, description: "" },
+        { key: "management", fullName: "google:management", kind: "onDemand", description: "" },
       ],
     });
   }

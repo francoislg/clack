@@ -1,14 +1,14 @@
 # tmdb-image-search
 
 Movie / TV / actor image source for visual trivia, backed by **TMDB** (The Movie Database).
-Exposes three MCP tools on the plugin's always-on default server, discovered by trivia by
-DESCRIPTION (not name):
+Exposes three MCP tools in the on-demand `tmdb-image-search:search` group (pre-attached by
+trivia's question and prep runs), discovered by trivia by DESCRIPTION (not name):
 
-- `find_movie(query)` (`mcp__tmdb-image-search__find_movie`) — Movies category. Returns a
+- `find_movie(query)` (`mcp__tmdb-image-search_search__find_movie`) — Movies category. Returns a
   **textless backdrop** (scene still).
-- `find_tv(query)` (`mcp__tmdb-image-search__find_tv`) — TV Series category, incl. animated
+- `find_tv(query)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series category, incl. animated
   series (anime/cartoons are TV on TMDB). Returns a **textless backdrop**.
-- `find_person(query)` (`mcp__tmdb-image-search__find_person`) — Actors category (also
+- `find_person(query)` (`mcp__tmdb-image-search_search__find_person`) — Actors category (also
   actresses, filmmakers, crew). Returns a **profile headshot**.
 
 ## Setup (free API token)

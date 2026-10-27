@@ -806,7 +806,7 @@ The 6 text-medium paths SHALL be unchanged from the topical and freeform proposa
 
 - **GIVEN** `get_ideas` returns `suggestedPromptMedium: "image"`, `suggestedAnswersFormat: "freeform"`, `suggestedQuestionType: "fact"`
 - **WHEN** Claude runs the question-posting flow
-- **THEN** it follows the visual+fact+freeform path: picks a category, selects an available `*_image_search__*` tool matching the category, calls it for a subject, dedup-checks via `find_previous_subjects` (NOT `find_previous_questions`), writes a templated identification prompt, sets `expectedAnswer` to the subject's title from the tool's metadata block, and saves with `promptMedium: "image"`, `answersFormat: "freeform"`, `media`, and `expectedAnswer`
+- **THEN** it follows the visual+fact+freeform path: picks a category, selects an available image-search tool (identified by its description) matching the category, calls it for a subject, dedup-checks via `find_previous_subjects` (NOT `find_previous_questions`), writes a templated identification prompt, sets `expectedAnswer` to the subject's title from the tool's metadata block, and saves with `promptMedium: "image"`, `answersFormat: "freeform"`, `media`, and `expectedAnswer`
 
 #### Scenario: Visual topical freeform combines media, sourceUrl, and expectedAnswer
 
@@ -816,12 +816,12 @@ The 6 text-medium paths SHALL be unchanged from the topical and freeform proposa
 
 ### Requirement: Image-medium paths share a visual research subflow
 
-The 6 image-medium paths SHALL share a common `VISUAL_RESEARCH_SUBFLOW` for subject discovery — pick a category from `categories.ideas` (the standard pool, same source as text medium) → brainstorm candidates → pick an available `*_image_search__*` MCP tool matching the category → call it with `query: <candidate>` → image inspection gate → `find_previous_subjects` dedup loop — then diverge on statement-writing based on `answersFormat`.
+The 6 image-medium paths SHALL share a common `VISUAL_RESEARCH_SUBFLOW` for subject discovery — pick a category from `categories.ideas` (the standard pool, same source as text medium) → brainstorm candidates → pick an available image-search MCP tool (identified by its description) matching the category → call it with `query: <candidate>` → image inspection gate → `find_previous_subjects` dedup loop — then diverge on statement-writing based on `answersFormat`.
 
 #### Scenario: No image-search tool falls back to the text-medium path
 
 - **GIVEN** `get_ideas` rolls `suggestedPromptMedium: "image"`
-- **AND** no `*_image_search__*` tool is installed
+- **AND** no image-search tool is in the turn's tool list (none of the `<plugin>:search` groups the question and prep specs pre-attach is installed)
 - **WHEN** Claude runs the question-posting flow
 - **THEN** the visual research subflow short-circuits and the prompt falls back to the text-medium path for the same `answersFormat × questionType`
 

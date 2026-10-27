@@ -26,7 +26,7 @@ Every `ClackSdk` member representing a collaborator — a registration, an outbo
 
 #### Scenario: A registration is asserted
 
-- **WHEN** a test boots a plugin against the fake and inspects `registerMcpServer`
+- **WHEN** a test boots a plugin against the fake and inspects `registerToolGroup` or `registerCronToolGroup`
 - **THEN** the call's arguments are recorded and assertable
 
 #### Scenario: An existing consumer is not disturbed
@@ -55,12 +55,13 @@ Every `ClackSdk` member representing a collaborator — a registration, an outbo
 
 ### Requirement: Factory members are stable observation points
 
-`registerMcpServer(name)` SHALL memoize by name and return the same handle for the same key — without this, an assertion targets a handle the code under test never touched and passes vacuously. `users.data(schema)` and `memory.data(schema)` SHALL return a fresh accessor per call, matching production, with every accessor sharing one backing store per fake — so state written by the code under test is readable through the production API regardless of which accessor instance wrote it.
+`registerToolGroup` and `registerCronToolGroup` SHALL return one handle per name, readable back through the mock's results, and throw on a repeated name as production does. `users.data(schema)` and `memory.data(schema)` SHALL return a fresh accessor per call, matching production, with every accessor sharing one backing store per fake — so state written by the code under test is readable through the production API regardless of which accessor instance wrote it.
 
 #### Scenario: An on-demand server handle is reused
 
-- **WHEN** `registerMcpServer` is called twice with the same name
-- **THEN** the same handle is returned, and tools bound through it accumulate on one observable object
+- **WHEN** the code under test calls `registerToolGroup` for a name and a test reads that call's returned handle
+- **THEN** it is the handle the code under test used, and tools and instructions bound through it accumulate on one observable object
+- **AND** a second registration of the same name throws, as in production
 
 #### Scenario: Namespace accessors share one store
 

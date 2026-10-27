@@ -7,9 +7,13 @@ export const tenorGifPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     en: { "label.find_gif": "Finding a GIF — {query}" },
     fr: { "label.find_gif": "Recherche d'un GIF — {query}" },
   });
-  sdk.addInstruction("user", "usage", TENOR_GIF_USAGE_INSTRUCTION);
+  const gifs = sdk.registerToolGroup("gifs", {
+    description:
+      "Tenor GIF search (find_gif): use it to add a real GIF to a celebratory or playful reply.",
+  });
+  gifs.addInstruction("user", "usage", TENOR_GIF_USAGE_INSTRUCTION);
 
-  sdk.registerTool(
+  gifs.registerTool(
     "member",
     createFindGifTool(defaultFindGifDeps((key) => sdk.secrets.get(key))),
     sdk.t("label.find_gif"),

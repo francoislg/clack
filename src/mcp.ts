@@ -9,6 +9,7 @@ import type {
 import { z } from "zod";
 import { getInstallationToken } from "./github.js";
 import { RESPONSE_RENDERING_TOPIC } from "./claude/builtinTopics.js";
+import { CORE_TOOL_GROUPS, coreGroupPublicName } from "./tools/coreToolGroups.js";
 import { logger } from "./logger.js";
 import type { McpServerRegistry } from "./config.js";
 import { defaultMcpCredentialGuard, type McpCredentialGuard } from "./mcpCredentialCheck.js";
@@ -454,6 +455,8 @@ export interface ResolveEffectiveRegistryResult {
  *  - If GitHub is auto-injected and absent from the config registry, a default
  *    `DEFAULT_GITHUB_REGISTRY_ENTRY` is inserted (NOT reported as unmapped — it's
  *    a first-class feature, not a misconfig).
+ *  - Each core tool group gets a built-in `clack:<key>` entry (`alwaysLoad: false`) unless the
+ *    config maps that name.
  *  - A server the credential guard refused on the last `mcp.json` load is removed, even when
  *    `config.mcpServers` maps it, so `attach_integration` reports it as unknown.
  *  - Startup never fails from a missing registry entry; functionality is preserved
@@ -487,6 +490,14 @@ export function resolveEffectiveRegistry(
   if (!(RESPONSE_RENDERING_TOPIC in registry)) {
     registry[RESPONSE_RENDERING_TOPIC] = { ...DEFAULT_RESPONSE_RENDERING_REGISTRY_ENTRY };
     // Built-in instructions-only topic — never reported as unmapped.
+  }
+
+  // Built-in core tool groups, attachable as `clack:<key>`; a config entry with the same name wins.
+  for (const group of CORE_TOOL_GROUPS) {
+    const name = coreGroupPublicName(group.key);
+    if (!(name in registry)) {
+      registry[name] = { alwaysLoad: false, description: group.description };
+    }
   }
 
   for (const entry of pluginIntegrations ?? []) {

@@ -1,5 +1,5 @@
 import { CronExpressionParser } from "cron-parser";
-import type { CronJobSpec } from "../../../plugins-sdk/sdk.js";
+import type { CronJobSpec, ToolGroupHandle } from "../../../plugins-sdk/sdk.js";
 import type { TriviaGame, OffDay } from "../core/configTypes.js";
 import { triviaLogger as logger } from "../core/pluginLogger.js";
 import { deriveReminderCron } from "./deriveReminderCron.js";
@@ -12,19 +12,28 @@ import {
   buildProcessRevealInstructions,
 } from "../prompts/scheduledPrompts.js";
 
-// `WebSearch` is intentionally NOT in this list — it is a built-in Claude tool, globally
+// `WebSearch` is intentionally NOT in these lists — it is a built-in Claude tool, globally
 // enabled at session start in `src/claude/index.ts` (see `tools` array). Topical questions
 // (`questionType: "topical"`) rely on it; the prompt instructs Claude to call it directly.
-// NOTE: image-search tools are intentionally NOT listed here. They come from
-// independently-installed external plugins; the visual-research subflow discovers
-// whatever is available at runtime by tool description (not by a name convention).
-// Adding them here would couple trivia's schedule to a specific image-search plugin being installed.
+// NOTE: image-search tools are never REQUIRED. The question and prep specs pre-attach the
+// image-search groups through `attachedTopics` (`IMAGE_SEARCH_TOPICS`), so whichever of those
+// plugins is installed has its tools loaded from the first turn; a group whose plugin is absent
+// loads nothing. The visual-research subflow picks among the loaded tools by description, and
+// falls back to text when none is loaded.
+// Every list is built from the `trivia:rounds` handle so the names track the group.
 // The `requiredTools` gate refuses `submit_response` until EVERY listed tool is called, so a list
 // may name ONLY tools called on 100% of valid runs — never a generation-conditional one. For the
 // question cron, `get_ideas` opens every generation flow. `find_previous_questions` (skipped by
 // prediction generation), `find_previous_subjects` (image subflow only), and `save_question`
 // (skipped when a slot is served from the staged pool) are NOT guaranteed and are excluded.
-const QUESTION_BASE_REQUIRED_TOOLS = ["mcp__trivia__get_ideas"];
+
+/** Image-search groups pre-attached to the question and prep specs (see the NOTE above). */
+const IMAGE_SEARCH_TOPICS = [
+  "brave-image-search:search",
+  "commons-image-search:search",
+  "coverart-image-search:search",
+  "tmdb-image-search:search",
+];
 
 // `post_questions` is the guaranteed deliverable for a NON-flexible game (≥1 question always
 // posted), so the gate keeps it. A flexible game may legitimately post zero questions on a fire,
@@ -32,9 +41,9 @@ const QUESTION_BASE_REQUIRED_TOOLS = ["mcp__trivia__get_ideas"];
 // Resolved per game at spec-build time from the game's own `format.flexible`. A SEASON-imposed
 // flexible format is invisible here (`buildGameSpecs` is season-independent), so such games keep
 // `post_questions` required — a documented residual gap.
-function questionRequiredTools(game: TriviaGame): string[] {
-  const tools = [...QUESTION_BASE_REQUIRED_TOOLS];
-  if (game.format?.flexible !== true) tools.push("mcp__trivia__post_questions");
+function questionRequiredTools(game: TriviaGame, rounds: ToolGroupHandle): string[] {
+  const tools = [rounds.toolName("get_ideas")];
+  if (game.format?.flexible !== true) tools.push(rounds.toolName("post_questions"));
   return tools;
 }
 
@@ -47,7 +56,9 @@ function questionRequiredTools(game: TriviaGame): string[] {
  * fires in the image subflow — gating on either would deadlock those runs. Only the always-run
  * discovery calls remain.
  */
-const PREP_REQUIRED_TOOLS = ["mcp__trivia__get_ideas", "mcp__trivia__find_previous_questions"];
+function prepRequiredTools(rounds: ToolGroupHandle): string[] {
+  return [rounds.toolName("get_ideas"), rounds.toolName("find_previous_questions")];
+}
 
 /**
  * Lock-cron required-tools list — the single tool `lock_questions`. Like the prep spec,
@@ -55,14 +66,18 @@ const PREP_REQUIRED_TOOLS = ["mcp__trivia__get_ideas", "mcp__trivia__find_previo
  * AND deliberately excludes `post_questions`: locking only edits existing cards, it must
  * never deliver a new message. Either restriction alone would suffice; both are present.
  */
-const LOCK_REQUIRED_TOOLS = ["mcp__trivia__lock_questions"];
+function lockRequiredTools(rounds: ToolGroupHandle): string[] {
+  return [rounds.toolName("lock_questions")];
+}
 
 /**
  * Reminder-cron required-tools list — the single tool `remind_unplayed`. Like the prep and lock
  * specs, the reminder spec is channelless (so `submit_response` is locked to `{ skip_response: true }`)
  * and delivers via DM inside the tool, never posts a message.
  */
-const REMINDER_REQUIRED_TOOLS = ["mcp__trivia__remind_unplayed"];
+function reminderRequiredTools(rounds: ToolGroupHandle): string[] {
+  return [rounds.toolName("remind_unplayed")];
+}
 
 // Reveal required-tools list. `compute_answers` is the ONLY tool called on every reveal — it
 // scores and returns the payload even on an empty batch (`reveals: []`). `settle_question`
@@ -70,7 +85,9 @@ const REMINDER_REQUIRED_TOOLS = ["mcp__trivia__remind_unplayed"];
 // (round's final fire only), and `set_reveal_narrative` (`includeRevealInQuestions: "yes"` only) are
 // each conditional; gating on them force-calls a mutating tool with fabricated args on the runs
 // where they don't apply (observed in production), so they are excluded.
-const REVEAL_REQUIRED_TOOLS = ["mcp__trivia__compute_answers"];
+function revealRequiredTools(rounds: ToolGroupHandle): string[] {
+  return [rounds.toolName("compute_answers")];
+}
 
 /**
  * Build the cron-job specs for a list of trivia games. Each game produces two or three specs:
@@ -99,7 +116,11 @@ function substituteGame(prompt: string, name: string): string {
   return prompt.replace(/\{game\}/g, name);
 }
 
-export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJobSpec[] {
+export function buildGameSpecs(
+  games: TriviaGame[],
+  rounds: ToolGroupHandle,
+  offDays?: OffDay[],
+): CronJobSpec[] {
   const specs: CronJobSpec[] = [];
   const skipDates = offDays && offDays.length > 0 ? offDays : undefined;
 
@@ -123,9 +144,10 @@ export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJob
         // Intentionally NO `channel` field — channelless cron.
         prompt: substituteGame(PREP_QUESTIONS_INSTRUCTIONS, game.name),
         timezone: game.timezone,
-        requiredTools: PREP_REQUIRED_TOOLS,
+        requiredTools: prepRequiredTools(rounds),
         submitResponseMode: "skipped",
-        attachedTopics: ["trivia"],
+        toolGroups: [rounds],
+        attachedTopics: [...IMAGE_SEARCH_TOPICS],
         ...(skipDates ? { skipDates } : {}),
       });
     }
@@ -143,16 +165,17 @@ export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJob
         game.name,
       ),
       timezone: game.timezone,
-      requiredTools: questionRequiredTools(game),
+      requiredTools: questionRequiredTools(game, rounds),
       // The question's actual deliverable is the `post_questions` tool — which posts the
       // Slack message and stamps the question record. `submit_response` here is purely a
       // run terminator; the "skipped" mode constrains its schema to `{ skip_response: true }`
       // so Claude cannot accidentally deliver a stray confirmation message.
       submitResponseMode: "skipped",
-      // Pre-attach the `trivia` topic so persona / reveal-tone / finale-tone instruction
-      // files load into the system prompt from turn 1. See `plugin-topic-instructions`.
+      // `trivia:rounds` also loads the trivia plugin instructions (persona / reveal-tone /
+      // finale-tone) from turn 1.
+      toolGroups: [rounds],
       // `response-rendering` because this fire composes Claude-authored Block Kit.
-      attachedTopics: ["trivia", "response-rendering"],
+      attachedTopics: ["response-rendering", ...IMAGE_SEARCH_TOPICS],
       // Trivia is button-driven; keep auto-respond conservative so Clack doesn't chime into
       // chatter in the game thread.
       attentionLevel: "low",
@@ -171,9 +194,9 @@ export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJob
         // Intentionally NO `channel` field — channelless cron.
         prompt: substituteGame(LOCK_QUESTIONS_INSTRUCTIONS, game.name),
         timezone: game.timezone,
-        requiredTools: LOCK_REQUIRED_TOOLS,
+        requiredTools: lockRequiredTools(rounds),
         submitResponseMode: "skipped",
-        attachedTopics: ["trivia"],
+        toolGroups: [rounds],
         ...(skipDates ? { skipDates } : {}),
       });
     }
@@ -188,9 +211,10 @@ export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJob
       // `buildProcessRevealInstructions`.
       prompt: substituteGame(buildProcessRevealInstructions(), game.name),
       timezone: game.timezone,
-      requiredTools: REVEAL_REQUIRED_TOOLS,
+      requiredTools: revealRequiredTools(rounds),
+      toolGroups: [rounds],
       // `response-rendering` because the reveal posts a rich Claude-authored message.
-      attachedTopics: ["trivia", "response-rendering"],
+      attachedTopics: ["response-rendering"],
       attentionLevel: "low",
       ...(skipDates ? { skipDates } : {}),
     });
@@ -209,9 +233,9 @@ export function buildGameSpecs(games: TriviaGame[], offDays?: OffDay[]): CronJob
         // Intentionally NO `channel` field — channelless cron.
         prompt: substituteGame(REMIND_UNPLAYED_INSTRUCTIONS, game.name),
         timezone: game.timezone,
-        requiredTools: REMINDER_REQUIRED_TOOLS,
+        requiredTools: reminderRequiredTools(rounds),
         submitResponseMode: "skipped",
-        attachedTopics: ["trivia"],
+        toolGroups: [rounds],
         ...(skipDates ? { skipDates } : {}),
       });
     }

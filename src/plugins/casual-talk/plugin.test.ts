@@ -106,7 +106,7 @@ describe("casual-talk plugin load", () => {
     assert.equal(store.createCalls.length, 0);
   });
 
-  it("registers the management and engagement servers with autoload: false", async () => {
+  it("registers the management and engagement servers as on-demand groups", async () => {
     const store = makeFakeStore();
     const { sdk, harvest } = buildSdk(store);
 
@@ -117,11 +117,11 @@ describe("casual-talk plugin load", () => {
     const management = result.mcpServers.find((s) => s.key === "management");
     assert.ok(management);
     assert.equal(management.fullName, "casual-talk:management");
-    assert.equal(management.autoload, false);
+    assert.equal(management.kind, "onDemand");
     const engagement = result.mcpServers.find((s) => s.key === "engagement");
     assert.ok(engagement, "engagement server must be registered");
     assert.equal(engagement.fullName, "casual-talk:engagement");
-    assert.equal(engagement.autoload, false);
+    assert.equal(engagement.kind, "onDemand");
   });
 
   it("binds the engagement instructions to the engagement topic with NO tools", async () => {
@@ -180,7 +180,7 @@ describe("casual-talk plugin load", () => {
     }
   });
 
-  it("registers persona under the casual-talk topic for the user role", async () => {
+  it("registers persona as a user-role plugin instruction", async () => {
     const store = makeFakeStore();
     const { sdk, harvest } = buildSdk(store);
 
@@ -243,8 +243,12 @@ describe("casual-talk plugin load", () => {
     assert.deepEqual(created.requiredTools, ["mcp__clack__random_roll"]);
     assert.deepEqual(
       created.attachedTopics,
-      ["casual-talk"],
-      "response-rendering attaches at hit time, not via the spec",
+      ["giphy:gifs", "tenor-gif:gifs", "gemini-image:images"],
+      "the spec pre-attaches the three media groups; response-rendering attaches at hit time",
+    );
+    assert.ok(
+      !created.attachedTopics?.includes("casual-talk"),
+      "the persona loads as a plugin instruction, not through a casual-talk topic",
     );
     assert.equal(created.name, "Casual chatter");
     // Internal jitter constant carried onto the spec; must stay below the 15-minute cadence.

@@ -31,7 +31,7 @@ const COLLABORATOR_TYPES = [
   "ClackSdk",
   "ClackSdkUsers",
   "ClackSdkMemory",
-  "RegisteredMcpServer",
+  "ToolGroupHandle",
   "RevealSlackDeps",
   "LockSlackDeps",
   "PostQuestionsSlackDeps",

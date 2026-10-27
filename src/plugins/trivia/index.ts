@@ -1,4 +1,11 @@
-import type { ClackSdk, ClackPlugin } from "../../plugins-sdk/sdk.js";
+import type { AnyZodRawShape } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ClackSdk,
+  ClackPlugin,
+  PluginToolDefinition,
+  ToolGroupHandle,
+  ToolMapping,
+} from "../../plugins-sdk/sdk.js";
 import { initTriviaConfigBridge, loadTriviaConfig } from "./core/configBridge.js";
 import type { TriviaGame, OffDay } from "./core/configTypes.js";
 import { setTriviaLogger } from "./core/pluginLogger.js";
@@ -38,10 +45,12 @@ import { createUnlockQuestionsTool } from "./tools/lock/unlockQuestions.js";
 import { createRemindUnplayedTool } from "./tools/reminders/remindUnplayed.js";
 import { createRemoveCheatTool } from "./tools/answers/removeCheat.js";
 import {
-  getTriviaCheckInstruction,
+  SEASONS_ADMIN_ADDENDUM,
+  TRIVIA_CHECK_INSTRUCTION,
   TRIVIA_GAMES_ADMIN_INSTRUCTION,
   TRIVIA_MANAGEMENT_INSTRUCTION,
   getTriviaManagementDescription,
+  getTriviaPlayDescription,
 } from "./prompts/triviaCheckInstruction.js";
 import {
   PERSONA_CONTENT,
@@ -54,6 +63,21 @@ import { registerInteractiveHandlers } from "./answerTypes/installInteractions.j
 import { installHintButtonHandler } from "./answerTypes/hintButton.js";
 import { installPostGameButtons } from "./revealCards/postGameButtons.js";
 import { POST_GAME_BUTTONS } from "./revealCards/postGameRegistry.js";
+
+/** Where a trivia tool is served: a tool group, or the plugin's inline server. */
+type ToolTarget = Pick<ToolGroupHandle, "registerTool">;
+
+type MinRole = Parameters<ToolTarget["registerTool"]>[0];
+
+/** Registers one tool definition on every target with the same role and label. */
+function registerOn<T extends AnyZodRawShape>(
+  targets: readonly ToolTarget[],
+  minRole: MinRole,
+  tool: PluginToolDefinition<T>,
+  mapping: ToolMapping,
+): void {
+  for (const target of targets) target.registerTool(minRole, tool, mapping);
+}
 
 export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // Trivia is built around scheduled question/reveal cron jobs — without the scheduler
@@ -106,76 +130,58 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // to a `create_game` event that doesn't exist in the config-driven model — admins
   // just add a config entry and the file appears on first use.
 
-  sdk.addInstruction("user", "trivia-check", getTriviaCheckInstruction(seasonsEnabled));
-  // Admin-tier guidance for game management — only loaded in admin+ sessions, so
-  // member sessions stay lean. Per cascadingConfigResolver, "admin" instructions
-  // cascade up but not down.
-  sdk.addInstruction("admin", "trivia-games", TRIVIA_GAMES_ADMIN_INSTRUCTION);
-  // On-demand management server — gated config-mutation tools (game/season lifecycle)
-  // and the admin-tier "Managing trivia games" instruction live on this handle.
-  // `attach_integration("trivia:management")` reveals everything in one shot.
-  const management = sdk.registerMcpServer("management", {
-    autoload: false,
-    description: getTriviaManagementDescription(seasonsEnabled),
+  // Tools served on more than one target, built once so each has one role and label.
+  const findPreviousQuestions = createFindPreviousQuestionsTool(data);
+  const getIdeas = createGetIdeasTool(data);
+  const saveQuestion = createSaveQuestionTool(data);
+  const postQuestions = createPostQuestionsTool(data, sdk);
+  const unlockQuestions = createUnlockQuestionsTool(data, sdk);
+  const computeAnswers = createComputeAnswersTool(data, sdk);
+  const setRevealNarrative = createSetRevealNarrativeTool(data);
+  const refreshQuestionCards = createRefreshQuestionCardsTool(data, sdk);
+  const settleQuestion = createSettleQuestionTool(data);
+  const endSeason = createEndSeasonTool(data);
+  const listGames = createListGamesTool(undefined, undefined, () => sdk.findOwnedCronJobs(), data);
+
+  const inline: ToolTarget = {
+    registerTool: (minRole, tool, mapping, options) =>
+      sdk.registerInlineTool(minRole, tool, mapping, options),
+  };
+
+  // Cheating-detection and follow-up guidance for game-thread turns, where no trivia group is
+  // loaded. It calls `find_previous_questions` and `save_cheating`, so both are inline too.
+  sdk.addInlineInstruction("user", "trivia-check", TRIVIA_CHECK_INSTRUCTION);
+  // Hidden from Slack task cards — the recorded user must not see this fire.
+  sdk.registerInlineTool("member", createSaveCheatingTool(data, sdk), {
+    label: "Reviewing response",
+    hidden: true,
   });
-  management.addTopicInstruction("admin", "trivia-management", TRIVIA_MANAGEMENT_INSTRUCTION);
 
-  // Topic-scoped persona / reveal-tone / finale-tone. Loaded only when the `trivia` topic
-  // is active for a session — pre-attached by every trivia cron spec (`buildGameSpecs`
-  // sets `attachedTopics: ["trivia"]`). Admins override at
+  // Persona / reveal-tone / finale-tone, loaded whenever one of the trivia groups is
+  // loaded (every trivia cron spec loads `trivia:rounds`). Admins override at
   // `data/configuration/user/topics/trivia/trivia__<filename>.md`.
-  sdk.addTopicInstruction("user", "trivia", "persona", PERSONA_CONTENT);
-  sdk.addTopicInstruction("user", "trivia", "reveal-tone", REVEAL_TONE_CONTENT);
-  sdk.addTopicInstruction("user", "trivia", "finale-tone", FINALE_TONE_CONTENT);
+  sdk.addPluginInstruction("user", "persona", PERSONA_CONTENT);
+  sdk.addPluginInstruction("user", "reveal-tone", REVEAL_TONE_CONTENT);
+  sdk.addPluginInstruction("user", "finale-tone", FINALE_TONE_CONTENT);
 
-  management.registerTool("admin", createAddCategoriesTool(data), sdk.t("label.add_categories"));
-  management.registerTool(
-    "admin",
-    createRemoveCategoriesTool(data),
-    sdk.t("label.remove_categories"),
-  );
-  sdk.registerTool("admin", createGetIdeasTool(data), sdk.t("label.get_ideas"));
-  sdk.registerTool("admin", createSaveQuestionTool(data), sdk.t("label.save_question"));
-  sdk.registerTool(
-    "admin",
-    createSetRevealNarrativeTool(data),
-    sdk.t("label.set_reveal_narrative"),
-  );
-  sdk.registerTool("admin", createPostQuestionsTool(data, sdk), sdk.t("label.post_questions"));
-  sdk.registerTool("admin", createLockQuestionsTool(data, sdk), sdk.t("label.lock_questions"));
-  sdk.registerTool("admin", createRemindUnplayedTool(data, sdk), sdk.t("label.remind_unplayed"));
-  sdk.registerTool("member", createFindPreviousQuestionsTool(data), sdk.t("label.find_previous"));
-  sdk.registerTool(
+  // trivia:rounds — the tools the game crons call. Cron-only: never in the integrations
+  // catalog, loaded by every spec `buildGameSpecs` emits through `toolGroups`.
+  const rounds = sdk.registerCronToolGroup("rounds");
+  rounds.registerTool(
     "member",
     createFindPreviousSubjectsTool(data),
     sdk.t("label.find_previous_subjects"),
   );
-  sdk.registerTool("admin", createGetQuestionHistoryTool(data), sdk.t("label.question_history"));
-  sdk.registerTool("admin", createSettleQuestionTool(data), sdk.t("label.settle_question"));
-  sdk.registerTool("admin", createComputeAnswersTool(data, sdk), sdk.t("label.compute_answers"));
-  sdk.registerTool(
-    "admin",
-    createRefreshQuestionCardsTool(data, sdk),
-    sdk.t("label.refresh_question_cards"),
-  );
-  sdk.registerTool("admin", createOverrideAnswerTool(data), sdk.t("label.override_answer"));
-  sdk.registerTool(
-    "admin",
-    createOverrideQuestionTool(data, sdk),
-    sdk.t("label.override_question"),
-  );
-  sdk.registerTool("admin", createRemoveCheatTool(data), sdk.t("label.remove_cheat"));
-  sdk.registerTool("admin", createEndSeasonTool(data), sdk.t("label.end_season"));
-  sdk.registerTool("member", createRetrieveScoresTool(data), sdk.t("label.retrieve_scores"));
-  sdk.registerTool(
-    "member",
-    createListGamesTool(undefined, undefined, () => sdk.findOwnedCronJobs(), data),
-    sdk.t("label.list_games"),
-  );
-  sdk.registerTool("member", createExplainCascadeTool(data), sdk.t("label.explain_cascade"));
+  rounds.registerTool("admin", createLockQuestionsTool(data, sdk), sdk.t("label.lock_questions"));
+  rounds.registerTool("admin", createRemindUnplayedTool(data, sdk), sdk.t("label.remind_unplayed"));
 
-  // trivia:management server — gated game/season lifecycle tools (categories tools above
-  // are on the same handle).
+  // trivia:management — admin config, correction and season tools, plus both admin
+  // instructions. `attach_integration("trivia:management")` reveals everything in one shot.
+  const management = sdk.registerToolGroup("management", {
+    description: getTriviaManagementDescription(seasonsEnabled),
+  });
+  management.addInstruction("admin", "trivia-management", TRIVIA_MANAGEMENT_INSTRUCTION);
+  management.addInstruction("admin", "trivia-games", TRIVIA_GAMES_ADMIN_INSTRUCTION);
   management.registerTool(
     "admin",
     createUpsertGameTool(undefined, data),
@@ -184,26 +190,66 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   management.registerTool("admin", createDeleteGameTool(), sdk.t("label.delete_game"));
   management.registerTool(
     "admin",
-    createUnlockQuestionsTool(data, sdk),
-    sdk.t("label.unlock_questions"),
-  );
-  management.registerTool(
-    "admin",
     createSetWorkspaceConfigTool(),
     sdk.t("label.set_workspace_config"),
   );
+  management.registerTool("admin", createAddCategoriesTool(data), sdk.t("label.add_categories"));
+  management.registerTool(
+    "admin",
+    createRemoveCategoriesTool(data),
+    sdk.t("label.remove_categories"),
+  );
+  management.registerTool("admin", createOverrideAnswerTool(data), sdk.t("label.override_answer"));
+  management.registerTool(
+    "admin",
+    createOverrideQuestionTool(data, sdk),
+    sdk.t("label.override_question"),
+  );
+  management.registerTool("admin", createRemoveCheatTool(data), sdk.t("label.remove_cheat"));
+  management.registerTool(
+    "admin",
+    createGetQuestionHistoryTool(data),
+    sdk.t("label.question_history"),
+  );
 
-  // Hidden from Slack task cards — the recorded user must not see this fire.
-  sdk.registerTool("member", createSaveCheatingTool(data, sdk), {
-    label: "Reviewing response",
-    hidden: true,
-  });
+  // trivia:play — player questions about games, scores and past questions.
+  const play = sdk.registerToolGroup("play", { description: getTriviaPlayDescription() });
+  play.registerTool("member", createRetrieveScoresTool(data), sdk.t("label.retrieve_scores"));
+  play.registerTool("member", createExplainCascadeTool(data), sdk.t("label.explain_cascade"));
+
+  registerOn([inline, rounds, play], "member", findPreviousQuestions, sdk.t("label.find_previous"));
+  registerOn([management, play], "member", listGames, sdk.t("label.list_games"));
+  // The game crons run these, and so do the interactive admin flows the admin instructions walk
+  // through: replacing or topping up a question (get_ideas → save_question → post_questions),
+  // reprocessing a revealed batch (compute_answers → set_reveal_narrative →
+  // refresh_question_cards), settling a question (the reveal settles prediction questions before
+  // scoring them) and ending a season.
+  const roundsAndManagement = [rounds, management];
+  registerOn(roundsAndManagement, "admin", getIdeas, sdk.t("label.get_ideas"));
+  registerOn(roundsAndManagement, "admin", saveQuestion, sdk.t("label.save_question"));
+  registerOn(roundsAndManagement, "admin", postQuestions, sdk.t("label.post_questions"));
+  registerOn(roundsAndManagement, "admin", computeAnswers, sdk.t("label.compute_answers"));
+  registerOn(roundsAndManagement, "admin", setRevealNarrative, sdk.t("label.set_reveal_narrative"));
+  registerOn(
+    roundsAndManagement,
+    "admin",
+    refreshQuestionCards,
+    sdk.t("label.refresh_question_cards"),
+  );
+  registerOn(roundsAndManagement, "admin", settleQuestion, sdk.t("label.settle_question"));
+  registerOn(roundsAndManagement, "admin", endSeason, sdk.t("label.end_season"));
+  management.registerTool("admin", unlockQuestions, sdk.t("label.unlock_questions"));
 
   if (seasonsEnabled) {
-    sdk.registerTool("admin", createCheckSeasonStatusTool(data), sdk.t("label.check_season"));
+    management.registerTool(
+      "admin",
+      createCheckSeasonStatusTool(data),
+      sdk.t("label.check_season"),
+    );
     management.registerTool("admin", createUpsertSeasonTool(data), sdk.t("label.upsert_season"));
     management.registerTool("admin", createDeleteSeasonTool(data), sdk.t("label.delete_season"));
-    sdk.registerTool("admin", createListSeasonsTool(data), sdk.t("label.list_seasons"));
+    management.registerTool("admin", createListSeasonsTool(data), sdk.t("label.list_seasons"));
+    management.addInstruction("admin", "trivia-seasons", SEASONS_ADMIN_ADDENDUM);
     sdk.logger.info(
       "seasons enabled — registered check_season_status, upsert_season, delete_season, list_seasons",
     );
@@ -233,7 +279,7 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   const triviaCfg = loadTriviaConfig();
   const games: TriviaGame[] = triviaCfg?.games ?? [];
   const offDays: OffDay[] | undefined = triviaCfg?.offDays;
-  const specs = buildGameSpecs(games, offDays);
+  const specs = buildGameSpecs(games, rounds, offDays);
   await sdk.reconcileCronJobs("trivia", specs);
   if (games.length > 0) {
     sdk.logger.info(`reconciled ${specs.length} cron job specs across ${games.length} game(s)`);

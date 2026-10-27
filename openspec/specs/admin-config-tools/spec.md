@@ -2,7 +2,9 @@
 
 ## Purpose
 MCP tools for admins to read and write core configuration files (config.json, mcp.json, tool_mapping configs) with validation, and to trigger a soft app restart.
+
 ## Requirements
+
 ### Requirement: File Path Allowlist
 
 The system SHALL restrict admin file tools to a static allowlist of paths relative to `data/`.
@@ -89,15 +91,21 @@ The system SHALL provide an `admin_restart_app` tool that performs a soft applic
 
 ### Requirement: Tool Role Gating
 
-The system SHALL gate all admin config tools to users with the admin or owner role.
+The system SHALL gate all admin config tools to users with the admin or owner role. The tools SHALL be registered on the core group `clack:admin` and be in a turn's tool list once that group is loaded.
 
 #### Scenario: Admin can use admin tools
 - **WHEN** the tool server is built for a user with admin or owner role
-- **THEN** `admin_read_file`, `admin_write_file`, and `admin_restart_app` are registered
+- **THEN** `admin_read_file`, `admin_write_file`, and `admin_restart_app` are registered on `clack:admin`
+- **AND** they are in the turn's tool list once `clack:admin` is loaded: attached through `attach_integration("clack:admin")`, pre-attached, or resumed
 
 #### Scenario: Non-admin cannot use admin tools
 - **WHEN** the tool server is built for a user with member or dev role
 - **THEN** `admin_read_file`, `admin_write_file`, and `admin_restart_app` are NOT registered
+
+#### Scenario: Tools absent until the group loads
+- **WHEN** an admin's turn has not loaded `clack:admin`
+- **THEN** `admin_read_file`, `admin_write_file`, and `admin_restart_app` are not in the turn's tool list
+- **AND** after `attach_integration("clack:admin")` they are
 
 ### Requirement: config.json validation is schema-driven
 
@@ -123,4 +131,3 @@ The system SHALL gate all admin config tools to users with the admin or owner ro
 - **GIVEN** a characterization gate captured the accept/reject behavior and thrown-error text of the pre-migration validator across every rejection mode (invalid types, out-of-range values, enum violations, partial-but-valid configs)
 - **WHEN** the schema-driven path validates the same inputs
 - **THEN** it reproduces the captured accept/reject behavior and thrown-error text
-

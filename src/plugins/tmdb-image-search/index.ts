@@ -17,24 +17,27 @@ export const tmdbImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     },
   });
 
-  // Registered on the plugin's always-on default server, so the tools resolve to
-  // `mcp__tmdb-image-search__find_movie` / `__find_tv` / `__find_person` (the SDK keeps the
-  // hyphenated server name verbatim) and are available to trivia's scheduled-run prompt without
-  // an `attach_integration` step. Trivia discovers them by each tool's DESCRIPTION, not its name.
+  // Registered on the on-demand `tmdb-image-search:search` group, so the tools resolve to
+  // `mcp__tmdb-image-search_search__find_movie` / `__find_tv` / `__find_person`; trivia's question
+  // and prep runs pre-attach the group. Trivia discovers them by each tool's DESCRIPTION, not its name.
   // Loads even when TMDB_READ_TOKEN is unset — the tools then return `keyMissing` on every call
   // so trivia's visual subflow silently moves on.
   const getSecret = (key: string) => sdk.secrets.get(key);
-  sdk.registerTool(
+  const search = sdk.registerToolGroup("search", {
+    description:
+      "TMDB image search (find_movie, find_tv, find_person): a trivia image source for visual questions about movies, TV series and actors.",
+  });
+  search.registerTool(
     "member",
     createFindMovieTool(defaultFindMovieDeps(getSecret)),
     sdk.t("label.find_movie"),
   );
-  sdk.registerTool(
+  search.registerTool(
     "member",
     createFindTvTool(defaultFindTvDeps(getSecret)),
     sdk.t("label.find_tv"),
   );
-  sdk.registerTool(
+  search.registerTool(
     "member",
     createFindPersonTool(defaultFindPersonDeps(getSecret)),
     sdk.t("label.find_person"),

@@ -6,7 +6,7 @@ The `gemini-image` plugin gives Claude a `generate_image` tool backed by Google'
 
 ## Behavior
 
-- **One MCP tool**, `mcp__gemini-image__generate_image`, member-gated.
+- **One MCP tool**, `mcp__gemini-image_images__generate_image`, member-gated, in the on-demand `gemini-image:images` group (loaded by `attach_integration` or a pre-attaching cron spec such as casual-talk's).
 - **Generate**: `generate_image({ prompt })` → an image from the prompt.
 - **Edit**: `generate_image({ prompt, input_image_url })` → image-to-image; `prompt` is the edit instruction and `input_image_url` is the `url_private`/`permalink` of an uploaded Slack image, a `permalink` from an earlier `generate_image` call, or any image URL. Edits run on an edit-capable model.
 - **Quality tiers**: `quality: "fast"` (default) or `"best"`. Claude never sees raw model IDs — only the tier. The tier→model map is configurable (see below).

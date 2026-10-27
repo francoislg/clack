@@ -164,10 +164,10 @@ export interface CronJob {
    * Topic names to pre-attach when this job fires. The cron scheduler forwards the array
    * into `processMessage` as `preAttachedTopics`, which surfaces `topics/<topic>/*.md`
    * instruction files (including plugin virtual defaults registered via
-   * `sdk.addTopicInstruction`) in the system prompt from the first turn. Populated by
-   * plugin reconcile when the `CronJobSpec.attachedTopics` field is set. Absent for
-   * jobs that don't pre-attach any topic. Ignored for static jobs (no Claude session).
-   * See the `plugin-topic-instructions` capability.
+   * `sdk.addPluginInstruction` or a tool group's `addInstruction`) in the system prompt from
+   * the first turn. Populated by plugin reconcile when the `CronJobSpec.attachedTopics` field
+   * is set. Absent for jobs that don't pre-attach any topic. Ignored for static jobs (no
+   * Claude session). See the `plugin-topic-instructions` capability.
    */
   attachedTopics?: string[];
   /**

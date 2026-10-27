@@ -16,7 +16,11 @@ export const plugin: ClackPlugin = async (sdk) => {
       return sdk.textResult(`Saved: ${text}`);
     },
   );
-  sdk.registerTool("member", acmeNote, "Saving an Acme note");
+  sdk.registerInlineTool("member", acmeNote, "Saving an Acme note");
+  sdk.addInlineInstruction("user", "acme", "Use acme_note to save short Acme notes.");
+
+  const admin = sdk.registerToolGroup("admin", { description: "Acme administration" });
+  admin.addInstruction("admin", "acme-admin", "Acme administration tools.");
 
   sdk.registerConnectionProvider({
     key: "acme",

@@ -95,11 +95,11 @@ describe("getToolLabel", () => {
         "Reading git history my-app",
       );
       assert.equal(
-        getToolLabel("mcp__clack__find_sessions", { repo: "api" }),
+        getToolLabel("mcp__clack_history__find_sessions", { repo: "api" }),
         "Finding sessions api",
       );
       assert.equal(
-        getToolLabel("mcp__clack__find_changes", { repo: "web" }),
+        getToolLabel("mcp__clack_history__find_changes", { repo: "web" }),
         "Finding changes web",
       );
       assert.equal(
@@ -559,6 +559,23 @@ describe("server tool-mapping overrides", () => {
     assert.equal(prodGroup.title, "Checking MongoDB (prod)");
   });
 
+  it("labels a core tool group server's tools from the clack mapping (built-in override)", () => {
+    assert.equal(
+      getToolLabel("mcp__clack_scheduling__create_scheduled_message", {
+        name: "Standup",
+        channel: "C1",
+      }),
+      getToolLabel("mcp__clack__create_scheduled_message", { name: "Standup", channel: "C1" }),
+    );
+    assert.equal(
+      getToolLabel("mcp__clack_scheduling__create_scheduled_message", {
+        name: "Standup",
+        channel: "C1",
+      }),
+      "Scheduling 'Standup' to <#C1>",
+    );
+  });
+
   it("falls through unchanged when no override is configured", () => {
     __setServerOverridesForTest(new Map());
     // sentry has its own mapping file with no override — labels should be untouched.
@@ -572,20 +589,20 @@ describe("getToolLabel with arg enrichers", () => {
   });
 
   it("renders {name|id} using a registered enricher", () => {
-    registerArgEnricher("mcp__clack__cancel_scheduled_message", (args) => ({
+    registerArgEnricher("mcp__clack_scheduling__cancel_scheduled_message", (args) => ({
       ...args,
       name: "Morning roundup",
     }));
     assert.equal(
-      getToolLabel("mcp__clack__cancel_scheduled_message", { id: "abc123" }),
+      getToolLabel("mcp__clack_scheduling__cancel_scheduled_message", { id: "abc123" }),
       "Cancelling scheduled message Morning roundup",
     );
   });
 
   it("falls back to {id} when enricher does not supply a name", () => {
-    registerArgEnricher("mcp__clack__cancel_scheduled_message", (args) => args);
+    registerArgEnricher("mcp__clack_scheduling__cancel_scheduled_message", (args) => args);
     assert.equal(
-      getToolLabel("mcp__clack__cancel_scheduled_message", { id: "abc123" }),
+      getToolLabel("mcp__clack_scheduling__cancel_scheduled_message", { id: "abc123" }),
       "Cancelling scheduled message abc123",
     );
   });

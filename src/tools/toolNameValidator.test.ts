@@ -86,6 +86,23 @@ describe("validateRequiredToolNames", () => {
     assert.deepEqual(result.unrecognized, []);
   });
 
+  it("accepts a core group tool under its group server name", () => {
+    const result = validateRequiredToolNames(["mcp__clack_scheduling__create_scheduled_message"]);
+    assert.equal(result.valid, true);
+  });
+
+  it("rejects a core group tool under the inline clack server, naming its group", () => {
+    const result = validateRequiredToolNames(["mcp__clack__create_scheduled_message"]);
+    assert.equal(result.valid, false);
+    assert.match(result.reasons[0], /mcp__clack_scheduling__create_scheduled_message/);
+  });
+
+  it("rejects a tool under a core group that does not hold it", () => {
+    const result = validateRequiredToolNames(["mcp__clack_admin__create_scheduled_message"]);
+    assert.equal(result.valid, false);
+    assert.match(result.reasons[0], /clack:admin/);
+  });
+
   it("rejects bare tool names that lack the mcp prefix", () => {
     const result = validateRequiredToolNames(["fetch_channel_messages"]);
     assert.equal(result.valid, false);

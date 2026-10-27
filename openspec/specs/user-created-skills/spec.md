@@ -2,7 +2,9 @@
 
 ## Purpose
 Enable org members to author reusable skills directly from Slack, persisted on disk and available in every Claude session. Skills are discoverable via the Home Tab, loadable on-demand via `load_skill`, and manageable (create, update, disable, restore) through intent-staged Slack actions.
+
 ## Requirements
+
 ### Requirement: userSkills Config Block
 
 The system SHALL accept an optional `userSkills` block in `data/config.json` with an `enabled: boolean` field and an optional `maxBodyChars` integer field (1,000 to 200,000, default 30,000). When `enabled` is `false` or the block is absent, the feature SHALL be fully inert. The parser SHALL reject non-object `userSkills`, non-boolean `enabled`, a `maxBodyChars` that is not an integer in range, and unknown sibling keys with clear errors.
@@ -52,8 +54,15 @@ The system SHALL accept an optional `userSkills` block in `data/config.json` wit
 - **GIVEN** Clack is running with `userSkills.enabled: false`
 - **WHEN** an admin edits `data/config.json` to set `userSkills.enabled: true`
 - **THEN** the existing config watcher triggers a full lifecycle reload
-- **AND** subsequent new sessions register the user-skills MCP tools
+- **AND** subsequent new sessions register the user-skills MCP tools on the core group `clack:skills-authoring`
 - **AND** subsequent prompt builds include the "USER SKILLS" subsection (when at least one enabled skill exists)
+
+#### Scenario: Tools absent until the group loads
+
+- **GIVEN** `userSkills.enabled === true`
+- **WHEN** a turn has not loaded `clack:skills-authoring` (attached through `attach_integration("clack:skills-authoring")`, pre-attached, or resumed)
+- **THEN** `list_user_skills`, `propose_skill_create`, `propose_skill_update`, `propose_skill_disable` and `propose_skill_restore` are not in the turn's tool list
+- **AND** after `attach_integration("clack:skills-authoring")` the ones the caller's role allows are
 
 ### Requirement: User Skill Storage Layout
 
@@ -148,7 +157,7 @@ The system SHALL validate slugs against the Claude Code skill spec: `^[a-z0-9](?
 
 ### Requirement: propose_skill_create Tool
 
-The `propose_skill_create({ name, description, body })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL be available to any user permitted by `canCreateUserSkill(role)` (member or higher). The tool SHALL stage a `skill_create` intent containing `{ slug, description, body, ownerUserId }` and return a ref ID for embedding in `submit_response`. The tool SHALL reject calls when a skill with the same slug already exists (whether enabled or disabled).
+The `propose_skill_create({ name, description, body })` MCP tool SHALL be registered on `clack:skills-authoring` when `userSkills.enabled === true` and SHALL be available, once that group is loaded, to any user permitted by `canCreateUserSkill(role)` (member or higher). The tool SHALL stage a `skill_create` intent containing `{ slug, description, body, ownerUserId }` and return a ref ID for `submit_response`.
 
 #### Scenario: Successful staging
 
@@ -172,7 +181,7 @@ The `propose_skill_create({ name, description, body })` MCP tool SHALL be regist
 
 ### Requirement: propose_skill_update Tool
 
-The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL stage a `skill_update` intent. Editing CONTENT (`description`/`body`) SHALL be allowed only when `canEditUserSkillContent(role, ownerUserId, callerUserId, editableByAnyone)` is true. Setting `editable_by_anyone` SHALL additionally require `canManageUserSkill(role, ownerUserId, callerUserId)`.
+The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` MCP tool SHALL be registered on `clack:skills-authoring` when `userSkills.enabled === true` and SHALL stage a `skill_update` intent. Editing `description`/`body` SHALL require `canEditUserSkillContent(role, ownerUserId, callerUserId, editableByAnyone)`. Setting `editable_by_anyone` SHALL additionally require `canManageUserSkill(role, ownerUserId, callerUserId)`.
 
 #### Scenario: Owner can stage content update
 
@@ -228,7 +237,7 @@ The `propose_skill_update({ name, description?, body?, editable_by_anyone? })` M
 
 ### Requirement: propose_skill_disable Tool
 
-The `propose_skill_disable({ name, delete? })` MCP tool SHALL be registered when `userSkills.enabled === true`.
+The `propose_skill_disable({ name, delete? })` MCP tool SHALL be registered on `clack:skills-authoring` when `userSkills.enabled === true`.
 
 When `delete` is absent or `false`, the tool SHALL stage a `skill_disable` intent. Permission gate is `canManageUserSkill(role, ownerUserId, callerUserId)` — owner OR admin+ — and SHALL NOT be widened by `editableByAnyone`. Already-disabled skills SHALL be rejected.
 
@@ -285,7 +294,7 @@ When `delete` is `true`, `propose_skill_disable` SHALL stage a `skill_delete` in
 
 ### Requirement: propose_skill_restore Tool
 
-The `propose_skill_restore({ name })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL stage a `skill_restore` intent that clears `disabledAt`. Permission gate is `canManageUserSkill(role, ownerUserId, callerUserId)` — owner OR admin+ — and SHALL NOT be widened by `editableByAnyone`. Restore SHALL reject skills that are not currently disabled.
+The `propose_skill_restore({ name })` MCP tool SHALL be registered on `clack:skills-authoring` when `userSkills.enabled === true` and SHALL stage a `skill_restore` intent that clears `disabledAt`. Permission gate is `canManageUserSkill(role, ownerUserId, callerUserId)` — owner OR admin+ — and SHALL NOT be widened by `editableByAnyone`. Restore SHALL reject skills that are not currently disabled.
 
 #### Scenario: Owner can stage restore on their disabled skill
 
@@ -442,7 +451,7 @@ The Home Tab edit-submit handler SHALL persist the editable-by-everyone checkbox
 
 ### Requirement: list_user_skills Tool
 
-The `list_user_skills({ owner? })` MCP tool SHALL be registered when `userSkills.enabled === true` and SHALL return all enabled user skills (or all when no filter), each line showing the slug, description, owner Slack user ID, and "(disabled)" badge if applicable. An optional `owner` arg filters by `ownerUserId`. The tool SHALL be available to anyone with tool access (no role gate).
+The `list_user_skills({ owner? })` MCP tool SHALL be registered on `clack:skills-authoring` when `userSkills.enabled === true` and SHALL return all enabled user skills (or all when no filter), each line showing the slug, description, owner Slack user ID, and "(disabled)" badge if applicable. An optional `owner` arg filters by `ownerUserId`. The tool SHALL be available to anyone once that group is loaded (no role gate).
 
 #### Scenario: List all enabled skills
 
@@ -837,4 +846,3 @@ At boot and on soft restart, when at least one enabled skill's body is over the 
 - **GIVEN** no enabled skill's body is over the cap
 - **WHEN** Clack boots
 - **THEN** the owner receives no DM about skill sizes
-

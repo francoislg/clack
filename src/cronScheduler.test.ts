@@ -12,6 +12,8 @@ import {
   runJobNow,
   seededOffsetMs,
   shouldSkipUserJob,
+  startCronScheduler,
+  stopCronScheduler,
   type CronSchedulerDeps,
   type NotifyErrorDeps,
 } from "./cronScheduler.js";
@@ -22,10 +24,16 @@ import { beginQuiesce, _resetForTesting } from "./shutdown.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { createSlackClientMock, type MockSlackClient } from "./slack/testSlackClient.js";
 import type { AccessGrant } from "./accessGrants.js";
+import { registerArgEnricher } from "./streaming/toolMappingLoader.js";
 
 vi.mock("./slack/requesterAccess.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./slack/requesterAccess.js")>()),
   checkConversationAccess: vi.fn(),
+}));
+
+vi.mock("./streaming/toolMappingLoader.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./streaming/toolMappingLoader.js")>()),
+  registerArgEnricher: vi.fn(),
 }));
 
 type MockedCronDeps = { [K in keyof CronSchedulerDeps]: Mock<CronSchedulerDeps[K]> };
@@ -1255,6 +1263,29 @@ describe("cronScheduler", () => {
       const params = processMessage.mock.calls[0]![0];
       expect(params).toMatchObject({ roleOverride: "system", noRequester: true });
       expect(params.pluginActor).toBeUndefined();
+    });
+  });
+
+  describe("startCronScheduler (name enrichers)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      stopCronScheduler();
+      vi.useRealTimers();
+    });
+
+    it("registers the name enricher under each id-only scheduling tool's full name", () => {
+      startCronScheduler(createSlackClientMock());
+
+      const names = vi.mocked(registerArgEnricher).mock.calls.map(([name]) => name);
+      expect(names).toEqual([
+        "mcp__clack_scheduling__cancel_scheduled_message",
+        "mcp__clack_scheduling__update_scheduled_message",
+        "mcp__clack_scheduling__run_scheduled_message_now",
+        "mcp__clack_scheduling__get_scheduled_message_runs",
+      ]);
     });
   });
 });

@@ -1,5 +1,6 @@
 import { getJobs, createJob, updateJob, type CronJob } from "../cronJobs.js";
 import { logger } from "../logger.js";
+import { coreGroupPublicName } from "../tools/coreToolGroups.js";
 
 /** Identifies the core-owned memory review cron (matched on reconcile so it's never duplicated). */
 export const MEMORY_SYSTEM_ACTOR = "memory";
@@ -7,6 +8,9 @@ const SPEC_KEY = "daily-review";
 
 /** Midnight daily. */
 const REVIEW_CRON = "0 0 * * *";
+
+/** The review archives and prunes through the `clack:history` group. */
+const REVIEW_TOPICS = [coreGroupPublicName("history")];
 
 /**
  * Timezone the review fires in. A module constant for now — Clack is single-operator, and a
@@ -50,6 +54,7 @@ export async function reconcileMemoryReviewCron(timezone = DEFAULT_REVIEW_TIMEZO
       submitResponseMode: "skipped",
       silent: true,
       specKey: SPEC_KEY,
+      attachedTopics: REVIEW_TOPICS,
     });
     logger.info("Registered daily memory-review cron");
     return;
@@ -62,5 +67,6 @@ export async function reconcileMemoryReviewCron(timezone = DEFAULT_REVIEW_TIMEZO
     timezone,
     submitResponseMode: "skipped",
     silent: true,
+    attachedTopics: REVIEW_TOPICS,
   });
 }

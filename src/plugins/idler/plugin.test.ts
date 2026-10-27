@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -172,7 +172,7 @@ describe("idler plugin reconcile", () => {
     assert.equal(deep.cronExpression, "45 17 * * 1,2,3,4,5");
     assert.equal(deep.submitResponseMode, "skipped");
     assert.equal(deep.channel, undefined, "deep sync is channelless");
-    assert.deepEqual(deep.attachedTopics, ["idler"]);
+    assert.deepEqual(deep.attachedTopics, ["clack:history", "idler:ledger"]);
     assert.ok(
       deep.prompt.includes("a separate discovery fire scans the sources"),
       "split-layout deep spec carries the maintenance prompt",
@@ -187,7 +187,7 @@ describe("idler plugin reconcile", () => {
     assert.equal(discovery.cronExpression, "45 15 * * 1,2,3,4,5");
     assert.equal(discovery.submitResponseMode, "skipped");
     assert.equal(discovery.channel, undefined, "discovery sync is channelless");
-    assert.deepEqual(discovery.attachedTopics, ["idler"]);
+    assert.deepEqual(discovery.attachedTopics, ["clack:history", "idler:ledger"]);
     assert.ok(
       discovery.prompt.includes("DISCOVERY SYNC FIRE"),
       "discovery spec carries the discovery prompt",
@@ -206,10 +206,15 @@ describe("idler plugin reconcile", () => {
     );
     assert.equal(light.submitResponseMode, "skipped");
     assert.equal(light.channel, undefined, "light sync is channelless");
-    assert.deepEqual(light.attachedTopics, ["idler"]);
+    assert.deepEqual(light.attachedTopics, ["clack:history", "idler:ledger"]);
 
     const work = byKey(store, "work");
     assert.ok(work, "work spec present");
+    assert.deepEqual(work.attachedTopics, ["idler:ledger"]);
+    assert.deepEqual(byKey(store, "summary")?.attachedTopics, [
+      "response-rendering",
+      "idler:ledger",
+    ]);
     assert.equal(work.role, "dev", "work spec runs at the dev tier for propose_change");
     assert.equal(deep.role, "dev", "deep sync runs at the dev tier for find_pull_requests");
     assert.equal(byKey(store, "sync-discovery")?.role, "dev", "discovery inspects own PRs");
@@ -218,6 +223,70 @@ describe("idler plugin reconcile", () => {
     }
     assert.ok(byKey(store, "summary"), "summary spec present");
     assert.equal(store.createCalls.length, 5);
+  });
+
+  it("registers the ledger cron group, the management group and the behavior plugin instruction", async () => {
+    const store = makeFakeStore();
+    const { sdk, harvest } = buildSdk(store);
+    await idlerPlugin(sdk);
+    const result = harvest();
+
+    const ledger = result.mcpServers.find((s) => s.key === "ledger");
+    assert.ok(ledger, "ledger group must be registered");
+    assert.equal(ledger.fullName, "idler:ledger");
+    assert.equal(ledger.kind, "cron");
+    const management = result.mcpServers.find((s) => s.key === "management");
+    assert.ok(management, "management group must be registered");
+    assert.equal(management.kind, "onDemand");
+
+    const ledgerTools = result.tools
+      .filter((t) => t.serverKey === "ledger")
+      .map((t) => t.name)
+      .sort();
+    assert.deepEqual(ledgerTools, [
+      "clear_activity",
+      "list_top_ideas",
+      "read_activity",
+      "record_activity",
+      "record_fire_outcome",
+      "reprioritize_idea",
+      "upsert_idea",
+    ]);
+
+    const behavior = result.instructions.find(
+      (i) => i.filename === "topics/idler/idler__behavior.md",
+    );
+    assert.ok(behavior, "behavior plugin instruction must be registered");
+    assert.equal(behavior.role, "dev");
+    const manage = result.instructions.find(
+      (i) => i.filename === "topics/idler:management/idler__manage.md",
+    );
+    assert.ok(manage, "management instruction must be bound to the management group");
+    assert.equal(manage.role, "admin");
+  });
+
+  it("every spec loads the ledger group through toolGroups and carries no idler topic", async () => {
+    const store = makeFakeStore();
+    const { sdk } = buildSdk(store);
+    const reconcileSpy = vi.spyOn(sdk, "reconcileCronJobs");
+    await saveConfig(
+      sdk,
+      operationalConfig({ channel: "C123", tickUpdates: "none", summary: true }),
+    );
+    await idlerPlugin(sdk);
+
+    expect(reconcileSpy).toHaveBeenCalledTimes(1);
+    const specs = reconcileSpy.mock.calls[0][1];
+    assert.equal(specs.length, 5);
+    for (const spec of specs) {
+      assert.equal(spec.toolGroups?.length, 1, `${spec.specKey} names one tool group`);
+      assert.equal(spec.toolGroups[0].fullName, "idler:ledger");
+      assert.equal(spec.toolGroups[0].kind, "cron");
+      assert.ok(
+        !(spec.attachedTopics ?? []).includes("idler"),
+        `${spec.specKey} must not attach an idler topic`,
+      );
+    }
   });
 
   it("cadence 1 fires light sync every hour except anchor and discovery", async () => {

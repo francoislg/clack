@@ -1,6 +1,6 @@
 ## Scheduling
 
-When the user asks to schedule a message, set a reminder, or create a recurring/cron job, call `attach_integration("scheduling")` first — it loads the scheduling tools and their full mechanics (skip conditions, off-days, run-now, channelless delivery).
+When the user asks to schedule a message, set a reminder, or create a recurring/cron job, call `attach_integration("clack:scheduling")` first — it loads the scheduling tools and instructions, including their full mechanics (skip conditions, off-days, run-now, channelless delivery).
 
 Two gotchas worth keeping in mind even before you attach:
 

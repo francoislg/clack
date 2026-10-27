@@ -47,7 +47,10 @@ import {
   createUpdateFetchInstructionsTool,
 } from "./tools/instructionsAdmin.js";
 
-const TOPIC = "idler";
+const PLUGIN = "idler";
+
+/** Core group holding `get_archived`, which the sync prompts call. */
+const HISTORY_GROUP = "clack:history";
 
 const MANAGEMENT_DESCRIPTION =
   "Manage the idler plugin: enable/disable, work hours, sync hours, reporting channel, repo allowlist, action caps, discovery channels, the work-unit ledger, and the admin-editable sourcing guidance (fetch-instructions.md). Edits hot-reload on the next fire.";
@@ -67,25 +70,23 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     return slot?.open === true ? { vetoed: true } : { vetoed: false };
   });
 
-  // Behavior/contract — pre-attached to every idler fire via attachedTopics: [TOPIC].
-  sdk.addTopicInstruction("dev", TOPIC, "behavior", BEHAVIOR_INSTRUCTION);
+  // Behavior/contract — a plugin instruction, loaded with every idler fire.
+  sdk.addPluginInstruction("dev", "behavior", BEHAVIOR_INSTRUCTION);
 
-  // Ledger + activity tools live on the always-on default server so the cron sessions reach them
-  // without attach_integration. Admin-gated; the system cron actor passes.
-  sdk.registerTool("admin", createListTopIdeasTool(sdk), "Listing idler ideas");
-  sdk.registerTool("admin", createUpsertIdeaTool(sdk), "Updating idler idea — {key}");
-  sdk.registerTool("admin", createReprioritizeTool(sdk), "Reprioritizing idler idea — {key}");
-  sdk.registerTool("admin", createRecordActivityTool(sdk), "Recording idler activity — {kind}");
-  sdk.registerTool("admin", createRecordFireOutcomeTool(sdk), "Recording idler fire outcome");
-  sdk.registerTool("admin", createReadActivityTool(sdk), "Reading idler activity");
-  sdk.registerTool("admin", createClearActivityTool(sdk), "Clearing idler activity");
+  // Ledger + activity tools live on a cron group that every idler spec loads through `toolGroups`.
+  // Admin-gated; the system cron actor passes.
+  const ledger = sdk.registerCronToolGroup("ledger");
+  ledger.registerTool("admin", createListTopIdeasTool(sdk), "Listing idler ideas");
+  ledger.registerTool("admin", createUpsertIdeaTool(sdk), "Updating idler idea — {key}");
+  ledger.registerTool("admin", createReprioritizeTool(sdk), "Reprioritizing idler idea — {key}");
+  ledger.registerTool("admin", createRecordActivityTool(sdk), "Recording idler activity — {kind}");
+  ledger.registerTool("admin", createRecordFireOutcomeTool(sdk), "Recording idler fire outcome");
+  ledger.registerTool("admin", createReadActivityTool(sdk), "Reading idler activity");
+  ledger.registerTool("admin", createClearActivityTool(sdk), "Clearing idler activity");
 
   // Admin management surface — on demand via attach_integration("idler:management").
-  const management = sdk.registerMcpServer("management", {
-    autoload: false,
-    description: MANAGEMENT_DESCRIPTION,
-  });
-  management.addTopicInstruction("admin", "manage", MANAGEMENT_DESCRIPTION);
+  const management = sdk.registerToolGroup("management", { description: MANAGEMENT_DESCRIPTION });
+  management.addInstruction("admin", "manage", MANAGEMENT_DESCRIPTION);
   management.registerTool("admin", createSetConfigTool(sdk), "Updating idler config");
   management.registerTool("admin", createSetWorkHoursTool(sdk), "Setting idler work hours");
   management.registerTool("admin", createSetSyncHoursTool(sdk), "Setting idler sync hours");
@@ -117,7 +118,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
 
     const channel = config.reporting.channel;
     if (!isOperational(config) || !channel) {
-      await sdk.reconcileCronJobs(TOPIC, []);
+      await sdk.reconcileCronJobs(PLUGIN, []);
       return;
     }
 
@@ -143,7 +144,9 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         timezone: syncTz,
         name: "Idler deep sync",
         submitResponseMode: "skipped",
-        attachedTopics: [TOPIC],
+        // Memory triage and discovery check prior outcomes with get_archived.
+        attachedTopics: [HISTORY_GROUP],
+        toolGroups: [ledger],
         // Quick-fetch lists open PRs via find_pull_requests, whose repo visibility is dev-tier.
         role: "dev",
       });
@@ -157,7 +160,8 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         timezone: syncTz,
         name: "Idler discovery sync",
         submitResponseMode: "skipped",
-        attachedTopics: [TOPIC],
+        attachedTopics: [HISTORY_GROUP],
+        toolGroups: [ledger],
         // Discovery inspects the idler's own PRs, whose repo visibility is dev-tier.
         role: "dev",
       });
@@ -172,7 +176,8 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         timezone: syncTz,
         name: "Idler light sync",
         submitResponseMode: "skipped",
-        attachedTopics: [TOPIC],
+        attachedTopics: [HISTORY_GROUP],
+        toolGroups: [ledger],
       });
     }
 
@@ -185,7 +190,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
       name: "Idler work",
       submitResponseMode: "optional",
       silent: config.reporting.tickUpdates === "none",
-      attachedTopics: [TOPIC],
+      toolGroups: [ledger],
       // The work fire implements units via propose_change, a dev-tier tool.
       role: "dev",
     });
@@ -200,11 +205,12 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         name: "Idler summary",
         // `response-rendering` because the summary posts a rich digest; sync/work
         // fires stay lean (their deliverables are tool calls, not rich messages).
-        attachedTopics: [TOPIC, "response-rendering"],
+        attachedTopics: ["response-rendering"],
+        toolGroups: [ledger],
       });
     }
 
-    await sdk.reconcileCronJobs(TOPIC, specs);
+    await sdk.reconcileCronJobs(PLUGIN, specs);
     sdk.logger.info(`reconciled ${specs.length} idler cron specs`);
   };
 

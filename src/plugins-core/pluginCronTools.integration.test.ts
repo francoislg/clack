@@ -10,6 +10,7 @@ import type { ClackSdkDeps } from "../plugins-sdk/sdk.js";
 import type { SessionContext } from "../sessions.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { buildQueryContext } from "../tools/context.js";
+import { coreToolFullName } from "../tools/coreToolGroups.js";
 import { buildClackTools } from "../tools/server.js";
 import { BUILTIN_PLUGINS, loadPlugins, type LoadedPlugins } from "./registry.js";
 import { setLoadedPlugins } from "./state.js";
@@ -152,7 +153,7 @@ describe("bundled plugin cron specs — tool assembly at their tier", () => {
         }),
       );
       const fullNames = new Set(
-        toolNames.map((name) => (name.startsWith("mcp__") ? name : `mcp__clack__${name}`)),
+        toolNames.map((name) => (name.startsWith("mcp__") ? name : coreToolFullName(name))),
       );
       for (const required of spec.requiredTools ?? []) {
         if (!fullNames.has(required)) problems.push(`${spec.specKey}: missing ${required}`);
@@ -176,7 +177,7 @@ describe("bundled plugin cron specs — tool assembly at their tier", () => {
       ).toolNames.filter((name) => !name.startsWith("mcp__"));
       for (const core of systemTools) {
         const named = new RegExp(`\\b${core}\\b`).test(spec.prompt);
-        if (named && !fullNames.has(`mcp__clack__${core}`)) {
+        if (named && !fullNames.has(coreToolFullName(core))) {
           problems.push(`${spec.specKey}: prompt names ${core}, absent at its tier`);
         }
       }

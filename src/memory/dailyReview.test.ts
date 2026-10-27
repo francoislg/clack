@@ -26,6 +26,7 @@ describe("reconcileMemoryReviewCron", () => {
     expect(params.createdBy).toBeNull();
     expect(params.cronExpression).toBe("0 0 * * *");
     expect(params.submitResponseMode).toBe("skipped");
+    expect(params.attachedTopics).toEqual(["clack:history"]);
   });
 
   it("updates the existing review cron instead of duplicating it", async () => {
@@ -36,5 +37,6 @@ describe("reconcileMemoryReviewCron", () => {
     expect(createJob).not.toHaveBeenCalled();
     expect(updateJob).toHaveBeenCalledTimes(1);
     expect(updateJob.mock.calls[0][0]).toBe("job-1");
+    expect(updateJob.mock.calls[0][1].attachedTopics).toEqual(["clack:history"]);
   });
 });

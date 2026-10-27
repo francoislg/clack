@@ -3,7 +3,9 @@
 ## Purpose
 
 Allow cron jobs to declare an explicit `submitResponseMode` that overrides auto-derivation of skip-response availability, constraining the schema to `{ skip_response: true }` for "skipped" mode and enabling tool-produced deliverables without competing `submit_response` confirmation messages.
+
 ## Requirements
+
 ### Requirement: submitResponseMode Field on Cron Jobs
 
 The `CronJob` data model SHALL accept an optional `submitResponseMode` field with values `"always"`, `"optional"`, `"optional-post-to"`, or `"skipped"`. When the field is unset, the auto-derivation rules defined by the `skip-response` capability (allowSkip derived from triggerType + skipConditions) SHALL apply unchanged.
@@ -185,8 +187,8 @@ The existing `requiredTools` gate on `submit_response` SHALL fire BEFORE the ski
 
 #### Scenario: Skipped run with unsatisfied requiredTools is rejected
 
-- **GIVEN** an active run with `submitResponseMode: "skipped"` AND `requiredTools: ["mcp__trivia__post_questions"]`
-- **AND** `mcp__trivia__post_questions` has NOT been called during this run
+- **GIVEN** an active run with `submitResponseMode: "skipped"` AND `requiredTools: ["mcp__trivia_rounds__post_questions"]`
+- **AND** `mcp__trivia_rounds__post_questions` has NOT been called during this run
 - **WHEN** Claude calls `submit_response({ skip_response: true })`
 - **THEN** the gate returns the missing-tools error
 - **AND** the run is NOT marked as skipped
@@ -194,8 +196,8 @@ The existing `requiredTools` gate on `submit_response` SHALL fire BEFORE the ski
 
 #### Scenario: Skipped run with satisfied requiredTools succeeds
 
-- **GIVEN** an active run with `submitResponseMode: "skipped"` AND `requiredTools: ["mcp__trivia__post_questions"]`
-- **AND** `mcp__trivia__post_questions` HAS been called at least once
+- **GIVEN** an active run with `submitResponseMode: "skipped"` AND `requiredTools: ["mcp__trivia_rounds__post_questions"]`
+- **AND** `mcp__trivia_rounds__post_questions` HAS been called at least once
 - **WHEN** Claude calls `submit_response({ skip_response: true })`
 - **THEN** the gate passes
 - **AND** the skip branch executes
@@ -367,4 +369,3 @@ In `"optional-post-to"` mode the handler SHALL resolve each call to exactly one 
 - **GIVEN** an active run with `submitResponseMode === "optional-post-to"`
 - **WHEN** Claude calls `submit_response({})`
 - **THEN** the handler calls `recordError` and returns a hard error to Claude
-

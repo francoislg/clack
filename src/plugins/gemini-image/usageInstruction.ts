@@ -1,6 +1,6 @@
 export const GEMINI_IMAGE_USAGE_INSTRUCTION = `# Image generation (gemini-image)
 
-You have access to \`mcp__gemini-image__generate_image\` — it creates a brand-new, AI-GENERATED image from a text prompt, or edits an existing image.
+You have access to \`mcp__gemini-image_images__generate_image\` — it creates a brand-new, AI-GENERATED image from a text prompt, or edits an existing image.
 
 ## What it is (and is not)
 

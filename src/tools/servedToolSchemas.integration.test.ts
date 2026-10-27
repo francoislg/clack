@@ -20,7 +20,22 @@ import type { SessionContext } from "../sessions.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { buildQueryContext, buildWorkerContext, type BuildQueryContextParams } from "./context.js";
 import { buildClackTools } from "./server.js";
-import { collectToolServers, findUnlistableToolServers } from "./servedToolsCheck.js";
+import {
+  BASELINE_INSTRUCTIONS_BUDGET_BYTES,
+  budgetReport,
+  describeFinding,
+  INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES,
+  INLINE_SCHEMA_TOTAL_BUDGET_BYTES,
+  measureBaselineInstructions,
+  measureInlineSchemas,
+  type Measurement,
+} from "./inlineBudget.js";
+import { collectBaselineInstructionFiles, collectInlineToolSchemas } from "./inlineBudgetCheck.js";
+import {
+  collectToolServers,
+  findUnlistableToolServers,
+  listServedTools,
+} from "./servedToolsCheck.js";
 import {
   argsFromSchema,
   schemaNode,
@@ -89,13 +104,13 @@ const GATED_SENTINELS = [
   "clack/attach_integration",
   "clack/load_skill",
   "clack/switch_delivery_context",
-  "clack/start_investigation",
-  "clack/edit_canvas",
-  "clack/delete_list_items",
-  "clack/create_scheduled_message",
-  "clack/propose_skill_create",
+  "clack_investigations/start_investigation",
+  "clack_slack-files/edit_canvas",
+  "clack_slack-files/delete_list_items",
+  "clack_scheduling/create_scheduled_message",
+  "clack_skills-authoring/propose_skill_create",
   "clack/run_test",
-  "trivia/check_season_status",
+  "trivia_management/check_season_status",
   "trivia_management/upsert_season",
 ];
 
@@ -159,7 +174,15 @@ function isolatedSdkDeps(): Partial<ClackSdkDeps> {
   };
 }
 
+/** Full names of every loaded plugin's cron tool groups, pre-attached as their cron fires do. */
+function cronGroupNames(): string[] {
+  return getLoadedPlugins().results.flatMap((plugin) =>
+    plugin.mcpServers.filter((spec) => spec.kind === "cron").map((spec) => spec.fullName),
+  );
+}
+
 function buildEveryToolset(config: Config): void {
+  const cronGroups = cronGroupNames();
   const slackClient = createSlackClientMock();
   const deliver = vi.fn<DeliverFn>();
   const deliveryControl: DeliveryControl = { switchTo: vi.fn<DeliveryControl["switchTo"]>() };
@@ -183,7 +206,7 @@ function buildEveryToolset(config: Config): void {
             skipConditions:
               triggerType === "scheduled" ? "nothing new since the last run" : undefined,
             allowMultiMessage: triggerType === "scheduled",
-            preAttachedTopics: [],
+            preAttachedTopics: cronGroups,
             mcpManager: new McpServerManager({}, {}),
             skillsManager: new SkillsManager(new Map(), {}),
             connectionAccess: everyConnectionFeatureAccess("U_TEST", getLoadedPlugins().results),
@@ -208,6 +231,40 @@ function buildEveryToolset(config: Config): void {
       }),
     );
   }
+}
+
+/** The inline servers (`clack`, each plugin's inline server) of one owner turn per trigger. */
+async function inlineMeasurementsByTrigger(config: Config): Promise<Map<TriggerType, Measurement>> {
+  const slackClient = createSlackClientMock();
+  const measurements = new Map<TriggerType, Measurement>();
+  for (const triggerType of TRIGGERS) {
+    const built = buildClackTools(
+      buildQueryContext({
+        userId: "U_TEST",
+        role: "owner",
+        session: sessionFor(triggerType),
+        config,
+        changesWorkflowEnabled: true,
+        cronUserSchedules: true,
+        slackClient,
+        actionToken: "action-token",
+        deliver: vi.fn<DeliverFn>(),
+        deliveryControl: { switchTo: vi.fn<DeliveryControl["switchTo"]>() },
+        skipConditions: triggerType === "scheduled" ? "nothing new since the last run" : undefined,
+        allowMultiMessage: triggerType === "scheduled",
+        preAttachedTopics: [],
+        mcpManager: new McpServerManager({}, {}),
+        skillsManager: new SkillsManager(new Map(), {}),
+        connectionAccess: everyConnectionFeatureAccess("U_TEST", getLoadedPlugins().results),
+      }),
+    );
+    const servers = Object.entries(built.mcpServers).map(([name, server]) => ({ name, server }));
+    measurements.set(
+      triggerType,
+      measureInlineSchemas(await collectInlineToolSchemas(servers, listServedTools)),
+    );
+  }
+  return measurements;
 }
 
 /** `<server>/<tool>` for every tool the plugins registered, keyed by served server name. */
@@ -359,6 +416,34 @@ describe("served MCP tool schemas", () => {
       registeredPluginTools(plugins).filter((tool) => !reached.has(tool)),
       [],
     );
+  });
+
+  it("keeps every owner turn's inline tool schemas within the inline budget", async () => {
+    const overruns: string[] = [];
+    for (const [trigger, measurement] of await inlineMeasurementsByTrigger(allGatesConfig())) {
+      assert.ok(measurement.entries.length > 0, `${trigger}: no inline tool measured`);
+      const findings = budgetReport(
+        measurement,
+        { total: INLINE_SCHEMA_TOTAL_BUDGET_BYTES, perEntry: INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES },
+        "inline",
+      );
+      overruns.push(...findings.map((finding) => `${trigger}: ${describeFinding(finding)}`));
+    }
+    assert.deepEqual(overruns, []);
+  });
+
+  it("keeps the owner's baseline instructions within the baseline budget", () => {
+    const files = collectBaselineInstructionFiles(allGatesConfig());
+    assert.ok(
+      files.some((file) => file.owner !== "clack"),
+      "no plugin baseline file measured",
+    );
+    const findings = budgetReport(
+      measureBaselineInstructions(files),
+      { total: BASELINE_INSTRUCTIONS_BUDGET_BYTES },
+      "baseline",
+    );
+    assert.deepEqual(findings.map(describeFinding), []);
   });
 
   it.each<ArgsMode>(["minimal", "full"])(

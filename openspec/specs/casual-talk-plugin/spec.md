@@ -12,7 +12,7 @@ The `casual-talk` plugin SHALL be registered alongside existing Clack plugins (`
 
 - **GIVEN** `sdk.capabilities.crons === true`
 - **WHEN** the casual-talk plugin's init runs
-- **THEN** it registers its dictionary, persona topic instruction, on-demand management server, admin tools, and reconciles its cron spec
+- **THEN** it registers its dictionary, persona plugin instruction, the `casual-talk:engagement` and `casual-talk:management` on-demand groups, the admin tools on the management group, and reconciles its cron spec
 - **AND** the plugin's `errors` array is empty
 
 #### Scenario: Plugin refuses to load when crons are disabled
@@ -141,7 +141,7 @@ The plugin SHALL produce exactly one `CronJobSpec` and reconcile it via `sdk.rec
 - **WHEN** the plugin runs reconciliation
 - **THEN** exactly one cron spec is reconciled
 - **AND** the spec's `channel` field is omitted
-- **AND** the spec's `attachedTopics` is `["casual-talk"]`
+- **AND** the spec's `attachedTopics` is `["giphy:gifs", "tenor-gif:gifs", "gemini-image:images"]` and does not name `casual-talk`, whose plugin topic every fire loads implicitly
 - **AND** the spec's `submitResponseMode` is `"optional-post-to"`
 - **AND** the spec's `requiredTools` includes `mcp__clack__random_roll`
 
@@ -154,13 +154,14 @@ The plugin SHALL produce exactly one `CronJobSpec` and reconcile it via `sdk.rec
 
 ### Requirement: Chatter Spec Fields
 
-The chatter spec SHALL set `specKey: "chatter"`, `cronExpression` from the cron-expression builder, `timezone` from `workHours.tz`, `submitResponseMode: "optional-post-to"`, `requiredTools: ["mcp__clack__random_roll"]`, `attachedTopics: ["casual-talk"]` (the persona only), `prompt` (the assembled prompt, see "Prompt Assembly"), and `name` (a short human-readable label, e.g., `"Casual chatter"`).
+The chatter spec SHALL set `specKey: "chatter"`, `cronExpression` from the cron-expression builder, `timezone` from `workHours.tz`, `submitResponseMode: "optional-post-to"`, `requiredTools: ["mcp__clack__random_roll"]`, `attachedTopics: ["giphy:gifs", "tenor-gif:gifs", "gemini-image:images"]`, `prompt` (see "Prompt Assembly"), and `name` (e.g., `"Casual chatter"`).
 
 #### Scenario: response-rendering is attached at hit time
 
 - **WHEN** the chatter spec is built
 - **THEN** its `attachedTopics` does NOT include `response-rendering`
 - **AND** `response-rendering` is attached at hit time per the prompt's on-hit directive
+- **AND** its `attachedTopics` does NOT include `casual-talk`, since the persona loads as the implicit plugin topic of every casual-talk fire
 
 ### Requirement: Chatter Spec Delivers Through optional-post-to
 
@@ -275,34 +276,34 @@ The prompt SHALL instruct Claude to call `random_roll` with `min: 1, max: N, cou
 
 ### Requirement: Persona Topic Instruction (Admin-Overridable)
 
-The plugin SHALL register a topic instruction at topic `"casual-talk"` for role `"user"`, filename `"persona"`, with the persona content described in the proposal. The cron spec's `attachedTopics: ["casual-talk"]` SHALL ensure the persona is loaded for every fire. Admins MAY override the content by placing a file at `data/configuration/user/topics/casual-talk/casual-talk__persona.md`.
+The plugin SHALL register the persona as a plugin instruction for role `"user"`, filename `"persona"`, so it loads with the implicit `casual-talk` plugin topic on every casual-talk fire and whenever a casual-talk group loads. Admins MAY override the content at `data/configuration/user/topics/casual-talk/casual-talk__persona.md`.
 
 #### Scenario: Persona is registered at plugin load
 
 - **WHEN** the plugin initializes
-- **THEN** `sdk.addTopicInstruction("user", "casual-talk", "persona", PERSONA_CONTENT)` is called exactly once
+- **THEN** `sdk.addPluginInstruction("user", "persona", PERSONA_CONTENT)` is called exactly once
 
 #### Scenario: Admin override replaces the persona content
 
 - **GIVEN** a file exists at `data/configuration/user/topics/casual-talk/casual-talk__persona.md`
-- **WHEN** the cron job fires (with `attachedTopics: ["casual-talk"]`)
+- **WHEN** the cron job fires (its spec does not list `casual-talk` in `attachedTopics`)
 - **THEN** the system prompt includes the override file's content
 - **AND** the plugin's `PERSONA_CONTENT` is NOT included (standard topic-override semantics)
 
 ### Requirement: Admin MCP Management Server
 
-The plugin SHALL declare an on-demand MCP server `casual-talk:management` via `sdk.registerMcpServer("management", { autoload: false, description: ... })`. All config-mutation tools SHALL be bound to this server and SHALL have `minRole: "admin"`. Tools become available only after Claude calls `attach_integration("casual-talk:management")`.
+The plugin SHALL declare an on-demand group `casual-talk:management` via `sdk.registerToolGroup("management", { description })`. All config-mutation tools SHALL be bound to it with `minRole: "admin"`, and become available only after Claude calls `attach_integration("casual-talk:management")`.
 
 #### Scenario: Management server is registered as on-demand
 
 - **WHEN** the plugin initializes
-- **THEN** the management server is registered with `autoload: false`
-- **AND** the server's description summarizes "Manage casual-talk channels, topics, and chattiness"
+- **THEN** the management group is registered through `sdk.registerToolGroup`, with kind `"onDemand"`
+- **AND** the group's description summarizes "Manage casual-talk channels, topics, and chattiness"
 
 #### Scenario: Admin tools are bound to the management server, not the default
 
 - **WHEN** the plugin registers its tools
-- **THEN** all config-mutation tools are bound via the `management` handle (not via `sdk.registerTool` shorthand)
+- **THEN** all config-mutation tools are bound via the `management` handle's `registerTool` (not via `sdk.registerInlineTool`)
 - **AND** their MCP names live at `mcp__casual-talk_management__*` (not `mcp__casual-talk__*`)
 
 ### Requirement: Admin Tool — `set_casual_talk_config`
@@ -619,7 +620,7 @@ The casual-talk plugin SHALL set `jitterMinutes` on its `chatter` `CronJobSpec` 
 
 ### Requirement: Engagement Topic (`casual-talk:engagement`)
 
-The plugin SHALL register an on-demand server named `engagement` (`sdk.registerMcpServer("engagement", { autoload: false, description })`) with NO tools bound, and SHALL bind the engagement instructions to it via the handle's `addTopicInstruction("user", ...)` — making `casual-talk:engagement` an attachable instructions-only catalog entry whose content is static (non-config-derived) guidance.
+The plugin SHALL register an on-demand group `engagement` (`sdk.registerToolGroup("engagement", { description })`) with NO tools bound, and SHALL bind the engagement instructions to it via the handle's `addInstruction("user", ...)`, making `casual-talk:engagement` an attachable instructions-only catalog entry whose content is static (non-config-derived) guidance.
 
 #### Scenario: Engagement content covers triage, reacting, and posting
 
@@ -631,7 +632,7 @@ The plugin SHALL register an on-demand server named `engagement` (`sdk.registerM
 #### Scenario: Persona constraints stay in the persona topic
 
 - **WHEN** the engagement topic content is registered
-- **THEN** it does not restate the persona constraints, which live in the pre-attached `casual-talk` persona topic (loaded on every fire)
+- **THEN** it does not restate the persona constraints, which live in the persona plugin instruction (the implicit `casual-talk` topic, loaded on every fire)
 - **AND** it carries only the reaction-scoped extension of the persona's never-reveal rule
 
 #### Scenario: Config-derived content stays in the prompt
@@ -648,15 +649,15 @@ The plugin SHALL register an on-demand server named `engagement` (`sdk.registerM
 
 #### Scenario: Admins override the engagement content
 
-- **WHEN** an admin places override content at the standard plugin-topic override path (`data/configuration/user/topics/casual-talk:engagement/`)
+- **WHEN** an admin places override content at the group's topic override path (`data/configuration/user/topics/casual-talk:engagement/`)
 - **THEN** that content overrides the shipped engagement content
 
 #### Scenario: Attach resolves instructions-only
 
 - **GIVEN** the plugin is loaded
 - **WHEN** Claude calls `attach_integration("casual-talk:engagement")`
-- **THEN** the attach succeeds with the `instructions_only` outcome (no MCP server config, no tools)
-- **AND** the tool result contains the engagement instructions (triage, reacting incl. lore index + observe-and-distill, posting/termination — persona constraints stay in the pre-attached persona topic)
+- **THEN** the attach succeeds with the `instructions_only` outcome (no tools)
+- **AND** the tool result contains the engagement instructions (triage, reacting incl. lore index + observe-and-distill, posting/termination — persona constraints stay in the implicit `casual-talk` plugin topic)
 
 #### Scenario: Topic content is static
 

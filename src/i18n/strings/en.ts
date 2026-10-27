@@ -478,6 +478,15 @@ export const en = {
     "Stdio MCP servers get only the allowlisted environment plus their own `env` from mcp.json. Add any variable a server needs to its `env` entry.",
   "tools.unlistable.dm_footer":
     "A tool input schema on each server can't be converted for Claude, which hides every tool on that server. The cause is in code (often a `z.record` or `.default()` in a tool schema) — it needs a fix and a deploy.",
+  "tools.inline_budget.dm_title":
+    ":warning: {count} context budget(s) exceeded — every session loads this before its first message",
+  "tools.inline_budget.dm_entry":
+    "• {subject}: {measured} KB, budget {budget} KB. Largest: {largest}",
+  "tools.inline_budget.subject_inline_total": "Inline tool schemas (total)",
+  "tools.inline_budget.subject_inline_tool": "One inline tool",
+  "tools.inline_budget.subject_baseline_total": "Baseline instructions (total)",
+  "tools.inline_budget.dm_footer":
+    "Move large tools into an on-demand tool group (`registerToolGroup`) and long text into a plugin or group instruction, so sessions load them only when needed.",
 
   // ─── Missing bot token scope owner DM ──────────────────────────────
   "scopes.missing.dm_title":

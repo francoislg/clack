@@ -1,7 +1,7 @@
 /**
  * Default cheating-detection instruction shipped with the Trivia plugin.
  *
- * Loaded into every session via `sdk.addInstruction("user", "trivia-check", …)`.
+ * Loaded into every session via `sdk.addInlineInstruction("user", "trivia-check", …)`.
  * Admins may override the content by placing a file at
  * `data/configuration/user/trivia-check.md` — the cascading config resolver
  * will prefer the override over this shipped default.
@@ -34,12 +34,14 @@ export const FOLLOW_UP_GUIDANCE = `# Trivia follow-ups after a reveal
 
 Once a trivia question is revealed, players may contest how it was scored, ask how other players answered, or ask an admin to fix a result. These rules govern those follow-ups wherever they happen: in the question's thread, a DM, or a mention.
 
+The admin tools these rules name (\`get_question_history\`, \`override_answer\`, \`settle_question\`, \`compute_answers\`, \`refresh_question_cards\`) live in the \`trivia:management\` integration. When a follow-up needs one of them, call \`attach_integration("trivia:management")\` first; they are available from your next turn. If the attach is refused, the requester is not a trivia admin: treat the tools as not available.
+
 ## Contests: weigh the contest, don't defend the verdict
 
 When a player disputes how a revealed question was scored ("I'm contesting", "why did you refuse my answer?", "that should count"), the reveal-time verdict is one judgment, not the only valid one. Contesting a revealed verdict is never cheating: do not call \`save_cheating\` for it.
 
 1. Re-check the contested answer against the question exactly as it was posted. For a freeform question stamped \`judgeLeniency: "evaluate"\`, an answer is correct when it satisfies EVERY clue as stated, even off the answer key; under the other presets, ask whether it is the expected answer expressed differently. For a boolean or choice question there is no judge to second-guess: the question is whether the answer key itself is factually right and whether the wording allowed another reading. Consider how players actually saw the question in Slack.
-2. Ground what you say in the record. When \`get_question_history\` is available, read the row's \`judgeReason\` and \`judgeExplanation\` and the question's \`gradingNotes\`. Never invent the judge's grounds or cite a rule, note, or leniency setting that isn't in the record. When there is no explanation, reason from the question and its answer key only, and say that is what you are basing it on.
+2. Ground what you say in the record. When \`get_question_history\` is available (after attaching \`trivia:management\`), read the row's \`judgeReason\` and \`judgeExplanation\` and the question's \`gradingNotes\`. Never invent the judge's grounds or cite a rule, note, or leniency setting that isn't in the record. When there is no explanation, reason from the question and its answer key only, and say that is what you are basing it on.
 3. If the player has a valid point, say so plainly ("You're right: …"). Don't hide behind "the judge decided" or "the intended answer was X": the intended answer is what the question meant, not proof that another answer fails.
 4. Evaluate every turn fresh. Each time a player replies, re-read the question and every argument made so far as if you were hearing the contest for the first time. Do not anchor on your own earlier replies in the thread, and do not answer by restating your verdict ("X stands"). When a new argument comes in (another reading of a clue, how the question displayed in Slack, a source), test it on its merits and change your mind when it holds. If you still disagree, say specifically which clue fails and why. Repeating an argument neither strengthens nor weakens it.
 5. How many players typed an answer decides nothing: it is neither a reason to accept the answer nor a reason to reject it. Weigh the answer against the question.
@@ -50,12 +52,12 @@ Who answered what on a revealed question is private, in every \`revealResponses\
 
 - Talk about other players' answers in counts only. "Did someone answer 'believe'?" gets "Yes, 2 people did." Never name the players behind an answer, and never tie a typed answer to a named player.
 - The requester's own answer is theirs: you may discuss it with them.
-- Names only on an explicit admin request: when \`get_question_history\` is among your tools and the requester explicitly asks which players typed an answer, you may name them. Otherwise answer with a count, even when someone asks for names.
+- Names only on an explicit admin request: when \`get_question_history\` is among your tools (after attaching \`trivia:management\`) and the requester explicitly asks which players typed an answer, you may name them. Otherwise answer with a count, even when someone asks for names.
 - When you confirm a correction, say how many answers changed ("3 answers are now marked correct"), never whose.
 
 ## Corrections: who can change a result
 
-- When \`override_answer\` is among your tools, the requester is a trivia admin. When they contest a verdict, give your assessment and offer the correction whether or not you agree: \`override_answer\` for each affected freeform verdict (including the other players who typed the same answer), \`settle_question\` when a boolean or choice answer key itself is wrong, following the admin override sequence. They don't need to say "as admin" first. Apply the correction only after they confirm.
+- When \`override_answer\` is among your tools after attaching \`trivia:management\`, the requester is a trivia admin. When they contest a verdict, give your assessment and offer the correction whether or not you agree: \`override_answer\` for each affected freeform verdict (including the other players who typed the same answer), \`settle_question\` when a boolean or choice answer key itself is wrong, following the admin override sequence. They don't need to say "as admin" first. Apply the correction only after they confirm.
 - When those tools are not available, say whether you think the player is right, and that a trivia admin can override the result.`;
 
 const BASE_TRIVIA_CHECK_INSTRUCTION = `# Trivia cheating detection
@@ -199,7 +201,7 @@ When an admin wants a game to **stop by itself after its current run** (a finite
 
 When an admin asks to **remove a game entirely**: \`delete_game(name)\`. The data directory stays under \`data/plugins/trivia/games/<name>/\` until you delete it manually (no MCP tool deletes per-game data).
 
-When an admin asks **which trivia games exist** or **what's running where**: call \`list_games\` (always available to members+; no integration needed). Pass \`includeDisabled: true\` to also surface paused games. The response includes \`name\`, \`channel\`, \`timezone\`, \`enabled\`, \`questionCron\`, \`revealCron\`, optional \`prepCron\`, and \`axisOverrides\` per game, plus \`workspaceDefaults\` for the workspace tier.
+When an admin asks **which trivia games exist** or **what's running where**: call \`list_games\` (available to members+ through \`trivia:play\`, and to admins through \`trivia:management\`). Pass \`includeDisabled: true\` to also surface paused games. The response includes \`name\`, \`channel\`, \`timezone\`, \`enabled\`, \`questionCron\`, \`revealCron\`, optional \`prepCron\`, and \`axisOverrides\` per game, plus \`workspaceDefaults\` for the workspace tier.
 
 **Optional pre-staging schedule (\`prepCron\`).** A game may opt in to PRE-STAGING by setting a third cron expression that fires before \`questionCron\`. When set, the plugin emits a channelless \`<name>:prep\` cron that generates and saves questions WITHOUT posting; the question cron then picks the oldest staged question per slot, falling back to inline-gen for any missing slot. When absent, the question cron generates AND posts in a single run (the legacy behavior — observable behavior unchanged for any existing game without \`prepCron\`). See the trivia management instruction for the derivation conventions Claude should use when proposing a \`prepCron\` value.
 
@@ -284,7 +286,8 @@ When an admin asks to **undo an invalidation / bring a dropped question back** (
 5. \`refresh_question_cards(game, questionIds: [questionId])\` — repaints the card with the corrected results footer. \`compute_answers\`'s \`refreshHint\` is this exact call.
 `;
 
-const SEASONS_ADMIN_ADDENDUM = `
+/** Admin season-management guidance, on the `trivia:management` group when seasons are enabled. */
+export const SEASONS_ADMIN_ADDENDUM = `
 ## Admin: managing seasons on the timeline
 
 Seasons are enabled for this deployment. Seasons live on a single timeline (\`seasons.json\`) where each entry has a slug, startedAt, expectedEndAt, optional endedAt, and an OPTIONAL categories pool. "Current" is whichever entry's window contains \`now\`. No two seasons may overlap, but multiple future seasons can be queued simultaneously, refined as the date approaches, and even renamed (delete + re-create) while they're still in the future.
@@ -389,17 +392,9 @@ When a season's last reveal fires AND no future season is queued, the trivia plu
 To **carry a theme forward** — i.e. you want next month's season to keep this month's themed categories (or otherwise look different from the inherited default) — stage a future season explicitly via \`upsert_season(newSlug, { startedAt: <future>, expectedEndAt: ..., categories: [...], format?: {...} })\` BEFORE the current season's last fire. Staged future seasons are honored as-is; the auto-continuation only kicks in when there's nothing queued.
 `;
 
-export function getTriviaCheckInstruction(seasonsEnabled: boolean): string {
-  const cheating = seasonsEnabled
-    ? BASE_TRIVIA_CHECK_INSTRUCTION + SEASONS_ADMIN_ADDENDUM
-    : BASE_TRIVIA_CHECK_INSTRUCTION;
-  return `${cheating}
+export const TRIVIA_CHECK_INSTRUCTION = `${BASE_TRIVIA_CHECK_INSTRUCTION}
 ${FOLLOW_UP_GUIDANCE}
 `;
-}
-
-/** Backward-compatible export for callers that don't yet know about seasons. */
-export const TRIVIA_CHECK_INSTRUCTION = getTriviaCheckInstruction(false);
 
 /**
  * Catalog description for the `trivia:management` integration. Enumerates every gated
@@ -410,13 +405,33 @@ export function getTriviaManagementDescription(seasonsEnabled: boolean): string 
   const tools = [
     "upsert_game",
     "delete_game",
-    "unlock_questions",
     "set_workspace_config",
     ...(seasonsEnabled ? ["upsert_season", "delete_season"] : []),
     "add_categories",
     "remove_categories",
+    "override_answer",
+    "override_question",
+    "settle_question",
+    "remove_cheat",
+    "end_season",
+    ...(seasonsEnabled ? ["check_season_status", "list_seasons"] : []),
+    "get_question_history",
+    "get_ideas",
+    "save_question",
+    "post_questions",
+    "compute_answers",
+    "set_reveal_narrative",
+    "refresh_question_cards",
+    "unlock_questions",
+    "list_games",
   ];
-  return `Manage trivia games, seasons, categories, and workspace-tier defaults. Admin only. Attach when the user wants to add/remove/configure trivia games or seasons, manage the category pool, or change workspace-wide trivia defaults. Tools: ${tools.join(", ")}.`;
+  return `Manage trivia games, seasons, categories, and workspace-tier defaults, and correct past questions and answers. Admin only. Attach when the user wants to add/remove/configure trivia games or seasons, manage the category pool, change workspace-wide trivia defaults, fix a verdict or an answer key, drop a cheat flag, reclass a question, replace or add a question in a live batch, reprocess a revealed batch, reopen voting, or roll a season over. Tools: ${tools.join(", ")}.`;
+}
+
+/** Catalog description of the `trivia:play` group. */
+export function getTriviaPlayDescription(): string {
+  const tools = ["list_games", "retrieve_scores", "find_previous_questions", "explain_cascade"];
+  return `Answer player questions about trivia: the games and their schedules, the scores and leaderboard, past questions, and why a question was configured the way it was. Tools: ${tools.join(", ")}.`;
 }
 
 /** Topic-scoped admin instruction loaded when `trivia:management` is attached. */

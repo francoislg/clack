@@ -546,16 +546,16 @@ export interface PluginToolTurnInput {
   preAttachedTopics: readonly string[];
 }
 
-/** Whether an on-demand plugin server is loaded at session start for this turn. */
+/**
+ * Whether a plugin group's server is loaded at session start for this turn: an on-demand group
+ * when attached to the session or pre-attached, a cron group only when pre-attached.
+ */
 export function pluginServerLoadedAtStart(
   spec: PluginMcpServerSpec,
   input: Pick<PluginToolTurnInput, "attachedIntegrations" | "preAttachedTopics">,
 ): boolean {
-  return (
-    spec.autoload ||
-    input.attachedIntegrations.includes(spec.fullName) ||
-    input.preAttachedTopics.includes(spec.fullName)
-  );
+  if (input.preAttachedTopics.includes(spec.fullName)) return true;
+  return spec.kind === "onDemand" && input.attachedIntegrations.includes(spec.fullName);
 }
 
 /**

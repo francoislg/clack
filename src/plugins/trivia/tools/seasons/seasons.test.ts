@@ -30,7 +30,10 @@ import { buildProcessRevealInstructions } from "../../prompts/scheduledPrompts.j
 
 // Reveal prompt is now a builder; EN-fallback render (no `setTriviaT`) for structural assertions.
 const PROCESS_REVEAL_INSTRUCTIONS = buildProcessRevealInstructions();
-import { getTriviaCheckInstruction } from "../../prompts/triviaCheckInstruction.js";
+import {
+  SEASONS_ADMIN_ADDENDUM,
+  TRIVIA_CHECK_INSTRUCTION,
+} from "../../prompts/triviaCheckInstruction.js";
 import type { SeasonEntry } from "../../core/types.js";
 
 vi.mock("../../domain/seasonStatus.js", async (importOriginal) => {
@@ -1872,34 +1875,27 @@ describe("scheduled prompt variants", () => {
 });
 
 // =============================================================================
-// trivia-check addendum
+// seasons admin addendum
 // =============================================================================
 
-describe("trivia-check instruction variants", () => {
-  it("disabled variant has no admin addendum", () => {
-    const off = getTriviaCheckInstruction(false);
-    assert.ok(!off.includes("upsert_season"));
-    assert.ok(!off.includes("delete_season"));
+describe("seasons admin addendum", () => {
+  it("references upsert_season and delete_season (not the rollover tool)", () => {
+    assert.ok(SEASONS_ADMIN_ADDENDUM.includes("upsert_season"));
+    assert.ok(SEASONS_ADMIN_ADDENDUM.includes("delete_season"));
+    assert.ok(!SEASONS_ADMIN_ADDENDUM.includes("start_new_season"));
+    assert.ok(!SEASONS_ADMIN_ADDENDUM.includes("end_season"));
   });
 
-  it("enabled variant references upsert_season and delete_season (not the rollover tool)", () => {
-    const on = getTriviaCheckInstruction(true);
-    assert.ok(on.includes("upsert_season"));
-    assert.ok(on.includes("delete_season"));
-    assert.ok(!on.includes("start_new_season"));
-    assert.ok(!on.includes("end_season"));
+  it("documents per-season answersFormat management", () => {
+    assert.ok(SEASONS_ADMIN_ADDENDUM.includes("answersFormat"));
+    assert.match(SEASONS_ADMIN_ADDENDUM, /answer formats per season/i);
+    assert.match(SEASONS_ADMIN_ADDENDUM, /multiple-choice/i);
+    assert.match(SEASONS_ADMIN_ADDENDUM, /trivia\.choices/);
   });
 
-  it("enabled variant documents per-season answersFormat management", () => {
-    const on = getTriviaCheckInstruction(true);
-    assert.ok(on.includes("answersFormat"));
-    assert.match(on, /answer formats per season/i);
-    assert.match(on, /multiple-choice/i);
-    assert.match(on, /trivia\.choices/);
-  });
-
-  it("disabled variant does not mention answersFormat", () => {
-    const off = getTriviaCheckInstruction(false);
-    assert.ok(!off.includes("answersFormat"));
+  it("is not part of the trivia-check instruction", () => {
+    const check = TRIVIA_CHECK_INSTRUCTION;
+    assert.ok(!check.includes("upsert_season"));
+    assert.ok(!check.includes("answersFormat"));
   });
 });

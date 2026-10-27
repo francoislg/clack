@@ -7,12 +7,15 @@ export const braveImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     fr: { "label.find_image": "Recherche d'images Brave — {query}" },
   });
 
-  // Registered on the plugin's always-on default server, so the tool resolves to
-  // `mcp__brave-image-search__find_image` (the SDK keeps the hyphenated server name verbatim)
-  // and is available to trivia's scheduled-run prompt without an `attach_integration` step.
-  // Trivia discovers it by the tool's DESCRIPTION, not its name. Loads even when BRAVE_API_KEY is
+  // Registered on the on-demand `brave-image-search:search` group, so the tool resolves to
+  // `mcp__brave-image-search_search__find_image`; trivia's question and prep runs pre-attach the
+  // group. Trivia discovers it by the tool's DESCRIPTION, not its name. Loads even when BRAVE_API_KEY is
   // unset — the tool then returns `keyMissing` on every call so trivia's visual subflow silently moves on.
-  sdk.registerTool(
+  const search = sdk.registerToolGroup("search", {
+    description:
+      "Brave web image search (find_image): a trivia image source, the last-resort fallback for visual trivia questions no other image source covers.",
+  });
+  search.registerTool(
     "member",
     createFindImageTool(defaultFindImageDeps((key) => sdk.secrets.get(key))),
     sdk.t("label.find_image"),

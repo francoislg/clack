@@ -60,8 +60,9 @@ export function interpolateVariables(content: string, variables: Record<string, 
  * Build virtual defaults map from loaded plugins.
  *
  * Plugin instructions are keyed by their stored `filename` verbatim. Baseline entries
- * (registered via `sdk.addInstruction`) use plain `<plugin>__<file>.md` keys; topic entries
- * (registered via `sdk.addTopicInstruction`) use `topics/<topic>/<plugin>__<file>.md` keys.
+ * (registered via `sdk.addInlineInstruction`) use plain `<plugin>__<file>.md` keys; topic entries
+ * (registered via `sdk.addPluginInstruction` or a tool group's `addInstruction`) use
+ * `topics/<topic>/<plugin>__<file>.md` keys.
  * The cascading resolver routes the two key shapes to its baseline and topic resolution
  * paths respectively, so no per-shape filtering is needed here.
  */

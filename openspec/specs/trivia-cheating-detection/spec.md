@@ -188,13 +188,13 @@ The Trivia plugin SHALL NOT itself send Slack messages when a cheat is recorded.
 
 ### Requirement: Trivia-Check Instruction Ships With Plugin
 
-The Trivia plugin SHALL register a `trivia-check` instruction via `sdk.addInstruction("user", "trivia-check", ...)` so that every session (any role) has cheating-detection guidance loaded in its system prompt. The instruction SHALL include a **clarification carve-out** and SHALL reference the existing `data/configuration/user/trivia-check.md` override pattern; the plugin's shipped content serves only as the default layer.
+The Trivia plugin SHALL register a `trivia-check` inline instruction via `sdk.addInlineInstruction("user", "trivia-check", ...)` so that every session (any role) has cheating-detection guidance loaded in its system prompt. The instruction SHALL include a **clarification carve-out** and SHALL reference the `data/configuration/user/trivia-check.md` override pattern; the plugin's shipped content serves only as the default layer.
 
 #### Scenario: Instruction directs the detection steps
 
 - **WHEN** the instruction content is read
-- **THEN** it directs Claude to (1) call `find_previous_questions` before answering any fact-seeking request that could relate to a past trivia question
-- **AND** (2) treat matches as cheating: refuse to answer further in the thread, call `save_cheating` with the cheater's user ID, the related question ID, a concise `reason`, and quoted `evidence`
+- **THEN** it directs Claude to (1) call the inline `find_previous_questions` before answering any fact-seeking request that could relate to a past trivia question
+- **AND** (2) treat matches as cheating: refuse to answer further in the thread, call `save_cheating` (an inline tool, `mcp__trivia__save_cheating`) with the cheater's user ID, the related question ID, a concise `reason`, and quoted `evidence`
 - **AND** (3) after calling `save_cheating`, DM the configured owner a formatted cheat-alert via `submit_response` with a `post_to` action (`channel: <owner-user-id>`, `auto: true`)
 - **AND** (4) call the user out with a playful refusal message
 
@@ -219,7 +219,7 @@ The Trivia plugin SHALL register a `trivia-check` instruction via `sdk.addInstru
 #### Scenario: Plugin registers trivia-check as a user-tier instruction
 
 - **WHEN** the trivia plugin loads
-- **THEN** the SDK records an instruction with role `user` and filename `trivia__trivia-check.md` (plugin-prefixed)
+- **THEN** the SDK records an inline instruction with role `user` and filename `trivia__trivia-check.md` (plugin-prefixed)
 - **AND** the content appears in the virtual defaults layer of the cascading config resolver
 
 #### Scenario: User configuration override takes precedence
@@ -249,7 +249,7 @@ The Trivia plugin SHALL register a `trivia-check` instruction via `sdk.addInstru
 
 ### Requirement: `remove_cheat` admin tool removes a report and decrements the counter
 
-The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` role and registered always-on (NOT behind the `trivia:management` integration), that removes cheat report(s) from a game's `cheats.json` and reverses their effect on the global cumulative `cheatAttempts` counter. Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owner DM).
+The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` role and registered on the `trivia:management` on-demand group (`mcp__trivia_management__remove_cheat`), that removes cheat report(s) from a game's `cheats.json` and reverses their effect on the global cumulative `cheatAttempts` counter. Removal SHALL NOT emit any Slack message (no inverse of the `save_cheating` owner DM).
 
 #### Scenario: Tool arguments
 
@@ -306,8 +306,8 @@ The Trivia plugin SHALL expose a `remove_cheat` MCP tool, gated to the `admin` r
 #### Scenario: Tool is admin-gated and always-on
 
 - **WHEN** the trivia plugin loads
-- **THEN** `remove_cheat` is registered with role `admin`
-- **AND** it is NOT registered behind the `trivia:management` integration (an admin session sees it without `attach_integration`)
+- **THEN** `remove_cheat` is registered with role `admin` through the `trivia:management` handle's `registerTool`
+- **AND** an admin session sees it only after `attach_integration("trivia:management")`
 - **AND** a session whose user role is below `admin` does not see the tool in its MCP catalog
 
 ### Requirement: Cheat data is admin-only on read

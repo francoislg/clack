@@ -56,6 +56,7 @@ import {
   type TurnConnectionAccess,
 } from "../tools/pluginConnectionGate.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
+import { withPluginTopics } from "./pluginTopics.js";
 import { discoverEagerSkillPlugins, discoverSkillPluginInfo } from "../skillPlugins.js";
 import { prepareSkillsSession } from "./skillsManager.js";
 import { discoverUserSkills } from "../userSkills.js";
@@ -183,9 +184,10 @@ export interface AskClaudeOptions {
   /**
    * Topic names to pre-attach for this session. The system prompt resolver loads each topic's
    * `topics/<topic>/*.md` files (including plugin virtual defaults registered via
-   * `sdk.addTopicInstruction`) into the system prompt from the first turn — Claude does not
-   * need to call `attach_integration`. Threaded from the cron scheduler when the job's
-   * `attachedTopics` field is set. See the `plugin-topic-instructions` capability.
+   * `sdk.addPluginInstruction` or a tool group's `addInstruction`) into the system prompt from
+   * the first turn — Claude does not need to call `attach_integration`. Threaded from the cron
+   * scheduler when the job's `attachedTopics` field is set. See the `plugin-topic-instructions`
+   * capability.
    */
   preAttachedTopics?: string[];
   /** The turn's connection access, when the caller already resolved it. Resolved here otherwise. */
@@ -361,13 +363,27 @@ export async function buildQuerySetup(
     connectionAccess,
   });
   const clackTools = buildClackTools(toolCtx);
+  // Tool groups this turn's gates left empty are not offered in the catalog.
+  const turnRegistry = Object.fromEntries(
+    Object.entries(registryForTurn(mcpSetup.registry, connectionAccess.usableFeatures)).filter(
+      ([name]) => !mcpSetup.manager.isGroupUnavailable(name),
+    ),
+  );
 
-  const systemPrompt = buildSystemPrompt({ ...options, trackedMemoryKinds });
+  const systemPrompt = buildSystemPrompt({
+    ...options,
+    trackedMemoryKinds,
+    preAttachedTopics: withPluginTopics(
+      options?.preAttachedTopics ?? [],
+      new Set(getLoadedPlugins().results.map((p) => p.name)),
+      options?.pluginActor,
+    ),
+  });
   const omitSkillCatalogs = shouldOmitSkillCatalogs(session.triggerType, options?.pluginManagedJob);
   const buildUserPrompt = (conversationResume: { resumeId?: string; lastSeenThreadTs?: string }) =>
     buildPrompt(session, {
       ...options,
-      mcpRegistry: registryForTurn(mcpSetup.registry, connectionAccess.usableFeatures),
+      mcpRegistry: turnRegistry,
       connectionNotes: clackTools.connectionNotes,
       conversationResume,
       ...(omitSkillCatalogs

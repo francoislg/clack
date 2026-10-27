@@ -724,7 +724,7 @@ describe("SlackStreamer.stop", () => {
     streamer.handleEvent({
       type: "tool_start",
       taskId: "task-standalone",
-      toolName: "mcp__clack__propose_config_update",
+      toolName: "mcp__clack_admin__propose_config_update",
       toolArgs: { config: "test" },
     });
 

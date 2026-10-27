@@ -151,11 +151,11 @@ Image sources SHALL be external Clack plugins that expose MCP tools, each delive
 
 - **WHEN** an image-search plugin serves a request
 - **THEN** the plugin is responsible for its own HTTP fetching and byte download (every plugin is data-mode — see the return contract), rate limit / retry / backoff handling, license + attribution metadata extraction, and key configuration and key-missing handling
-- **AND** the trivia plugin neither knows the list of available image-search plugins nor routes between them; Claude inspects its tool list at runtime and picks the appropriate tool for the rolled category based on tool descriptions
+- **AND** the trivia plugin neither knows the list of available image-search plugins nor routes between them beyond its question and prep specs pre-attaching the four bundled `<plugin>:search` groups by name; Claude inspects its tool list at runtime and picks the appropriate tool for the rolled category based on tool descriptions
 
 #### Scenario: Image-search plugin returns a data-mode multimodal result
 
-- **GIVEN** a Commons image-search plugin is installed and exposes a `find_subject(query)` tool described as a trivia image source (resolved name `mcp__commons-image-search__find_subject`)
+- **GIVEN** a Commons image-search plugin is installed and exposes a `find_subject(query)` tool described as a trivia image source on its `commons-image-search:search` group (resolved name `mcp__commons-image-search_search__find_subject`)
 - **WHEN** Claude calls the tool with `query: "Eiffel Tower"`
 - **THEN** the tool downloads the upstream thumbnail and returns a multimodal result with an image content block `{ type: "image", data: "<base64>", mimeType: "image/jpeg" }` (bytes ≤ 5 MB) AND a text content block `{ source: "commons", subjectId: "wikidata:Q243", title: "Eiffel Tower", imageUrl: "https://upload.wikimedia.org/.../thumbnail.jpg", license: "CC-BY-SA 4.0", attribution: "...", format: "data" }`
 
@@ -190,9 +190,9 @@ The trivia visual-research subflow SHALL discover image sources by reading each 
 
 #### Scenario: Built-in tool names use the server name verbatim
 
-- **GIVEN** built-in plugins register under hyphenated server names
+- **GIVEN** built-in plugins register their image tools on a `search` group, whose server name is `<plugin>_search` with the hyphenated plugin name
 - **WHEN** their tools are exposed to Claude
-- **THEN** they resolve to e.g. `mcp__commons-image-search__find_subject` and `mcp__brave-image-search__find_image` — the Agent SDK uses the MCP server name verbatim, with no hyphen→underscore conversion
+- **THEN** they resolve to e.g. `mcp__commons-image-search_search__find_subject` and `mcp__brave-image-search_search__find_image` — the Agent SDK uses the MCP server name verbatim, with no hyphen→underscore conversion
 
 ### Requirement: Image-search tool argument contract
 

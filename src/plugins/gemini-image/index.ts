@@ -10,7 +10,11 @@ export const geminiImagePlugin: ClackPlugin = async (sdk: ClackSdk) => {
     en: { "label.generate_image": "Generating an image — {prompt}" },
     fr: { "label.generate_image": "Génération d'une image — {prompt}" },
   });
-  sdk.addInstruction("user", "usage", GEMINI_IMAGE_USAGE_INSTRUCTION);
+  const images = sdk.registerToolGroup("images", {
+    description:
+      "AI image generation (generate_image): use it when someone asks for an image to be made or for an uploaded image to be edited.",
+  });
+  images.addInstruction("user", "usage", GEMINI_IMAGE_USAGE_INSTRUCTION);
 
   const reloadModels = async () => {
     setModelMap(parseModelMap(await sdk.readFile(MODELS_FILENAME)));
@@ -22,7 +26,7 @@ export const geminiImagePlugin: ClackPlugin = async (sdk: ClackSdk) => {
     });
   });
 
-  sdk.registerTool(
+  images.registerTool(
     "member",
     createGenerateImageTool(
       defaultGenerateImageDeps(

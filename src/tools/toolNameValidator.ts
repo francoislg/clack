@@ -1,4 +1,10 @@
 import { getLoadedPlugins } from "../plugins-core/state.js";
+import {
+  CORE_TOOL_GROUPS,
+  coreGroupOfTool,
+  coreGroupServerName,
+  coreToolFullName,
+} from "./coreToolGroups.js";
 
 /**
  * Every clack core tool name the `tools.push(...)` blocks in `src/tools/server.ts` can
@@ -106,6 +112,11 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "submit_response",
 ] as const;
 
+/** Core tools served inline on the `clack` server: every core tool not in a core group. */
+const CLACK_INLINE_TOOL_NAMES: ReadonlySet<string> = new Set(
+  CLACK_CORE_TOOL_NAMES.filter((toolName) => coreGroupOfTool(toolName) === undefined),
+);
+
 export interface ToolNameValidationResult {
   valid: boolean;
   unrecognized: string[];
@@ -155,10 +166,26 @@ export function validateRequiredToolNames(requiredTools: string[]): ToolNameVali
     }
 
     if (parsed.server === "clack") {
-      if (!CLACK_CORE_TOOL_NAMES.includes(parsed.tool)) {
+      if (!CLACK_INLINE_TOOL_NAMES.has(parsed.tool)) {
+        unrecognized.push(name);
+        const groupKey = coreGroupOfTool(parsed.tool);
+        reasons.push(
+          groupKey === undefined
+            ? `"${name}" is not a known clack core tool. Check the spelling of "${parsed.tool}".`
+            : `"${name}" names a tool of the clack:${groupKey} group. Use "${coreToolFullName(parsed.tool)}".`,
+        );
+      }
+      continue;
+    }
+
+    const coreGroup = CORE_TOOL_GROUPS.find(
+      (group) => coreGroupServerName(group.key) === parsed.server,
+    );
+    if (coreGroup) {
+      if (!coreGroup.tools.includes(parsed.tool)) {
         unrecognized.push(name);
         reasons.push(
-          `"${name}" is not a known clack core tool. Check the spelling of "${parsed.tool}".`,
+          `"${name}" is not a tool of the clack:${coreGroup.key} group. Its tools: ${coreGroup.tools.join(", ")}.`,
         );
       }
       continue;

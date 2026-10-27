@@ -24,6 +24,8 @@ import {
   resolveConnectionServer as defaultResolveConnectionServer,
 } from "../../connections/mcpServers.js";
 import { getProvider as defaultGetProvider } from "../../connections/registry.js";
+import { getLoadedPlugins as defaultGetLoadedPlugins } from "../../plugins-core/state.js";
+import { withPluginTopics } from "../../claude/pluginTopics.js";
 
 /**
  * Append a single entry to the session's `mcpAttachHistory` and persist. Swallows errors
@@ -53,6 +55,7 @@ export interface AttachIntegrationDeps {
   connectionServerConfig: typeof defaultConnectionServerConfig;
   addPrivateAttachedServer: typeof defaultAddPrivateAttachedServer;
   getProvider: typeof defaultGetProvider;
+  getLoadedPlugins: typeof defaultGetLoadedPlugins;
 }
 
 export const defaultAttachIntegrationDeps: AttachIntegrationDeps = {
@@ -65,6 +68,7 @@ export const defaultAttachIntegrationDeps: AttachIntegrationDeps = {
   connectionServerConfig: defaultConnectionServerConfig,
   addPrivateAttachedServer: defaultAddPrivateAttachedServer,
   getProvider: defaultGetProvider,
+  getLoadedPlugins: defaultGetLoadedPlugins,
 };
 
 const TOOLS_NOTE = [
@@ -137,7 +141,7 @@ function createAttachRun(
   // already in the system prompt. Re-injecting them inflates the tool result
   // by ~30KB and starves the context window (autocompact thrash).
   // Plugin-registered topic instructions live in the in-memory virtual-defaults map,
-  // not on disk. Pass it through so `sdk.addTopicInstruction(...)` content actually
+  // not on disk. Pass it through so a tool group's `addInstruction(...)` content actually
   // resolves — without it, only on-disk overrides at `{role}/topics/<name>/*.md` are seen.
   const resolveInstructions = () =>
     deps.resolveTopicFiles(
@@ -160,11 +164,43 @@ function createAttachRun(
     return `Attached integration: ${name}. ${kindNote}\n\n${body}`;
   };
 
+  // The implicit topic of the plugin owning this on-demand group arrives with the plugin's
+  // first group: when it is not active yet it is recorded as attached and its instructions
+  // are returned as a suffix for the result text.
+  const pluginTopicSuffix = (): string => {
+    const plugins = deps.getLoadedPlugins().results;
+    const owner = plugins.find((p) =>
+      p.mcpServers.some((s) => s.kind === "onDemand" && s.fullName === name),
+    )?.name;
+    if (!owner) return "";
+    const active =
+      withPluginTopics(
+        ctx.preAttachedTopics ?? [],
+        new Set(plugins.map((p) => p.name)),
+        ctx.pluginActor,
+      ).includes(owner) ||
+      manager.isTopicAttached(owner) ||
+      (ctx.session.attachedIntegrations ?? []).some(
+        (attached) => attached !== name && attached.startsWith(`${owner}:`),
+      );
+    if (active) return "";
+    manager.recordTopicAttached(owner);
+    const instructions = deps.resolveTopicFiles(
+      buildRoleChain(ctx.role, ctx.changesWorkflowEnabled),
+      owner,
+      deps.buildVirtualDefaults(),
+    );
+    return instructions.trim().length > 0
+      ? `\n\nPlugin ${owner} instructions:\n${instructions}`
+      : "";
+  };
+
   return {
     ctx,
     deps,
     manager,
     name,
+    pluginTopicSuffix,
     reportAttachFailure,
     reportNoop,
     recordAttach,
@@ -194,7 +230,7 @@ async function settleAttach(
   if (!result.ok) return run.reportAttachFailure(result.error, result.retryable);
   if (result.alreadyLive) return run.reportNoop(noop.text, noop.logOutcome);
   await run.recordAttach("ok");
-  return plainTextResult(run.attachedText(true, instructions()));
+  return plainTextResult(run.attachedText(true, instructions()) + run.pluginTopicSuffix());
 }
 
 type ConfigLoad =
@@ -265,7 +301,7 @@ async function handleRegistered(run: AttachRun): Promise<ToolResult> {
 
 /**
  * Unified resolver: external MCP-backed (data/mcp.json) first, then plugin-registered
- * on-demand servers (built in `buildClackTools` from `sdk.registerMcpServer(...)`).
+ * on-demand servers (built in `buildClackTools` from `sdk.registerToolGroup(...)`).
  * Both produce an McpServerConfig that `manager.attach` handles the same way; no
  * config is an instructions-only attach.
  */
@@ -279,12 +315,12 @@ async function handleUnregistered(run: AttachRun): Promise<ToolResult> {
   if (!loaded.ok) return loaded.failure;
   if (!loaded.config) {
     await run.recordAttach("instructions_only");
-    return plainTextResult(run.attachedText(false, instructions));
+    return plainTextResult(run.attachedText(false, instructions) + run.pluginTopicSuffix());
   }
   const result = await manager.attach(name, loaded.config);
   if (!result.ok) return run.reportAttachFailure(result.error, result.retryable);
   await run.recordAttach("ok");
-  return plainTextResult(run.attachedText(true, instructions));
+  return plainTextResult(run.attachedText(true, instructions) + run.pluginTopicSuffix());
 }
 
 /**
@@ -336,6 +372,34 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
 }
 
 /**
+ * Refuse, non-retryably, a loaded plugin's cron group (it loads only with the plugin's
+ * scheduled jobs) and a bare loaded plugin name outside the registry whose plugin has
+ * on-demand groups (its implicit topic arrives with them). Null for any other name.
+ */
+function refuseNonAttachablePluginName(
+  ctx: QueryToolContext,
+  deps: AttachIntegrationDeps,
+  name: string,
+): ToolResult | null {
+  const sessionId = ctx.session.sessionId;
+  const plugins = deps.getLoadedPlugins().results;
+  if (plugins.some((p) => p.mcpServers.some((s) => s.kind === "cron" && s.fullName === name))) {
+    logger.info(`mcp.attach sessionId=${sessionId} name=${name} outcome=cron_group`);
+    return errorResult(
+      `Failed to attach ${name}: it loads only with its plugin's scheduled jobs. ${RETRY_WILL_NOT_HELP}`,
+    );
+  }
+  const plugin = plugins.find((p) => p.name === name);
+  if (!plugin || ctx.mcpManager?.knowsServer(name)) return null;
+  const groups = plugin.mcpServers.filter((s) => s.kind === "onDemand").map((s) => s.fullName);
+  if (groups.length === 0) return null;
+  logger.info(`mcp.attach sessionId=${sessionId} name=${name} outcome=bare_plugin`);
+  return errorResult(
+    `Failed to attach ${name}: it is a plugin, not an integration; attach one of: ${groups.join(", ")}. ${RETRY_WILL_NOT_HELP}`,
+  );
+}
+
+/**
  * Dynamic MCP attach tool. Claude calls `attach_integration({ name })` when a
  * question matches one of the non-always-on integrations listed in the catalog
  * (see `src/claude/integrationsCatalog.ts`). Liveness is the manager's call:
@@ -345,7 +409,8 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
  *      a name with no server behind it, or a server that is live, is a no-op; a
  *      registered server that is not live, or an external server whose pre-load failed,
  *      is recovered through `mcpManager.attach(...)` without re-injecting instructions
- *   2. Validates any other name against the effective registry (via the manager)
+ *   2. Refuses a loaded plugin's cron group and a bare plugin name that has on-demand
+ *      groups, then validates any other name against the effective registry (via the manager)
  *   3. For a registered server (session start or a previous attach), calls
  *      `mcpManager.attach(name)`: live → always-loaded / already-attached message;
  *      recovered → tools note (plus the topic instructions for a session-start server)
@@ -353,9 +418,11 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
  *      resolver and the server config (`loadMcpServer`, then plugin-registered servers);
  *      a config goes through `mcpManager.attach(name, config)`, no config is an
  *      instructions-only attach
- *   5. Records every successful attach on the manager (`recordTopicAttached`) and
+ *   5. Appends the owning plugin's implicit topic instructions to the first attach of one
+ *      of its on-demand groups, when that topic is not already active
+ *   6. Records every successful attach on the manager (`recordTopicAttached`) and
  *      persists attaches that did work on the session so resume can replay them
- *   6. Returns a failure naming the error and whether retrying may help (a config load
+ *   7. Returns a failure naming the error and whether retrying may help (a config load
  *      that throws may be transient, so retrying may help); a failure persists only
  *      its history entry
  */
@@ -385,11 +452,23 @@ export function createAttachIntegrationTool(
       // a cron spec) need not exist in the integrations registry.
       if (ctx.preAttachedTopics?.includes(name)) return handlePreAttached(run);
 
+      const refusal = refuseNonAttachablePluginName(ctx, deps, name);
+      if (refusal) return refusal;
+
       if (!manager.knowsServer(name)) {
         const available = manager.knownNames().join(", ");
         logger.info(`mcp.attach sessionId=${ctx.session.sessionId} name=${name} outcome=unknown`);
         return errorResult(
           `Unknown integration: ${name}. Available integrations: ${available || "(none)"}.`,
+        );
+      }
+
+      if (manager.isGroupUnavailable(name)) {
+        logger.info(
+          `mcp.attach sessionId=${ctx.session.sessionId} name=${name} outcome=group_empty`,
+        );
+        return errorResult(
+          `Failed to attach ${name}: none of its tools are available to this requester. ${RETRY_WILL_NOT_HELP}`,
         );
       }
 

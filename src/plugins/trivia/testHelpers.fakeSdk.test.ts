@@ -73,26 +73,45 @@ describe("createFakeSdk — contract", () => {
     expect(() => watcher.close()).not.toThrow();
   });
 
-  it("memoizes registerMcpServer by name, accumulating tools on one observable handle", () => {
+  it("memoizes tool groups by name, accumulating tools on one observable handle", () => {
     const { sdk } = createFakeSdk();
-    const first = sdk.registerMcpServer("management", { autoload: false, description: "d" });
-    const again = sdk.registerMcpServer("management", { autoload: false, description: "d" });
+    const first = sdk.registerToolGroup("management", { description: "d" });
+    const again = sdk.registerToolGroup("management", { description: "d" });
     expect(again).toBe(first);
-    expect(first.fullName).toBe("test:management");
 
     first.registerTool("admin", { name: "tool_a" }, "Label A");
     again.registerTool("admin", { name: "tool_b" }, "Label B");
     expect(first.registerTool.mock.calls.map((c) => c[1].name)).toEqual(["tool_a", "tool_b"]);
   });
 
-  it("routes the sdk.registerTool shorthand onto the default server handle", () => {
+  it("records registerInlineTool calls and names inline tools", () => {
     const { sdk } = createFakeSdk();
-    sdk.registerTool("member", { name: "shorthand_tool" }, "Label");
-    expect(sdk.mcpServer.registerTool).toHaveBeenCalledWith(
+    sdk.registerInlineTool("member", { name: "inline_tool" }, "Label");
+    expect(sdk.registerInlineTool).toHaveBeenCalledWith(
       "member",
-      expect.objectContaining({ name: "shorthand_tool" }),
+      expect.objectContaining({ name: "inline_tool" }),
       "Label",
     );
+    expect(sdk.inlineToolName("inline_tool")).toBe("mcp__test__inline_tool");
+  });
+
+  it("memoizes tool-group handles by name with observable bindings", () => {
+    const { sdk } = createFakeSdk();
+    const management = sdk.registerToolGroup("management", { description: "d" });
+    const rounds = sdk.registerCronToolGroup("rounds");
+    expect(sdk.registerToolGroup("management", { description: "d" })).toBe(management);
+    expect(management).toMatchObject({
+      fullName: "test:management",
+      pluginName: "test",
+      kind: "onDemand",
+    });
+    expect(rounds).toMatchObject({ fullName: "test:rounds", pluginName: "test", kind: "cron" });
+    expect(rounds.toolName("post")).toBe("mcp__test_rounds__post");
+
+    rounds.registerTool("admin", { name: "post" }, "Posting");
+    rounds.addInstruction("admin", "rules", "content");
+    expect(rounds.registerTool.mock.calls.map((c) => c[1].name)).toEqual(["post"]);
+    expect(rounds.addInstruction).toHaveBeenCalledWith("admin", "rules", "content");
   });
 
   it("seeds users through testHelpers.saveUser, readable via the production API", async () => {

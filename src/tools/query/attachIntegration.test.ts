@@ -8,6 +8,9 @@ import type { SessionContext } from "../../sessions.js";
 import { McpServerManager, type AttachResult } from "../../claude/mcpServerManager.js";
 import type { ConnectionServer } from "../../connections/mcpServers.js";
 import { NO_CONNECTION_ACCESS } from "../pluginConnectionGate.js";
+import { logger } from "../../logger.js";
+import type { PluginLoadResult } from "../../plugins-sdk/sdk.js";
+import { stub } from "../../testStubs.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -58,6 +61,7 @@ type ResolveConnectionServerFn = AttachIntegrationDeps["resolveConnectionServer"
 type ConnectionServerConfigFn = AttachIntegrationDeps["connectionServerConfig"];
 type AddPrivateAttachedServerFn = AttachIntegrationDeps["addPrivateAttachedServer"];
 type GetProviderFn = AttachIntegrationDeps["getProvider"];
+type GetLoadedPluginsFn = AttachIntegrationDeps["getLoadedPlugins"];
 
 interface Setup {
   /** Registry state of the name: unknown, known but never handed to the SDK, or registered. */
@@ -68,6 +72,7 @@ interface Setup {
   session?: SessionContext;
   deps?: Partial<AttachIntegrationDeps>;
   connectionAccess?: QueryToolContext["connectionAccess"];
+  pluginActor?: string;
 }
 
 /**
@@ -101,6 +106,7 @@ function setup(opts: Setup) {
     connectionServerConfig: vi.fn<ConnectionServerConfigFn>(),
     addPrivateAttachedServer: vi.fn<AddPrivateAttachedServerFn>(async () => null),
     getProvider: vi.fn<GetProviderFn>(() => undefined),
+    getLoadedPlugins: vi.fn<GetLoadedPluginsFn>(() => ({ results: [] })),
     ...opts.deps,
   };
 
@@ -115,6 +121,7 @@ function setup(opts: Setup) {
     mcpManager: manager,
     ...(opts.preAttached && { preAttachedTopics: opts.preAttached }),
     ...(opts.connectionAccess && { connectionAccess: opts.connectionAccess }),
+    ...(opts.pluginActor && { pluginActor: opts.pluginActor }),
   };
 
   const run = async (name: string) => {
@@ -176,6 +183,136 @@ describe("attach_integration tool", () => {
     expect(t.loadMcpServer).not.toHaveBeenCalled();
     expect(t.manager.attach).not.toHaveBeenCalled();
     expect(t.recordMcpAttach).not.toHaveBeenCalled();
+  });
+
+  it("refuses a group left with no tool this turn, non-retryably, starting nothing", async () => {
+    const t = setup({ state: "unregistered", integrationServer: PLUGIN_SERVER });
+    t.manager.isGroupUnavailable.mockReturnValue(true);
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+    const { result, text } = await t.run("clack:admin");
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain(
+      `Failed to attach clack:admin: none of its tools are available to this requester. ${RETRY_WILL_NOT_HELP}`,
+    );
+    expect(t.manager.isGroupUnavailable).toHaveBeenCalledWith("clack:admin");
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("outcome=group_empty"));
+    expect(t.manager.attach).not.toHaveBeenCalled();
+    expect(t.recordMcpAttach).not.toHaveBeenCalled();
+  });
+
+  describe("plugin groups", () => {
+    const TRIVIA_PLUGINS = {
+      results: [
+        stub<PluginLoadResult>({
+          name: "trivia",
+          mcpServers: [
+            { key: "rounds", fullName: "trivia:rounds", kind: "cron" },
+            {
+              key: "management",
+              fullName: "trivia:management",
+              kind: "onDemand",
+              description: "Manage games",
+            },
+            { key: "play", fullName: "trivia:play", kind: "onDemand", description: "Play" },
+          ],
+        }),
+      ],
+    };
+    const pluginDeps = () => ({
+      getLoadedPlugins: vi.fn<GetLoadedPluginsFn>(() => TRIVIA_PLUGINS),
+    });
+
+    it("refuses a cron group non-retryably, starting nothing", async () => {
+      const t = setup({ state: "unregistered", deps: pluginDeps() });
+      const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+      const { result, text } = await t.run("trivia:rounds");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        `Failed to attach trivia:rounds: it loads only with its plugin's scheduled jobs. ${RETRY_WILL_NOT_HELP}`,
+      );
+      expect(info).toHaveBeenCalledWith(expect.stringContaining("outcome=cron_group"));
+      expect(t.manager.attach).not.toHaveBeenCalled();
+      expect(t.recordMcpAttach).not.toHaveBeenCalled();
+    });
+
+    it("refuses a bare plugin name non-retryably, naming its attachable groups", async () => {
+      const t = setup({ state: "unknown", deps: pluginDeps() });
+      const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+      const { result, text } = await t.run("trivia");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain("attach one of: trivia:management, trivia:play.");
+      expect(text).toContain(RETRY_WILL_NOT_HELP);
+      expect(info).toHaveBeenCalledWith(expect.stringContaining("outcome=bare_plugin"));
+      expect(t.manager.attach).not.toHaveBeenCalled();
+      expect(t.recordMcpAttach).not.toHaveBeenCalled();
+    });
+
+    it("carries the plugin topic with the plugin's first group", async () => {
+      const t = setup({
+        state: "unregistered",
+        attach: MADE_LIVE,
+        integrationServer: PLUGIN_SERVER,
+        deps: pluginDeps(),
+      });
+
+      const { text } = await t.run("trivia:management");
+
+      expect(text).toBe(
+        `Attached integration: trivia:management. ${TOOLS_NOTE}\n\nTopic instructions for trivia:management\n\nPlugin trivia instructions:\nTopic instructions for trivia`,
+      );
+      expect(t.resolveTopicFiles).toHaveBeenCalledWith(["user"], "trivia", undefined);
+      expect(t.manager.recordTopicAttached).toHaveBeenCalledWith("trivia");
+    });
+
+    it("does not repeat the plugin topic when the session already holds one of its groups", async () => {
+      const t = setup({
+        state: "unregistered",
+        attach: MADE_LIVE,
+        integrationServer: PLUGIN_SERVER,
+        session: makeSession({ attachedIntegrations: ["trivia:management"] }),
+        deps: pluginDeps(),
+      });
+
+      const { text } = await t.run("trivia:play");
+
+      expect(text).not.toContain("Plugin trivia instructions:");
+      expect(t.manager.recordTopicAttached).not.toHaveBeenCalledWith("trivia");
+    });
+
+    it("does not repeat the plugin topic when the manager already recorded it", async () => {
+      const t = setup({
+        state: "unregistered",
+        attach: MADE_LIVE,
+        integrationServer: PLUGIN_SERVER,
+        deps: pluginDeps(),
+      });
+      t.manager.isTopicAttached.mockImplementation((topic) => topic === "trivia");
+
+      const { text } = await t.run("trivia:play");
+
+      expect(text).not.toContain("Plugin trivia instructions:");
+    });
+
+    it("does not repeat the plugin topic on the plugin's own turn", async () => {
+      const t = setup({
+        state: "unregistered",
+        attach: MADE_LIVE,
+        integrationServer: PLUGIN_SERVER,
+        pluginActor: "trivia",
+        deps: pluginDeps(),
+      });
+
+      const { text } = await t.run("trivia:management");
+
+      expect(text).not.toContain("Plugin trivia instructions:");
+      expect(t.resolveTopicFiles).not.toHaveBeenCalledWith(expect.anything(), "trivia", undefined);
+    });
   });
 
   describe("unregistered names", () => {

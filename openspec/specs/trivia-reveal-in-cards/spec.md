@@ -3,7 +3,9 @@
 ## Purpose
 
 Support for persisting Claude-authored narrative commentary on revealed trivia question cards, gated by an `includeRevealInQuestions` axis. When enabled on a game or workspace, each revealed question card displays not just the deterministic facts footer (Answer / Correct / Incorrect / counts) but also a narrative block — the WHY, fun facts, "nobody cracked it" teaching — authored by Claude during the reveal process and persisted on the question record. The feature is disabled by default so existing games behave exactly as before.
+
 ## Requirements
+
 ### Requirement: `includeRevealInQuestions` axis resolves game → workspace → default
 
 The trivia plugin SHALL support an `includeRevealInQuestions` setting with values `"yes" | "no"`, settable on a game (`TriviaGame.includeRevealInQuestions`) and on the workspace (`TriviaConfig.includeRevealInQuestions`). It SHALL be resolved by a dedicated resolver `resolveIncludeRevealInQuestions(game, workspace)` with the cascade `game → workspace → "no"`, mirroring `resolveAllTimeRow`.
@@ -92,12 +94,12 @@ When an admin reprocesses an already-posted batch (`compute_answers` reprocess m
 
 ### Requirement: `set_reveal_narrative` persists authored reveal blocks
 
-The trivia plugin SHALL register an `admin`-tier MCP tool `set_reveal_narrative` taking `{ game: string, questionId: string, revealBlocks: KnownBlock[] }`. It SHALL idempotently write `revealBlocks` onto the named question's record in `games/<game>/questions.json`, perform NO Slack write, and reject the call (returning an error, writing nothing) when `resolveIncludeRevealInQuestions` for the question's game/workspace is `"no"`.
+The trivia plugin SHALL register on its `trivia:rounds` cron-only group an `admin`-tier MCP tool `set_reveal_narrative` taking `{ game: string, questionId: string, revealBlocks: KnownBlock[] }`. It SHALL idempotently write `revealBlocks` onto the named question's record in `games/<game>/questions.json`, perform NO Slack write, and reject the call (returning an error, writing nothing) when `resolveIncludeRevealInQuestions` for the question's game/workspace is `"no"`.
 
 #### Scenario: Tool registers under the new name
 
 - **WHEN** the trivia plugin loads
-- **THEN** `set_reveal_narrative` is registered on the trivia MCP server with `minRole: "admin"`, callable as `mcp__trivia__set_reveal_narrative`
+- **THEN** `set_reveal_narrative` is registered through the `trivia:rounds` handle with `minRole: "admin"`, callable as `mcp__trivia_rounds__set_reveal_narrative`
 - **AND** no tool named `update_question` is registered
 
 #### Scenario: Persists blocks when axis is yes
@@ -116,4 +118,3 @@ The trivia plugin SHALL register an `admin`-tier MCP tool `set_reveal_narrative`
 - **GIVEN** a game resolving `includeRevealInQuestions: "no"`
 - **WHEN** `set_reveal_narrative({ game, questionId: "Q1", revealBlocks: [<blocks>] })` is called
 - **THEN** the call returns an error and `Q1`'s record gains no `revealBlocks`
-

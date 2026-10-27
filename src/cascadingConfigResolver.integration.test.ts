@@ -15,6 +15,7 @@ import { loadInstructions } from "./instructions.js";
 const originalCwd = process.cwd();
 const smokeBase = resolve(tmpdir(), `cascade-smoke-${process.pid}`);
 const smokeDataDir = join(smokeBase, "data");
+const ADMIN_TOPIC = new Set(["clack:admin"]);
 
 vi.mock("./secureDir.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./secureDir.js")>()),
@@ -84,7 +85,12 @@ describe("shipped default_configuration smoke test", () => {
   });
 
   it("user+admin chain includes admin config but not dev changes", () => {
-    const result = resolveInstructions(["user", "admin"]);
+    const baseline = resolveInstructions(["user", "admin"]);
+    assert.ok(
+      !baseline.includes("propose_config_update"),
+      "admin config guidance loads only with the clack:admin topic",
+    );
+    const result = resolveInstructions(["user", "admin"], ADMIN_TOPIC);
     assert.ok(result.includes("propose_config_update"), "should include admin config tool");
     assert.ok(
       result.includes("Information Only"),
@@ -94,14 +100,14 @@ describe("shipped default_configuration smoke test", () => {
   });
 
   it("user+dev+admin chain has dev changes AND admin config", () => {
-    const result = resolveInstructions(["user", "dev", "admin"]);
+    const result = resolveInstructions(["user", "dev", "admin"], ADMIN_TOPIC);
     assert.ok(result.includes("propose_change"), "should include dev changes");
     assert.ok(result.includes("propose_config_update"), "should include admin config");
     assert.ok(!result.includes("Information Only"), "user restriction overridden by dev");
   });
 
   it("full chain user+dev+admin+owner includes everything", () => {
-    const result = resolveInstructions(["user", "dev", "admin", "owner"]);
+    const result = resolveInstructions(["user", "dev", "admin", "owner"], ADMIN_TOPIC);
     assert.ok(result.includes("submit_response"), "user content present");
     assert.ok(result.includes("propose_change"), "dev content present");
     assert.ok(result.includes("propose_config_update"), "admin content present");

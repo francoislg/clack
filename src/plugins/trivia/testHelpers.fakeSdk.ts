@@ -13,7 +13,7 @@ import type {
   ClackSdkSecrets,
   ClackUser,
   PluginLogger,
-  RegisteredMcpServer,
+  ToolGroupHandle,
 } from "../../plugins-sdk/sdk.js";
 import {
   textResult,
@@ -45,15 +45,15 @@ type AnyFn = (...args: Array<never>) => unknown;
 /**
  * Every function-valued `ClackSdk` collaborator member — the complement of the
  * renderers (`t`, `actionId`, `viewCallbackId`, which have exactly one faithful
- * rendering and stay plain functions), the façade's pure helpers (`textResult`,
+ * rendering and stay plain functions, as do `inlineToolName` and a group's `toolName`), the façade's pure helpers (`textResult`,
  * `validateBlocks`, …, assigned the real façade values) and the data members (`capabilities`).
- * `registerTool` and `registerMcpServer` are collaborators too but carry generic /
- * widened-return signatures, so they get dedicated entries on {@link FakeSdk}.
+ * `registerInlineTool`, `registerToolGroup` and `registerCronToolGroup` are collaborators too
+ * but carry generic / widened-return signatures, so they get dedicated entries on {@link FakeSdk}.
  */
 type MockedSdkKeys =
   | "error"
-  | "addInstruction"
-  | "addTopicInstruction"
+  | "addInlineInstruction"
+  | "addPluginInstruction"
   | "readFile"
   | "readFileBuffer"
   | "writeFile"
@@ -82,7 +82,7 @@ type MockedSdkKeys =
   | "registerConnectionToolMappings"
   | "registerRefKind";
 
-type RegisterToolParams = Parameters<RegisteredMcpServer["registerTool"]>;
+type RegisterToolParams = Parameters<ToolGroupHandle["registerTool"]>;
 
 /**
  * `registerTool`'s signature with the tool param widened to `{ name: string }`.
@@ -101,10 +101,10 @@ type RegisterToolFn = (
 
 type MockedLogger = { [K in keyof PluginLogger]: Mock<PluginLogger[K]> };
 
-/** An on-demand (or the default) MCP server handle whose bindings are observable. */
-export type FakeMcpServer = RegisteredMcpServer & {
+/** A tool-group handle whose bindings are observable (`toolName` stays a plain renderer). */
+export type FakeToolGroup = ToolGroupHandle & {
   registerTool: Mock<RegisterToolFn>;
-  addTopicInstruction: Mock<RegisteredMcpServer["addTopicInstruction"]>;
+  addInstruction: Mock<ToolGroupHandle["addInstruction"]>;
 };
 
 /** `ClackSdkUsers` with the registry queries observable (`data` stays a plain generic, like production). */
@@ -143,7 +143,7 @@ export type FakeSdkPreferences = ClackSdkPreferences;
 /**
  * `ClackSdk` with every collaborator member widened to a vitest mock. The mock
  * block comes FIRST in the intersection so call-signature resolution prefers the
- * widened forms (`registerMcpServer` returning {@link FakeMcpServer}); `ClackSdk`
+ * widened forms (`registerToolGroup` returning {@link FakeToolGroup}); `ClackSdk`
  * membership keeps the fake assignable wherever production types are expected.
  *
  * The renderers (`t`, `actionId`, `viewCallbackId`) and the façade's pure helpers
@@ -152,12 +152,10 @@ export type FakeSdkPreferences = ClackSdkPreferences;
  * compile error, which is how the "never override a renderer" rule is enforced.
  */
 export type FakeSdk = {
-  registerTool: Mock<RegisterToolFn>;
-  registerMcpServer: Mock<
-    (name: string, options: { autoload?: boolean; description: string }) => FakeMcpServer
-  >;
+  registerInlineTool: Mock<RegisterToolFn>;
+  registerToolGroup: Mock<(name: string, options: { description: string }) => FakeToolGroup>;
+  registerCronToolGroup: Mock<(name: string) => FakeToolGroup>;
   logger: MockedLogger;
-  mcpServer: FakeMcpServer;
   users: FakeSdkUsers;
   memory: FakeSdkMemory;
   files: FakeSdkFiles;
@@ -181,7 +179,7 @@ export interface FakeSdkTestHelpers {
 
 /** Overridable members: the mocked collaborators plus the `capabilities` flags. */
 export type FakeSdkOverrides = Partial<Pick<ClackSdk, MockedSdkKeys | "capabilities">> & {
-  registerTool?: RegisterToolFn;
+  registerInlineTool?: RegisterToolFn;
 };
 
 /** Benign `FSWatcher` stand-in so booting a plugin against the fake never throws. */
@@ -195,11 +193,14 @@ class NoopWatcher extends EventEmitter {
   }
 }
 
-function createFakeMcpServer(fullName: string): FakeMcpServer {
+function createFakeToolGroup(key: string, kind: ToolGroupHandle["kind"]): FakeToolGroup {
   return {
-    fullName,
+    fullName: `test:${key}`,
+    pluginName: "test",
+    kind,
+    toolName: (tool) => `mcp__test_${key}__${tool}`,
     registerTool: vi.fn<RegisterToolFn>(() => {}),
-    addTopicInstruction: vi.fn<RegisteredMcpServer["addTopicInstruction"]>(() => {}),
+    addInstruction: vi.fn<ToolGroupHandle["addInstruction"]>(() => {}),
   };
 }
 
@@ -275,7 +276,7 @@ function createFakeSdkPreferences(store: Map<string, object>): FakeSdkPreference
 /**
  * The canonical `ClackSdk` fake. Every collaborator member is a `vi.fn` carrying
  * a coherent default (file I/O over an in-memory store, users/memory over working
- * namespace stores, memoized `registerMcpServer` handles), so existing tests keep
+ * namespace stores, memoized tool-group handles), so existing tests keep
  * their behavior while gaining call recording and per-member stubbing.
  *
  * `overrides` seeds a member's default implementation — the member is still a
@@ -294,9 +295,15 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
   const userStore = new Map<string, object>();
   const memoryStore = new Map<string, object>();
   const preferencesStore = new Map<string, object>();
-  const handles = new Map<string, FakeMcpServer>();
-  const defaultServer = createFakeMcpServer("test");
-
+  const groups = new Map<string, FakeToolGroup>();
+  const toolGroup = (name: string, kind: ToolGroupHandle["kind"]): FakeToolGroup => {
+    let group = groups.get(name);
+    if (group === undefined) {
+      group = createFakeToolGroup(name, kind);
+      groups.set(name, group);
+    }
+    return group;
+  };
   const readFile = vi.fn<ClackSdk["readFile"]>(
     overrides.readFile ?? (async (path) => files.get(path) ?? null),
   );
@@ -311,28 +318,20 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     capabilities: overrides.capabilities ?? { crons: true },
     error: vi.fn<ClackSdk["error"]>(overrides.error ?? (() => {})),
-    addInstruction: vi.fn<ClackSdk["addInstruction"]>(overrides.addInstruction ?? (() => {})),
-    addTopicInstruction: vi.fn<ClackSdk["addTopicInstruction"]>(
-      overrides.addTopicInstruction ?? (() => {}),
+    addInlineInstruction: vi.fn<ClackSdk["addInlineInstruction"]>(
+      overrides.addInlineInstruction ?? (() => {}),
     ),
-    registerTool: vi.fn<RegisterToolFn>(
-      overrides.registerTool ??
-        ((minRole, tool, mapping, options) =>
-          options === undefined
-            ? defaultServer.registerTool(minRole, tool, mapping)
-            : defaultServer.registerTool(minRole, tool, mapping, options)),
+    addPluginInstruction: vi.fn<ClackSdk["addPluginInstruction"]>(
+      overrides.addPluginInstruction ?? (() => {}),
     ),
-    mcpServer: defaultServer,
-    registerMcpServer: vi.fn<
-      (name: string, options: { autoload?: boolean; description: string }) => FakeMcpServer
-    >((name) => {
-      let handle = handles.get(name);
-      if (handle === undefined) {
-        handle = createFakeMcpServer(`test:${name}`);
-        handles.set(name, handle);
-      }
-      return handle;
-    }),
+    registerInlineTool: vi.fn<RegisterToolFn>(overrides.registerInlineTool ?? (() => {})),
+    inlineToolName: (tool: string) => `mcp__test__${tool}`,
+    registerToolGroup: vi.fn<(name: string, options: { description: string }) => FakeToolGroup>(
+      (name) => toolGroup(name, "onDemand"),
+    ),
+    registerCronToolGroup: vi.fn<(name: string) => FakeToolGroup>((name) =>
+      toolGroup(name, "cron"),
+    ),
     readFile,
     readFileBuffer: vi.fn<ClackSdk["readFileBuffer"]>(
       overrides.readFileBuffer ??

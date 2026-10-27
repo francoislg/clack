@@ -3,7 +3,9 @@
 ## Purpose
 
 The trivia plugin registers an `refresh_question_cards` MCP tool that projects file state onto already-posted question cards by reading current game data (`questions.json`, `answers.json`) and editing each question's original Slack message into its revealed state. The tool is the sole editor of question cards and owns all Slack `chat.update` calls in the reveal flow. It is deterministic, idempotent, and safe to retry or re-run after answer file changes (e.g., re-scoring).
+
 ## Requirements
+
 ### Requirement: Projection is idempotent and reconciling
 
 `refresh_question_cards` SHALL be safe to call repeatedly: each card SHALL be rebuilt deterministically from the question's stored `postedBlocks` plus the state-appropriate footer derived from current file state, and a re-run after the record or `answers.json` changed SHALL reconcile the card. A `chat.update` failure for one card SHALL be logged, SHALL NOT abort the rest of the named set, and SHALL leave the run retryable.
@@ -99,7 +101,7 @@ Every trivia tool that mutates already-posted question or answer state — `sett
 
 ### Requirement: `refresh_question_cards` MCP tool projects file state onto posted cards
 
-The trivia plugin SHALL register an `admin`-tier MCP tool named `refresh_question_cards` taking `{ game: string, questionIds: string[] }`. The tool SHALL deterministically edit already-posted trivia question cards into their record's current state (see "Projection is state-complete") from the current `games/<game>/questions.json` + `games/<game>/answers.json`, calling `chat.update` once per **named** question.
+The trivia plugin SHALL register on its `trivia:rounds` cron-only group an `admin`-tier MCP tool named `refresh_question_cards` taking `{ game: string, questionIds: string[] }`. The tool SHALL deterministically edit already-posted trivia question cards into their record's current state (see "Projection is state-complete") from the current `games/<game>/questions.json` + `games/<game>/answers.json`, calling `chat.update` once per **named** question.
 
 #### Scenario: Revealed card rendering follows trivia-reveal-cards
 
@@ -116,7 +118,7 @@ The trivia plugin SHALL register an `admin`-tier MCP tool named `refresh_questio
 #### Scenario: Tool registers at admin tier under the new name
 
 - **WHEN** the trivia plugin loads
-- **THEN** `refresh_question_cards` is registered on the trivia MCP server with `minRole: "admin"`, callable as `mcp__trivia__refresh_question_cards`
+- **THEN** `refresh_question_cards` is registered through the `trivia:rounds` handle with `minRole: "admin"`, callable as `mcp__trivia_rounds__refresh_question_cards`
 - **AND** no tool named `update_answers_block` is registered
 
 #### Scenario: Projects every named card
@@ -286,4 +288,3 @@ When projecting a question in its REVEALED state whose record carries `revealBlo
 - **WHEN** `refresh_question_cards` is re-run for the question
 - **THEN** the card shows v2 narrative beneath the re-derived footer
 - **AND** the card is rebuilt from `postedBlocks` + footer + stored `revealBlocks`, never accumulating
-

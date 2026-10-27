@@ -68,13 +68,37 @@ export const plugin: ClackPlugin = async (sdk) => {
   const save = tool("acme_note", "Save a note", { text: z.string() }, async (args) =>
     args.text ? sdk.textResult(`Saved: ${args.text}`) : sdk.errorResult("text is empty"),
   );
-  sdk.registerTool("member", save, "Saving an Acme note");
+  sdk.registerInlineTool("member", save, "Saving an Acme note");
 };
 ```
 
 `clack/plugin-sdk` has no runtime export: importing a value from it fails. Every helper the SDK module exports (`textResult`, `errorResult`, `zodErrorToResult`, `validateBlocks`, `postStructuredMessage`, …) is also a member of the injected `sdk`, so a plugin uses `sdk.textResult(...)` instead.
 
 Pin `zod` and `@anthropic-ai/claude-agent-sdk` to the exact versions in Clack's lockfile. The plugin's tool definitions are typechecked against Clack's declarations, and matching versions are the supported setup. At runtime the plugin's `zod` and Agent SDK imports resolve from Clack's own `node_modules`, because the plugin file sits inside Clack's data folder.
+
+## Register tools and instructions
+
+Every tool belongs to one loading bucket, chosen by the call that registers it (rules and examples in `src/plugins/CLAUDE.md`):
+
+- `sdk.registerInlineTool(role, tool, label)`: in every turn its gates allow, at `mcp__<plugin>__<tool>` (`sdk.inlineToolName(tool)`). Inline schemas count against a byte budget; the owner is DMed at boot when the live inline set, your plugin's included, goes over it.
+- `sdk.registerToolGroup(name, { description })`: an on-demand group `<plugin>:<name>`, listed in the integrations catalog and loaded by `attach_integration`. Returns a handle: `handle.registerTool(...)`, `handle.addInstruction(role, file, text)`, `handle.toolName(tool)` (`mcp__<plugin>_<name>__<tool>`).
+- `sdk.registerCronToolGroup(name)`: a cron-only group, loaded only by your cron specs that list its handle in `CronJobSpec.toolGroups`. A cron group none of your specs names is a load error.
+
+Instructions: `sdk.addInlineInstruction(role, file, text)` loads on every turn; `sdk.addPluginInstruction(role, file, text)` goes to your plugin's own topic, which loads with any of your groups and on your cron turns; a handle's `addInstruction` loads with that group.
+
+### Migrating from the earlier SDK
+
+| Old call | New call |
+|---|---|
+| `sdk.registerTool(role, tool, label)` | `sdk.registerInlineTool(role, tool, label)`, or `handle.registerTool(...)` on a group |
+| `sdk.mcpServer.registerTool(...)` | `sdk.registerInlineTool(...)` |
+| `sdk.registerMcpServer(name, { autoload: false, description })` | `sdk.registerToolGroup(name, { description })` |
+| `handle.addTopicInstruction(role, file, text)` | `handle.addInstruction(role, file, text)` |
+| `sdk.addInstruction(role, file, text)` | `sdk.addInlineInstruction(role, file, text)` |
+| `sdk.addTopicInstruction(role, "<plugin>", file, text)` | `sdk.addPluginInstruction(role, file, text)` |
+| Cron spec listing `"<plugin>"` or its own `"<plugin>:<name>"` in `attachedTopics` | Drop them; add the handles to `toolGroups`, and build `requiredTools` with `handle.toolName(...)` |
+
+Tools that move into a group change full name (`mcp__<plugin>__<tool>` → `mcp__<plugin>_<name>__<tool>`); update any `requiredTools` or prompt text that spells the old one.
 
 ## Build to one file
 

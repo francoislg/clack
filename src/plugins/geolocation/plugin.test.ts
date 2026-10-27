@@ -8,7 +8,7 @@ function makeSdk() {
 }
 
 describe("geolocation plugin load", () => {
-  it("registers one member-tier tool and a usage instruction, no cron or Slack surface", async () => {
+  it("registers one member-tier tool and its usage instruction on the geolocation:lookup group, no cron or Slack surface", async () => {
     const { sdk, harvest } = makeSdk();
 
     // No .mmdb exists at the temp data dir → the plugin still loads (degraded reader).
@@ -23,11 +23,19 @@ describe("geolocation plugin load", () => {
 
     assert.equal(result.instructions.length, 1);
     assert.equal(result.instructions[0].role, "user");
-    assert.equal(result.instructions[0].filename, "geolocation__usage.md");
+    assert.equal(
+      result.instructions[0].filename,
+      "topics/geolocation:lookup/geolocation__usage.md",
+    );
 
     assert.equal(result.toolMappings.get("geolocate_ip"), "Geolocating IPs — {ips}");
 
-    assert.equal(result.mcpServers.length, 0);
+    assert.deepEqual(
+      result.mcpServers.map((server) => [server.fullName, server.kind]),
+      [["geolocation:lookup", "onDemand"]],
+    );
+    assert.ok(result.tools.every((registered) => registered.serverKey === "lookup"));
+    assert.equal(result.tools.filter((registered) => registered.serverKey === undefined).length, 0);
     assert.equal(result.watchers?.length ?? 0, 0);
     assert.equal(result.actionHandlers.length, 0);
     assert.equal(result.viewHandlers.length, 0);

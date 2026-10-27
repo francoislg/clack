@@ -1286,6 +1286,37 @@ describe("processMessage — Slack reference registry", () => {
     expect(availableRefs?.get("F0IMAGE01")).toEqual(earlierRef);
   });
 
+  it("pre-attaches clack:slack-files when a List ref is resolved", async () => {
+    const session = makeSession();
+    mockFindSessionByThread.mockImplementation(async () => session);
+    mockCreateSession.mockImplementation(async () => session);
+    mockUpdateThreadContext.mockImplementation(async () => session);
+    mockGetSession.mockImplementation(async () => session);
+    mockUpdateSession.mockImplementation(async () => session);
+    const gatedConfig = stub<ReturnType<CoreDeps["getConfig"]>>({
+      slack: { fetchAndStoreUsername: false },
+      directMessages: { enabled: false },
+      lists: { mode: "read" },
+    });
+    mockGetConfig.mockImplementation(() => gatedConfig);
+    const listRef: SlackFileRef = {
+      ...resolvedRef("F0BSE12AF7Z", "Slack List", true),
+      kind: "list",
+    };
+    mockResolveSlackRefs.mockResolvedValue([listRef]);
+
+    await processMessage(
+      makeParams({ triggerType: "directMessages", messageText: "read F0BSE12AF7Z" }),
+      makeDeps(),
+    );
+
+    expect(mockResolveSlackRefs).toHaveBeenCalled();
+    expect(mockExecuteAndDeliver.mock.calls[0]![0].claudeOptions.preAttachedTopics).toEqual([
+      "response-rendering",
+      "clack:slack-files",
+    ]);
+  });
+
   it("passes the turn's registered plugin tool names into ref resolution", async () => {
     const session = makeSession({ attachedIntegrations: ["google:admin"] });
     mockFindSessionByThread.mockImplementation(async () => session);

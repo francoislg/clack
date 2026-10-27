@@ -1,6 +1,6 @@
 # commons-image-search
 
-A keyless image-search plugin for visual trivia, backed by **Wikipedia REST** (`/page/summary`) and the **Wikimedia Commons API** (`imageinfo`). It exposes one MCP tool — `mcp__commons-image-search__find_subject(query)` — that the trivia visual-questions subflow discovers at runtime by the tool's **description** (it self-identifies as an image source that returns an inline image plus metadata; tool names are not matched).
+A keyless image-search plugin for visual trivia, backed by **Wikipedia REST** (`/page/summary`) and the **Wikimedia Commons API** (`imageinfo`). It exposes one MCP tool — `mcp__commons-image-search_search__find_subject(query)` — that the trivia visual-questions subflow discovers at runtime by the tool's **description** (it self-identifies as an image source that returns an inline image plus metadata; tool names are not matched).
 
 ## What it handles well
 
@@ -21,7 +21,7 @@ Canonical subjects that have their own English-Wikipedia article:
 
 ## Install
 
-No API key, no configuration. Add `"commons-image-search"` to the `plugins` array in `data/config.json` and restart. The tool loads on the plugin's always-on default server (no `attach_integration` needed), so trivia's scheduled run can call it directly.
+No API key, no configuration. Add `"commons-image-search"` to the `plugins` array in `data/config.json` and restart. The tool is in the on-demand `commons-image-search:search` group, which trivia's question and prep runs pre-attach, so they can call it directly; any other turn loads it with `attach_integration("commons-image-search:search")`.
 
 ## How it returns images
 

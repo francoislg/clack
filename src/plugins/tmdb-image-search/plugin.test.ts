@@ -10,7 +10,7 @@ import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
 describe("tmdb-image-search plugin load", () => {
   // The plugin never reads TMDB_READ_TOKEN at load time — tools resolve it per call — so
   // registration succeeding here is also the "loads without a token" guarantee.
-  it("registers the three tools on the always-on default server", async () => {
+  it("registers the three tools on the tmdb-image-search:search group", async () => {
     const { sdk, harvest } = createTestClackSdk(
       "tmdb-image-search",
       "/tmp/tmdb-image-search-plugin-test",
@@ -27,6 +27,13 @@ describe("tmdb-image-search plugin load", () => {
     for (const registered of result.tools) {
       assert.equal(registered.minRole, "member");
     }
+    assert.deepEqual(
+      result.mcpServers.map((server) => [server.fullName, server.kind]),
+      [["tmdb-image-search:search", "onDemand"]],
+    );
+    assert.ok(result.tools.every((registered) => registered.serverKey === "search"));
+    assert.equal(result.tools.filter((registered) => registered.serverKey === undefined).length, 0);
+    assert.equal(result.instructions.length, 0);
 
     assert.equal(result.toolMappings.get("find_movie"), "Searching TMDB movies — {query}");
     assert.equal(result.toolMappings.get("find_tv"), "Searching TMDB TV series — {query}");

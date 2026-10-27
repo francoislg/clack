@@ -14,7 +14,7 @@ import {
 import { stub } from "../../testStubs.js";
 import { WebClient } from "@slack/web-api";
 import { createTestClackSdk } from "../testHelpers.js";
-import type { ClackSdkDeps, AttentionLevel, ThreadEngagementOrigin } from "../sdk.js";
+import type { ClackSdk, ClackSdkDeps, AttentionLevel, ThreadEngagementOrigin } from "../sdk.js";
 import type { RolesConfig } from "../../roles.js";
 import type { CronJob } from "../../cronJobs.js";
 import {
@@ -28,6 +28,7 @@ import {
   type ConnectionPermissionSpec,
 } from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
+import { logger } from "../../logger.js";
 
 vi.mock("../../connections/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/registry.js")>()),
@@ -248,7 +249,7 @@ describe("ClackSdk", () => {
   describe("instruction registration", () => {
     it("auto-prefixes instruction filenames", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      sdk.addInstruction("user", "instructions", "You have trivia tools");
+      sdk.addInlineInstruction("user", "instructions", "You have trivia tools");
       const result = harvest();
       assert.equal(result.instructions.length, 1);
       assert.equal(result.instructions[0].filename, "trivia__instructions.md");
@@ -258,8 +259,8 @@ describe("ClackSdk", () => {
 
     it("collects multiple instructions", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      sdk.addInstruction("user", "basic", "Basic instructions");
-      sdk.addInstruction("dev", "admin", "Admin instructions");
+      sdk.addInlineInstruction("user", "basic", "Basic instructions");
+      sdk.addInlineInstruction("dev", "admin", "Admin instructions");
       const result = harvest();
       assert.equal(result.instructions.length, 2);
       assert.equal(result.instructions[0].filename, "trivia__basic.md");
@@ -271,7 +272,7 @@ describe("ClackSdk", () => {
   describe("topic instruction registration", () => {
     it("stores a topic-scoped virtual default with prefixed key", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      sdk.addTopicInstruction("user", "trivia", "persona", "PERSONA: ...");
+      sdk.addPluginInstruction("user", "persona", "PERSONA: ...");
       const result = harvest();
       assert.equal(result.instructions.length, 1);
       assert.equal(result.instructions[0].filename, "topics/trivia/trivia__persona.md");
@@ -281,8 +282,8 @@ describe("ClackSdk", () => {
 
     it("collects multiple topic files from one plugin", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      sdk.addTopicInstruction("user", "trivia", "persona", "P");
-      sdk.addTopicInstruction("user", "trivia", "reveal-tone", "R");
+      sdk.addPluginInstruction("user", "persona", "P");
+      sdk.addPluginInstruction("user", "reveal-tone", "R");
       const result = harvest();
       assert.equal(result.instructions.length, 2);
       const keys = result.instructions.map((i) => i.filename).sort();
@@ -292,19 +293,19 @@ describe("ClackSdk", () => {
       ]);
     });
 
-    it("two plugins on the same topic produce non-colliding keys", () => {
+    it("two plugins with a same-named group produce non-colliding keys", () => {
       const { sdk: a, harvest: ha } = makeSdk("trivia");
       const { sdk: b, harvest: hb } = makeSdk("weather");
-      a.addTopicInstruction("user", "shared", "rules", "A");
-      b.addTopicInstruction("user", "shared", "rules", "B");
-      assert.equal(ha().instructions[0].filename, "topics/shared/trivia__rules.md");
-      assert.equal(hb().instructions[0].filename, "topics/shared/weather__rules.md");
+      a.registerToolGroup("shared", { description: "d" }).addInstruction("user", "rules", "A");
+      b.registerToolGroup("shared", { description: "d" }).addInstruction("user", "rules", "B");
+      assert.equal(ha().instructions[0].filename, "topics/trivia:shared/trivia__rules.md");
+      assert.equal(hb().instructions[0].filename, "topics/weather:shared/weather__rules.md");
     });
 
-    it("baseline addInstruction is unaffected by topic registration", () => {
+    it("baseline addInlineInstruction is unaffected by topic registration", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      sdk.addInstruction("user", "trivia-check", "baseline");
-      sdk.addTopicInstruction("user", "trivia", "persona", "topic");
+      sdk.addInlineInstruction("user", "trivia-check", "baseline");
+      sdk.addPluginInstruction("user", "persona", "topic");
       const result = harvest();
       assert.equal(result.instructions.length, 2);
       const baseline = result.instructions.find((i) => i.filename === "trivia__trivia-check.md");
@@ -329,14 +330,14 @@ describe("ClackSdk", () => {
         },
         async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
       );
-      sdk.registerTool("member", testTool, "Running test tool {input}");
+      sdk.registerInlineTool("member", testTool, "Running test tool {input}");
       const result = harvest();
       assert.equal(result.tools.length, 1);
       assert.equal(result.tools[0].minRole, "member");
       assert.equal(result.toolMappings.get("test_tool"), "Running test tool {input}");
     });
 
-    it("defaults serverKey to undefined for shorthand registerTool", () => {
+    it("defaults serverKey to undefined for registerInlineTool", () => {
       const { sdk, harvest } = makeSdk("trivia");
       const open = tool(
         "open_tool",
@@ -344,7 +345,7 @@ describe("ClackSdk", () => {
         { input: z.string().optional() },
         async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
       );
-      sdk.registerTool("admin", open, "Open label");
+      sdk.registerInlineTool("admin", open, "Open label");
       const result = harvest();
       assert.equal(result.tools[0].serverKey, undefined);
     });
@@ -359,10 +360,10 @@ describe("ClackSdk", () => {
 
     it("records the required connection with the plugin's full feature id", () => {
       const { sdk, harvest } = makeSdk("google");
-      sdk.registerTool("member", docsTool("search_drive"), "Searching docs", {
+      sdk.registerInlineTool("member", docsTool("search_drive"), "Searching docs", {
         requires: { connection: { provider: "google", feature: "docs" } },
       });
-      const handle = sdk.registerMcpServer("admin", { description: "admin" });
+      const handle = sdk.registerToolGroup("admin", { description: "admin" });
       handle.registerTool("admin", docsTool("audit_docs"), "Auditing", {
         requires: { connection: { provider: "google", feature: "audit" } },
       });
@@ -381,7 +382,7 @@ describe("ClackSdk", () => {
     it("carries the declared shareInThread onto the required connection", () => {
       const { sdk, harvest } = makeSdk("google");
       const shareInThread = { resourceArg: "q", resourceId: (value: string) => value };
-      sdk.registerTool("member", docsTool("read_doc"), "Reading doc", {
+      sdk.registerInlineTool("member", docsTool("read_doc"), "Reading doc", {
         requires: { connection: { provider: "google", feature: "docs", shareInThread } },
       });
 
@@ -391,7 +392,7 @@ describe("ClackSdk", () => {
 
     it("records a tool's declared redaction and no connection when none is required", () => {
       const { sdk, harvest } = makeSdk("google");
-      sdk.registerTool("member", { ...docsTool("ping"), redact: { args: ["q"] } }, "Pinging");
+      sdk.registerInlineTool("member", { ...docsTool("ping"), redact: { args: ["q"] } }, "Pinging");
 
       const [ping] = harvest().tools;
       expect(ping?.redact).toEqual({ args: ["q"] });
@@ -543,7 +544,7 @@ describe("ClackSdk", () => {
     it("registers a reference kind whose reader must be one of the plugin's tools", () => {
       vi.mocked(registerPluginRefKind).mockReturnValue({ ok: true });
       const { sdk } = makeSdk("google");
-      sdk.registerTool(
+      sdk.registerInlineTool(
         "member",
         tool("read_doc", "read", { url: z.string() }, async () => ({
           content: [{ type: "text" as const, text: "ok" }],
@@ -563,17 +564,10 @@ describe("ClackSdk", () => {
     });
   });
 
-  describe("MCP server handles (registerMcpServer)", () => {
-    it("exposes an implicit default mcpServer named after the plugin", () => {
-      const { sdk } = makeSdk("trivia");
-      assert.ok(sdk.mcpServer, "default mcpServer handle should exist");
-      assert.equal(sdk.mcpServer.fullName, "trivia");
-    });
-
-    it("registerMcpServer returns a handle and records the spec", () => {
+  describe("tool group handles (registerToolGroup)", () => {
+    it("registerToolGroup returns a handle and records the spec", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      const handle = sdk.registerMcpServer("management", {
-        autoload: false,
+      const handle = sdk.registerToolGroup("management", {
         description: "Manage trivia games and seasons.",
       });
       assert.equal(handle.fullName, "trivia:management");
@@ -582,50 +576,23 @@ describe("ClackSdk", () => {
       assert.deepEqual(result.mcpServers[0], {
         key: "management",
         fullName: "trivia:management",
-        autoload: false,
+        kind: "onDemand",
         description: "Manage trivia games and seasons.",
       });
     });
 
-    it("autoload defaults to false when omitted", () => {
-      const { sdk, harvest } = makeSdk("trivia");
-      sdk.registerMcpServer("management", { description: "x" });
-      const result = harvest();
-      assert.equal(result.mcpServers[0].autoload, false);
-    });
-
-    it("autoload: true is preserved", () => {
-      const { sdk, harvest } = makeSdk("trivia");
-      sdk.registerMcpServer("eager", { autoload: true, description: "x" });
-      const result = harvest();
-      assert.equal(result.mcpServers[0].autoload, true);
-    });
-
-    it("rejects names containing ':'", () => {
-      const { sdk } = makeSdk("trivia");
-      assert.throws(
-        () => sdk.registerMcpServer("trivia:management", { description: "x" }),
-        /must not contain ':'/,
-      );
-    });
-
-    it("rejects empty names", () => {
-      const { sdk } = makeSdk("trivia");
-      assert.throws(() => sdk.registerMcpServer("", { description: "x" }), /non-empty name/);
-    });
-
     it("rejects duplicate names within the same plugin", () => {
       const { sdk } = makeSdk("trivia");
-      sdk.registerMcpServer("management", { description: "first" });
+      sdk.registerToolGroup("management", { description: "first" });
       assert.throws(
-        () => sdk.registerMcpServer("management", { description: "second" }),
-        /called twice/,
+        () => sdk.registerToolGroup("management", { description: "second" }),
+        /unique within a plugin/,
       );
     });
 
     it("handle.registerTool records the tool with the right serverKey", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      const handle = sdk.registerMcpServer("management", { description: "x" });
+      const handle = sdk.registerToolGroup("management", { description: "x" });
       const t = tool("upsert_season", "Upsert a season", { slug: z.string() }, async () => ({
         content: [{ type: "text" as const, text: "ok" }],
       }));
@@ -638,20 +605,10 @@ describe("ClackSdk", () => {
       assert.equal(result.toolMappings.get("upsert_season"), "Upserting season — {slug}");
     });
 
-    it("sdk.mcpServer.registerTool records the tool with no serverKey", () => {
+    it("handle.addInstruction stores the file under topics/<fullName>/", () => {
       const { sdk, harvest } = makeSdk("trivia");
-      const t = tool("list_games", "List games", {}, async () => ({
-        content: [{ type: "text" as const, text: "ok" }],
-      }));
-      sdk.mcpServer.registerTool("admin", t, "Listing games");
-      const result = harvest();
-      assert.equal(result.tools[0].serverKey, undefined);
-    });
-
-    it("handle.addTopicInstruction stores the file under topics/<fullName>/", () => {
-      const { sdk, harvest } = makeSdk("trivia");
-      const handle = sdk.registerMcpServer("management", { description: "x" });
-      handle.addTopicInstruction("admin", "manage", "...content...");
+      const handle = sdk.registerToolGroup("management", { description: "x" });
+      handle.addInstruction("admin", "manage", "...content...");
       const result = harvest();
       assert.equal(result.instructions.length, 1);
       assert.equal(result.instructions[0].filename, "topics/trivia:management/trivia__manage.md");
@@ -659,17 +616,104 @@ describe("ClackSdk", () => {
       assert.equal(result.instructions[0].content, "...content...");
     });
 
-    it("default mcpServer.addTopicInstruction stores under topics/<plugin>/", () => {
-      const { sdk, harvest } = makeSdk("trivia");
-      sdk.mcpServer.addTopicInstruction("admin", "persona", "tone content");
-      const result = harvest();
-      assert.equal(result.instructions[0].filename, "topics/trivia/trivia__persona.md");
-    });
-
     it("harvest returns empty mcpServers array when none are registered", () => {
       const { harvest } = makeSdk("trivia");
       const result = harvest();
       assert.deepEqual(result.mcpServers, []);
+    });
+  });
+
+  describe("inline tools and tool groups", () => {
+    const echo = () =>
+      tool("echo", "Echo", { text: z.string() }, async () => ({
+        content: [{ type: "text" as const, text: "ok" }],
+      }));
+
+    it("registerInlineTool records the tool on the inline server", () => {
+      const { sdk, harvest } = makeSdk("trivia");
+      sdk.registerInlineTool("member", echo(), "Echoing {text}");
+      const result = harvest();
+      expect(result.tools).toHaveLength(1);
+      expect(result.tools[0]).toMatchObject({ name: "echo", minRole: "member" });
+      expect(result.tools[0].serverKey).toBeUndefined();
+      expect(result.toolMappings.get("echo")).toBe("Echoing {text}");
+    });
+
+    it("inlineToolName is mcp__<plugin>__<tool>", () => {
+      const { sdk } = makeSdk("trivia");
+      expect(sdk.inlineToolName("list_games")).toBe("mcp__trivia__list_games");
+    });
+
+    it.each([
+      [
+        "registerToolGroup",
+        (sdk: ClackSdk, name: string) => sdk.registerToolGroup(name, { description: "d" }),
+      ],
+      ["registerCronToolGroup", (sdk: ClackSdk, name: string) => sdk.registerCronToolGroup(name)],
+    ] as const)("%s rejects an empty name and a name with ':'", (_label, register) => {
+      const { sdk } = makeSdk("trivia");
+      expect(() => register(sdk, "")).toThrow(/non-empty name/);
+      expect(() => register(sdk, "trivia:rounds")).toThrow(/must not contain ':'/);
+    });
+
+    it("rejects a group name reused across kinds", () => {
+      const { sdk } = makeSdk("trivia");
+      sdk.registerToolGroup("rounds", { description: "d" });
+      expect(() => sdk.registerCronToolGroup("rounds")).toThrow(/unique within a plugin/);
+      sdk.registerCronToolGroup("prep");
+      expect(() => sdk.registerToolGroup("prep", { description: "d" })).toThrow(
+        /unique within a plugin/,
+      );
+    });
+
+    it("registerToolGroup rejects an empty or whitespace description", () => {
+      const { sdk } = makeSdk("trivia");
+      expect(() => sdk.registerToolGroup("management", { description: "" })).toThrow(
+        /non-empty description/,
+      );
+      expect(() => sdk.registerToolGroup("management", { description: "   " })).toThrow(
+        /non-empty description/,
+      );
+    });
+
+    it.each([
+      ["onDemand", (sdk: ClackSdk) => sdk.registerToolGroup("rounds", { description: "d" })],
+      ["cron", (sdk: ClackSdk) => sdk.registerCronToolGroup("rounds")],
+    ] as const)(
+      "a %s handle binds tools, names them and stores its instructions",
+      (kind, register) => {
+        const { sdk, harvest } = makeSdk("trivia");
+        const handle = register(sdk);
+        handle.registerTool("admin", echo(), "Echoing");
+        handle.addInstruction("admin", "rules", "content");
+
+        expect(handle).toMatchObject({ fullName: "trivia:rounds", pluginName: "trivia", kind });
+        expect(handle.toolName("post_questions")).toBe("mcp__trivia_rounds__post_questions");
+        const result = harvest();
+        expect(result.tools[0]).toMatchObject({
+          name: "echo",
+          minRole: "admin",
+          serverKey: "rounds",
+        });
+        expect(result.instructions).toEqual([
+          { role: "admin", filename: "topics/trivia:rounds/trivia__rules.md", content: "content" },
+        ]);
+        expect(result.mcpServers).toEqual([
+          kind === "cron"
+            ? { key: "rounds", fullName: "trivia:rounds", kind: "cron" }
+            : { key: "rounds", fullName: "trivia:rounds", kind: "onDemand", description: "d" },
+        ]);
+      },
+    );
+
+    it("addInlineInstruction stores a baseline file and addPluginInstruction the plugin topic", () => {
+      const { sdk, harvest } = makeSdk("trivia");
+      sdk.addInlineInstruction("user", "basics", "a");
+      sdk.addPluginInstruction("user", "persona", "b");
+      expect(harvest().instructions).toEqual([
+        { role: "user", filename: "trivia__basics.md", content: "a" },
+        { role: "user", filename: "topics/trivia/trivia__persona.md", content: "b" },
+      ]);
     });
   });
 
@@ -692,7 +736,7 @@ describe("ClackSdk", () => {
       const forecast = tool("forecast", "Get a forecast", { city: z.string() }, async () => ({
         content: [{ type: "text" as const, text: "sunny" }],
       }));
-      sdk.registerTool("member", forecast, "Checking weather in {city}");
+      sdk.registerInlineTool("member", forecast, "Checking weather in {city}");
       const result = harvest();
       // The SDK wraps tools into a server; the `tools` field from harvest still exposes the
       // registered-tool shape for the host to assemble / wrap / role-gate as it sees fit.
@@ -1476,6 +1520,71 @@ describe("ClackSdk", () => {
       });
     });
 
+    describe("toolGroups", () => {
+      it("persists attachedTopics followed by each handle's full name, deduped", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+        const rounds = sdk.registerCronToolGroup("rounds");
+
+        await sdk.reconcileCronJobs("trivia", [
+          {
+            ...validSpec,
+            attachedTopics: ["response-rendering", "trivia:rounds"],
+            toolGroups: [rounds],
+          },
+        ]);
+
+        expect(createJob).toHaveBeenCalledWith(
+          expect.objectContaining({ attachedTopics: ["response-rendering", "trivia:rounds"] }),
+        );
+      });
+
+      it("persists a handle's full name when the spec sets no attachedTopics", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+        findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-2", specKey: "ops:question" })]);
+        const management = sdk.registerToolGroup("management", { description: "d" });
+
+        await sdk.reconcileCronJobs("trivia", [{ ...validSpec, toolGroups: [management] }]);
+
+        expect(updateJob).toHaveBeenCalledWith(
+          "job-2",
+          expect.objectContaining({ attachedTopics: ["trivia:management"] }),
+        );
+      });
+
+      it("skips a spec holding another plugin's handle and leaves its job untouched", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+        findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-2", specKey: "ops:question" })]);
+        const foreign = makeSdk("idler").sdk.registerCronToolGroup("work");
+        const warn = vi.spyOn(logger, "warn");
+
+        await sdk.reconcileCronJobs("trivia", [{ ...validSpec, toolGroups: [foreign] }]);
+
+        expect(createJob).not.toHaveBeenCalled();
+        expect(updateJob).not.toHaveBeenCalled();
+        expect(deleteJob).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('"idler:work"'));
+      });
+
+      it("reports a cron group none of the reconciled specs names as a load error", async () => {
+        const { sdk, harvest } = makeReconcileSdk("trivia");
+        const rounds = sdk.registerCronToolGroup("rounds");
+        sdk.registerCronToolGroup("orphan");
+
+        await sdk.reconcileCronJobs("trivia", [{ ...validSpec, toolGroups: [rounds] }]);
+
+        expect(harvest().errors).toEqual([
+          expect.stringContaining('Cron tool group "trivia:orphan"'),
+        ]);
+      });
+
+      it("reports no load error when the plugin reconciled no spec", () => {
+        const { sdk, harvest } = makeReconcileSdk("trivia");
+        sdk.registerCronToolGroup("rounds");
+
+        expect(harvest().errors).toEqual([]);
+      });
+    });
+
     describe("submitResponseMode propagation", () => {
       it("persists submitResponseMode through createJob when the spec sets it", async () => {
         const { sdk } = makeReconcileSdk("trivia");
@@ -2015,7 +2124,7 @@ describe("ClackSdk", () => {
     it("does not throw; plugin may continue and register tools after calling error", () => {
       const { sdk, harvest } = makeSdk();
       sdk.error("partial-failure reason");
-      sdk.addInstruction("user", "instructions", "still useful");
+      sdk.addInlineInstruction("user", "instructions", "still useful");
       const result = harvest();
       assert.equal(result.errors.length, 1);
       assert.equal(result.instructions.length, 1);

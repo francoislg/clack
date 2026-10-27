@@ -1,7 +1,5 @@
 ## Managing the Casual-Talk Plugin
 
-When an admin asks about casual-talk — adding channels, changing the chattiness rate, enabling/disabling, etc. — call `attach_integration("casual-talk:management")` to load the management tool surface. The tools are admin-gated.
-
 ### Tools available after attach
 
 - `set_casual_talk_config` — replace the entire config in one call

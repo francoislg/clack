@@ -70,10 +70,10 @@ import type {
   PluginVars,
   RegisteredActionEntry,
   RegisteredInstruction,
-  RegisteredMcpServer,
   RegisteredTool,
   RegisteredViewEntry,
   RegisterToolOptions,
+  ToolGroupHandle,
   ToolMapping,
   RegisterPreferencesInput,
   RegisteredPreferences,
@@ -151,43 +151,65 @@ export function createClackSdk(
   const pluginDataDir = join(dataDir, pluginName);
   const pluginPrefix = `plugin:${pluginName}:`;
 
-  function createMcpServerHandle(
+  function registerToolOn<T extends AnyZodRawShape>(
     serverKey: string | undefined,
-    fullName: string,
-  ): RegisteredMcpServer {
+    minRole: UserRole,
+    toolDef: PluginToolDefinition<T>,
+    mapping: ToolMapping,
+    options?: RegisterToolOptions,
+  ): void {
+    const connection = options?.requires?.connection;
+    tools.push({
+      name: toolDef.name,
+      minRole,
+      serverKey,
+      ...(connection && {
+        requiresConnection: {
+          provider: connection.provider,
+          feature: featureId(pluginName, connection.feature),
+          ...(connection.shareInThread && { shareInThread: connection.shareInThread }),
+        },
+      }),
+      ...(toolDef.redact && { redact: toolDef.redact }),
+      pushTo: (target) => target.push(toolDef as SdkMcpToolDefinition<AnyZodRawShape>),
+    });
+    toolMappings.set(toolDef.name, mapping);
+  }
+
+  let reconciledSpecCount = 0;
+  const namedToolGroups = new Set<string>();
+
+  function assertGroupName(method: string, name: string): void {
+    if (typeof name !== "string" || name.length === 0) {
+      throw new Error(`${method} requires a non-empty name (plugin: ${pluginName})`);
+    }
+    if (name.includes(":")) {
+      throw new Error(
+        `${method} name must not contain ':' (got "${name}" in plugin "${pluginName}"). The SDK auto-prefixes the plugin name to produce "<plugin>:<name>".`,
+      );
+    }
+    if (mcpServers.some((s) => s.key === name)) {
+      throw new Error(
+        `${method}("${name}") reuses a group name in plugin "${pluginName}" — names must be unique within a plugin.`,
+      );
+    }
+  }
+
+  function createToolGroupHandle(key: string, kind: ToolGroupHandle["kind"]): ToolGroupHandle {
+    const fullName = `${pluginName}:${key}`;
     return {
       fullName,
-      registerTool<T extends AnyZodRawShape>(
-        minRole: UserRole,
-        toolDef: PluginToolDefinition<T>,
-        mapping: ToolMapping,
-        options?: RegisterToolOptions,
-      ): void {
-        const connection = options?.requires?.connection;
-        tools.push({
-          name: toolDef.name,
-          minRole,
-          serverKey,
-          ...(connection && {
-            requiresConnection: {
-              provider: connection.provider,
-              feature: featureId(pluginName, connection.feature),
-              ...(connection.shareInThread && { shareInThread: connection.shareInThread }),
-            },
-          }),
-          ...(toolDef.redact && { redact: toolDef.redact }),
-          pushTo: (target) => target.push(toolDef as SdkMcpToolDefinition<AnyZodRawShape>),
-        });
-        toolMappings.set(toolDef.name, mapping);
-      },
-      addTopicInstruction(role: RoleDir, filename: string, content: string): void {
-        const key = `topics/${fullName}/${pluginName}__${filename}.md`;
-        instructions.push({ role, filename: key, content });
+      pluginName,
+      kind,
+      toolName: (tool) => `mcp__${pluginName}_${key}__${tool}`,
+      registerTool: (minRole, toolDef, mapping, options) =>
+        registerToolOn(key, minRole, toolDef, mapping, options),
+      addInstruction(role: RoleDir, filename: string, content: string): void {
+        const filenameKey = `topics/${fullName}/${pluginName}__${filename}.md`;
+        instructions.push({ role, filename: filenameKey, content });
       },
     };
   }
-
-  const defaultMcpServer: RegisteredMcpServer = createMcpServerHandle(undefined, pluginName);
 
   function buildFullKey(key: string | RegExp): string | RegExp {
     if (typeof key === "string") {
@@ -263,59 +285,58 @@ export function createClackSdk(
   }
 
   const sdk: ClackSdk = {
-    ...createCronSurface(pluginName, deps),
+    ...createCronSurface(pluginName, deps, (specCount, toolGroupNames) => {
+      reconciledSpecCount += specCount;
+      for (const name of toolGroupNames) namedToolGroups.add(name);
+    }),
     ...createMessagingSurface(pluginName, pluginLogger, deps),
 
     logger: pluginLogger,
     capabilities,
-    mcpServer: defaultMcpServer,
-    registerMcpServer(
-      name: string,
-      options: { autoload?: boolean; description: string },
-    ): RegisteredMcpServer {
-      if (typeof name !== "string" || name.length === 0) {
-        throw new Error(`registerMcpServer requires a non-empty name (plugin: ${pluginName})`);
-      }
-      if (name.includes(":")) {
+    registerToolGroup(name: string, options: { description: string }): ToolGroupHandle {
+      assertGroupName("registerToolGroup", name);
+      if (typeof options?.description !== "string" || options.description.trim().length === 0) {
         throw new Error(
-          `registerMcpServer name must not contain ':' (got "${name}" in plugin "${pluginName}"). The SDK auto-prefixes the plugin name to produce "<plugin>:<name>".`,
-        );
-      }
-      const fullName = `${pluginName}:${name}`;
-      if (mcpServers.some((s) => s.key === name)) {
-        throw new Error(
-          `registerMcpServer("${name}") called twice in plugin "${pluginName}" — names must be unique within a plugin.`,
+          `registerToolGroup("${name}") requires a non-empty description (plugin: ${pluginName})`,
         );
       }
       mcpServers.push({
         key: name,
-        fullName,
-        autoload: options.autoload ?? false,
+        fullName: `${pluginName}:${name}`,
+        kind: "onDemand",
         description: options.description,
       });
-      return createMcpServerHandle(name, fullName);
+      return createToolGroupHandle(name, "onDemand");
+    },
+    registerCronToolGroup(name: string): ToolGroupHandle {
+      assertGroupName("registerCronToolGroup", name);
+      mcpServers.push({ key: name, fullName: `${pluginName}:${name}`, kind: "cron" });
+      return createToolGroupHandle(name, "cron");
     },
     error(reason: string): void {
       errors.push(reason);
       logger.warn(pluginLogPrefix, "sdk.error:", reason);
     },
-    addInstruction(role: RoleDir, filename: string, content: string): void {
-      const prefixedFilename = `${pluginName}__${filename}.md`;
-      instructions.push({ role, filename: prefixedFilename, content });
+    addInlineInstruction(role: RoleDir, filename: string, content: string): void {
+      instructions.push({ role, filename: `${pluginName}__${filename}.md`, content });
     },
 
-    addTopicInstruction(role: RoleDir, topic: string, filename: string, content: string): void {
-      const key = `topics/${topic}/${pluginName}__${filename}.md`;
+    addPluginInstruction(role: RoleDir, filename: string, content: string): void {
+      const key = `topics/${pluginName}/${pluginName}__${filename}.md`;
       instructions.push({ role, filename: key, content });
     },
 
-    registerTool<T extends AnyZodRawShape>(
+    registerInlineTool<T extends AnyZodRawShape>(
       minRole: UserRole,
       toolDef: PluginToolDefinition<T>,
       mapping: ToolMapping,
       options?: RegisterToolOptions,
     ): void {
-      defaultMcpServer.registerTool(minRole, toolDef, mapping, options);
+      registerToolOn(undefined, minRole, toolDef, mapping, options);
+    },
+
+    inlineToolName(tool: string): string {
+      return `mcp__${pluginName}__${tool}`;
     },
 
     registerConnectionProvider: (spec) => registerConnectionProvider(pluginName, spec),
@@ -589,11 +610,20 @@ export function createClackSdk(
   return {
     sdk,
     harvest: () => {
-      // Materialize the plugin tool definitions into a heterogeneous array for the MCP server.
+      // Materialize the plugin's inline tool definitions into a heterogeneous array for its server.
       const toolDefs: SdkMcpToolDefinition<AnyZodRawShape>[] = [];
       for (const registered of tools) {
-        registered.pushTo(toolDefs);
+        if (registered.serverKey === undefined) registered.pushTo(toolDefs);
       }
+      const unnamedCronGroupErrors =
+        reconciledSpecCount > 0
+          ? mcpServers
+              .filter((spec) => spec.kind === "cron" && !namedToolGroups.has(spec.fullName))
+              .map(
+                (spec) =>
+                  `Cron tool group "${spec.fullName}" is named by none of the plugin's cron specs, so its tools never load.`,
+              )
+          : [];
       const mcpServer = createSdkMcpServer({
         name: pluginName,
         version: "1.0.0",
@@ -610,7 +640,7 @@ export function createClackSdk(
         watchers,
         actionHandlers,
         viewHandlers,
-        errors,
+        errors: [...errors, ...unnamedCronGroupErrors],
         ...(registeredPreferences ? { preferences: registeredPreferences } : {}),
       };
     },

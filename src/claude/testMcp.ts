@@ -173,8 +173,8 @@ export async function testMCP(deps: TestMcpDeps = defaultTestMcpDeps): Promise<M
     const failedServers = mcpServerStatus.filter((s) => s.status !== "connected");
 
     // Filter MCP tools (they start with "mcp__")
-    const mcpTools = tools.filter((t) => t.startsWith("mcp__") && !t.startsWith("mcp__clack__"));
-    const clackTools = tools.filter((t) => t.startsWith("mcp__clack__"));
+    const mcpTools = tools.filter((t) => t.startsWith("mcp__") && !t.startsWith("mcp__clack_"));
+    const clackTools = tools.filter((t) => t.startsWith("mcp__clack_"));
 
     return {
       success: true,

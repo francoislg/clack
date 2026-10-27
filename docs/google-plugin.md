@@ -65,6 +65,8 @@ Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thre
   - Claude then reads a part with `tab` (title, path or tab id; a link's `?tab=` is used by default) and `section` (a heading, read with its subheadings), and continues a part longer than a page with `offset`.
 - A Docs link pasted in the message is opened automatically.
 
+The Docs tools are always in Clack's tool list for a connected user. The Calendar and Gmail tools are on demand: the Calendar (read) and Calendar (edit) tools are in the `google:calendar` group and the Gmail tools in `google:gmail`, which Claude loads with `attach_integration` when a request needs them. Each tool keeps its connection check, so a group loads only the tools of the features the user granted.
+
 With Google Calendar (read):
 
 - `list_calendars` lists the user's calendars and their primary time zone.

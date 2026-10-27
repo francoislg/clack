@@ -32,7 +32,7 @@ image inline plus the metadata block defined below. **Tool names are not load-be
 > **Why not a name convention?** An earlier draft of this contract required the substring
 > `image_search` in the tool name. That broke silently: the SDK uses the plugin's MCP server name
 > **verbatim** (no hyphen→underscore conversion), so the built-in plugins' tools actually resolve to
-> `mcp__commons-image-search__find_subject` / `mcp__brave-image-search__find_image` — which do not
+> `mcp__commons-image-search_search__find_subject` / `mcp__brave-image-search_search__find_image` — which do not
 > contain `image_search`. Discovery now keys off the description (which Claude reads anyway to pick a
 > category-appropriate tool), so a naming slip can't disable a source.
 
@@ -41,10 +41,10 @@ contract Claude matches against. State that it takes a subject query, returns an
 metadata, and what subjects it covers well (see the shipped plugins' descriptions for the pattern).
 Examples of well-covered sources:
 
-- Wikipedia / Wikimedia Commons (`mcp__commons-image-search__find_subject`) — flags, people, landmarks, paintings
-- Brave Search Images (`mcp__brave-image-search__find_image`) — generic web, long-tail subjects
-- TMDB (`mcp__tmdb-image-search__find_movie` / `__find_tv` / `__find_person`) — movies/TV via textless backdrops (spoiler-safe scene stills, never posters), actors via profile headshots; free key
-- Cover Art Archive (`mcp__coverart-image-search__find_album`) — album covers, keyless (MusicBrainz + CAA)
+- Wikipedia / Wikimedia Commons (`mcp__commons-image-search_search__find_subject`) — flags, people, landmarks, paintings
+- Brave Search Images (`mcp__brave-image-search_search__find_image`) — generic web, long-tail subjects
+- TMDB (`mcp__tmdb-image-search_search__find_movie` / `__find_tv` / `__find_person`) — movies/TV via textless backdrops (spoiler-safe scene stills, never posters), actors via profile headshots; free key
+- Cover Art Archive (`mcp__coverart-image-search_search__find_album`) — album covers, keyless (MusicBrainz + CAA)
 
 A solid keyless/free-key stack: Commons (public-domain/canonical subjects + musician photos) +
 TMDB (movies/TV/actors, free key) + Cover Art Archive (album covers, keyless).
@@ -52,8 +52,11 @@ TMDB (movies/TV/actors, free key) + Cover Art Archive (album covers, keyless).
 A recognizable name is **recommended** for human readability (the shipped plugins use the
 `*-image-search` server name), but it is not required and is never matched.
 
-Register the tool on the plugin's **always-on default server** (`sdk.registerTool(...)`) so it is
-available to trivia's scheduled-run prompt without an `attach_integration` step.
+Register the tool on an on-demand group named `search` (`sdk.registerToolGroup("search", { description })`,
+then `handle.registerTool(...)`), so it lives at `mcp__<plugin>_search__<tool>` and costs no turn that
+doesn't load it. Trivia's question and prep specs pre-attach `<plugin>:search` for each shipped
+image-search plugin (`IMAGE_SEARCH_TOPICS` in `src/plugins/trivia/domain/buildGameSpecs.ts`), so those
+runs have the tool without an `attach_integration` step; a new image-search plugin is added to that list.
 
 ## Argument contract
 

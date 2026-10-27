@@ -87,6 +87,14 @@ vi.mock("../tools/pluginConnectionGate.js", () => ({
   resolveTurnConnections: vi.fn(),
 }));
 
+vi.mock("../plugins-core/state.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../plugins-core/state.js")>();
+  return {
+    ...actual,
+    getLoadedPlugins: vi.fn<typeof actual.getLoadedPlugins>(() => ({ results: [] })),
+  };
+});
+
 vi.mock("../sessions.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../sessions.js")>();
   return {
@@ -105,9 +113,15 @@ vi.mock("./query.js", async (importOriginal) => {
 import type { SDKMessage, SDKResultError, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import { updateSession, updatePrivateConversation } from "../sessions.js";
 import { askClaude, buildQuerySetup } from "./index.js";
-import { prepareMcpSession } from "./mcpServerManager.js";
+import {
+  prepareMcpSession,
+  type McpServerManager,
+  type McpSessionSetup,
+} from "./mcpServerManager.js";
 import { buildClackTools } from "../tools/server.js";
-import { buildPrompt } from "./promptBuilder.js";
+import { buildPrompt, buildSystemPrompt } from "./promptBuilder.js";
+import { getLoadedPlugins } from "../plugins-core/state.js";
+import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
 import { resolveTurnConnections } from "../tools/pluginConnectionGate.js";
 import type { ClackQueryToolsResult } from "../tools/types.js";
 import { clackSession, type ClackSessionRun } from "./query.js";
@@ -259,6 +273,92 @@ describe("buildQuerySetup pre-attached topics", () => {
       "response-rendering",
       "metabase",
     ]);
+  });
+
+  describe("implicit plugin topic", () => {
+    beforeEach(() => {
+      vi.mocked(getLoadedPlugins).mockReturnValue({
+        results: [stub<PluginLoadResult>({ name: "trivia" })],
+      });
+    });
+
+    it("resolves the plugin topic for a plugin actor turn", async () => {
+      await buildQuerySetup(
+        makeSession(),
+        { pluginActor: "trivia", preAttachedTopics: ["response-rendering"] },
+        () => false,
+        () => [],
+        () => {},
+      );
+
+      expect(vi.mocked(buildSystemPrompt)).toHaveBeenCalledWith(
+        expect.objectContaining({ preAttachedTopics: ["response-rendering", "trivia"] }),
+      );
+      expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+        expect.objectContaining({ preAttachedTopics: ["response-rendering"] }),
+      );
+    });
+
+    it("resolves the plugin topic for a turn pre-attaching one of its groups", async () => {
+      await buildQuerySetup(
+        makeSession(),
+        { preAttachedTopics: ["trivia:rounds"] },
+        () => false,
+        () => [],
+        () => {},
+      );
+
+      expect(vi.mocked(buildSystemPrompt)).toHaveBeenCalledWith(
+        expect.objectContaining({ preAttachedTopics: ["trivia:rounds", "trivia"] }),
+      );
+      expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+        expect.objectContaining({ preAttachedTopics: ["trivia:rounds"] }),
+      );
+    });
+  });
+});
+
+describe("buildQuerySetup catalog registry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stubBuildQueryContext();
+  });
+
+  it("drops a registry entry the session's manager marks unavailable and keeps the others", async () => {
+    const isGroupUnavailable = vi.fn<McpServerManager["isGroupUnavailable"]>(
+      (name) => name === "clack:history",
+    );
+    const metabase = { alwaysLoad: false, description: "Metabase queries" };
+    const manager: McpServerManager = stub<McpServerManager>({
+      bind: vi.fn<McpServerManager["bind"]>(),
+      isGroupUnavailable,
+    });
+    const setup: McpSessionSetup = {
+      registry: {
+        "clack:history": { alwaysLoad: false, description: "Session history" },
+        metabase,
+      },
+      manager,
+      alwaysOnExternals: {},
+      resumedAttached: {},
+      preAttached: {},
+    };
+    vi.mocked(prepareMcpSession).mockResolvedValueOnce(setup);
+
+    await buildQuerySetup(
+      makeSession(),
+      undefined,
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(isGroupUnavailable).toHaveBeenCalledWith("clack:history");
+    expect(isGroupUnavailable).toHaveBeenCalledWith("metabase");
+    expect(vi.mocked(buildPrompt)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ mcpRegistry: { metabase } }),
+    );
   });
 });
 

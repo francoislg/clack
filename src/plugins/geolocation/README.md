@@ -1,6 +1,6 @@
 # geolocation
 
-An isolated IP-geolocation plugin. It exposes one MCP tool — `mcp__geolocation__geolocate_ip(ips)` — that resolves public IPv4/IPv6 addresses to **country-level** location data from a local, in-memory database. No API key, no per-lookup network call — the IPs never leave the deployment.
+An isolated IP-geolocation plugin. It exposes one MCP tool — `mcp__geolocation_lookup__geolocate_ip(ips)`, in the on-demand `geolocation:lookup` group — that resolves public IPv4/IPv6 addresses to **country-level** location data from a local, in-memory database. No API key, no per-lookup network call — the IPs never leave the deployment.
 
 ## What it returns
 

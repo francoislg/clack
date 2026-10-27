@@ -118,10 +118,12 @@ sdk.registerConnectionPermission({
 ## Register a tool that needs the connection
 
 ```ts
-sdk.registerTool("member", readDocTool, "Reading an Acme document", {
+sdk.registerInlineTool("member", readDocTool, "Reading an Acme document", {
   requires: { connection: { provider: "acme", feature: "docs" } },
 });
 ```
+
+The `requires.connection` option works the same on `sdk.registerInlineTool` and on a group handle's `registerTool` (`sdk.registerToolGroup`). Register a feature used on few turns on a group, as the google plugin does with `google:calendar` and `google:gmail`; the group then loads, for a given requester, only the tools whose features that requester can use.
 
 Core registers the tool for an addressed turn whose requester has an active grant listing the feature, with every scope the feature needs, in any conversation (DM, group DM, channel, thread). A turn is addressed when its requester wrote the message Clack answers: a DM, an @mention, a reaction, or a thread reply Clack takes up, whoever started the thread.
 
@@ -137,7 +139,7 @@ The tool's result is recorded as `[redacted]` in sessions and transcripts; to ke
 A tool that reads one specific resource can let the thread come back to it:
 
 ```ts
-sdk.registerTool("member", readDocTool, "Reading an Acme document", {
+sdk.registerInlineTool("member", readDocTool, "Reading an Acme document", {
   requires: {
     connection: {
       provider: "acme",

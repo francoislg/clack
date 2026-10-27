@@ -131,6 +131,8 @@ export class McpServerManager {
    * when `loadMcpServer` returns null so the same `attach()` path can be used.
    */
   private integrationServers: Record<string, McpServerConfig> = {};
+  /** Tool groups with no tool this turn: left out of the catalog, refused by attach. */
+  private unavailableGroups = new Set<string>();
   /** One pending token refresh per connection-bound server. */
   private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Set by `dispose()`; a refresh that fires afterwards does nothing. */
@@ -282,6 +284,15 @@ export class McpServerManager {
 
   getIntegrationServer(name: string): McpServerConfig | undefined {
     return this.integrationServers[name];
+  }
+
+  /** Record a tool group (core or plugin on-demand) this turn's gates left with no tool. */
+  markGroupUnavailable(name: string): void {
+    this.unavailableGroups.add(name);
+  }
+
+  isGroupUnavailable(name: string): boolean {
+    return this.unavailableGroups.has(name);
   }
 
   /**

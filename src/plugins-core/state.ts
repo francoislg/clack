@@ -12,7 +12,7 @@ export function getLoadedPlugins(): LoadedPlugins {
 }
 
 /**
- * Flatten every loaded plugin's on-demand MCP server declarations into the shape
+ * Flatten every loaded plugin's on-demand group declarations (cron groups are left out) into the shape
  * expected by `resolveEffectiveRegistry`. Each entry becomes a catalog entry in
  * the merged registry so `attach_integration(fullName)` validates.
  */
@@ -23,12 +23,11 @@ export function getLoadedPluginIntegrations(): Array<{
   pluginName: string;
 }> {
   return loadedPlugins.results.flatMap((p) =>
-    p.mcpServers.map((s) => ({
-      name: s.fullName,
-      description: s.description,
-      alwaysLoad: s.autoload,
-      pluginName: p.name,
-    })),
+    p.mcpServers.flatMap((s) =>
+      s.kind === "onDemand"
+        ? [{ name: s.fullName, description: s.description, alwaysLoad: false, pluginName: p.name }]
+        : [],
+    ),
   );
 }
 

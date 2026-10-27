@@ -28,6 +28,7 @@ import { loadRoles, type UserRole } from "./roles.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
 import { slackGrant, type AccessGrant } from "./accessGrants.js";
+import { coreToolFullName } from "./tools/coreToolGroups.js";
 
 // ============================================================================
 // Injectable deps (for tests; production uses module-level imports)
@@ -73,11 +74,11 @@ export function startCronScheduler(client: App["client"]): void {
 // The streamer never sees a `name` arg on these calls — registering a tiny enricher
 // for each one lets the in-memory cron-jobs cache supply it.
 const CRON_LOOKUP_TOOLS = [
-  "mcp__clack__cancel_scheduled_message",
-  "mcp__clack__update_scheduled_message",
-  "mcp__clack__run_scheduled_message_now",
-  "mcp__clack__get_scheduled_message_runs",
-];
+  "cancel_scheduled_message",
+  "update_scheduled_message",
+  "run_scheduled_message_now",
+  "get_scheduled_message_runs",
+].map(coreToolFullName);
 
 function cronNameEnricher(args: ToolArgs): ToolArgs {
   const id = typeof args.id === "string" ? args.id : "";

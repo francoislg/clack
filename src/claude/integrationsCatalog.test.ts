@@ -1,7 +1,10 @@
-import { describe, it } from "vitest";
+import { afterEach, describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { buildIntegrationsCatalog } from "./integrationsCatalog.js";
 import type { McpServerRegistry } from "../config.js";
+import { getLoadedPluginIntegrations, setLoadedPlugins } from "../plugins-core/state.js";
+import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
+import { stub } from "../testStubs.js";
 
 describe("buildIntegrationsCatalog", () => {
   it("lists non-always-on entries alphabetically with their descriptions", () => {
@@ -75,5 +78,42 @@ describe("buildIntegrationsCatalog", () => {
     assert.match(catalog, /attach_integration\("name"\)/);
     // Directive framing — the catalog should push Claude toward attaching as a first step
     assert.match(catalog, /first step/);
+  });
+});
+
+describe("buildIntegrationsCatalog with plugin groups", () => {
+  afterEach(() => {
+    setLoadedPlugins({ results: [] });
+  });
+
+  it("lists a plugin's on-demand group but not its cron group on an owner turn", () => {
+    setLoadedPlugins({
+      results: [
+        stub<PluginLoadResult>({
+          name: "trivia",
+          mcpServers: [
+            { key: "rounds", fullName: "trivia:rounds", kind: "cron" },
+            {
+              key: "management",
+              fullName: "trivia:management",
+              kind: "onDemand",
+              description: "Manage trivia games",
+            },
+          ],
+        }),
+      ],
+    });
+    const registry: McpServerRegistry = Object.fromEntries(
+      getLoadedPluginIntegrations().map(({ name, description, alwaysLoad }) => [
+        name,
+        { description, alwaysLoad },
+      ]),
+    );
+
+    const catalog = buildIntegrationsCatalog(registry);
+
+    assert.ok(catalog.includes("- trivia:management"));
+    assert.ok(catalog.includes("Manage trivia games"));
+    assert.ok(!catalog.includes("trivia:rounds"));
   });
 });

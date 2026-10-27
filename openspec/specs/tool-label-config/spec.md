@@ -8,14 +8,15 @@ Configurable tool label mappings loaded from two-tier JSON config files, with te
 
 ### Requirement: Plugin Tool Mappings Keyed by Plugin Server Name
 
-The tool-mapping loader SHALL expose each plugin's tool mappings under a `ResolvedToolMapping` entry keyed by the plugin's server name (matching the plugin's dedicated MCP server name). Plugin mappings SHALL NOT be merged into the `clack` mapping.
+The tool-mapping loader SHALL expose each plugin's tool mappings under a `ResolvedToolMapping` entry keyed by the MCP server name the tool runs on: the plugin's inline server `<plugin>` for tools registered with `sdk.registerInlineTool`, and the group server `<plugin>_<key>` for tools registered through a group handle. Plugin mappings SHALL NOT be merged into the `clack` mapping.
 
 #### Scenario: Single plugin produces its own mapping entry
 
-- **WHEN** plugin `trivia` has registered tools with mappings via `sdk.registerTool(..., mapping)`
+- **WHEN** plugin `trivia` has registered inline tools with mappings via `sdk.registerInlineTool(..., mapping)`
 - **AND** the tool-mapping loader runs
 - **THEN** the loader produces a `ResolvedToolMapping` entry keyed by `trivia`
 - **AND** each mapping entry's tool label applies to `mcp__trivia__<toolName>` invocations during streaming and task-card rendering
+- **AND** the mappings of tools registered through the `trivia:rounds` handle are keyed by `trivia_rounds` and apply to `mcp__trivia_rounds__<toolName>` invocations
 - **AND** no plugin tool mappings are inserted under the `clack` key
 
 #### Scenario: Plugin file-based config overrides plugin-registered mappings

@@ -52,38 +52,55 @@ Decide by what the changed value feeds:
 
 - **Read live by a tool handler** (a threshold, a flag, a list a tool iterates at call time) → **pure hot-reload.** `sdk.watchFile(file, cb)` where `cb` re-parses and updates an in-memory cache; the tool's synchronous accessor returns the new value on the next call. No restart.
 - **Baked into a cron prompt** (e.g. casual-talk embeds its channel list / die / topics into the cron job's prompt at `reconcileCronJobs` time) → **hot-reload by re-reconciling.** The `watchFile` callback rebuilds the prompt and calls `sdk.reconcileCronJobs(...)` again. `reconcileCronJobs` is idempotent and callable after init, so this updates the spec in place — still no restart.
-- **Wired only at init** — tool registration/gating (`registerTool` behind a config gate, like trivia's seasons-gated tools), `registerMcpServer`, or `addInstruction`/`addTopicInstruction` content → **soft restart is required**, because the SDK only exposes those during plugin load. Pair it with a cache reload (`watchFile` → update cache **and** `requestSoftRestart`) so tool calls in the debounce+restart gap still observe the new state. This is what `trivia/core/configBridge.ts` does, and why it can't fully escape the restart.
+- **Wired only at init** — tool registration/gating (`registerInlineTool` or a handle's `registerTool` behind a config gate, like trivia's seasons-gated tools), `registerToolGroup` / `registerCronToolGroup`, or instruction content (`addInlineInstruction`, `addPluginInstruction`, a handle's `addInstruction`) → **soft restart is required**, because the SDK only exposes those during plugin load. Pair it with a cache reload (`watchFile` → update cache **and** `requestSoftRestart`) so tool calls in the debounce+restart gap still observe the new state. This is what `trivia/core/configBridge.ts` does, and why it can't fully escape the restart.
 
 The rule of thumb: a config field that only affects _runtime behavior_ (prompts, thresholds, lists) is hot-reloadable; a field that affects the plugin's _surface area_ (which tools/servers/instructions exist) needs a restart. If you find yourself soft-restarting for a runtime-only field, switch to `watchFile` + re-reconcile.
 
-## Topics vs MCP Servers — two related-but-distinct concepts
+## Registering tools: pick a loading bucket
 
-The bot uses two concepts joined by a shared name convention. When you author a plugin, knowing which is which prevents confused-mental-model bugs.
+Every tool belongs to exactly one loading bucket, chosen by the call that registers it. Inline tools cost every turn their schema bytes, so a tool is inline only when it earns it.
 
-- A **topic** is a keying axis for instruction files. Files live at `topics/<name>/*.md` (on-disk or as plugin virtual defaults). Loaded when the topic is active for the session — pre-attached via `CronJobSpec.attachedTopics` or runtime-attached via `attach_integration`. Plugin SDK touch points: `sdk.addTopicInstruction(role, topic, filename, content)`, `CronJobSpec.attachedTopics`. Handles returned by `sdk.registerMcpServer(...)` expose a convenience method `handle.addTopicInstruction(role, filename, content)` that auto-keys the topic to the server's full name.
+- **Inline** — `sdk.registerInlineTool(minRole, tool, mapping, options?)`. In every turn its role, config and connection gates allow, at `mcp__<plugin>__<tool>` (`sdk.inlineToolName(tool)`). Choose it only for a tool a large share of interactive turns use, or one Claude needs before it can know it needs anything else (trivia's `save_cheating` runs in auto-respond turns inside a game thread, where nothing would attach a group).
+- **On-demand group** — `sdk.registerToolGroup(name, { description })`. Listed in the AVAILABLE INTEGRATIONS catalog under `<plugin>:<name>` (only for a requester who can use at least one of its tools) and loaded by `attach_integration("<plugin>:<name>")`, by a spec's `attachedTopics` naming it, or by a spec's `toolGroups`. Choose it for anything used occasionally in conversation: admin and management surfaces, fun media, connection features used on few turns. The `description` is the only pointer Claude has, so name the user-facing verbs and the tools.
+- **Cron-only group** — `sdk.registerCronToolGroup(name)`. Never listed, never attachable; it loads only on a cron turn whose spec names its handle in `toolGroups`. Choose it for tools no interactive turn uses. A cron group none of the plugin's reconciled specs names is a load error.
 
-- An **MCP server** is the container for plugin tools. Every plugin has an implicit always-on default server (`sdk.mcpServer`, full name = plugin name, tools at `mcp__<plugin>__<tool>`); tools registered via the SDK shorthand `sdk.registerTool(...)` land there. Plugins can additionally declare **on-demand servers** via `sdk.registerMcpServer(name, { autoload, description })` — the returned handle is the binding point for tools and (paired) topic instructions on that server. On-demand servers (`autoload: false`) become a catalog entry that Claude can `attach_integration("<plugin>:<name>")`; attaching calls `setMcpServers` and the server's tools become available on the next turn. Tools live at `mcp__<plugin>_<name>__<tool>`.
-
-By convention an on-demand server's full name (`<pluginName>:<key>`) doubles as the topic name for its instructions — `handle.addTopicInstruction(...)` makes this automatic. But the two are distinct concerns:
-
-- Instructions are **topic-things**.
-- Tool grouping and catalog discoverability are **server-things**.
-
-A plugin that ships an admin-only toolkit (like trivia's management tools) does it through a handle:
+Both group calls return a `ToolGroupHandle`:
 
 ```ts
-const management = sdk.registerMcpServer("management", {
-  autoload: false,
-  description: "Manage trivia games, seasons, categories",
+const management = sdk.registerToolGroup("management", {
+  description: "Manage trivia games, seasons, categories: upsert_game, upsert_season, …",
 });
-management.addTopicInstruction("admin", "manage", MANAGEMENT_INSTRUCTION);
+management.addInstruction("admin", "manage", MANAGEMENT_INSTRUCTION);
 management.registerTool("admin", createUpsertSeasonTool(data), "Upserting season — {game}/{slug}");
-// ... more management.registerTool(...) calls bind to the same on-demand server
+
+const rounds = sdk.registerCronToolGroup("rounds");
+rounds.registerTool("member", createPostQuestionsTool(data, sdk), "Posting questions");
+sdk.reconcileCronJobs([
+  {
+    specKey: "question",
+    toolGroups: [rounds],
+    requiredTools: [rounds.toolName("post_questions")],
+    // ...
+  },
+]);
 ```
 
-The `name` you pass to `registerMcpServer` is the SUFFIX — the SDK auto-prefixes with the plugin name to produce the full public name. `name` MUST NOT contain `:` (the SDK enforces this). The full name `<pluginName>:<name>` is globally unique across all plugins, so no cross-plugin collisions are possible. The MCP-namespace tool names become `mcp__<plugin>_<name>__<tool>` (`:` → `_` because MCP names can't contain colons).
+- `name` is the SUFFIX: the full public name is `handle.fullName` = `<plugin>:<name>`, tools live at `mcp__<plugin>_<name>__<tool>` (`handle.toolName(tool)`; `:` → `_` because MCP names can't contain colons). `name` must be non-empty, must not contain `:`, and must be unique among the plugin's groups of both kinds; `registerToolGroup` also requires a non-blank description. Violations throw.
+- Build `requiredTools` from `handle.toolName(...)` / `sdk.inlineToolName(...)`, never from hand-written full names.
+- `CronJobSpec.toolGroups` takes only the plugin's own handles (a spec holding another plugin's handle is skipped with a warning). Groups of other owners (another plugin's `<plugin>:<name>`, a core `clack:<key>`) and plain topics such as `response-rendering` go in `attachedTopics` by name.
+- A tool two groups need (e.g. a cron and an admin both call it) is registered on each handle, under each full name.
 
-Tools registered via the SDK shorthand `sdk.registerTool(...)` are equivalent to `sdk.mcpServer.registerTool(...)` — the explicit form is rarely needed.
+## Instructions: three scopes
+
+- `sdk.addInlineInstruction(role, filename, content)` — baseline, every turn, at `<plugin>__<filename>.md`. Counted against the baseline budget; keep it to what every turn needs.
+- `sdk.addPluginInstruction(role, filename, content)` — the plugin's **implicit topic** (named after the plugin), at `topics/<plugin>/<plugin>__<filename>.md`. It loads whenever any of the plugin's groups loads and on every cron turn of a spec the plugin owns, never on its own; it has no catalog entry and `attach_integration("<plugin>")` is refused. A spec never lists its own plugin topic.
+- `handle.addInstruction(role, filename, content)` — loads with that group, at `topics/<plugin>:<name>/<plugin>__<filename>.md`.
+
+Admins override any of them with a file at the same path under `data/configuration/<role>/`.
+
+## Budget
+
+The inline schemas (total and per tool) and the baseline instructions have byte budgets in `src/tools/inlineBudget.ts`. The served-schemas integration test fails the suite when the bundled plugins go over; at boot and on every soft restart the live set (out-of-repo plugins included) is measured and the owner is DMed about an overrun, naming the plugin and its largest contributors. When a new tool or instruction pushes the inline set over, move it (or a neighbour) into a group rather than raising the budget.
 
 ## Why these rules exist
 

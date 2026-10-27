@@ -7,9 +7,12 @@ export const commonsImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     fr: { "label.find_subject": "Recherche Wikimédia — {query}" },
   });
 
-  // Registered on the plugin's always-on default server, so the tool resolves to
-  // `mcp__commons-image-search__find_subject` (the SDK keeps the hyphenated server name verbatim)
-  // and is available to trivia's scheduled-run prompt without an `attach_integration` step.
-  // Trivia discovers it by the tool's DESCRIPTION, not its name. No API key, no config required.
-  sdk.registerTool("member", createFindSubjectTool(), sdk.t("label.find_subject"));
+  // Registered on the on-demand `commons-image-search:search` group, so the tool resolves to
+  // `mcp__commons-image-search_search__find_subject`; trivia's question and prep runs pre-attach
+  // the group. Trivia discovers it by the tool's DESCRIPTION, not its name. No API key, no config required.
+  const search = sdk.registerToolGroup("search", {
+    description:
+      "Wikipedia and Wikimedia Commons image search (find_subject): a trivia image source for visual questions about notable subjects such as people, places, landmarks and artworks.",
+  });
+  search.registerTool("member", createFindSubjectTool(), sdk.t("label.find_subject"));
 };
