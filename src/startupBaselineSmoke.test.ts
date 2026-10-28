@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, expect, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -146,6 +146,10 @@ describe("runBaselineSmoke", () => {
     mockQuery = vi.fn<typeof clackQuery>();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("logs a single summary line with all roles when queries succeed", async () => {
     const tokensPerCall = [12000, 24000, 36000];
     let callIdx = 0;
@@ -254,6 +258,7 @@ describe("runBaselineSmoke", () => {
   });
 
   it("aborts and logs when a role's stream hangs past the timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mockQuery.mockImplementation((params) => {
       const hanging: AsyncIterable<SDKMessage> = {
         // Simulates a hung SDK stream: exits only when the abort signal fires,
@@ -274,7 +279,12 @@ describe("runBaselineSmoke", () => {
     });
 
     const calls: LogCall[] = [];
-    await runBaselineSmoke(makeConfig(), { timeoutMs: 30 }, makeDeps(mockQuery, calls));
+    const smoke = runBaselineSmoke(makeConfig(), { timeoutMs: 30 }, makeDeps(mockQuery, calls));
+    // One timeout per role; the roles run one after another.
+    await vi.advanceTimersByTimeAsync(30);
+    await vi.advanceTimersByTimeAsync(30);
+    await vi.advanceTimersByTimeAsync(30);
+    await smoke;
 
     assert.equal(mockQuery.mock.calls.length, 3);
     const warns = calls.filter((c) => c.level === "warn");

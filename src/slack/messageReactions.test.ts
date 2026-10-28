@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import { logger } from "../logger.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 import { addDeliveryReactions, removeDeliveryReaction } from "./messageReactions.js";
@@ -64,6 +65,26 @@ describe("addDeliveryReactions", () => {
       0,
     );
     assert.equal(client.reactions.add.mock.calls.length, 3);
+  });
+
+  it("waits the default 150 ms between reactions", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const done = addDeliveryReactions(client, "C123", "1700000000.000100", ["a", "b"]);
+      await setImmediate();
+      assert.equal(client.reactions.add.mock.calls.length, 1);
+      assert.equal(client.reactions.add.mock.calls[0][0].name, "a");
+
+      await vi.advanceTimersByTimeAsync(149);
+      assert.equal(client.reactions.add.mock.calls.length, 1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      assert.equal(client.reactions.add.mock.calls.length, 2);
+      assert.equal(client.reactions.add.mock.calls[1][0].name, "b");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

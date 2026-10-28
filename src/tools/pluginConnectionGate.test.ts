@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccessGrant } from "../accessGrants.js";
 import { connectionStatus } from "../connections/gate.js";
@@ -324,7 +325,8 @@ describe("resolveTurnConnections", () => {
       [plugin("google", [GATED])],
       deps,
     );
-    await vi.waitFor(() => expect(deps.getConnection).toHaveBeenCalledTimes(2));
+    await setImmediate();
+    expect(deps.getConnection).toHaveBeenCalledTimes(2);
     expect(deps.getConnection).toHaveBeenCalledWith("U2", "google");
     expect(deps.getConnection).toHaveBeenCalledWith("U3", "google");
 

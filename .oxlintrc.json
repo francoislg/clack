@@ -42,6 +42,16 @@
               {
                 "name": "simple-git",
                 "message": "Don't run real git in tests. Mock the wrapper module (e.g. src/repositories.ts)."
+              },
+              {
+                "name": "node:timers/promises",
+                "importNames": ["setTimeout", "setInterval"],
+                "message": "Don't use real timers in tests. Use vi.useFakeTimers() + vi.advanceTimersByTime()."
+              },
+              {
+                "name": "timers/promises",
+                "importNames": ["setTimeout", "setInterval"],
+                "message": "Don't use real timers in tests. Use vi.useFakeTimers() + vi.advanceTimersByTime()."
               }
             ]
           }
@@ -71,8 +81,23 @@
     {
       "files": ["**/*.integration.test.ts"],
       "rules": {
-        "no-restricted-globals": "off",
-        "no-restricted-imports": "off"
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:timers/promises",
+                "importNames": ["setTimeout", "setInterval"],
+                "message": "Don't use real timers in tests. Use vi.useFakeTimers() + vi.advanceTimersByTime()."
+              },
+              {
+                "name": "timers/promises",
+                "importNames": ["setTimeout", "setInterval"],
+                "message": "Don't use real timers in tests. Use vi.useFakeTimers() + vi.advanceTimersByTime()."
+              }
+            ]
+          }
+        ]
       }
     }
   ],

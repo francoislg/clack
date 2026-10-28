@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { isPathEntry, loadPlugins, synthesizeErrorResult } from "./registry.js";
 import type { OwnerNoticeDeps } from "../slack/ownerDm.js";
 import { createClackSdk } from "../plugins-sdk/internal/factory.js";
@@ -238,7 +239,7 @@ describe("loadPlugins duplicate names", () => {
       noticeDeps,
     );
     await expect(noticeDeps.flushOwnerNotices.mock.results[0].value).rejects.toThrow("slack down");
-    await Promise.resolve();
+    await setImmediate();
     expect(warnSpy).toHaveBeenCalledWith(
       "Failed to notify the owner about refused plugins: slack down",
     );

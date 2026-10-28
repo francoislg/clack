@@ -1,6 +1,7 @@
 import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 import { describe, it, vi, expect, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import type { App } from "@slack/bolt";
 import type { SessionContext } from "../../sessions.js";
 import type { ProcessMessageParams, CoreDeps } from "./core.js";
@@ -789,7 +790,8 @@ describe("processMessage — concurrent same-thread dedup", () => {
       deps,
     );
     // Let p1 enter the lock and reach the slow setup.
-    while (!firstSetupStarted) await Promise.resolve();
+    await setImmediate();
+    assert.equal(firstSetupStarted, true);
 
     const p2 = processMessage(
       makeParams({
@@ -802,7 +804,7 @@ describe("processMessage — concurrent same-thread dedup", () => {
     );
 
     // p2 is blocked behind p1's lock — it cannot spawn while p1 is still in setup.
-    await Promise.resolve();
+    await setImmediate();
     assert.equal(mockExecuteAndDeliver.mock.calls.length, 0);
 
     // Release p1's setup → it spawns, registers, releases the lock; p2 then routes to sendUpdate.
@@ -2234,7 +2236,8 @@ describe("processMessage — working indicator", () => {
     const deps = makeDeps();
 
     const pending = processMessage(makeParams({ triggerType: "mentions", threadTs: THREAD }), deps);
-    await vi.waitFor(() => expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1));
+    await setImmediate();
+    expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1);
 
     const release = releaseOf(deps);
     expect(release).not.toHaveBeenCalled();

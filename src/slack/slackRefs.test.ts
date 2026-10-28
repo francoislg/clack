@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
 import { listPluginRefKinds, type PluginRefKind } from "./pluginRefKinds.js";
@@ -729,7 +730,7 @@ describe("resolveRefsInto", () => {
       target,
       deps,
     );
-    await Promise.resolve();
+    await setImmediate();
     expect(target.size).toBe(0);
     settleFirst([ref("F0FIRST01", true)]);
     await pending;

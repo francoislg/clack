@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { createWriteChain } from "./writeChain.js";
 
@@ -21,7 +22,7 @@ describe("createWriteChain", () => {
       return "two";
     });
 
-    await Promise.resolve();
+    await setImmediate();
     expect(order).toEqual(["first:start"]);
     releaseFirst();
 

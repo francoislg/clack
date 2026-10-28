@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import {
   register,
@@ -36,9 +37,9 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (v: T) => void } 
   return { promise, resolve };
 }
 
-/** Flush several microtask turns so chained `.then`s settle. */
-async function flush(turns = 8): Promise<void> {
-  for (let i = 0; i < turns; i++) await Promise.resolve();
+/** Run every pending promise callback. */
+async function flush(): Promise<void> {
+  await setImmediate();
 }
 
 function fakeHandle(label: string): ClaudeRunHandle {

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestClackSdk, NoopFileWatcher } from "../../plugins-sdk/testHelpers.js";
 import { GOOGLE_DOC_URL_PATTERN } from "./docs/readDoc.js";
@@ -50,7 +51,7 @@ function watchCallback(spies: Setup["spies"]): () => void {
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  await setImmediate();
 }
 
 describe("google plugin load", () => {
@@ -482,7 +483,8 @@ describe("google plugin config watch", () => {
   async function fireWatch(nextRaw: string): Promise<void> {
     ctx.spies.readFile.mockResolvedValue(nextRaw);
     watchCallback(ctx.spies)();
-    await vi.waitFor(() => expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json"));
+    await setImmediate();
+    expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json");
     await flush();
   }
 
@@ -524,10 +526,9 @@ describe("google plugin config watch", () => {
       ctx.spies.readFile.mockRejectedValue(new Error("disk gone"));
 
       watchCallback(ctx.spies)();
-      await vi.waitFor(() =>
-        expect(ctx.spies.error).toHaveBeenCalledWith(
-          "The google plugin could not reload data/plugins/google/config.json: disk gone",
-        ),
+      await setImmediate();
+      expect(ctx.spies.error).toHaveBeenCalledWith(
+        "The google plugin could not reload data/plugins/google/config.json: disk gone",
       );
     });
 
@@ -535,7 +536,8 @@ describe("google plugin config watch", () => {
       ctx.spies.readFile.mockResolvedValue(null);
 
       watchCallback(ctx.spies)();
-      await vi.waitFor(() => expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json"));
+      await setImmediate();
+      expect(ctx.spies.readFile).toHaveBeenCalledWith("config.json");
       await flush();
 
       expect(ctx.spies.warn).toHaveBeenCalledWith(

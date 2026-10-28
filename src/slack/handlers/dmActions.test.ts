@@ -8,17 +8,13 @@ import { postAnswerToChannel, resolveOrigin, registerDmActionHandlers } from "./
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
 import { createBlockActionArgs, createSlackAppMock, type MockSlackApp } from "../testBoltApp.js";
 import { scrubDeep } from "../../secretRedaction.js";
+import { addDeliveryReactions } from "../messageReactions.js";
 
 vi.mock("../../secretRedaction.js", () => ({ scrubDeep: vi.fn() }));
-
-/**
- * Polls `calls.length` until it reaches `expected`. Used by tests covering
- * fire-and-forget `addDeliveryReactions` — the helper has a 150ms delay between
- * adds, so tests can't assert call count synchronously.
- */
-async function waitForReactionCalls(calls: { name: string }[], expected: number): Promise<void> {
-  await vi.waitFor(() => assert.ok(calls.length >= expected));
-}
+vi.mock("../messageReactions.js", () => ({
+  addDeliveryReactions: vi.fn(),
+  removeDeliveryReaction: vi.fn(),
+}));
 
 // ============================================================================
 // Type definitions for mocks
@@ -245,64 +241,45 @@ describe("postAnswerToChannel", () => {
   // post_to message-content parity: actions + reactions on cross-posted messages
   // -------------------------------------------------------------------------
 
-  function attachReactionsMock(client: MockSlackClient): {
-    calls: { channel: string; timestamp: string; name: string }[];
-  } {
-    const calls: { channel: string; timestamp: string; name: string }[] = [];
-    client.reactions.add.mockImplementation(async (args) => {
-      calls.push({ channel: args.channel, timestamp: args.timestamp, name: args.name });
-      return { ok: true };
-    });
-    return { calls };
-  }
-
-  it("calls reactions.add once per emoji when opts.reactions is provided", async () => {
-    const deps = makeDeps();
-    const client = makeClient();
-    const { calls } = attachReactionsMock(client);
-
-    const snapshot = makeSnapshot();
-    await postAnswerToChannel(client, snapshot, "C100", undefined, deps, {
-      reactions: ["white_check_mark", "thumbsup"],
+  describe("delivery reactions", () => {
+    beforeEach(() => {
+      vi.mocked(addDeliveryReactions).mockReset().mockResolvedValue(undefined);
     });
 
-    // addDeliveryReactions is fire-and-forget with a 150ms delay between calls.
-    await waitForReactionCalls(calls, 2);
+    it("passes opts.reactions to addDeliveryReactions", async () => {
+      const deps = makeDeps();
+      const client = makeClient();
 
-    assert.equal(calls.length, 2);
-    assert.deepEqual(
-      calls.map((c) => c.name),
-      ["white_check_mark", "thumbsup"],
-    );
-    assert.equal(calls[0].channel, "C100");
-    assert.equal(calls[0].timestamp, "1700.999");
-  });
+      const snapshot = makeSnapshot();
+      await postAnswerToChannel(client, snapshot, "C100", undefined, deps, {
+        reactions: ["white_check_mark", "thumbsup"],
+      });
 
-  it("falls back to snapshot.reactions when opts.reactions is omitted", async () => {
-    const deps = makeDeps();
-    const client = makeClient();
-    const { calls } = attachReactionsMock(client);
+      expect(addDeliveryReactions).toHaveBeenCalledWith(client, "C100", "1700.999", [
+        "white_check_mark",
+        "thumbsup",
+      ]);
+    });
 
-    const snapshot = makeSnapshot({ reactions: ["eyes"] });
-    await postAnswerToChannel(client, snapshot, "C100", undefined, deps);
+    it("falls back to snapshot.reactions when opts.reactions is omitted", async () => {
+      const deps = makeDeps();
+      const client = makeClient();
 
-    await waitForReactionCalls(calls, 1);
+      const snapshot = makeSnapshot({ reactions: ["eyes"] });
+      await postAnswerToChannel(client, snapshot, "C100", undefined, deps);
 
-    assert.deepEqual(
-      calls.map((c) => c.name),
-      ["eyes"],
-    );
-  });
+      expect(addDeliveryReactions).toHaveBeenCalledWith(client, "C100", "1700.999", ["eyes"]);
+    });
 
-  it("does not call reactions.add when neither opts nor snapshot has reactions", async () => {
-    const deps = makeDeps();
-    const client = makeClient();
-    const { calls } = attachReactionsMock(client);
+    it("does not add reactions when neither opts nor snapshot has reactions", async () => {
+      const deps = makeDeps();
+      const client = makeClient();
 
-    const snapshot = makeSnapshot();
-    await postAnswerToChannel(client, snapshot, "C100", undefined, deps);
+      const snapshot = makeSnapshot();
+      await postAnswerToChannel(client, snapshot, "C100", undefined, deps);
 
-    assert.equal(calls.length, 0);
+      expect(addDeliveryReactions).not.toHaveBeenCalled();
+    });
   });
 
   it("appends rendered action buttons when opts.actions and sessionId are provided", async () => {

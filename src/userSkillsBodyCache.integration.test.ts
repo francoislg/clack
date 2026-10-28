@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import {
@@ -10,6 +10,7 @@ import {
   resetUserSkillsDeps,
   defaultUserSkillsDeps,
   DEFAULT_USER_SKILL_MAX_BODY_CHARS,
+  getUserSkillsDir,
 } from "./userSkills.js";
 import { getUserSkillBody, clearUserSkillBodyCache, _cacheSize } from "./userSkillsBodyCache.js";
 
@@ -75,7 +76,7 @@ describe("getUserSkillBody", () => {
     assert.equal(r1.body, r2.body);
   });
 
-  it("re-reads when mtime changes", async () => {
+  it("re-reads when mtime changes", () => {
     writeUserSkill({
       slug: "foo",
       description: "d",
@@ -88,8 +89,6 @@ describe("getUserSkillBody", () => {
     if (!r1.ok) return;
     assert.match(r1.body, /OLD/);
 
-    // Wait long enough that mtime resolution captures the change.
-    await new Promise((resolve) => setTimeout(resolve, 20));
     writeUserSkill({
       slug: "foo",
       description: "d",
@@ -97,6 +96,9 @@ describe("getUserSkillBody", () => {
       ownerUserId: "U",
       maxBodyChars: DEFAULT_USER_SKILL_MAX_BODY_CHARS,
     });
+    // Two writes in the same millisecond share an mtime, so give the rewrite a distinct one.
+    const rewritten = new Date("2030-01-01T00:00:00.000Z");
+    utimesSync(join(getUserSkillsDir(), "foo", "SKILL.md"), rewritten, rewritten);
 
     const r2 = getUserSkillBody("foo");
     assert.equal(r2.ok, true);

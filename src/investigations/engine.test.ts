@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config.js";
 import type { SessionContext } from "../sessions.js";
@@ -229,8 +230,9 @@ describe("investigations engine (unit)", () => {
     });
     expect(result.status).toBe("ok");
 
-    // The first round is launched detached; drain pending microtasks before asserting.
-    await vi.waitFor(() => expect(processMessage).toHaveBeenCalled());
+    // The first round is launched detached; run its pending promise callbacks before asserting.
+    await setImmediate();
+    expect(processMessage).toHaveBeenCalled();
   });
 
   it("bootstrapInvestigation refuses an origin the bot is not in", async () => {

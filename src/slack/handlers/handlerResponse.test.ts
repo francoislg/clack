@@ -1,6 +1,7 @@
 import { createFakeWorkingHold, type FakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import type { App } from "@slack/bolt";
 import type { ClaudeResponse, AskClaudeOptions } from "../../claude/index.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
@@ -17,10 +18,15 @@ import { stub } from "../../testStubs.js";
 import { scrub } from "../../secretRedaction.js";
 import type { TurnConnectionRecord } from "../../tools/pluginConnectionGate.js";
 import type { DmType } from "../../config.js";
+import { addDeliveryReactions } from "../messageReactions.js";
 
 vi.mock("../../secretRedaction.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../secretRedaction.js")>()),
   scrub: vi.fn((text: string) => text),
+}));
+vi.mock("../messageReactions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messageReactions.js")>()),
+  addDeliveryReactions: vi.fn(),
 }));
 
 // ============================================================================
@@ -1366,14 +1372,11 @@ type DeliverOpts = {
 };
 type DeliverResult = Promise<{ ok: true; ts?: string } | { ok: false; error: string }>;
 
-async function waitForReactionAddCalls(
-  fn: { mock: { calls: { length: number } } },
-  expected: number,
-): Promise<void> {
-  await vi.waitFor(() => assert.ok(fn.mock.calls.length >= expected));
-}
-
 describe("executeAndDeliver — delivery reactions", () => {
+  beforeEach(() => {
+    vi.mocked(addDeliveryReactions).mockReset().mockResolvedValue(undefined);
+  });
+
   it("adds reactions after successful delivery via streamer", async () => {
     resetStreamerInstance({ messageTs: "1700000000.000100" });
 
@@ -1395,17 +1398,10 @@ describe("executeAndDeliver — delivery reactions", () => {
       deps,
     });
 
-    const reactionsAdd = mockReactionsAdd;
-    await waitForReactionAddCalls(reactionsAdd, 2);
-    assert.equal(reactionsAdd.mock.calls.length, 2);
-    const firstCall = reactionsAdd.mock.calls[0][0] as {
-      name: string;
-    };
-    assert.equal(firstCall.name, "thumbsup");
-    const secondCall = reactionsAdd.mock.calls[1][0] as {
-      name: string;
-    };
-    assert.equal(secondCall.name, "eyes");
+    expect(addDeliveryReactions).toHaveBeenCalledWith(client, "C001", "1700000000.000100", [
+      "thumbsup",
+      "eyes",
+    ]);
   });
 
   it("adds reactions after fallback delivery via chat.postMessage", async () => {
@@ -1435,63 +1431,37 @@ describe("executeAndDeliver — delivery reactions", () => {
       deps,
     });
 
-    const reactionsAdd = mockReactionsAdd;
-    await waitForReactionAddCalls(reactionsAdd, 1);
-    assert.equal(reactionsAdd.mock.calls.length, 1);
-    const call = reactionsAdd.mock.calls[0][0] as { name: string };
-    assert.equal(call.name, "white_check_mark");
+    expect(addDeliveryReactions).toHaveBeenCalledWith(client, "C001", "1700000000.000200", [
+      "white_check_mark",
+    ]);
   });
 
-  it("does not fail delivery when reaction add throws", async () => {
+  it("does not fail delivery when adding the reactions rejects", async () => {
+    resetStreamerInstance({ messageTs: "1700000000.000100" });
+    let deliverOk: boolean | undefined;
     mockAskClaude.mockImplementation(async (...args: Parameters<typeof mockAskClaude>) => {
       const opts = args[1] as { deliver: (o: DeliverOpts) => DeliverResult };
       const result = await opts.deliver({
         blocks: [{ type: "section", text: { type: "mrkdwn", text: "content" } }],
         reactions: ["invalid_emoji"],
       });
-      return { success: true, answer: "done", deliverOk: result.ok };
-    });
-
-    const client = makeClient();
-    mockReactionsAdd.mockImplementation(async () => {
-      throw new Error("invalid_name");
-    });
-
-    const response = await executeAndDeliver({
-      client,
-      session: makeSession(),
-      sessionInfo: makeSessionInfo(),
-      claudeOptions: makeClaudeOptions(),
-      deps,
-    });
-
-    assert.equal(response.success, true);
-  });
-
-  it("silently ignores already_reacted errors", async () => {
-    mockAskClaude.mockImplementation(async (...args: Parameters<typeof mockAskClaude>) => {
-      const opts = args[1] as { deliver: (o: DeliverOpts) => DeliverResult };
-      await opts.deliver({
-        blocks: [{ type: "section", text: { type: "mrkdwn", text: "content" } }],
-        reactions: ["thumbsup"],
-      });
+      deliverOk = result.ok;
       return { success: true, answer: "done" };
     });
-
-    const client = makeClient();
-    mockReactionsAdd.mockImplementation(async () => {
-      throw new Error("already_reacted");
-    });
+    vi.mocked(addDeliveryReactions).mockRejectedValue(new Error("invalid_name"));
 
     const response = await executeAndDeliver({
-      client,
+      client: makeClient(),
       session: makeSession(),
       sessionInfo: makeSessionInfo(),
       claudeOptions: makeClaudeOptions(),
       deps,
     });
+    await setImmediate();
 
     assert.equal(response.success, true);
+    assert.equal(deliverOk, true);
+    expect(addDeliveryReactions).toHaveBeenCalledOnce();
   });
 
   it("does not call reactions.add when reactions array is empty", async () => {
@@ -1513,8 +1483,7 @@ describe("executeAndDeliver — delivery reactions", () => {
       deps,
     });
 
-    const reactionsAdd = mockReactionsAdd;
-    assert.equal(reactionsAdd.mock.calls.length, 0);
+    expect(addDeliveryReactions).not.toHaveBeenCalled();
   });
 });
 
@@ -2880,8 +2849,8 @@ describe("executeAndDeliver — queued-ack retraction", () => {
       deps,
     });
 
-    // Drain the microtask queue up to the still-pending `await ack.added`.
-    for (let i = 0; i < 50; i++) await Promise.resolve();
+    // Run every pending promise callback up to the still-pending `await ack.added`.
+    await setImmediate();
     assert.equal(mockRemoveDeliveryReaction.mock.calls.length, 0);
 
     resolveAdd();

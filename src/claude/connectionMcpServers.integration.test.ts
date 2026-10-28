@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import type {
   McpSdkServerConfigWithInstance,
   McpServerConfig,
@@ -311,9 +312,8 @@ describe("connection-bound MCP servers — two requesters in one channel thread"
   });
 
   it("user A's attach sends acme with A's token and records it on A's private conversation only", async () => {
-    // Only the timer functions are faked, advancing with real time, so the attach's own waits
-    // and the in-memory MCP transport run as usual while the refresh timer stays controllable.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    // Only the timer functions are faked, so the refresh timer stays controllable.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const run = await takeTurn(
       USER_A,
       async ({ params, controls, clackServer }) => {
@@ -384,7 +384,8 @@ describe("connection-bound MCP servers — two requesters in one channel thread"
     });
 
     const run = await takeTurn(USER_A, async ({ controls }) => {
-      await vi.waitFor(() => expect(acmeSends(controls)).toHaveLength(1));
+      await setImmediate();
+      expect(acmeSends(controls)).toHaveLength(1);
     });
 
     expect(run.params.resumeSessionId).toBe(PRIVATE_SDK_ID_A);

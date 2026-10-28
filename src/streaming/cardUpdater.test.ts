@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
 import type { KnownBlock, PlanBlock, TaskCardBlock } from "@slack/types";
 import { CardUpdater } from "./cardUpdater.js";
@@ -105,7 +106,7 @@ describe("CardUpdater", () => {
 
     const flushing = updater.flush();
     const waiting = updater.whenIdle().then(idle);
-    await Promise.resolve();
+    await setImmediate();
     expect(idle).not.toHaveBeenCalled();
     first.resolve();
     await Promise.all([flushing, waiting]);
@@ -177,7 +178,7 @@ describe("CardUpdater", () => {
 
     const flushing = updater.flush();
     const finalizing = updater.finalize({ markdownText: "Done." });
-    await Promise.resolve();
+    await setImmediate();
     expect(client.chat.update).toHaveBeenCalledTimes(1);
     first.resolve();
     await Promise.all([flushing, finalizing]);

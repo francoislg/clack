@@ -2920,7 +2920,7 @@ describe("SlackStreamer commit", () => {
     });
     streamer.handleEvent({ type: "tool_end", taskId: "fast" });
     const stopped = streamer.stop();
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await setImmediate();
 
     assert.equal(mockStreamerObj.append.mock.calls.length, 1, "only the opening append in flight");
     assert.equal(mockStreamerObj.stop.mock.calls.length, 0);

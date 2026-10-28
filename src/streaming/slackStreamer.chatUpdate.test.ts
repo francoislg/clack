@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from "vitest";
 import type { Block, KnownBlock, PlanBlock, TaskCardBlock } from "@slack/types";
 import {
@@ -35,7 +36,7 @@ afterEach(() => {
 });
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  await setImmediate();
 }
 
 /** `taskCard: undefined` builds the default streamer; omitted, the card opens on the first call. */

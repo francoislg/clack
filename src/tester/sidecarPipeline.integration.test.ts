@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync, watch } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkSidecarReachable } from "./sidecar.js";
@@ -50,6 +50,26 @@ async function hasFfmpeg(): Promise<boolean> {
   }
 }
 
+/**
+ * Resolves with the newest .webm under the recordings folder modified at or
+ * after `since`, checking now and on every .webm file event until one lands.
+ * The test's own timeout bounds the wait.
+ */
+function waitForRecording(since: number): Promise<string> {
+  return new Promise((resolveRecording) => {
+    const check = (): void => {
+      const candidate = findLatestRecording(RECORDINGS_DIR);
+      if (!candidate || statSync(candidate).mtimeMs < since) return;
+      watcher.close();
+      resolveRecording(candidate);
+    };
+    const watcher = watch(RECORDINGS_DIR, { recursive: true }, (_eventType, filename) => {
+      if (filename?.endsWith(".webm")) check();
+    });
+    check();
+  });
+}
+
 describe.skipIf(!SMOKE_ENABLED)("tester recording pipeline (live sidecar)", () => {
   it(
     "drives a recorded browser session and lands a webm on the shared volume",
@@ -87,24 +107,17 @@ describe.skipIf(!SMOKE_ENABLED)("tester recording pipeline (live sidecar)", () =
       );
       assert.ok(nav.body.includes("Example Domain"), `navigate failed: ${nav.body.slice(0, 300)}`);
 
+      const recording = waitForRecording(startedAt - 2000);
+
       // Finalizes the video. Tolerated failure: the server may have already closed the
       // context when the previous HTTP transport disconnected — the video is written
-      // either way, which is exactly what the poll below asserts.
+      // either way, which is exactly what the wait above asserts.
       await rpc(
         { id: 3, method: "tools/call", params: { name: "browser_close", arguments: {} } },
         sessionId,
-      ).catch(() => {});
+      ).catch((err: unknown) => console.log(`browser_close failed (tolerated): ${String(err)}`));
 
-      let webm: string | null = null;
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const candidate = findLatestRecording(RECORDINGS_DIR);
-        if (candidate && statSync(candidate).mtimeMs >= startedAt - 2000) {
-          webm = candidate;
-          break;
-        }
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 500));
-      }
-      assert.ok(webm, `no fresh .webm landed under ${RECORDINGS_DIR}`);
+      const webm = await recording;
       assert.ok(statSync(webm).size > 0, "recording is empty");
 
       if (await hasFfmpeg()) {
