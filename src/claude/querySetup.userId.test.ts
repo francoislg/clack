@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import type { SessionContext } from "../sessions.js";
 import type { AskClaudeOptions } from "./index.js";
 import { buildQueryContext } from "../tools/context.js";
@@ -764,7 +765,7 @@ describe("askClaude conversation selection", () => {
     const handle = await askClaude(session, { requester: { userId: "U_SPEAKER" } });
     lastClackSessionParams().onSessionId?.("priv-2");
     openStream();
-    for (let tick = 0; tick < 50; tick++) await Promise.resolve();
+    await setImmediate();
 
     assert.equal(driver.status, "running");
     resolveSave(null);

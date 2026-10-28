@@ -30,12 +30,7 @@ const TIMING_PATTERNS: { pattern: RegExp; label: string }[] = [
 ];
 
 /** Repo-relative path → why its timing patterns are excused. */
-const ALLOWLIST: Record<string, string> = {
-  "src/claude/query.test.ts":
-    "pending: has another session's uncommitted edits; fixed once they land",
-  "src/claude/querySetup.userId.test.ts":
-    "pending: has another session's uncommitted edits; fixed once they land",
-};
+const ALLOWLIST: Record<string, string> = {};
 
 function* walk(dir: string): Generator<string> {
   for (const entry of readdirSync(dir)) {
