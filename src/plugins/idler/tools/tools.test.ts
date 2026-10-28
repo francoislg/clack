@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,13 +17,19 @@ import {
 } from "./activity.js";
 import { createRecordFireOutcomeTool } from "./fireOutcome.js";
 import { loadBreakerState, saveBreakerState, windowKeyFor } from "../breaker.js";
-import { createAddRepoTool, createClearIdeaTool, createSetConfigTool } from "./management.js";
+import {
+  createAddRepoTool,
+  createClearIdeaTool,
+  createSetConfigTool,
+  createViewIdeasTool,
+} from "./management.js";
 import { DEFAULT_CONFIG, loadConfig } from "../config.js";
 import {
   createReadFetchInstructionsTool,
   createUpdateFetchInstructionsTool,
 } from "./instructionsAdmin.js";
 import { DEFAULT_FETCH_INSTRUCTIONS } from "../fetchInstructions.js";
+import { loadActivity } from "../activity.js";
 
 interface ToolCallResult {
   content: { type: string; text: string }[];
@@ -106,14 +113,18 @@ function parseTool(text: string): ParsedTool {
  * A stateful in-memory `sdk.memory`, built from the real surface over a Map so the idler tools are
  * exercised end-to-end (incl. the `data(schema)` namespace path) without the global registry.
  */
-function statefulMemory(): ClackSdkMemory {
+function statefulMemory(opts: { stampFromClock?: boolean } = {}): ClackSdkMemory {
   const store = new Map<string, MemoryEntry>();
   const createdAtBase = "2026-01-01T00:00:00.000Z";
   const clockBase = Date.parse(createdAtBase);
   let writes = 0;
   // Every write advances updatedAt monotonically (and touch:false preserves it), mirroring the
   // real registry so the coldest-rotation and overdue assertions have strictly-increasing stamps.
-  const nextTs = (): string => new Date(clockBase + ++writes * 1000).toISOString();
+  // `stampFromClock` stamps updatedAt from the (faked) system clock instead, so a test controls it.
+  const nextTs = (): string =>
+    opts.stampFromClock
+      ? new Date().toISOString()
+      : new Date(clockBase + ++writes * 1000).toISOString();
   return createMemorySurface(
     {
       async getMemory(id) {
@@ -183,6 +194,18 @@ async function invoke<Args>(
   return parseTool(result.content[0]?.text ?? "{}");
 }
 
+/** Call a tool handler and return its raw result, throwing when it isn't a tool-call result. */
+async function callTool<Args>(
+  tool: { handler: (args: Args, extra?: never) => Promise<object> },
+  args: Args,
+): Promise<ToolCallResult> {
+  const result = await tool.handler(args);
+  if (!isToolCallResult(result)) {
+    throw new Error(`non-ToolCallResult: ${JSON.stringify(result)}`);
+  }
+  return result;
+}
+
 type UpsertArgs = Parameters<ReturnType<typeof createUpsertIdeaTool>["handler"]>[0];
 type CfgArgs = Parameters<ReturnType<typeof createSetConfigTool>["handler"]>[0];
 type ListTopArgs = Parameters<ReturnType<typeof createListTopIdeasTool>["handler"]>[0];
@@ -225,6 +248,7 @@ function cfgArgs(o: Partial<CfgArgs>): CfgArgs {
     workEveryMinutes: o.workEveryMinutes,
     trackerSource: o.trackerSource,
     ownPrsSource: o.ownPrsSource,
+    ttlDays: o.ttlDays,
   };
 }
 
@@ -730,6 +754,453 @@ describe("idler management tools", () => {
       30,
       "config retains the default; the bad value is not persisted",
     );
+  });
+});
+
+const listResultSchema = z.object({
+  count: z.number(),
+  workable: z.number(),
+  expiredNow: z.number().optional(),
+  ideas: z.array(z.object({ id: z.string(), stage: z.string(), progressAt: z.string() })),
+});
+
+const viewResultSchema = z.object({
+  total: z.number(),
+  offset: z.number(),
+  count: z.number(),
+  ideas: z.array(
+    z.object({
+      id: z.string(),
+      open: z.boolean(),
+      stage: z.string().nullable(),
+      priority: z.number(),
+    }),
+  ),
+});
+
+type ViewArgs = Parameters<ReturnType<typeof createViewIdeasTool>["handler"]>[0];
+
+describe("idler unit lifecycle", () => {
+  const T0 = Date.parse("2026-03-01T00:00:00.000Z");
+  const DAY = 86_400_000;
+  let tempDir: string;
+  let sdk: ClackSdk;
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    tempDir = await mkdtemp(join(tmpdir(), "idler-lifecycle-"));
+    sdk = buildSdk(tempDir, statefulMemory());
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  async function list(args: Partial<ListTopArgs> = {}) {
+    const res = await callTool(createListTopIdeasTool(sdk), topArgs(args));
+    return listResultSchema.parse(JSON.parse(res.content[0]?.text ?? "{}"));
+  }
+
+  const slotOf = (id: string) => sdk.memory.data(idlerSlotSchema).get(id);
+
+  it("a new unit is idler-origin, staged from its kind, with progressAt now", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    const slot = await slotOf("u");
+    assert.equal(slot?.origin, "idler");
+    assert.equal(slot?.stage, "idler");
+    assert.equal(slot?.kind, "implement");
+    assert.equal(slot?.progressAt, new Date(T0).toISOString());
+  });
+
+  it("a unit over an existing core entry is adopted", async () => {
+    await sdk.memory.remember({ id: "note", what: "existing" });
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "note", kind: "implement" }));
+    assert.equal((await slotOf("note"))?.origin, "adopted");
+  });
+
+  it("a same-stage re-upsert keeps progressAt; a stage change or fresh input restarts it", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    vi.setSystemTime(T0 + DAY);
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    assert.equal((await slotOf("u"))?.progressAt, new Date(T0).toISOString());
+
+    vi.setSystemTime(T0 + 2 * DAY);
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "u", kind: "implement", blocked: true }),
+    );
+    let slot = await slotOf("u");
+    assert.equal(slot?.stage, "human");
+    assert.equal(slot?.progressAt, new Date(T0 + 2 * DAY).toISOString());
+
+    vi.setSystemTime(T0 + 3 * DAY);
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "u", kind: "implement", blocked: true, freshInput: true }),
+    );
+    slot = await slotOf("u");
+    assert.equal(slot?.progressAt, new Date(T0 + 3 * DAY).toISOString());
+  });
+
+  it("reopening a closed unit with the same stage restarts progressAt", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement", open: false }));
+    vi.setSystemTime(T0 + 5 * DAY);
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement", open: true }));
+    const slot = await slotOf("u");
+    assert.equal(slot?.stage, "idler");
+    assert.equal(slot?.progressAt, new Date(T0 + 5 * DAY).toISOString());
+  });
+
+  it("closing an open unit appends a closed activity entry", async () => {
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "u", kind: "implement", what: "Ship it" }),
+    );
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "none", open: false }));
+    const closed = (await loadActivity(sdk)).entries.filter((e) => e.kind === "closed");
+    assert.equal(closed.length, 1);
+    assert.equal(closed[0].unitKey, "u");
+    assert.equal(closed[0].detail, "Ship it");
+  });
+
+  it("record_activity pr_opened restarts progressAt without touching updatedAt", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    const before = await sdk.memory.get("u");
+    vi.setSystemTime(T0 + DAY);
+    await invoke(createRecordActivityTool(sdk), {
+      kind: "pr_opened",
+      detail: "PR #1",
+      unitKey: "u",
+    });
+    assert.equal((await slotOf("u"))?.progressAt, new Date(T0 + DAY).toISOString());
+    assert.equal((await sdk.memory.get("u"))?.updatedAt, before?.updatedAt);
+  });
+
+  it("record_activity parked and failure leave progressAt unchanged", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "u", kind: "implement" }));
+    vi.setSystemTime(T0 + DAY);
+    for (const kind of ["parked", "failure"] as const) {
+      await invoke(createRecordActivityTool(sdk), { kind, detail: kind, unitKey: "u" });
+    }
+    assert.equal((await slotOf("u"))?.progressAt, new Date(T0).toISOString());
+  });
+
+  it("priority order returns only workable units", async () => {
+    for (let i = 0; i < 40; i++) {
+      await invoke(
+        createUpsertIdeaTool(sdk),
+        ideaArgs({ id: `h${i}`, kind: "continue", blocked: true }),
+      );
+    }
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "work", kind: "implement" }));
+    const result = await list();
+    assert.deepEqual(
+      result.ideas.map((i) => i.id),
+      ["work"],
+    );
+    assert.equal(result.workable, 1);
+    assert.equal(result.ideas[0].stage, "idler");
+  });
+
+  it("coldest order still returns human units", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h", kind: "continue", blocked: true }));
+    const result = await list({ sort_by: "coldest" });
+    assert.deepEqual(
+      result.ideas.map((i) => [i.id, i.stage]),
+      [["h", "human"]],
+    );
+  });
+
+  it("closes a human unit past its TTL and logs an expired entry", async () => {
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "h", kind: "review", blocked: true, what: "Waiting" }),
+    );
+    vi.setSystemTime(T0 + 15 * DAY);
+
+    const first = await list();
+    assert.equal(first.expiredNow, 1);
+    const slot = await slotOf("h");
+    assert.equal(slot?.open, false);
+    assert.equal(slot?.closedReason, "no human activity");
+    assert.equal(first.ideas.length, 0);
+    assert.equal((await list({ sort_by: "coldest" })).ideas.length, 0);
+
+    const expired = (await loadActivity(sdk)).entries.filter((e) => e.kind === "expired");
+    assert.equal(expired.length, 1);
+    assert.equal(expired[0].unitKey, "h");
+
+    assert.equal((await list()).expiredNow, undefined);
+  });
+
+  it("an idler-origin unit's expiry sets a staleAfter grace window", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h", kind: "review", blocked: true }));
+    vi.setSystemTime(T0 + 15 * DAY);
+    await list();
+    const entry = await sdk.memory.get("h");
+    assert.match(entry?.staleAfter?.reason ?? "", /Expired by the idler/);
+    assert.equal(entry?.staleAfter?.date, new Date(T0 + 17 * DAY).toISOString());
+  });
+
+  it("an adopted unit's expiry snapshots ignoredAt and sets no staleAfter", async () => {
+    await sdk.memory.remember({ id: "note", what: "existing" });
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "note", kind: "review", blocked: true }),
+    );
+    vi.setSystemTime(T0 + 15 * DAY);
+    await list();
+    const entry = await sdk.memory.get("note");
+    const slot = await slotOf("note");
+    assert.equal(slot?.open, false);
+    assert.equal(slot?.ignoredAt, entry?.updatedAt);
+    assert.equal(entry?.staleAfter, undefined);
+  });
+
+  async function view(o: Partial<ViewArgs> = {}) {
+    const res = await callTool(createViewIdeasTool(sdk), {
+      stage: o.stage,
+      open: o.open,
+      idPrefix: o.idPrefix,
+      limit: o.limit,
+      offset: o.offset,
+    });
+    return viewResultSchema.parse(JSON.parse(res.content[0]?.text ?? "{}"));
+  }
+
+  it("record_fire_outcome refuses empty while an idler-stage unit is open", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "w", kind: "implement" }));
+    const res = await callTool(createRecordFireOutcomeTool(sdk), {
+      outcome: "empty",
+      asyncKey: undefined,
+    });
+    assert.equal(res.isError, true);
+    assert.match(res.content[0]?.text ?? "", /1 workable unit\(s\) are open/);
+    assert.equal((await loadBreakerState(sdk)).consecutiveEmpty, 0);
+  });
+
+  it("record_fire_outcome empty increments consecutiveEmpty when only human units are open", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h", kind: "review", blocked: true }));
+    const res = await invoke(createRecordFireOutcomeTool(sdk), {
+      outcome: "empty",
+      asyncKey: undefined,
+    });
+    assert.equal(res.ok, true);
+    assert.equal((await loadBreakerState(sdk)).consecutiveEmpty, 1);
+  });
+
+  it("record_fire_outcome groomed leaves the breaker unchanged", async () => {
+    const key = windowKeyFor(DEFAULT_CONFIG.workHours, new Date());
+    await saveBreakerState(sdk, { windowKey: key, consecutiveEmpty: 1, pendingAsync: ["p"] });
+    const res = await invoke(createRecordFireOutcomeTool(sdk), {
+      outcome: "groomed",
+      asyncKey: undefined,
+    });
+    assert.equal(res.ok, true);
+    const state = await loadBreakerState(sdk);
+    assert.equal(state.consecutiveEmpty, 1);
+    assert.deepEqual(state.pendingAsync, ["p"]);
+  });
+
+  it("record_fire_outcome groomed with an asyncKey is an error", async () => {
+    const res = await invoke(createRecordFireOutcomeTool(sdk), {
+      outcome: "groomed",
+      asyncKey: "org/repo#1",
+    });
+    assert.match(res.error ?? "", /asyncKey must not be supplied when outcome is 'groomed'/);
+  });
+
+  it("view_idler_ideas pages 60 units 50 at a time", async () => {
+    for (let i = 0; i < 60; i++) {
+      await invoke(
+        createUpsertIdeaTool(sdk),
+        ideaArgs({ id: `u${String(i).padStart(2, "0")}`, kind: "implement" }),
+      );
+    }
+    const first = await view();
+    assert.equal(first.total, 60);
+    assert.equal(first.ideas.length, 50);
+    const second = await view({ offset: 50 });
+    assert.equal(second.total, 60);
+    assert.equal(second.ideas.length, 10);
+  });
+
+  it("view_idler_ideas narrows by idPrefix and open", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "gh:1", kind: "implement" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "gh:2", kind: "implement" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "gh:2", kind: "none", open: false }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "sentry:1", kind: "implement" }));
+    const result = await view({ idPrefix: "gh:", open: true });
+    assert.equal(result.total, 1);
+    assert.deepEqual(
+      result.ideas.map((i) => i.id),
+      ["gh:1"],
+    );
+  });
+
+  it("view_idler_ideas stage human returns only open blocked units", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h1", kind: "review", blocked: true }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h2", kind: "review", blocked: true }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h2", kind: "none", open: false }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "w", kind: "implement" }));
+    const result = await view({ stage: "human" });
+    assert.equal(result.total, 1);
+    assert.deepEqual(
+      result.ideas.map((i) => [i.id, i.stage]),
+      [["h1", "human"]],
+    );
+  });
+
+  it("view_idler_ideas orders open units by priority descending", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "r", kind: "review" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "c", kind: "continue" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "i", kind: "implement" }));
+    const result = await view();
+    assert.deepEqual(
+      result.ideas.map((i) => i.id),
+      ["c", "i", "r"],
+    );
+    const priorities = result.ideas.map((i) => i.priority);
+    assert.deepEqual(
+      priorities,
+      [...priorities].sort((a, b) => b - a),
+    );
+  });
+
+  it("view_idler_ideas renders a closed unit with stage null and its closedReason", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h", kind: "review", blocked: true }));
+    vi.setSystemTime(T0 + 15 * DAY);
+    await list();
+    const res = await callTool(createViewIdeasTool(sdk), {
+      stage: undefined,
+      open: false,
+      idPrefix: undefined,
+      limit: undefined,
+      offset: undefined,
+    });
+    const body = z
+      .object({
+        ideas: z.array(
+          z.object({ id: z.string(), stage: z.string().nullable(), closedReason: z.string() }),
+        ),
+      })
+      .parse(JSON.parse(res.content[0]?.text ?? "{}"));
+    assert.deepEqual(body.ideas, [{ id: "h", stage: null, closedReason: "no human activity" }]);
+  });
+
+  it("set_idler_config ttlDays patches only the given stages", async () => {
+    const res = await invoke(createSetConfigTool(sdk), cfgArgs({ ttlDays: { human: 30 } }));
+    assert.equal(res.ok, true);
+    assert.deepEqual((await loadConfig(sdk)).ttlDays, { candidate: 7, idler: 7, human: 30 });
+  });
+
+  it("read_activity reports open units by stage and the window's closed / expired counts", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "h", kind: "review", blocked: true }));
+    vi.setSystemTime(T0 + 15 * DAY);
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "c", kind: "triage" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "i", kind: "implement" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "i2", kind: "implement" }));
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "i2", kind: "none", open: false }));
+    await list();
+
+    const res = await callTool(createReadActivityTool(sdk), {});
+    const body = z
+      .object({
+        ledger: z.object({
+          candidate: z.number(),
+          idler: z.number(),
+          human: z.number(),
+          closed: z.number(),
+          expired: z.number(),
+        }),
+      })
+      .parse(JSON.parse(res.content[0]?.text ?? "{}"));
+    assert.deepEqual(body.ledger, { candidate: 1, idler: 1, human: 0, closed: 1, expired: 1 });
+  });
+});
+
+describe("idler ledger replay", () => {
+  const NOW = Date.parse("2026-03-01T00:00:00.000Z");
+  const DAY = 86_400_000;
+  let tempDir: string;
+  let sdk: ClackSdk;
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    tempDir = await mkdtemp(join(tmpdir(), "idler-replay-"));
+    sdk = buildSdk(tempDir, statefulMemory({ stampFromClock: true }));
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  async function seedLegacy(prefix: string, count: number, priority: number, daysAgo: number) {
+    vi.setSystemTime(NOW - daysAgo * DAY);
+    for (let i = 0; i < count; i++) {
+      const id = `${prefix}${i}`;
+      await sdk.memory.remember({ id, what: id });
+      await sdk.memory
+        .data(idlerSlotSchema)
+        .merge(id, { priority, open: true, whereWeAre: "", cursorsByRefId: {} });
+    }
+  }
+
+  const bodyOf = (res: ToolCallResult): unknown => JSON.parse(res.content[0]?.text ?? "{}");
+
+  const listedSchema = listResultSchema.extend({
+    ideas: z.array(z.object({ id: z.string(), stage: z.string(), priority: z.number() })),
+  });
+
+  const activitySchema = z.object({
+    entries: z.array(z.object({ kind: z.string() })),
+    ledger: z.object({
+      candidate: z.number(),
+      idler: z.number(),
+      human: z.number(),
+      closed: z.number(),
+      expired: z.number(),
+    }),
+  });
+
+  it("a stalled night of legacy units expires the stale ones and leaves fresh work workable", async () => {
+    await seedLegacy("continue:", 1, 400, 20);
+    await seedLegacy("triage-old:", 37, 350, 20);
+    await seedLegacy("blocked:", 170, -650, 20);
+    await seedLegacy("triage-10d:", 100, 300, 10);
+    await seedLegacy("triage-2d:", 15, 300, 2);
+    await seedLegacy("implement:", 3, 200, 1);
+    vi.setSystemTime(NOW);
+
+    const listTool = createListTopIdeasTool(sdk);
+    const listed = listedSchema.parse(bodyOf(await callTool(listTool, topArgs())));
+    assert.equal(listed.expiredNow, 1 + 37 + 170 + 100);
+    assert.ok(listed.ideas.length > 0);
+    for (const idea of listed.ideas) {
+      assert.ok(["candidate", "idler"].includes(idea.stage), `unexpected stage ${idea.stage}`);
+    }
+    assert.equal(listed.workable, 15 + 3);
+    assert.equal(listed.ideas[0].priority, 300);
+    assert.match(listed.ideas[0].id, /^triage-2d:/);
+
+    const activity = activitySchema.parse(bodyOf(await callTool(createReadActivityTool(sdk), {})));
+    assert.equal(activity.entries.filter((e) => e.kind === "expired").length, 308);
+    assert.deepEqual(activity.ledger, {
+      candidate: 15,
+      idler: 3,
+      human: 0,
+      closed: 0,
+      expired: 308,
+    });
+
+    const outcome = await callTool(createRecordFireOutcomeTool(sdk), {
+      outcome: "empty",
+      asyncKey: undefined,
+    });
+    assert.equal(outcome.isError, true);
+
+    const second = listResultSchema.parse(bodyOf(await callTool(listTool, topArgs())));
+    assert.equal(second.expiredNow, undefined);
   });
 });
 

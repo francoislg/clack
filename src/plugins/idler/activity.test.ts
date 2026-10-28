@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestClackSdk } from "../../plugins-sdk/testHelpers.js";
 import type { ClackSdk } from "../../plugins-sdk/sdk.js";
-import { appendActivity, clearActivity, loadActivity } from "./activity.js";
+import { appendActivities, appendActivity, clearActivity, loadActivity } from "./activity.js";
 
 function buildSdk(tempDir: string): ClackSdk {
   const { sdk } = createTestClackSdk("idler", tempDir);
@@ -77,6 +77,33 @@ describe("activity log", () => {
     const log = await loadActivity(sdk);
     assert.equal(log.entries.length, 1);
     assert.equal(log.windowStart, undefined);
+  });
+
+  it("appendActivities writes several entries at once and nothing for none", async () => {
+    const write = vi.spyOn(sdk, "writeFile");
+    await appendActivities(sdk, []);
+    assert.equal(write.mock.calls.length, 0);
+
+    await appendActivities(sdk, [
+      { at: "2026-06-15T01:00:00Z", kind: "expired", unitKey: "a", detail: "a" },
+      { at: "2026-06-15T01:00:00Z", kind: "closed", unitKey: "b", detail: "b" },
+    ]);
+    assert.equal(write.mock.calls.length, 1);
+    assert.deepEqual(
+      (await loadActivity(sdk)).entries.map((e) => e.kind),
+      ["expired", "closed"],
+    );
+  });
+
+  it("concurrent appendActivities calls both land in the log", async () => {
+    await Promise.all([
+      appendActivities(sdk, [{ at: "2026-06-15T01:00:00Z", kind: "review", detail: "a" }]),
+      appendActivities(sdk, [{ at: "2026-06-15T01:00:00Z", kind: "failure", detail: "b" }]),
+    ]);
+    assert.deepEqual(
+      (await loadActivity(sdk)).entries.map((e) => e.detail),
+      ["a", "b"],
+    );
   });
 
   it("reads malformed log as empty, never throws", async () => {

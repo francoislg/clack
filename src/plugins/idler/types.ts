@@ -1,3 +1,5 @@
+import type { TtlDays } from "./lifecycle.js";
+
 /**
  * An hours window on a set of days. Used for both the work and sync schedules. The schedule fires
  * INSIDE the window; set start > end for an overnight window (e.g. start 18, end 9 = 6 PM–9 AM).
@@ -69,5 +71,7 @@ export interface IdlerConfig {
   maxActionsPerNight: number;
   /** Consecutive empty work fires in one window before the night breaker trips. 0 = disabled. */
   stopAfterEmptyRounds: number;
+  /** Days a unit may sit in each stage without progress before it expires (closed automatically). */
+  ttlDays: TtlDays;
   sources: IdlerSources;
 }

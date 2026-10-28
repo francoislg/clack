@@ -3,7 +3,9 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { errorResult, textResult } from "../../../plugins-sdk/sdk.js";
 import { idlerConfigSchema, loadConfig, saveConfig, WORK_EVERY_MINUTES_VALUES } from "../config.js";
-import { idlerSlotSchema, parseSlot } from "../slice.js";
+import { idlerSlotSchema, UNIT_STAGES } from "../slice.js";
+import { loadLedger } from "../ledger.js";
+import type { TtlDays } from "../lifecycle.js";
 import type { IdlerConfig } from "../types.js";
 
 const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]+$/;
@@ -58,9 +60,24 @@ export function createSetConfigTool(sdk: ClackSdk) {
         .describe("Consecutive empty work fires before the night breaker trips; 0 disables it."),
       trackerSource: z.boolean().optional().describe("Enable/disable the external-tracker source"),
       ownPrsSource: z.boolean().optional().describe("Enable/disable the own-PRs source"),
+      ttlDays: z
+        .object({
+          candidate: z.number().int().min(1).max(90).optional(),
+          idler: z.number().int().min(1).max(90).optional(),
+          human: z.number().int().min(1).max(90).optional(),
+        })
+        .optional()
+        .describe(
+          "Days a unit may sit in each stage (candidate / idler / human) without progress before it closes automatically (1–90; defaults 7 / 7 / 14). Only the stages you pass change.",
+        ),
     },
     async (args) => {
       const config = await loadConfig(sdk);
+      const ttlPatch: Partial<TtlDays> = {};
+      for (const stage of UNIT_STAGES) {
+        const days = args.ttlDays?.[stage];
+        if (days !== undefined) ttlPatch[stage] = days;
+      }
       const next = {
         ...config,
         enabled: args.enabled ?? config.enabled,
@@ -76,6 +93,7 @@ export function createSetConfigTool(sdk: ClackSdk) {
         stopAfterEmptyRounds: args.stopAfterEmptyRounds ?? config.stopAfterEmptyRounds,
         syncEveryHours: args.syncEveryHours ?? config.syncEveryHours,
         workEveryMinutes: args.workEveryMinutes ?? config.workEveryMinutes,
+        ttlDays: { ...config.ttlDays, ...ttlPatch },
         sources: {
           ...config.sources,
           tracker: args.trackerSource ?? config.sources.tracker,
@@ -239,24 +257,42 @@ export function createRemoveChannelTool(sdk: ClackSdk) {
 export function createViewIdeasTool(sdk: ClackSdk) {
   return tool(
     "view_idler_ideas",
-    "View all idler work units (memory entries carrying an idler work-state slice) for inspection.",
-    {},
-    async () => {
-      const entries = await sdk.memory.list();
-      const ideas = entries.flatMap((entry) => {
-        const slot = parseSlot(entry.plugins?.idler);
-        if (!slot) return [];
-        return [
-          {
-            id: entry.id,
-            what: entry.what,
-            open: slot.open,
-            priority: slot.priority,
-            whereWeAre: slot.whereWeAre,
-          },
-        ];
-      });
-      return textResult({ count: ideas.length, ideas });
+    "View idler work units (memory entries carrying an idler slice), filtered and paged so one call stays small. Returns `total` matching units and one page (default 50, max 200), open units by priority first, then closed ones.",
+    {
+      stage: z.enum(UNIT_STAGES).optional().describe("Only open units in this stage"),
+      open: z.boolean().optional().describe("Only open (true) or closed (false) units"),
+      idPrefix: z.string().optional().describe("Only units whose id starts with this prefix"),
+      limit: z.number().int().min(1).max(200).optional().describe("Page size (default 50)"),
+      offset: z.number().int().min(0).optional().describe("Units to skip (default 0)"),
+    },
+    async (args) => {
+      const limit = args.limit ?? 50;
+      const offset = args.offset ?? 0;
+      const matching = (await loadLedger(sdk))
+        .filter(({ entry, slot, view }) => {
+          if (args.stage !== undefined && !(slot.open && view.stage === args.stage)) return false;
+          if (args.open !== undefined && slot.open !== args.open) return false;
+          if (args.idPrefix !== undefined && !entry.id.startsWith(args.idPrefix)) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          if (a.slot.open !== b.slot.open) return a.slot.open ? -1 : 1;
+          if (a.slot.open && a.slot.priority !== b.slot.priority) {
+            return b.slot.priority - a.slot.priority;
+          }
+          return a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0;
+        });
+      const ideas = matching.slice(offset, offset + limit).map(({ entry, slot, view }) => ({
+        id: entry.id,
+        what: entry.what,
+        open: slot.open,
+        stage: slot.open ? view.stage : null,
+        priority: slot.priority,
+        progressAt: view.progressAt,
+        whereWeAre: slot.whereWeAre,
+        ...(slot.closedReason ? { closedReason: slot.closedReason } : {}),
+      }));
+      return textResult({ total: matching.length, offset, count: ideas.length, ideas });
     },
   );
 }

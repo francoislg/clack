@@ -1,4 +1,15 @@
 import { z } from "zod";
+import { WORK_KINDS } from "./priority.js";
+
+/** Who owns a unit's next step: still a candidate, the idler, or a human. */
+export const UNIT_STAGES = ["candidate", "idler", "human"] as const;
+/** One of the unit stages. */
+export type UnitStage = (typeof UNIT_STAGES)[number];
+
+/** Whether the idler created a unit's core entry or adopted an existing one. */
+export const UNIT_ORIGINS = ["idler", "adopted"] as const;
+/** One of the unit origins. */
+export type UnitOrigin = (typeof UNIT_ORIGINS)[number];
 
 /**
  * The idler's execution bookkeeping, stored under `plugins.idler` on a core memory entry. Durable
@@ -17,6 +28,16 @@ export const idlerSlotSchema = z.object({
    * (so it stays ignored while they remain equal). Absent on tracked work units.
    */
   ignoredAt: z.string().optional(),
+  /** Who owns the next step: still a candidate, the idler, or a human. */
+  stage: z.enum(UNIT_STAGES).optional().catch(undefined),
+  /** The last written work kind. */
+  kind: z.enum(WORK_KINDS).optional().catch(undefined),
+  /** ISO time of the last real progress; the TTL clock. */
+  progressAt: z.string().optional().catch(undefined),
+  /** Whether the idler created the core entry or adopted an existing one. */
+  origin: z.enum(UNIT_ORIGINS).optional().catch(undefined),
+  /** Why the unit was closed by expiry. */
+  closedReason: z.string().optional().catch(undefined),
 });
 
 export type IdlerSlot = z.infer<typeof idlerSlotSchema>;

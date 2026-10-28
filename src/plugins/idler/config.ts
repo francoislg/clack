@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ClackSdk } from "../../plugins-sdk/sdk.js";
 import type { IdlerConfig } from "./types.js";
+import { DEFAULT_TTL_DAYS } from "./lifecycle.js";
 
 const CONFIG_PATH = "config.json";
 
@@ -66,6 +67,13 @@ const baseConfigSchema = z.object({
   maxActionsPerFire: z.number().int().min(1).max(20).default(1),
   maxActionsPerNight: z.number().int().min(1).max(100).default(5),
   stopAfterEmptyRounds: z.number().int().min(0).max(10).default(2),
+  ttlDays: z
+    .object({
+      candidate: z.number().int().min(1).max(90).default(DEFAULT_TTL_DAYS.candidate),
+      idler: z.number().int().min(1).max(90).default(DEFAULT_TTL_DAYS.idler),
+      human: z.number().int().min(1).max(90).default(DEFAULT_TTL_DAYS.human),
+    })
+    .default({ ...DEFAULT_TTL_DAYS }),
   sources: sourcesSchema.default({
     channels: [],
     tracker: false,
@@ -100,6 +108,7 @@ export const DEFAULT_CONFIG: IdlerConfig = {
   maxActionsPerFire: 1,
   maxActionsPerNight: 5,
   stopAfterEmptyRounds: 2,
+  ttlDays: { ...DEFAULT_TTL_DAYS },
   sources: { channels: [], tracker: false, ownPrs: true, scanMemory: true },
 };
 

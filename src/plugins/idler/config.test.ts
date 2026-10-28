@@ -161,6 +161,32 @@ describe("idlerConfigSchema", () => {
       false,
     );
   });
+
+  it("defaults ttlDays to { candidate: 7, idler: 7, human: 14 } when absent", () => {
+    const parsed = idlerConfigSchema.parse({
+      enabled: true,
+      workHours: { start: 18, end: 9, tz: "UTC", days: [1] },
+    });
+    assert.deepEqual(parsed.ttlDays, { candidate: 7, idler: 7, human: 14 });
+  });
+
+  it("fills the missing stages of a partial ttlDays with their defaults", () => {
+    const parsed = idlerConfigSchema.parse({
+      enabled: true,
+      workHours: { start: 18, end: 9, tz: "UTC", days: [1] },
+      ttlDays: { human: 30 },
+    });
+    assert.deepEqual(parsed.ttlDays, { candidate: 7, idler: 7, human: 30 });
+  });
+
+  it("rejects out-of-range ttlDays values", () => {
+    const minimal = { enabled: true, workHours: { start: 18, end: 9, tz: "UTC", days: [1] } };
+    assert.equal(idlerConfigSchema.safeParse({ ...minimal, ttlDays: { idler: 0 } }).success, false);
+    assert.equal(
+      idlerConfigSchema.safeParse({ ...minimal, ttlDays: { human: 91 } }).success,
+      false,
+    );
+  });
 });
 
 describe("isOperational", () => {

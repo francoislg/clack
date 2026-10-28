@@ -2,12 +2,13 @@ import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { errorResult, textResult } from "../../../plugins-sdk/sdk.js";
-import { computePriority, type WorkKind } from "../priority.js";
-import { idlerSlotSchema, parseSlot, type IdlerSlot } from "../slice.js";
+import { computePriority, WORK_KINDS } from "../priority.js";
+import { idlerSlotSchema, type IdlerSlot } from "../slice.js";
 import { loadConfig } from "../config.js";
 import { evaluateBreaker, loadBreakerState, recordLift } from "../breaker.js";
-
-const WORK_KINDS = ["continue", "triage", "implement", "review", "none"] as const;
+import { appendActivities, appendActivity, type IdlerActivityEntry } from "../activity.js";
+import { DAY_MS, findExpired, stageFor, stageOf } from "../lifecycle.js";
+import { isWorkable, loadLedger } from "../ledger.js";
 
 const referenceArg = z.object({
   kind: z.string().describe("Surface kind, e.g. 'github-pr', 'asana', 'sentry-issue', 'slack'"),
@@ -19,7 +20,7 @@ const referenceArg = z.object({
 export function createListTopIdeasTool(sdk: ClackSdk) {
   return tool(
     "list_top_ideas",
-    'List OPEN idler work units. `sort_by: "priority"` (default) returns the highest-priority units first — use it in a WORK fire to pick the single unit to advance. `sort_by: "coldest"` returns the least-recently-attended units first (oldest `updatedAt`) — use it in a SYNC fire to rotate through what needs a re-check (re-verifying a unit bumps its `updatedAt`, rotating it to the back). Returns at most `limit` units (default 5), each merging the entry\'s core knowledge with the idler work-state plus its `updatedAt`, `staleAfter`, and a computed `overdue` flag.',
+    'List OPEN idler work units. Each call first closes the open units whose stage TTL has passed (reported as `expiredNow`). `sort_by: "priority"` (default) returns only WORKABLE units (stage `candidate` or `idler`, never `human`), highest priority first — use it in a WORK fire to pick the single unit to advance. `sort_by: "coldest"` returns open units of every stage, least-recently-attended first (oldest `updatedAt`) — use it in a SYNC fire to rotate through what needs a re-check (re-verifying a unit bumps its `updatedAt`, rotating it to the back). Returns at most `limit` units (default 5), each merging the entry\'s core knowledge with the idler work-state plus its `stage`, `progressAt` (start of its expiry clock), `updatedAt`, `staleAfter`, and a computed `overdue` flag. `workable` counts every open workable unit.',
     {
       limit: z.number().int().min(1).max(50).optional().describe("Max units to return (default 5)"),
       sort_by: z
@@ -30,40 +31,83 @@ export function createListTopIdeasTool(sdk: ClackSdk) {
         ),
     },
     async (args) => {
-      const now = new Date().toISOString();
-      const entries = await sdk.memory.list();
-      const open: Array<{ entry: (typeof entries)[number]; slot: IdlerSlot }> = [];
-      for (const entry of entries) {
-        const slot = parseSlot(entry.plugins?.idler);
-        if (slot && slot.open) open.push({ entry, slot });
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const config = await loadConfig(sdk);
+      const units = await loadLedger(sdk);
+      const slot = sdk.memory.data(idlerSlotSchema);
+
+      const expired = findExpired(
+        units.filter((u) => u.slot.open).map((u) => u.view),
+        now,
+        config.ttlDays,
+      );
+      const unitsById = new Map(units.map((u) => [u.entry.id, u]));
+      const expiredIds = new Set(expired.map((e) => e.id));
+      const activities: IdlerActivityEntry[] = [];
+      for (const { id, stage, reason } of expired) {
+        const unit = unitsById.get(id);
+        if (!unit) continue;
+        if (unit.view.origin === "idler") {
+          await sdk.memory.remember({
+            id,
+            staleAfter: {
+              date: new Date(now.getTime() + 2 * DAY_MS).toISOString(),
+              reason: `Expired by the idler: ${reason}`,
+            },
+          });
+          await slot.merge(id, { open: false, closedReason: reason });
+        } else {
+          await slot.merge(
+            id,
+            { open: false, closedReason: reason, ignoredAt: unit.entry.updatedAt },
+            { touch: false },
+          );
+        }
+        activities.push({
+          at: nowIso,
+          kind: "expired",
+          unitKey: id,
+          detail: `${unit.entry.what ?? id} — ${stage}: ${reason}`,
+        });
       }
-      if (args.sort_by === "coldest") {
-        open.sort((a, b) =>
-          a.entry.updatedAt < b.entry.updatedAt
-            ? -1
-            : a.entry.updatedAt > b.entry.updatedAt
-              ? 1
-              : 0,
-        );
-      } else {
-        open.sort((a, b) => b.slot.priority - a.slot.priority);
-      }
-      const ideas = open.slice(0, args.limit ?? 5).map(({ entry, slot }) => ({
+      await appendActivities(sdk, activities);
+
+      const open = units.filter((u) => u.slot.open && !expiredIds.has(u.entry.id));
+      const workable = open.filter(isWorkable);
+      const ordered =
+        args.sort_by === "coldest"
+          ? [...open].sort((a, b) =>
+              a.entry.updatedAt < b.entry.updatedAt
+                ? -1
+                : a.entry.updatedAt > b.entry.updatedAt
+                  ? 1
+                  : 0,
+            )
+          : [...workable].sort((a, b) => b.slot.priority - a.slot.priority);
+      const ideas = ordered.slice(0, args.limit ?? 5).map(({ entry, slot: s, view }) => ({
         id: entry.id,
         what: entry.what,
-        whereWeAre: slot.whereWeAre,
+        whereWeAre: s.whereWeAre,
         nextSteps: entry.nextSteps ?? "",
-        priority: slot.priority,
+        priority: s.priority,
+        stage: view.stage,
+        progressAt: view.progressAt,
         updatedAt: entry.updatedAt,
         ...(entry.staleAfter ? { staleAfter: entry.staleAfter } : {}),
-        overdue: entry.staleAfter?.date != null && entry.staleAfter.date < now,
+        overdue: entry.staleAfter?.date != null && entry.staleAfter.date < nowIso,
         references: entry.references,
-        cursorsByRefId: slot.cursorsByRefId,
+        cursorsByRefId: s.cursorsByRefId,
       }));
-      const config = await loadConfig(sdk);
       const breakerState = await loadBreakerState(sdk);
-      const nightBreaker = evaluateBreaker(config, breakerState, new Date());
-      return textResult({ count: ideas.length, ideas, ...(nightBreaker ? { nightBreaker } : {}) });
+      const nightBreaker = evaluateBreaker(config, breakerState, now);
+      return textResult({
+        count: ideas.length,
+        workable: workable.length,
+        ...(expired.length > 0 ? { expiredNow: expired.length } : {}),
+        ideas,
+        ...(nightBreaker ? { nightBreaker } : {}),
+      });
     },
   );
 }
@@ -71,7 +115,7 @@ export function createListTopIdeasTool(sdk: ClackSdk) {
 export function createUpsertIdeaTool(sdk: ClackSdk) {
   return tool(
     "upsert_idea",
-    "Create or update an idler work unit, keyed by its stable source-entity `id` (e.g. 'sentry:1234', 'asana:567'). Writes durable knowledge (`what`/`why`/`references`/`staleAfter`) to core memory and the idler work-state (priority from `kind`/`freshInput`/`blocked`, `open`, `whereWeAre`, cursors) to its namespace. Set `open:false` to close (done/merged); `open:true` re-opens.",
+    "Create or update an idler work unit, keyed by its stable source-entity `id` (e.g. 'sentry:1234', 'asana:567'). Writes durable knowledge (`what`/`why`/`references`/`staleAfter`) to core memory and the idler work-state (priority from `kind`/`freshInput`/`blocked`, `open`, `whereWeAre`, cursors) to its namespace. Set `open:false` to close (done/merged); `open:true` re-opens. The unit's stage is derived from `kind`/`blocked`: blocked → human; triage or none → candidate; otherwise idler. Rewriting a unit without a stage change or `freshInput` does not restart its expiry clock.",
     {
       id: z.string().describe("Stable source-entity id — the dedup identity"),
       what: z.string().optional().describe("One-line statement of the work"),
@@ -126,6 +170,7 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         .describe("Per-reference cursor advances to merge"),
     },
     async (args) => {
+      const nowIso = new Date().toISOString();
       const slot = sdk.memory.data(idlerSlotSchema);
 
       if (args.ignore) {
@@ -145,6 +190,9 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         return errorResult("kind is required unless `ignore` is set");
       }
 
+      const prior = await sdk.memory.get(args.id);
+      const existing = await slot.get(args.id);
+
       await sdk.memory.remember({
         id: args.id,
         what: args.what,
@@ -154,30 +202,51 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         references: args.references,
       });
 
-      const existing = await slot.get(args.id);
       const wasIgnored = existing?.ignoredAt != null;
       const priority = computePriority({
-        kind: args.kind as WorkKind,
+        kind: args.kind,
         freshInput: args.freshInput,
         blocked: args.blocked,
       });
+      const open = args.open ?? (wasIgnored ? true : (existing?.open ?? true));
+      const stage = stageFor(args.kind, args.blocked);
+      const previousStage = existing ? stageOf(existing) : undefined;
+      const reopening = existing != null && (existing.open === false || wasIgnored) && open;
+      const progressAt =
+        !existing || stage !== previousStage || args.freshInput === true || reopening
+          ? nowIso
+          : (existing.progressAt ?? prior?.updatedAt ?? nowIso);
+      const origin = !existing ? (prior ? "adopted" : "idler") : existing.origin;
       const next: IdlerSlot = {
         priority,
-        open: args.open ?? (wasIgnored ? true : (existing?.open ?? true)),
+        open,
         whereWeAre: args.whereWeAre ?? existing?.whereWeAre ?? "",
         cursorsByRefId: {
           ...existing?.cursorsByRefId,
           ...Object.fromEntries((args.cursors ?? []).map((c) => [c.refId, c.cursor])),
         },
         ignoredAt: undefined,
+        stage,
+        kind: args.kind,
+        progressAt,
+        origin,
+        closedReason: open ? undefined : existing?.closedReason,
       };
       await slot.merge(args.id, next);
+      if (existing?.open === true && !next.open) {
+        await appendActivity(sdk, {
+          at: nowIso,
+          kind: "closed",
+          unitKey: args.id,
+          detail: args.what ?? prior?.what ?? args.id,
+        });
+      }
       // A newly-tracked open unit, or fresh input on an existing one, is real work surfacing —
       // lift the night breaker's empty counter (pending async triggers are left intact).
       if ((!existing && next.open) || args.freshInput === true) {
         await recordLift(sdk);
       }
-      return textResult({ ok: true, id: args.id, priority });
+      return textResult({ ok: true, id: args.id, priority, stage });
     },
   );
 }

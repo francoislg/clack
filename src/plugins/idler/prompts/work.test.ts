@@ -26,4 +26,20 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("nightBreaker.tripped: true");
     expect(prompt).toContain('record_fire_outcome({ outcome: "async-triggered"');
   });
+
+  it("selects from list_top_ideas' workable units and grooms a unit that cannot advance", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("IF list_top_ideas RETURNED NO UNIT");
+    expect(prompt).toContain("select the FIRST unit list_top_ideas returned");
+    expect(prompt).toContain('record_fire_outcome({ outcome: "groomed" })');
+    expect(prompt).toContain("groomed");
+    expect(prompt).not.toContain("Decide from the ledger ALONE");
+  });
+
+  it("logs a groomed unit as parked and keeps a failed unit open for retry", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain('call record_activity with kind "parked"');
+    expect(prompt).toContain("leave the unit open for retry");
+    expect(prompt).not.toContain("let priority sink");
+  });
 });

@@ -13,14 +13,17 @@ export function buildSummaryPrompt(): string {
 ## Steps
 1. Call read_activity to get this window's entries and its \`windowStart\`.
 2. Tally this window's spend: call find_recent_interactions with \`plugin: "idler"\`, \`trigger_type: "scheduled"\`, \`include: ["usage"]\`, and — when read_activity returned a non-null \`windowStart\` — \`since: <that windowStart, copied verbatim>\`; when \`windowStart\` is null, pass \`since_hours: 24\` instead. Never compute or adjust a timestamp yourself. Read \`totalUsage\` from the result (it is always present; zero when the window had no sessions). Asking for only the usage section keeps the result small, so this call will not exceed the tool-result size cap.
-3. If there are no activity entries, post a brief "nothing to report" line. Otherwise compose a concise digest grouped as:
+3. If there are no activity entries, post a brief "nothing to report" line followed by the ledger-health line. Otherwise compose a concise digest grouped as:
    - PRs opened
    - Comments addressed / threads resolved
    - Reviews & approvals posted
-   - Units parked (with the reason)
+   - Units handed to a human (kind \`parked\`, with who must act and why)
    - **Ready to merge** (approved PRs awaiting a human)
    - Failures (with the error)
+   - Expired units (closed automatically) — the entries with kind \`expired\`, each with its reason; when there are more than 10, summarize them by count per reason instead of listing them
+   Do not list entries with kind \`closed\` — they are counted in the ledger-health line only.
    Render each item as a Slack hyperlink to its artifact whenever the activity entry's \`detail\` carries a link: \`<url|label>\` (e.g. \`Approved <https://github.com/org/repo/pull/123|PR #123>\`, \`Addressed comments on <permalink|the thread>\`). Use the link from \`detail\` as-is — PR URL, Slack thread permalink, or external surface URL. Items without a link render as plain text.
+   Just before the spend line, add one ledger-health line built from read_activity's \`ledger\` object, copying its numbers verbatim: \`📒 Ledger: <candidate + idler + human> open (<candidate> to triage · <idler> idler-owned · <human> waiting on a human) · <closed> closed · <expired> expired\`.
    End the digest with a spend line: \`🧮 Spend: <totalUsage.summary>\` — copy \`totalUsage.summary\` verbatim (it is already formatted, e.g. \`~$2.93 · 5.53M tokens (5.09M cached)\`); do not add, round, or reformat any number. The total already includes worker implement runs (their usage folds back onto the idler session that staged them). Omit this line ONLY if the find_recent_interactions call failed.
 4. Deliver the digest to this channel via submit_response with \`suppress_unfurls: true\` so the linked items do not expand into preview cards.
 5. Call clear_activity so the next window starts fresh.

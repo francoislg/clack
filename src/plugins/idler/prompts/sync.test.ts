@@ -138,6 +138,16 @@ describe("buildSyncMaintenancePrompt — split-layout maintenance pass", () => {
     expect(prompt).toContain("the discovery fire owns sourcing");
   });
 
+  it("records exactly one stage verdict per coldest unit", () => {
+    const prompt = buildSyncMaintenancePrompt(config(true));
+    expect(prompt).toContain("then record exactly ONE verdict:");
+    expect(prompt).toContain("THE IDLER CAN ACT");
+    expect(prompt).toContain("ONLY A HUMAN CAN ACT");
+    expect(prompt).toContain("THE WORK IS DONE");
+    expect(prompt).toContain("Refreshing whereWeAre alone is not a verdict");
+    expect(prompt).not.toContain("never close or remove it");
+  });
+
   it("renumbers the coldest step when triage is disabled", () => {
     const prompt = buildSyncMaintenancePrompt(config(false));
     expect(prompt).toContain("2. RE-VERIFY THE COLDEST UNITS");

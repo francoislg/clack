@@ -9,7 +9,16 @@ const ACTIVITY_PATH = "activity.json";
 const entrySchema = z.object({
   /** ISO timestamp the action was logged (caller-stamped — scripts have no clock). */
   at: z.string(),
-  kind: z.enum(["pr_opened", "comments_addressed", "review", "approval", "parked", "failure"]),
+  kind: z.enum([
+    "pr_opened",
+    "comments_addressed",
+    "review",
+    "approval",
+    "parked",
+    "failure",
+    "expired",
+    "closed",
+  ]),
   /** Unit key the action relates to, when applicable. */
   unitKey: z.string().optional(),
   /** One-line human-readable detail for the digest (PR url, reason parked, error, …). */
@@ -40,14 +49,36 @@ export async function loadActivity(sdk: ActivitySdk): Promise<IdlerActivity> {
   }
 }
 
+let writeChain: Promise<unknown> = Promise.resolve();
+
+/** Runs activity-file writes one at a time, so concurrent appends never drop each other's entries. */
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.catch(() => undefined);
+  return run;
+}
+
 export async function appendActivity(sdk: ActivitySdk, entry: IdlerActivityEntry): Promise<void> {
-  const current = await loadActivity(sdk);
-  const next: IdlerActivity = { ...current, entries: [...current.entries, entry] };
-  await sdk.writeFile(ACTIVITY_PATH, JSON.stringify(next, null, 2));
+  await appendActivities(sdk, [entry]);
+}
+
+/** Append several entries with one read and one write; no-op when `entries` is empty. */
+export async function appendActivities(
+  sdk: ActivitySdk,
+  entries: IdlerActivityEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  await serialized(async () => {
+    const current = await loadActivity(sdk);
+    const next: IdlerActivity = { ...current, entries: [...current.entries, ...entries] };
+    await sdk.writeFile(ACTIVITY_PATH, JSON.stringify(next, null, 2));
+  });
 }
 
 /** Clear the log once the summary has consumed it, starting the next window now. */
 export async function clearActivity(sdk: ActivitySdk): Promise<void> {
-  const next: IdlerActivity = { entries: [], windowStart: Date.now() };
-  await sdk.writeFile(ACTIVITY_PATH, JSON.stringify(next, null, 2));
+  await serialized(async () => {
+    const next: IdlerActivity = { entries: [], windowStart: Date.now() };
+    await sdk.writeFile(ACTIVITY_PATH, JSON.stringify(next, null, 2));
+  });
 }

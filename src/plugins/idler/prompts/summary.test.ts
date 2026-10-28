@@ -43,6 +43,18 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("<url|label>");
   });
 
+  it("adds a ledger-health line just before the spend line", () => {
+    expect(prompt).toContain("📒 Ledger:");
+    expect(prompt.indexOf("📒 Ledger:")).toBeLessThan(prompt.indexOf("🧮 Spend:"));
+    expect(prompt).toContain("read_activity's `ledger` object");
+  });
+
+  it("lists expired units, collapsing them by reason past 10, and never lists closed ones", () => {
+    expect(prompt).toContain("Expired units (closed automatically)");
+    expect(prompt).toContain("more than 10");
+    expect(prompt).toContain("Do not list entries with kind `closed`");
+  });
+
   it("instructs suppressing unfurls on delivery", () => {
     expect(prompt).toContain("suppress_unfurls: true");
   });

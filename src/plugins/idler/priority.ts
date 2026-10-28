@@ -1,5 +1,8 @@
+/** Every work kind, in descending base weight. */
+export const WORK_KINDS = ["continue", "triage", "implement", "review", "none"] as const;
+
 /** The kinds of pending work, in descending base weight. */
-export type WorkKind = "continue" | "triage" | "implement" | "review" | "none";
+export type WorkKind = (typeof WORK_KINDS)[number];
 
 export interface PrioritySignals {
   kind: WorkKind;
@@ -9,7 +12,7 @@ export interface PrioritySignals {
   blocked?: boolean;
 }
 
-const KIND_WEIGHT: Record<WorkKind, number> = {
+export const KIND_WEIGHT: Record<WorkKind, number> = {
   continue: 400,
   triage: 300,
   implement: 200,
@@ -19,7 +22,7 @@ const KIND_WEIGHT: Record<WorkKind, number> = {
 
 const FRESH_INPUT_BUMP = 50;
 /** Large enough to push a blocked unit below any workable one regardless of kind. */
-const BLOCKED_SINK = 1000;
+export const BLOCKED_SINK = 1000;
 
 /**
  * Deterministic priority from work signals. The sync/work tools provide the signals (derived by

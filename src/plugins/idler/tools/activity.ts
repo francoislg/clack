@@ -9,6 +9,8 @@ import {
   type IdlerActivityEntry,
 } from "../activity.js";
 import { recordProductive } from "../breaker.js";
+import { idlerSlotSchema } from "../slice.js";
+import { countOpenByStage, loadLedger } from "../ledger.js";
 
 const ACTIVITY_KINDS = [
   "pr_opened",
@@ -40,6 +42,14 @@ export function createRecordActivityTool(sdk: ClackSdk) {
         detail: args.detail,
       };
       await appendActivity(sdk, entry);
+      // Real progress on an open unit restarts its expiry clock; parking and failures do not.
+      if (args.unitKey && args.kind !== "parked" && args.kind !== "failure") {
+        const slot = sdk.memory.data(idlerSlotSchema);
+        const existing = await slot.get(args.unitKey);
+        if (existing?.open) {
+          await slot.merge(args.unitKey, { progressAt: entry.at }, { touch: false });
+        }
+      }
       // Any productive activity except parking resets the empty-fire counter. Parking records
       // the disposal of a stale unit — the fire found nothing fresh, so it must not reset.
       if (args.kind !== "parked") {
@@ -53,14 +63,21 @@ export function createRecordActivityTool(sdk: ClackSdk) {
 export function createReadActivityTool(sdk: ClackSdk) {
   return tool(
     "read_activity",
-    "Read all idler activity-log entries for the current window, plus `windowStart` — the epoch-ms time the window began (when the log was last cleared), or null if it has never been cleared. Pass `windowStart` verbatim as find_recent_interactions' `since` to tally spend over the same window. Used by the summary task to build its digest.",
+    "Read all idler activity-log entries for the current window, plus `windowStart` — the epoch-ms time the window began (when the log was last cleared), or null if it has never been cleared. Pass `windowStart` verbatim as find_recent_interactions' `since` to tally spend over the same window. Also returns `ledger`: open units by stage plus this window's closed and expired counts, for the digest's health line. Used by the summary task to build its digest.",
     {},
     async () => {
       const activity = await loadActivity(sdk);
+      const countKind = (kind: IdlerActivityEntry["kind"]) =>
+        activity.entries.filter((e) => e.kind === kind).length;
       return textResult({
         count: activity.entries.length,
         entries: activity.entries,
         windowStart: activity.windowStart ?? null,
+        ledger: {
+          ...countOpenByStage(await loadLedger(sdk)),
+          closed: countKind("closed"),
+          expired: countKind("expired"),
+        },
       });
     },
   );

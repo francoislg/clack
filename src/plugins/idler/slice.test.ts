@@ -27,4 +27,55 @@ describe("parseSlot", () => {
       cursorsByRefId: {},
     });
   });
+
+  it("parses a legacy slice with every lifecycle field undefined", () => {
+    const slot = parseSlot({ priority: 300, open: true, whereWeAre: "x", cursorsByRefId: {} });
+    expect(slot).not.toBeNull();
+    expect(slot?.stage).toBeUndefined();
+    expect(slot?.kind).toBeUndefined();
+    expect(slot?.progressAt).toBeUndefined();
+    expect(slot?.origin).toBeUndefined();
+    expect(slot?.closedReason).toBeUndefined();
+  });
+
+  it("round-trips a slice with every field set", () => {
+    const full = {
+      priority: 450,
+      open: false,
+      whereWeAre: "PR open",
+      cursorsByRefId: { "ref-1": "cursor-1" },
+      ignoredAt: "2026-06-16T12:00:00.000Z",
+      stage: "human",
+      kind: "continue",
+      progressAt: "2026-06-17T12:00:00.000Z",
+      origin: "idler",
+      closedReason: "no human activity",
+    };
+    expect(parseSlot(full)).toEqual(full);
+  });
+
+  it("reads an invalid stage as undefined and keeps the other fields", () => {
+    const slot = parseSlot({
+      priority: 200,
+      open: true,
+      whereWeAre: "y",
+      cursorsByRefId: {},
+      stage: "bogus",
+      kind: "implement",
+      progressAt: "2026-06-17T12:00:00.000Z",
+      origin: "adopted",
+      closedReason: "r",
+    });
+    expect(slot).not.toBeNull();
+    expect(slot?.stage).toBeUndefined();
+    expect(slot).toMatchObject({
+      priority: 200,
+      open: true,
+      whereWeAre: "y",
+      kind: "implement",
+      progressAt: "2026-06-17T12:00:00.000Z",
+      origin: "adopted",
+      closedReason: "r",
+    });
+  });
 });

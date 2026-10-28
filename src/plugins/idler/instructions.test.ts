@@ -43,9 +43,25 @@ describe("BEHAVIOR_INSTRUCTION", () => {
     assert.match(BEHAVIOR_INSTRUCTION, /lazy attach/);
   });
 
-  it("limits each fire to one deep reference re-read (park-and-end)", () => {
-    assert.match(BEHAVIOR_INSTRUCTION, /park it/i);
+  it("limits each fire to one deep reference re-read (groom-and-end)", () => {
+    assert.match(BEHAVIOR_INSTRUCTION, /groom-and-end/);
+    assert.match(BEHAVIOR_INSTRUCTION, /groom it/i);
+    assert.match(BEHAVIOR_INSTRUCTION, /outcome: "groomed"/);
     assert.match(BEHAVIOR_INSTRUCTION, /at most one deep reference re-read/);
+    assert.ok(!BEHAVIOR_INSTRUCTION.includes("park-and-end"));
+  });
+
+  it("describes unit stages and their TTL expiry", () => {
+    assert.ok(BEHAVIOR_INSTRUCTION.includes("## Unit stages and expiry"));
+    assert.match(BEHAVIOR_INSTRUCTION, /\*\*candidate\*\*/);
+    assert.match(BEHAVIOR_INSTRUCTION, /\*\*idler\*\*/);
+    assert.match(BEHAVIOR_INSTRUCTION, /\*\*human\*\*/);
+    assert.match(BEHAVIOR_INSTRUCTION, /never close a unit just because it is old/);
+  });
+
+  it("marks needs-info units blocked instead of letting them sink", () => {
+    assert.match(BEHAVIOR_INSTRUCTION, /mark it blocked: true so it waits on a human/);
+    assert.ok(!BEHAVIOR_INSTRUCTION.includes("let the unit sink"));
   });
 
   it("wires the night circuit breaker early-exit and async-pending rule", () => {
