@@ -36,6 +36,7 @@ const BASE_ARGS = {
   slot: undefined,
   emojis: ["💧"],
   choiceEmojis: undefined,
+  notDuplicateOf: undefined,
 };
 
 describe("save_question — hint persistence", () => {

@@ -39,6 +39,7 @@ function args(overrides: Partial<SaveArgs> = {}): SaveArgs {
     points: undefined,
     slot: undefined,
     hint: undefined,
+    notDuplicateOf: undefined,
     emojis: ["💧"],
     choiceEmojis: undefined,
     ...overrides,

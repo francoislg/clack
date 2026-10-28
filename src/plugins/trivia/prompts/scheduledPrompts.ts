@@ -61,13 +61,12 @@ ADMIN GUIDANCE — when get_ideas returns \`instructions\` and/or \`additionalIn
  * restating the body. Done to shrink the rendered prompt without losing nuance.
  */
 const DUPLICATE_CHECK_GATE = `DUPLICATE CHECK GATE (shared across all paths — invoke whenever a path step says "apply the DUPLICATE CHECK GATE"):
-   - Call \`find_previous_questions({ keywords: [...], match: "any" })\`. The keyword set is NOT optional and MUST include BOTH of these two terms, plus 1-3 more distinctive words (names, numbers, rare nouns):
-     1. The PRIMARY SUBJECT — the specific entity the question HINGES on, i.e. the part that VARIES within its category, NOT the template words the whole category shares. For the category "country that is a primary producer of X", the subject is \`X\` itself (e.g. \`coffee\`) — NOT "country", "primary", or "producer", which every question in that category contains and which therefore can never discriminate a repeat. For "is Mount Everest the tallest mountain?", the subject is \`Everest\`.
-     2. The ANSWER — the correct response as a search term (the country/person/place/thing for choice & freeform; the claim's subject for boolean). Include it to WIDEN the candidate net: the search matches choice options, freeform answer text, and image subject titles too, so the answer term surfaces prior questions the statement words alone would miss. But the answer is a RECALL AID, NOT a duplication verdict — a prior row sharing the same answer in a DIFFERENT context (a different subject or framing) is NOT a duplicate. Judge duplication by the subject and framing, never by the answer alone.
-   - OMIT the \`games\` argument so the scan spans every game (a duplicate fact in a sibling game still counts).
-   - For each returned row, inspect \`matchedKeywords\` and the row's \`statement\` to decide whether it covers the SAME underlying fact in any framing or polarity (a TRUE statement and a FALSE statement about the same fact are still duplicates).
-   - If the result set is uninformatively wide (many rows hitting only a common word), re-call with sharper keywords while always keeping the PRIMARY SUBJECT in the set.
-   - If any candidate is a duplicate, go back to the statement-writing step and write a different question. Iterate until unique.`;
+   - Call \`find_previous_questions({ similarTo: { statement, answer } })\` with the EXACT statement you are about to save, plus its answer (the correct option for choice, the expected answer for freeform; omit \`answer\` for boolean and prediction questions). Pass NO \`games\`, \`seasons\`, \`categories\`, \`keywords\` or \`posted\` argument: the check always spans every game and every season, staged and posted.
+   - Run it once per slot on that slot's FINAL draft. A check on an earlier or different draft does not count: whenever you reword, reframe or replace the draft (a difficulty reframe, a polarity rewrite, a new idea), check again before \`save_question\`.
+   - Rows come back ranked, each with a \`similarity\` object (\`score\`, \`sharedTerms\`, \`sameAnswer\`). For each row, read its \`statement\` and decide whether it asks the SAME question or tests the SAME underlying fact in any framing or polarity (a TRUE and a FALSE statement about one fact are duplicates). A row that shares only the answer in a different context is NOT a duplicate: judge by the question and the fact, never by the answer alone.
+   - Well-known riddles, puzzles and trivia facts recur easily: a question that feels familiar is the likeliest repeat, so read those rows closely.
+   - If any row is a duplicate, go back to the statement-writing step and write a different question. Iterate until unique.
+   - \`save_question\` runs the same comparison. It refuses a near-identical question outright, and refuses a similar one with the earlier questions listed. Treat either refusal as a duplicate hit and write a different question. Re-save with \`notDuplicateOf: [{ id, reason }]\` ONLY when you have read every listed question and can say, for each one, why yours asks something different.`;
 
 const DIFFICULTY_GATE = `DIFFICULTY GATE (REQUIRED — STRICT MEMBERSHIP — shared across all paths — invoke whenever a path step says "apply the DIFFICULTY GATE"):
    Self-rate the question on the 1-10 scale. The ACCEPT RANGE is \`suggestedDifficultyRange\` \`[min, max]\` from get_ideas — the bucket's range IS the strict accept bound, there is no separate threshold. Freeform's bands are softer than boolean/choice's; the range from get_ideas already reflects this.
@@ -255,12 +254,12 @@ const CHOICE_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
 /**
  * Topical modifier: collapses TOPICAL-BOOLEAN / TOPICAL-CHOICE / TOPICAL-FREEFORM
  * into a single block applied on top of the corresponding fact path. The WebSearch
- * step, per-shape topical levers (as nested bullets), event-keyword duplicate hint,
+ * step, per-shape topical levers (as nested bullets), same-event duplicate rule,
  * and the 2 extra save fields are all here. All gates (POLARITY SELF-CHECK on
  * boolean, DISTRACTOR PLAUSIBILITY on choice, DIFFICULTY GATE, STATEMENT-CHOICES
  * NON-OVERLAP on choice, DUPLICATE CHECK) apply identically to the fact paths.
  */
-const TOPICAL_MODIFIER = `When the rolled \`suggestedQuestionType\` is \`"topical"\`, apply this modifier ON TOP OF the answer-shape path body (FACT-BOOLEAN PATH, FACT-CHOICE PATH, or FACT-FREEFORM PATH). The modifier prepends a research step, narrows the per-shape generation levers to event-anchored variants, adds an event-keyword hint to the duplicate check, and adds three fields to the save call. ALL OTHER GATES (POLARITY SELF-CHECK on boolean, DISTRACTOR PLAUSIBILITY GATE on choice, DIFFICULTY GATE, STATEMENT-CHOICES NON-OVERLAP GATE on choice, DUPLICATE CHECK GATE) apply identically to the fact path.
+const TOPICAL_MODIFIER = `When the rolled \`suggestedQuestionType\` is \`"topical"\`, apply this modifier ON TOP OF the answer-shape path body (FACT-BOOLEAN PATH, FACT-CHOICE PATH, or FACT-FREEFORM PATH). The modifier prepends a research step, narrows the per-shape generation levers to event-anchored variants, adds a same-event rule to the duplicate check, and adds three fields to the save call. ALL OTHER GATES (POLARITY SELF-CHECK on boolean, DISTRACTOR PLAUSIBILITY GATE on choice, DIFFICULTY GATE, STATEMENT-CHOICES NON-OVERLAP GATE on choice, DUPLICATE CHECK GATE) apply identically to the fact path.
 
 1. RESEARCH A RECENT EVENT VIA WebSearch (NEW STEP — REQUIRED — DO NOT SKIP, runs before the fact path's step 2):
    - Compose a WebSearch query that combines the chosen category, the chosen lens from contextPriority[0] (if applicable), and a recency hint (e.g. "this week", "yesterday", "last few days", a recent year).
@@ -275,7 +274,7 @@ const TOPICAL_MODIFIER = `When the rolled \`suggestedQuestionType\` is \`"topica
    - **CHOICE paths**: distractors drawn from the same news domain work well (other people in the story, other recent similar events, related-but-wrong dates/places/numbers). WebSearch payloads love surfacing the runner-up / co-star / opponent adjacent to the winner — that detail is exactly the wrong thing to keep in the statement when you also list it as an option, so apply the STATEMENT-CHOICES NON-OVERLAP GATE accordingly.
    - **FREEFORM paths**: no shape-specific change beyond anchoring the answer on the event.
 
-3. DUPLICATE CHECK uses event-derived keywords. Apply the DUPLICATE CHECK GATE as usual, but pick keywords from the event itself (names, places, dates from the news story). If the same event was already asked about — even with different polarity, framing, or angle — pick a different event from your WebSearch results (or re-search).
+3. DUPLICATE CHECK covers the event. Apply the DUPLICATE CHECK GATE as usual on your draft. A returned row about the same event is a duplicate even when its wording, polarity, framing or angle differs — if the same event was already asked about, pick a different event from your WebSearch results (or re-search).
 
 4. SAVE DELTAS (added to the fact path's save_question call):
    - questionType: "topical" (instead of "fact")
@@ -478,7 +477,7 @@ const VISUAL_BOOLEAN_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared de
    - FALSE: swap to a CONFUSABLE subject ("This is the flag of Colombia." shown an Ecuador flag) OR assert an image-grounded property that is WRONG for the shown subject ("This bird species is native to Europe." + a Cardinal photo). Use the distinguishing features noted during inspection to pick the most confusable swap.
    The claim MUST require identifying the subject FROM THE IMAGE — generic category facts ("Birds have feathers") are decoration, not visual questions.
 3. POLARITY SELF-CHECK (REQUIRED — same as the boolean path body): state suggestedAnswer, what your claim actually asserts, and whether they match. If not, rewrite.
-4. DUAL DEDUP CHECK (REQUIRED for image+boolean only): the subflow already ran \`find_previous_subjects\`. ADDITIONALLY apply the DUPLICATE CHECK GATE (shared definition above) against the CLAIM TEXT — an image+boolean claim ("This is the flag of Ecuador") can recur with a different image, so the claim must also be unique. Re-roll if EITHER check hits. (Image+choice and image+freeform do NOT use this dual-check — only image+boolean.)
+4. DUAL DEDUP CHECK (REQUIRED for image+boolean only): the subflow already ran \`find_previous_subjects\`. ADDITIONALLY apply the DUPLICATE CHECK GATE (shared definition above) with the CLAIM TEXT as \`similarTo.statement\` (no \`answer\`) — an image+boolean claim ("This is the flag of Ecuador") can recur with a different image, so the claim must also be unique. Re-roll if EITHER check hits. (Image+choice and image+freeform do NOT use this dual-check — only image+boolean.)
 5. Apply the IMAGE-IS-QUESTION GATE (shared definition above), then the VISUAL VERIFIABILITY GATE (shared definition above).
 6. DIFFICULTY GATE (shared definition above) — BOOLEAN reframe rule (re-run the POLARITY SELF-CHECK on any reframe).
 7. Choose 1–4 emojis: apply the EMOJI SELECTION GATE (shared definition above). Compose \`media.altText\` (generic; never reveal the answer).
@@ -514,7 +513,7 @@ All three topical combinations REQUIRE the \`WebSearch\` tool (via the TOPICAL M
 
 The freeform paths produce an answer the user TYPES (into a Slack modal). Claude writes the canonical \`expectedAnswer\` and optional \`acceptableAnswers\` / \`gradingNotes\` at save time. A small fast model judges submissions at reveal — the judge automatically rejects multi-guess "shotgun" answers (e.g. "Paris or London") as incorrect, so the canonical answer must be a single concrete value.
 
-Duplicate detection is intentionally CROSS-GAME and is not slot-scoped — a question that appeared in slot 0 yesterday is still a duplicate if it shows up in slot 2 today, and a duplicate fact in a sibling game still counts. Always call \`find_previous_questions\` with \`keywords: [...]\` + \`match: "any"\`, OMITTING the \`games\` argument; do NOT filter by slot.
+Duplicate detection is intentionally CROSS-GAME and CROSS-SEASON and is not slot-scoped — a question that appeared in slot 0 yesterday is still a duplicate if it shows up in slot 2 today, and a duplicate fact in a sibling game or an earlier season still counts. Always run it through the DUPLICATE CHECK GATE (\`similarTo\`, with no \`games\` or \`seasons\` argument); do NOT filter by slot, game or season.
 
 === SHARED GATES (referenced by every path body below — read once, apply wherever a path step says "apply the X GATE") ===
 

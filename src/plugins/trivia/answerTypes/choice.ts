@@ -405,6 +405,15 @@ export const choiceAnswerHandler: ClickableAnswerHandler = {
     return [...(question.choices ?? [])];
   },
 
+  similarityAnswer(question: TriviaQuestion): string[] {
+    if (question.correctIndex === undefined || question.choices === undefined) return [];
+    return [question.choices[question.correctIndex]].filter(
+      (s): s is string => typeof s === "string" && s.length > 0,
+    );
+  },
+
+  templatedImagePrompt: true,
+
   registerInteractions(sdk: ClackSdk, deps: InteractionRegistrationDeps): void {
     installClickableVoteHandler(sdk, choiceAnswerHandler, deps, CHOICE_VOTE_PATTERN);
   },

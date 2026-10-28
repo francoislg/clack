@@ -442,6 +442,22 @@ export interface AnswerTypeHandler {
   keywordHaystack(question: TriviaQuestion): string[];
 
   /**
+   * The answer forms the duplicate-similarity check compares. Choice returns
+   * its correct option; freeform returns its expected and acceptable answers;
+   * boolean returns nothing. Returns `[]` when the question has no answer key
+   * (an unsettled prediction). The returned strings are compared ONLY; they are
+   * never surfaced in tool responses.
+   */
+  similarityAnswer(question: TriviaQuestion): string[];
+
+  /**
+   * True when this format's image-medium questions use a templated prompt
+   * ("Which landmark is shown?") rather than a claim, so the
+   * statement-similarity check skips them.
+   */
+  readonly templatedImagePrompt: boolean;
+
+  /**
    * Register the handler's interaction action_id patterns with the SDK. Called
    * once at plugin boot per handler. Boolean and choice register `^vote:...$`
    * via a shared helper; freeform registers `^freeform-answer:...$` for its

@@ -232,7 +232,7 @@ When an admin asks to **replay / redo / swap out a bad question** (it's ambiguou
 
 1. \`settle_question(game, questionId, invalidate: true, invalidatedReason: "<specific reason>")\` — marks it invalidated (0 points) and clears any votes already cast on it.
 2. \`refresh_question_cards(game, questionIds: [questionId])\` — repaints ONLY that one card into its "❌ Invalidated" state, leaving the still-live sibling questions' vote buttons untouched. (\`settle_question\`'s result hands you this exact call as its \`refreshHint\`.)
-3. Generate a replacement (\`get_ideas\` → \`save_question\`) and post it into the SAME batch: \`post_questions(game, items: [...], appendToPreviousBatch: true)\`. Append mode joins the live batch so the replacement reveals alongside its siblings. It refuses if the batch was already revealed — if that happens, you're in case B, not A.
+3. Generate a replacement (\`get_ideas\` → \`save_question\`) — before \`save_question\`, check the replacement with \`find_previous_questions({ similarTo: { statement, answer } })\`, and treat a \`save_question\` similarity refusal as a duplicate: write a different replacement — and post it into the SAME batch: \`post_questions(game, items: [...], appendToPreviousBatch: true)\`. Append mode joins the live batch so the replacement reveals alongside its siblings. It refuses if the batch was already revealed — if that happens, you're in case B, not A.
 4. Nothing else. At reveal, \`compute_answers\` automatically skips the invalidated question (returns it under \`invalidatedQuestions\`, scores 0) and reveals the replacement. Confirm per the no-spoiler rule below — just "I've generated a new question."
 
 **B — After the reveal (the batch is already scored):** the round is closed — there is NO replacement, just a void. Do NOT generate or post a new question.
@@ -391,6 +391,7 @@ export function getTriviaManagementDescription(seasonsEnabled: boolean): string 
     ...(seasonsEnabled ? ["check_season_status", "list_seasons"] : []),
     "get_question_history",
     "get_ideas",
+    "find_previous_questions",
     "save_question",
     "post_questions",
     "compute_answers",

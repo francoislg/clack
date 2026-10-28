@@ -152,6 +152,26 @@ describe("choiceAnswerHandler", () => {
     });
   });
 
+  describe("similarityAnswer", () => {
+    it("returns the correct option of a keyed question", () => {
+      const q = makeQuestion({ choices: ["Sydney", "Canberra", "Perth"], correctIndex: 1 });
+      assert.deepEqual(choiceAnswerHandler.similarityAnswer(q), ["Canberra"]);
+    });
+
+    it("returns nothing for an unsettled prediction with no correctIndex", () => {
+      const q = makeQuestion({
+        questionType: "prediction",
+        choices: ["Sydney", "Canberra"],
+        correctIndex: undefined,
+      });
+      assert.deepEqual(choiceAnswerHandler.similarityAnswer(q), []);
+    });
+
+    it("uses a templated image prompt", () => {
+      assert.equal(choiceAnswerHandler.templatedImagePrompt, true);
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("returns the choice option strings", () => {
       assert.deepEqual(choiceAnswerHandler.keywordHaystack(makeQuestion()), [

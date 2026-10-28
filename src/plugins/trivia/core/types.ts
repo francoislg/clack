@@ -81,6 +81,9 @@ export interface QuestionOverrideOriginals {
   difficulty?: number | null;
 }
 
+/** One earlier question a save acknowledged as similar, with why the new one differs. */
+export type NotDuplicateOfEntry = { id: string; reason: string };
+
 export interface TriviaQuestion {
   id: string;
   category: string;
@@ -152,6 +155,11 @@ export interface TriviaQuestion {
    * been overridden.
    */
   overriddenFrom?: QuestionOverrideOriginals;
+  /**
+   * Earlier questions `save_question` flagged as similar, each with Claude's reason
+   * the new question asks something different. Absent when nothing was flagged.
+   */
+  notDuplicateOf?: NotDuplicateOfEntry[];
   emojis: string[];
   createdAt: number;
   postedAt?: number;

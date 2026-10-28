@@ -168,6 +168,31 @@ describe("freeformAnswerHandler", () => {
     });
   });
 
+  describe("similarityAnswer", () => {
+    it("returns the expected and acceptable answers, without grading notes", () => {
+      const q = makeQuestion({
+        expectedAnswer: "The future",
+        acceptableAnswers: ["Tomorrow"],
+        gradingNotes: "x",
+      });
+      assert.deepEqual(freeformAnswerHandler.similarityAnswer(q), ["The future", "Tomorrow"]);
+      assert.ok(freeformAnswerHandler.keywordHaystack(q).includes("x"));
+    });
+
+    it("returns nothing when the question has no expected answer", () => {
+      const q = makeQuestion({
+        questionType: "prediction",
+        expectedAnswer: undefined,
+        acceptableAnswers: ["Tomorrow"],
+      });
+      assert.deepEqual(freeformAnswerHandler.similarityAnswer(q), []);
+    });
+
+    it("uses a templated image prompt", () => {
+      assert.equal(freeformAnswerHandler.templatedImagePrompt, true);
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("returns the expected answer plus acceptable answers and grading notes", () => {
       assert.deepEqual(

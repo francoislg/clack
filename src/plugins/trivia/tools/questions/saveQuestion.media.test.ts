@@ -43,6 +43,7 @@ const BASE = {
   points: undefined,
   slot: undefined,
   hint: undefined,
+  notDuplicateOf: undefined,
   media: undefined,
   emojis: ["🗼"],
   choiceEmojis: undefined,

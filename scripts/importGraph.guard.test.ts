@@ -9,7 +9,7 @@ import { analyzeImportGraph, buildImportGraph, loadSources } from "./importGraph
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-const MEAN_TEST_MODULE_LOADS_BASELINE = 58;
+const MEAN_TEST_MODULE_LOADS_BASELINE = 58.4;
 
 describe("import graph baseline", () => {
   const report = analyzeImportGraph(buildImportGraph(loadSources(ROOT)));

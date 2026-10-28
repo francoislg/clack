@@ -1019,3 +1019,26 @@ describe("find_previous_questions — resultGuidance", () => {
     assert.equal(failure.content.length, 1);
   });
 });
+
+describe("find_previous_questions — notDuplicateOf", () => {
+  it("returns the question's notDuplicateOf entries", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const data = createTriviaDataLayer(sdk).dataLayer;
+    const notDuplicateOf = [{ id: "a", reason: "asks for the year, not the place" }];
+    data.forGame(FIXTURE_GAME_NAME).loadQuestions.mockResolvedValue([
+      {
+        id: "q1",
+        category: "History",
+        statement: "The Treaty of Paris was signed in 1783.",
+        isTrue: true,
+        emojis: ["📜"],
+        createdAt: 1,
+        notDuplicateOf,
+      },
+    ]);
+    const tool = createFindPreviousQuestionsTool(data, fixtureGetGames);
+    const parsed = parseToolResult(await tool.handler(fullArgs({}), SESSION));
+    assert.deepEqual(parsed.questions[0].notDuplicateOf, notDuplicateOf);
+  });
+});

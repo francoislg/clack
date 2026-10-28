@@ -61,6 +61,7 @@ const BASE_ARGS = {
   difficulty: undefined,
   points: undefined,
   hint: undefined,
+  notDuplicateOf: undefined,
   emojis: ["💧"],
   choiceEmojis: undefined,
 };

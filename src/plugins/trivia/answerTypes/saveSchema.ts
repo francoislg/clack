@@ -21,6 +21,12 @@ import { ALL_QUESTION_TYPE_SAVE_FIELDS } from "../questionTypes/registry.js";
 import { ALL_ANSWER_TYPE_SAVE_FIELDS } from "./registry.js";
 
 /**
+ * The most acknowledgements one save accepts; `save_question` lists at most this
+ * many similar questions so a full acknowledgement always fits.
+ */
+export const MAX_NOT_DUPLICATE_OF = 10;
+
+/**
  * Cross-axis fields the tool stamps unconditionally. The two discriminators
  * (`answersFormat`, `questionType`) are here because every record carries
  * them; the per-axis additive fields (per-format and per-questionType) are
@@ -79,6 +85,26 @@ const COMMON_SAVE_FIELDS = {
     .optional()
     .describe(
       'OPTIONAL: the hint produced by the HINT DRAFTING GATE. Include IFF `get_ideas` returned `suggestedHintMode !== "none"` AND the gate produced a usable hint. `mode` MUST equal the `suggestedHintMode` value. `text` is the trimmed hint string, ≤140 chars after trim. Mode "none" is unrepresentable on this field — omit `hint` entirely when no hint should attach. Omitting is acceptable even when get_ideas suggested a non-"none" mode (the gate may judge no useful nudge exists).',
+    ),
+  notDuplicateOf: z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .min(1)
+          .describe("Id of an earlier question save_question listed as similar."),
+        reason: z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .describe("Why the new question asks something different from that one."),
+      }),
+    )
+    .max(MAX_NOT_DUPLICATE_OF)
+    .optional()
+    .describe(
+      "OPTIONAL: pass ONLY after save_question refused this draft as similar to earlier questions. Name EVERY listed question with a reason, and only questions you read and judged to ask something different; otherwise write a different question. A near-identical match is never overridden.",
     ),
 } as const;
 

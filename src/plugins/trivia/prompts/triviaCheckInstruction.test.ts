@@ -233,6 +233,18 @@ describe("TRIVIA_GAMES_ADMIN_INSTRUCTION — correction-tool dispatch", () => {
   });
 });
 
+describe("TRIVIA_GAMES_ADMIN_INSTRUCTION — replaying a bad question", () => {
+  const start = TRIVIA_GAMES_ADMIN_INSTRUCTION.indexOf("## Admin: replaying a bad question");
+  const end = TRIVIA_GAMES_ADMIN_INSTRUCTION.indexOf("\n## ", start + 1);
+  const replaySection = TRIVIA_GAMES_ADMIN_INSTRUCTION.slice(start, end);
+
+  it("checks the replacement for duplicates before saving it", () => {
+    assert.ok(start >= 0 && end > start, "replay section not found");
+    assert.ok(replaySection.includes("similarTo"));
+    assert.ok(replaySection.includes("similarity refusal"));
+  });
+});
+
 describe("getTriviaManagementDescription", () => {
   const ALWAYS_REGISTERED = [
     "upsert_game",
@@ -247,6 +259,7 @@ describe("getTriviaManagementDescription", () => {
     "end_season",
     "get_question_history",
     "get_ideas",
+    "find_previous_questions",
     "save_question",
     "post_questions",
     "compute_answers",

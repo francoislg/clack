@@ -82,11 +82,35 @@ The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain a numbered step flow th
 #### Scenario: Step 4 duplicate-check details
 
 - **WHEN** step 4 (**Check for duplicates**) is inspected
-- **THEN** it calls `find_previous_questions({ keywords: [...], match: "any" })`, OMITTING the `games` argument so the scan spans every game (duplicate facts in sibling games still count as duplicates), and passing no `categories` argument (duplicate detection stays cross-category)
-- **AND** the keyword list includes the question's **primary subject** — the specific entity the question hinges on, i.e. the part that VARIES within its category, NOT the template words the category shares (for the category "country that is a primary producer of X" the subject is `X` itself, e.g. `coffee`, not "country"/"producer") — PLUS the **answer** as a recall aid, PLUS 1–3 further distinctive terms (names, numbers, rare nouns)
-- **AND** the answer widens the candidate net and is NOT a duplication verdict: a prior row sharing the same answer in a DIFFERENT context (different subject/framing) is NOT a duplicate
-- **AND** for each returned row, Claude inspects its `matchedKeywords` and `statement` to decide whether the row covers the same underlying fact in any framing or polarity; if any candidate is a duplicate, Claude returns to step 2 and writes a different statement
-- **AND** if the result set is uninformatively wide (many rows matching only on common words), Claude re-calls with sharper keywords while retaining the primary subject
+- **THEN** it calls `find_previous_questions({ similarTo: { statement, answer } })` with the exact statement and answer Claude is about to save (no `answer` for a boolean question)
+- **AND** it passes no `games`, `seasons`, `categories` or `posted` argument, and states that the check spans every game and every season
+- **AND** for each returned row, Claude reads its `statement` and `similarity` to decide whether the row asks the same question or covers the same underlying fact in any framing or polarity; if any row is a duplicate, Claude returns to step 2 and writes a different question
+- **AND** a row sharing only the answer in a different context is NOT a duplicate
+
+#### Scenario: Duplicate check runs on the final draft of every slot
+
+- **WHEN** the duplicate-check step is inspected
+- **THEN** it requires the check immediately before each `save_question` call, once per slot, on the draft being saved
+- **AND** it states that a check on a different draft does not count: when Claude changes or replaces the draft, it checks again
+- **AND** it notes that well-known riddles, puzzles and trivia facts recur easily, so a familiar question is the likeliest repeat
+
+#### Scenario: Duplicate check gate is defined once and referenced by every path
+
+- **WHEN** `SEND_QUESTIONS_INSTRUCTIONS`, `PREP_QUESTIONS_INSTRUCTIONS` and `POST_QUESTIONS_INSTRUCTIONS` are inspected
+- **THEN** each contains the one DUPLICATE CHECK GATE definition, and every generation path (the inline-generation fallback of the POST prompt included) applies it
+- **AND** in every prompt the gate calls `find_previous_questions` with `similarTo` and no `games`, `seasons` or `keywords` argument
+
+#### Scenario: Topical and image+boolean paths use the same gate
+
+- **WHEN** the topical modifier and the image+boolean dual check are inspected
+- **THEN** both apply the DUPLICATE CHECK GATE with `similarTo`, and neither instructs Claude to choose keywords
+- **AND** the topical modifier still states that a question about the same news event is a duplicate
+
+#### Scenario: Save refusal is a duplicate hit
+
+- **WHEN** the save step is inspected
+- **THEN** it states that a `save_question` similarity refusal is handled like a duplicate hit: Claude writes a different question
+- **AND** Claude passes `notDuplicateOf` only when it has read each listed question and can state, per question, why the new one asks something different
 
 #### Scenario: Steps 5–8 research, rate, decorate, and save
 
@@ -130,19 +154,19 @@ The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain a numbered step flow th
 - **THEN** the prompt opens with the persona directive and a `Game: main` header
 - **AND** every reference to `get_ideas`, `save_question`, or `post_questions` passes `game: "main"` as an argument
 - **AND** the duplicate-detection step (step 4) calls `find_previous_questions` WITHOUT a `games` argument
-- **AND** the duplicate-detection step explicitly passes `match: "any"` and a `keywords: [...]` array
+- **AND** the duplicate-detection step passes a `similarTo` object and no `keywords` array
 
 #### Scenario: Prompt removes the game-scoped carve-out for duplicate detection
 
 - **WHEN** the prompt content is inspected
 - **THEN** the prompt does NOT contain wording asserting that duplicate detection is "GAME-SCOPED" or "stays game-scoped"
-- **AND** does NOT instruct Claude to pass a `game` or `games` argument when calling `find_previous_questions` for duplicate detection
+- **AND** does NOT instruct Claude to pass a `game`, `games` or `seasons` argument when calling `find_previous_questions` for duplicate detection
 
 #### Scenario: Duplicate-detection step mandates the primary subject and treats the answer as a recall aid
 
 - **WHEN** the duplicate-detection step (step 4) is inspected
-- **THEN** it instructs Claude to include the question's primary subject (the entity the question hinges on, not the template words the category shares) as a keyword
-- **AND** it instructs Claude to include the answer as a recall aid to widen the candidate net
+- **THEN** it instructs Claude to pass the full draft statement, which carries the question's primary subject, so the search matches on it without Claude choosing keywords
+- **AND** it instructs Claude to pass the draft's answer in `similarTo` as a recall aid, so earlier questions with the same answer surface
 - **AND** it states that a prior row sharing the same answer in a different context is NOT a duplicate
 - **AND** it does NOT assert that a duplicate necessarily shares both the subject and the answer
 

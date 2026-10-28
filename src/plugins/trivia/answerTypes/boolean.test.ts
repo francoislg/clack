@@ -154,6 +154,16 @@ describe("booleanAnswerHandler", () => {
     });
   });
 
+  describe("similarityAnswer", () => {
+    it("returns no answer forms", () => {
+      assert.deepEqual(booleanAnswerHandler.similarityAnswer(makeQuestion({ isTrue: true })), []);
+    });
+
+    it("does not use a templated image prompt", () => {
+      assert.equal(booleanAnswerHandler.templatedImagePrompt, false);
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("contributes no answer-bearing text (subject lives in the statement)", () => {
       assert.deepEqual(booleanAnswerHandler.keywordHaystack(makeQuestion({ isTrue: true })), []);

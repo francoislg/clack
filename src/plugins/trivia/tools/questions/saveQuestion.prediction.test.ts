@@ -37,6 +37,7 @@ function baseArgs(overrides: Partial<SaveArgs> & { emojis: string[] }): SaveArgs
     points: undefined,
     slot: undefined,
     hint: undefined,
+    notDuplicateOf: undefined,
     promptMedium: undefined,
     media: undefined,
     choiceEmojis: undefined,

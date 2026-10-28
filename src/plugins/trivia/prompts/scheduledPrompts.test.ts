@@ -224,34 +224,12 @@ describe("SEND_QUESTIONS_INSTRUCTIONS — format-aware multi-slot loop", () => {
     assert.match(SEND_QUESTIONS_INSTRUCTIONS, /do NOT filter by slot/i);
   });
 
-  it("uses keywords plus match for dedup and omits the games argument", () => {
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /find_previous_questions\(\{ keywords: \[/);
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /match: "any"/);
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /OMIT the `games` argument/);
-    assert.doesNotMatch(
-      SEND_QUESTIONS_INSTRUCTIONS,
-      /Call find_previous_questions with a distinctive keyword/,
-    );
-  });
-
-  it("mandates the primary subject AND the answer as dedup keywords", () => {
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /MUST include BOTH/);
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /PRIMARY SUBJECT/);
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /the part that VARIES within its category/);
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /The ANSWER — the correct response as a search term/);
-  });
-
-  it("frames the answer as a recall aid, not a duplication verdict", () => {
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /RECALL AID, NOT a duplication verdict/);
+  it("frames the answer as context, not a duplication verdict", () => {
     assert.match(
       SEND_QUESTIONS_INSTRUCTIONS,
-      /sharing the same answer in a DIFFERENT context .* is NOT a duplicate/,
+      /shares only the answer in a different context is NOT a duplicate/,
     );
-    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /Judge duplication by the subject and framing/);
-    assert.doesNotMatch(
-      SEND_QUESTIONS_INSTRUCTIONS,
-      /necessarily shares BOTH the subject and the answer/,
-    );
+    assert.match(SEND_QUESTIONS_INSTRUCTIONS, /never by the answer alone/);
   });
 
   it("instructs the slot-0 header to be a date-stamped round opener distinct from the show banner", () => {
@@ -264,6 +242,53 @@ describe("SEND_QUESTIONS_INSTRUCTIONS — format-aware multi-slot loop", () => {
       /Subsequent slots in the same batch go back to the normal show-banner style/,
     );
   });
+});
+
+describe("duplicate check gate", () => {
+  const prompts = {
+    SEND: SEND_QUESTIONS_INSTRUCTIONS,
+    PREP: PREP_QUESTIONS_INSTRUCTIONS,
+    POST: POST_QUESTIONS_INSTRUCTIONS,
+  };
+  const gateHeader =
+    'DUPLICATE CHECK GATE (shared across all paths — invoke whenever a path step says "apply the DUPLICATE CHECK GATE"):';
+
+  for (const [name, text] of Object.entries(prompts)) {
+    it(`${name} checks the final draft with similarTo across every game and season`, () => {
+      assert.ok(text.includes("similarTo"));
+      assert.ok(text.includes("once per slot"));
+      assert.ok(text.includes("check again before `save_question`"));
+      assert.ok(text.includes("notDuplicateOf"));
+      assert.ok(text.includes("riddles, puzzles"));
+      assert.ok(text.includes("CROSS-SEASON"));
+      assert.doesNotMatch(text, /GAME-SCOPED/);
+    });
+
+    it(`${name} gate call passes no keywords, games or seasons argument`, () => {
+      const gate = text.slice(text.indexOf(gateHeader));
+      const call = gate.match(/Call `find_previous_questions\((\{[^`]*\})\)`/);
+      assert.ok(call, "gate call not found");
+      assert.equal(call[1], "{ similarTo: { statement, answer } }");
+      assert.doesNotMatch(call[1], /keywords|games|seasons/);
+      assert.doesNotMatch(text, /PRIMARY SUBJECT/);
+      assert.doesNotMatch(text, /match: "any"/);
+      assert.doesNotMatch(text, /matchedKeywords/);
+      assert.doesNotMatch(text, /sharper keywords/);
+    });
+
+    it(`${name} renders the gate definition exactly once`, () => {
+      assert.equal(text.split(gateHeader).length - 1, 1);
+    });
+
+    it(`${name} topical modifier treats the same event as a duplicate without keywords`, () => {
+      assert.ok(!text.includes("event-derived keywords"));
+      assert.ok(text.includes("A returned row about the same event is a duplicate"));
+    });
+
+    it(`${name} image+boolean dual check feeds the claim text as similarTo.statement`, () => {
+      assert.ok(text.includes("CLAIM TEXT as `similarTo.statement`"));
+    });
+  }
 });
 
 describe("SEND_QUESTIONS_INSTRUCTIONS — topical paths", () => {

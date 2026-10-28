@@ -239,6 +239,12 @@ export const booleanAnswerHandler: ClickableAnswerHandler = {
     return [];
   },
 
+  similarityAnswer(_question: TriviaQuestion): string[] {
+    return [];
+  },
+
+  templatedImagePrompt: false,
+
   registerInteractions(sdk: ClackSdk, deps: InteractionRegistrationDeps): void {
     installClickableVoteHandler(sdk, booleanAnswerHandler, deps, BOOLEAN_VOTE_PATTERN);
   },

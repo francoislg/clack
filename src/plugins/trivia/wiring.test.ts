@@ -87,6 +87,7 @@ const MANAGEMENT_TOOLS = [
   "end_season",
   "get_question_history",
   "get_ideas",
+  "find_previous_questions",
   "save_question",
   "post_questions",
   "compute_answers",
@@ -120,7 +121,8 @@ describe("trivia plugin wiring", () => {
       ].sort(),
     );
     for (const call of group(sdk, "management").registerTool.mock.calls) {
-      const role = call[1].name === "list_games" ? "member" : "admin";
+      const memberTools = ["list_games", "find_previous_questions"];
+      const role = memberTools.includes(call[1].name) ? "member" : "admin";
       expect(call[0], `${call[1].name} keeps its role`).toBe(role);
     }
   });
@@ -157,7 +159,7 @@ describe("trivia plugin wiring", () => {
         .filter((call) => call[1].name === name)
         .map((call) => [call[0], call[2]]);
 
-    expect(registrations("find_previous_questions")).toHaveLength(3);
+    expect(registrations("find_previous_questions")).toHaveLength(4);
     expect(
       new Set(registrations("find_previous_questions").map((r) => JSON.stringify(r))).size,
     ).toBe(1);
@@ -215,6 +217,7 @@ describe("trivia plugin wiring", () => {
       ["inline", sdk.registerInlineTool.mock.calls],
       ["rounds", group(sdk, "rounds").registerTool.mock.calls],
       ["play", group(sdk, "play").registerTool.mock.calls],
+      ["management", group(sdk, "management").registerTool.mock.calls],
     ] as const;
     const texts = new Map<string, string[]>();
     for (const [target, calls] of registrations) {
@@ -245,9 +248,25 @@ describe("trivia plugin wiring", () => {
     const inlineTexts = texts.get("inline") ?? [];
     expect(inlineTexts).toHaveLength(2);
     expect(inlineTexts[1]).toBe(CHEATING_CHECK_RULES);
-    for (const target of ["rounds", "play"]) {
+    for (const target of ["rounds", "play", "management"]) {
       expect({ target, texts: texts.get(target) }).toEqual({ target, texts: [inlineTexts[0]] });
     }
+  });
+
+  it("serves one find_previous_questions instance on trivia:rounds, trivia:play and trivia:management", async () => {
+    const sdk = await bootTrivia(SEASONS_ON);
+    const instances = ["rounds", "play", "management"].map(
+      (name) =>
+        group(sdk, name).registerTool.mock.calls.find(
+          (call) => call[1].name === "find_previous_questions",
+        )?.[1],
+    );
+    expect(instances[0]).toBeDefined();
+    expect(new Set(instances).size).toBe(1);
+    const inline = sdk.registerInlineTool.mock.calls.find(
+      (call) => call[1].name === "find_previous_questions",
+    )?.[1];
+    expect(inline).not.toBe(instances[0]);
   });
 
   it("registers the seasons admin addendum on trivia:management only when seasons are enabled", async () => {

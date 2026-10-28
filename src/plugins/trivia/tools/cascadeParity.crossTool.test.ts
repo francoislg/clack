@@ -79,6 +79,7 @@ function makeSaveArgs(overrides: Partial<SaveArgs>): SaveArgs {
     points: undefined,
     slot: undefined,
     hint: undefined,
+    notDuplicateOf: undefined,
     promptMedium: undefined,
     media: undefined,
     emojis: ["💧"],

@@ -79,6 +79,13 @@ function truncate(text: string, max: number): string {
   return `${text.slice(0, max - 1)}…`;
 }
 
+/** The expected answer and every acceptable variant, non-empty only. */
+function answerForms(question: TriviaQuestion): string[] {
+  return [question.expectedAnswer, ...(question.acceptableAnswers ?? [])].filter(
+    (s): s is string => typeof s === "string" && s.length > 0,
+  );
+}
+
 /** Extract the questionId from a freeform-answer action_id. */
 function extractQuestionIdFromActionId(actionId: string): string | null {
   const prefix = "plugin:trivia:freeform-answer:";
@@ -394,12 +401,17 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
   },
 
   keywordHaystack(question: TriviaQuestion): string[] {
-    return [
-      question.expectedAnswer,
-      ...(question.acceptableAnswers ?? []),
-      question.gradingNotes,
-    ].filter((s): s is string => typeof s === "string" && s.length > 0);
+    return [...answerForms(question), question.gradingNotes].filter(
+      (s): s is string => typeof s === "string" && s.length > 0,
+    );
   },
+
+  similarityAnswer(question: TriviaQuestion): string[] {
+    if (question.expectedAnswer === undefined) return [];
+    return answerForms(question);
+  },
+
+  templatedImagePrompt: true,
 
   registerInteractions(sdk: ClackSdk, deps: InteractionRegistrationDeps): void {
     const { data, getGameNames } = deps;

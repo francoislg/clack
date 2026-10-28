@@ -133,7 +133,9 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // just add a config entry and the file appears on first use.
 
   // Tools served on more than one target, built once so each has one role and label.
-  const findPreviousQuestions = createFindPreviousQuestionsTool(data);
+  const findPreviousQuestions = createFindPreviousQuestionsTool(data, undefined, {
+    similaritySearch: true,
+  });
   const getIdeas = createGetIdeasTool(data);
   const saveQuestion = createSaveQuestionTool(data);
   const postQuestions = createPostQuestionsTool(data, sdk);
@@ -226,7 +228,12 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   play.registerTool("member", createRetrieveScoresTool(data), sdk.t("label.retrieve_scores"));
   play.registerTool("member", createExplainCascadeTool(data), sdk.t("label.explain_cascade"));
 
-  registerOn([rounds, play], "member", findPreviousQuestions, sdk.t("label.find_previous"));
+  registerOn(
+    [rounds, play, management],
+    "member",
+    findPreviousQuestions,
+    sdk.t("label.find_previous"),
+  );
   registerOn([management, play], "member", listGames, sdk.t("label.list_games"));
   // The game crons run these, and so do the interactive admin flows the admin instructions walk
   // through: replacing or topping up a question (get_ideas → save_question → post_questions),

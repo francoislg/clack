@@ -4,6 +4,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult } from "../../../../plugins-sdk/sdk.js";
 import { ANSWER_TYPE_SAVE_FIELD_NAMES, getAnswerTypeHandler } from "../../answerTypes/registry.js";
 import {
+  MAX_NOT_DUPLICATE_OF,
   SAVE_QUESTION_HANDLER_FIELDS,
   type SaveQuestionArgs,
 } from "../../answerTypes/saveSchema.js";
@@ -25,7 +26,68 @@ import {
   type GetTriviaConfigFn,
 } from "../../core/configBridge.js";
 import { requireWritableGame } from "../../core/gamesRegistry.js";
-import type { TriviaDataLayer } from "../../core/types.js";
+import type { NotDuplicateOfEntry, TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
+import { findSimilarQuestions } from "../../domain/questionSimilarity.js";
+import {
+  isSimilaritySubject,
+  loadSimilarityCandidates,
+  toSimilarityDraft,
+  toSimilaritySummary,
+} from "./similarQuestions.js";
+
+/**
+ * Compares the record with every earlier question in the named games. Returns the
+ * refusal message, or the acknowledgements to stamp (only those naming a listed id).
+ */
+async function checkDuplicates(
+  data: TriviaDataLayer,
+  gameNames: readonly string[],
+  record: TriviaQuestion,
+  acknowledgements: readonly NotDuplicateOfEntry[] | undefined,
+): Promise<{ error: string } | { notDuplicateOf: NotDuplicateOfEntry[] }> {
+  if (!isSimilaritySubject(record)) return { notDuplicateOf: [] };
+  const candidates = await loadSimilarityCandidates(data, gameNames);
+  const matches = findSimilarQuestions(
+    toSimilarityDraft(record),
+    candidates,
+    (c) => toSimilarityDraft(c.question),
+    "similar",
+  );
+  const nearIdentical = matches.find((m) => m.class === "nearIdentical");
+  if (nearIdentical !== undefined) {
+    const { question, game } = nearIdentical.candidate;
+    return {
+      error: `Near-identical to an earlier question (id "${question.id}", game "${game}"): "${question.statement}". Write a different question. notDuplicateOf cannot override a near-identical match.`,
+    };
+  }
+  const listed = matches.slice(0, MAX_NOT_DUPLICATE_OF);
+  const acknowledged = new Map((acknowledgements ?? []).map((a) => [a.id, a]));
+  const unacknowledged = listed
+    .map((m) => m.candidate.question.id)
+    .filter((id) => !acknowledged.has(id));
+  if (unacknowledged.length > 0) {
+    return {
+      error: JSON.stringify({
+        error: "similar_questions",
+        similar: listed.map((m) => ({
+          id: m.candidate.question.id,
+          game: m.candidate.game,
+          statement: m.candidate.question.statement,
+          ...toSimilaritySummary(m.score),
+        })),
+        unacknowledged,
+        instruction:
+          "These earlier questions are similar to your draft. Treat this as a duplicate hit and write a different question. Only if you have read every listed question and it asks something different, call save_question again with notDuplicateOf naming EVERY listed id with a reason.",
+      }),
+    };
+  }
+  const listedIds = new Set(listed.map((m) => m.candidate.question.id));
+  return {
+    notDuplicateOf: (acknowledgements ?? [])
+      .filter((a) => listedIds.has(a.id))
+      .map((a) => ({ id: a.id, reason: a.reason })),
+  };
+}
 
 /**
  * Locate the first foreign-tier field on the supplied args — i.e. a field
@@ -82,6 +144,11 @@ ADDITIONAL FIELDS (all shapes):
 - \`sourceUrl\` (REQUIRED when \`questionType: "topical"\`, FORBIDDEN when \`questionType: "fact"\`): HTTPS citation URL.
 - \`eventDate\` (OPTIONAL, only when \`questionType: "topical"\`): ISO 8601 calendar date (YYYY-MM-DD).
 - \`context\` (OPTIONAL): the lens name used (from \`contextPriority\`). Empty string omits the field on the record. Non-empty values must appear in the active \`contexts\` list.
+
+DUPLICATE GATE (all shapes):
+- Before writing, the draft is compared with every earlier question, staged or posted, in every game and every season (image questions with templated prompts are skipped; image+boolean claims are compared).
+- A near-identical question is refused outright. A similar one is refused with the earlier questions listed (\`similar_questions\`). Treat either refusal as a duplicate and write a different question.
+- \`notDuplicateOf\` (OPTIONAL): pass only after a similar refusal, naming EVERY listed id with a reason why yours asks something different. The acknowledgements are stored on the record.
 
 Validation rejects: out-of-range correctIndex; duplicate or whitespace/case-equivalent choices; choices outside the configured \`trivia.choices.{min, max}\` bounds; choice strings outside 1–40 chars after trim; cross-format field collisions (e.g. \`isTrue\` with \`answersFormat: "choice"\`, \`expectedAnswer\` with \`"boolean"\`, \`choices\` with \`"freeform"\`); freeform without \`expectedAnswer\` or with \`expectedAnswer\` over 200 chars; topical without sourceUrl; sourceUrl on fact; non-HTTPS sourceUrl; eventDate without topical; malformed eventDate; context not in the active contexts list.`;
 
@@ -401,11 +468,23 @@ export function createSaveQuestionTool(
 
       // Stamp the prompt-medium axis onto the record. promptMedium is always set
       // (even "text", so new rows always carry it); media only on image medium.
-      const finalQuestion = {
+      const composedQuestion = {
         ...outcome.question,
         promptMedium,
         ...(promptMedium === "image" && args.media !== undefined ? { media: args.media } : {}),
       };
+
+      const duplicates = await checkDuplicates(
+        data,
+        getGamesFn().map((g) => g.name),
+        composedQuestion,
+        args.notDuplicateOf,
+      );
+      if ("error" in duplicates) return errorResult(duplicates.error);
+      const finalQuestion =
+        duplicates.notDuplicateOf.length > 0
+          ? { ...composedQuestion, notDuplicateOf: duplicates.notDuplicateOf }
+          : composedQuestion;
 
       await scoped.saveQuestion(finalQuestion);
 
