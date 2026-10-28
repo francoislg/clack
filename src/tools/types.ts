@@ -2,7 +2,7 @@ import type { App } from "@slack/bolt";
 import type { AnyZodRawShape, SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type { Block as SlackRawBlock, KnownBlock } from "@slack/types";
 import type { SlackBlocks } from "../slack/blocks.js";
-import type { EphemeralAttentionLevel } from "../ephemeralRules.js";
+import type { ChannelReplyTurn, EphemeralAttentionLevel } from "../ephemeralRules.js";
 import type { AuthoredChartBlock, AuthoredTableBlock, Block } from "../slack/blockSchema.js";
 import type {
   McpSdkServerConfigWithInstance,
@@ -214,6 +214,9 @@ export interface QueryToolContext {
    * cron job through the scheduler → handler → tool-server build context chain.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Present on `channelReply` turns: `submit_response` delivers to its channel, not the
+   *  anchor session's. */
+  channelReply?: ChannelReplyTurn;
   /**
    * When true, `submit_response` exposes the top-level `additional_messages` and
    * `thread_replies` fields. Only the scheduled (cron) trigger flips this on; other

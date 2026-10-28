@@ -101,6 +101,10 @@ A reaction session (`isReactionSession`, `src/sessions.ts`) stays with its react
 
 The auto-respond rule's `attentionLevel` is settable from the Home Tab Add/Edit Rule modal and shown in the rule summary. It governs **thread follow-up** only: a rule without `preAnalysisContext` always fires on its triggering message, and with one the level only tunes the screen's lean (`"always"` capped to `"high"`), so `"always"` is the unfiltered rung, not the reliable one.
 
+### Channel conversations
+
+A top-level post that sets `channel_attention_level` (`post_to` action or `deliver_to` entry) seeds an ephemeral auto-respond rule for its channel (`src/ephemeralRules.ts`), anchored on the posting session — for a `deliver_to` entry, the channelless cron session. A top-level message the continuation judge answers `respond` runs as a `channelReply` turn that resumes the anchor (`resolveEphemeralConversation`, `src/slack/handlers/autoRespond.ts`) and carries a turn-scoped `ChannelReplyTurn` (the triggering channel, the channel-conversation prompt, the rule's `creationContext`), never written to the session. From it the prompt builder renders the channel-conversation delivery context without the anchor's own administrator instructions, `submit_response` binds to the triggering channel (bound surface even for a channelless anchor, no `deliver_to`), and a threaded handoff is seeded with the rule's `creationContext`. The answer goes top-level (`post_top_level: true`) or, by default, in a thread under the user's message; a `post_to` into a thread of that channel is refused (`refuseSameChannelThreadedPostTo`).
+
 ### Warm session pool
 
 On by default: `claudeCode.warmPool = { enabled, size }` (fail-fast zod; an absent block is `{ enabled: true, size: 2 }`; `size` integer in [1, 3]; `enabled: false` → fully inert). A warm spare is a Claude Code CLI process parked with the SDK's alpha `prewarm()`, so a query turn that starts a **fresh** SDK conversation skips CLI startup (about 1.4–2 s in production). `src/claude/warmPool.ts` decides which spares exist; the SDK owns each process.

@@ -8,6 +8,7 @@ import {
   ratchetEphemeralRule,
   renewEphemeralRule,
   deleteEphemeralRuleForChannel,
+  type ChannelReplyTurn,
   type EphemeralRule,
 } from "../../ephemeralRules.js";
 import {
@@ -194,6 +195,8 @@ export interface AutoRespondContext {
   attentionLevel?: SettableAttentionLevel;
   /** channelReply only: the ephemeral rule's anchor session, resumed by processMessage. */
   resumeSessionId?: string;
+  /** channelReply only: the turn's channel and channel-conversation prompt, never persisted. */
+  channelReply?: ChannelReplyTurn;
   /**
    * threadReply after a respond or active-run append verdict: the working-indicator hold taken
    * for pre-analysis, released by the caller once the turn ends.
@@ -616,15 +619,10 @@ export async function resolveAutoRespondContext(
   };
 }
 
-/** Prompt additions for a channelReply turn: the seed's creation context, the pull-based
- *  ledger hint, and placement guidance (quick beats top-level, depth moves to a thread). */
+/** Prompt additions for a channelReply turn: the seed's creation context and the pull-based
+ *  ledger hint. The placement guidance is the prompt builder's channel-conversation context. */
 function buildChannelReplyPrompt(rule: EphemeralRule): string {
-  const parts: string[] = [
-    "You are continuing a conversation you started with a top-level post in this channel. " +
-      "The user replied in the channel (not in a thread).",
-    "PLACEMENT: for a quick conversational beat, reply top-level in the channel (`post_top_level: true`) to keep the conversation flowing. " +
-      "For anything substantive (detailed answers, code, multi-step help), reply WITHOUT `post_top_level` so your answer threads under the user's message.",
-  ];
+  const parts: string[] = [];
   if (rule.creationContext) {
     parts.push(`CREATION CONTEXT (why you posted; hidden from users): ${rule.creationContext}`);
   }
@@ -746,7 +744,12 @@ async function resolveEphemeralConversation(
     userId: messageUser ?? "channel-reply",
     preAnalysis: `channel-${verdict}`,
     resumeSessionId: rule.sessionIds[0],
-    additionalSystemPrompt: buildChannelReplyPrompt(rule),
+    channelReply: {
+      channelId,
+      ...(channelName && { channelName }),
+      prompt: buildChannelReplyPrompt(rule),
+      ...(rule.creationContext && { creationContext: rule.creationContext }),
+    },
   };
 }
 
@@ -907,6 +910,7 @@ async function respond(
       autoRespondRuleName: context.ruleName,
       attentionLevel: context.attentionLevel,
       resumeSessionId: context.resumeSessionId,
+      ...(context.channelReply && { channelReply: context.channelReply }),
       ...attachments,
     });
   } catch (error) {

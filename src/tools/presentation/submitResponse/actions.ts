@@ -150,11 +150,17 @@ export function stampConfigUpdateLabels(
   }
 }
 
+export interface PostToValidationContext {
+  topLevelDeliveryChannel?: string;
+  blockedFollowedThreads?: Array<{ channel: string; threadTs: string }>;
+  continuationChannel?: string;
+}
+
 export function validatePostToActions(
   flat: FlatAction[],
-  topLevelDeliveryChannel?: string,
-  blockedFollowedThreads?: Array<{ channel: string; threadTs: string }>,
+  ctx: PostToValidationContext = {},
 ): string[] {
+  const { topLevelDeliveryChannel, blockedFollowedThreads, continuationChannel } = ctx;
   const errors: string[] = [];
   for (const { action, path, parentIsPostTo } of flat) {
     if (action.type !== "post_to") continue;
@@ -188,6 +194,13 @@ export function validatePostToActions(
     ) {
       errors.push(
         `${path}: This thread is a FOLLOWED READ-ONLY SOURCE of the current investigation — findings are posted to the investigation surface only, never back to source threads. Remove this post_to. Only if the requester explicitly asked, in this conversation, to post back to the source thread, re-send with user_requested: true on this action.`,
+      );
+    }
+    // A channelReply turn answers top-level or under the user's message; a threaded post_to
+    // into the same channel would split the conversation.
+    if (continuationChannel && action.channel === continuationChannel && action.thread_ts) {
+      errors.push(
+        `${path}: This turn continues a channel conversation in ${continuationChannel}: your answer goes either top-level (post_top_level: true) or, by default, in a thread under the user's message. A post_to into a thread in this channel (including under your original post) breaks the conversation's continuity and is not allowed. Remove this post_to and use one of those two placements.`,
       );
     }
     // When submit_response already delivers top-level to the target channel, a post_to to
@@ -242,13 +255,12 @@ export function collectActionErrors(
     thread_replies?: MessagePayload[];
   },
   intentStore: IntentStore,
-  topLevelDeliveryChannel: string | undefined,
-  blockedFollowedThreads: Array<{ channel: string; threadTs: string }> | undefined,
+  ctx: PostToValidationContext,
 ): { errors: string[]; flat: FlatAction[] } {
   const flat = walkBatchActions(args);
   const errors: string[] = [];
   errors.push(...validateRefActions(flat, intentStore));
-  errors.push(...validatePostToActions(flat, topLevelDeliveryChannel, blockedFollowedThreads));
+  errors.push(...validatePostToActions(flat, ctx));
   const coverage = validateStagedIntentsCoverage(flat, intentStore);
   if (coverage) errors.push(coverage);
   return { errors, flat };

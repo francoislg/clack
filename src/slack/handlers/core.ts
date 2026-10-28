@@ -6,6 +6,7 @@ import type {
   SettableAttentionLevel,
 } from "../../sessions.js";
 import type { AccessGrant } from "../../accessGrants.js";
+import type { ChannelReplyTurn } from "../../ephemeralRules.js";
 import {
   findSessionByThread,
   createSession,
@@ -420,6 +421,11 @@ export interface ProcessMessageParams {
    */
   resumeSessionId?: string;
   /**
+   * channelReply turns only: the turn's channel and channel-conversation prompt. Turn-scoped —
+   * never written to the session.
+   */
+  channelReply?: ChannelReplyTurn;
+  /**
    * Whether the turn was aimed at Clack by its author. Absent → `isAddressedTrigger(triggerType)`.
    * Background investigation rounds pass `false`.
    */
@@ -483,6 +489,8 @@ interface ProcessingContext {
   readonly accessGrants?: AccessGrant[];
   /** Explicit session to continue — see ProcessMessageParams.resumeSessionId. */
   readonly resumeSessionId?: string;
+  /** Channel-conversation turn data — see ProcessMessageParams.channelReply. */
+  readonly channelReply?: ChannelReplyTurn;
   /** Whether the turn was aimed at Clack by its author — see ProcessMessageParams.addressed. */
   readonly addressed: boolean;
 }
@@ -1036,6 +1044,7 @@ async function runTurn(
       preAttachedTopics: params.preAttachedTopics,
       accessGrants: params.accessGrants,
       resumeSessionId: params.resumeSessionId,
+      channelReply: params.channelReply,
       addressed: params.addressed ?? isAddressedTrigger(triggerType),
     };
 
@@ -1070,6 +1079,9 @@ async function runTurn(
       triggerType,
       ...(dmCoords?.dmChannel && { dmChannel: dmCoords.dmChannel }),
       ...(dmCoords?.dmThreadTs && { dmThreadTs: dmCoords.dmThreadTs }),
+      ...(ctx.channelReply?.creationContext && {
+        channelReplyCreationContext: ctx.channelReply.creationContext,
+      }),
     };
     deps.setSessionInfo(session.sessionId, sessionInfo);
 
@@ -1093,7 +1105,7 @@ async function runTurn(
         role,
         noRequester: runHasNoRequester(ctx),
         ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
-        channelId: session.channelId,
+        channelId: ctx.channelReply?.channelId ?? session.channelId,
         slackClient: client,
         addressed: ctx.addressed,
         accessGrants: session.accessGrants ?? [],
@@ -1145,6 +1157,7 @@ async function runTurn(
         ...(requester && { requester }),
         skipConditions: ctx.skipConditions,
         submitResponseMode: ctx.submitResponseMode,
+        ...(ctx.channelReply && { channelReply: ctx.channelReply }),
         asOf: ctx.asOf,
         pluginManagedJob: ctx.pluginManagedJob,
         ...(ctx.noRequester && { noRequester: true }),

@@ -408,8 +408,8 @@ async function seedChannelReplyThreadHandoff(ctx: DeliveryContext): Promise<void
       // The thread exists only because a human replied to Clack's own channel post — a
       // conversation aimed at Clack, not one Clack inserted itself into.
       origin: "opened",
-      ...(ctx.session.additionalSystemPrompt && {
-        creationContext: ctx.session.additionalSystemPrompt,
+      ...(ctx.sessionInfo.channelReplyCreationContext && {
+        creationContext: ctx.sessionInfo.channelReplyCreationContext,
       }),
     });
     if (seeded) await appendToConversationLedger(ctx, seeded.sessionId);

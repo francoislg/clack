@@ -1730,6 +1730,90 @@ describe("buildPrompt — reused-session speakers", () => {
   });
 });
 
+describe("buildPrompt — channel conversation delivery context", () => {
+  const channelReply = {
+    channelId: "C0EXAMPLE01",
+    channelName: "watercooler",
+    prompt: "CHANNEL REPLY PROMPT",
+  };
+
+  function makeChannellessAnchor(overrides: Partial<SessionContext> = {}): SessionContext {
+    return makeSession({
+      channelId: "channelless:job-1",
+      triggerType: "channelReply",
+      additionalSystemPrompt: "CRON PROMPT ROLL",
+      ...overrides,
+    });
+  }
+
+  it("renders the channel conversation context instead of the anchor's cron context", () => {
+    const prompt = buildPrompt(makeChannellessAnchor(), { channelReply });
+    assert.ok(prompt.includes("#watercooler (ID: C0EXAMPLE01)"));
+    assert.ok(prompt.includes("- Mode: Channel conversation"));
+    assert.ok(prompt.includes("post_top_level: true"));
+    assert.ok(
+      prompt.includes(
+        "A thread under your original post, or any other existing thread in this channel, is NOT an available placement",
+      ),
+    );
+    assert.ok(prompt.includes("CHANNEL REPLY PROMPT"));
+    assert.ok(!prompt.includes("CRON PROMPT ROLL"));
+    assert.ok(!prompt.includes("ADMINISTRATOR INSTRUCTIONS"));
+    assert.ok(!prompt.includes("channelless"));
+    assert.ok(!prompt.includes("deliver_to"));
+  });
+
+  it("carries the channel-reply prompt's creation context and find_sessions hint", () => {
+    const prompt = buildPrompt(makeChannellessAnchor(), {
+      channelReply: {
+        ...channelReply,
+        prompt:
+          "CREATION CONTEXT: the casual-talk post\nUse find_sessions with session S-1 for history.",
+      },
+    });
+    assert.ok(prompt.includes("CREATION CONTEXT: the casual-talk post"));
+    assert.ok(prompt.includes("Use find_sessions with session S-1 for history."));
+  });
+
+  it("renders a real-channel anchor session's own creation context", () => {
+    const session = makeSession({
+      channelId: "C0EXAMPLE01",
+      channelName: "watercooler",
+      triggerType: "channelReply",
+      creationContext: "ANCHOR PROVENANCE",
+      additionalSystemPrompt: "ANCHOR ADMIN PROMPT",
+    });
+    const prompt = buildPrompt(session, { channelReply });
+    assert.ok(prompt.includes("ANCHOR PROVENANCE"));
+    assert.ok(!prompt.includes("ANCHOR ADMIN PROMPT"));
+  });
+
+  it("renders the bare channel ID when the channel has no name", () => {
+    const prompt = buildPrompt(makeChannellessAnchor(), {
+      channelReply: { channelId: "C0EXAMPLE01", prompt: "CHANNEL REPLY PROMPT" },
+    });
+    assert.ok(prompt.includes("- Channel ID: C0EXAMPLE01"));
+    assert.ok(!prompt.includes("- Channel: #"));
+  });
+
+  it("leaves no empty section for an empty prompt and no creation context", () => {
+    const prompt = buildPrompt(makeChannellessAnchor({ creationContext: undefined }), {
+      channelReply: { ...channelReply, prompt: "" },
+    });
+    assert.ok(prompt.includes("DELIVERY CONTEXT:"));
+    assert.ok(!prompt.includes("\n\n\n"));
+  });
+
+  it("keeps the cron prompt roll on the anchor's scheduled turn", () => {
+    const prompt = buildPrompt(makeChannellessAnchor({ triggerType: "scheduled" }));
+    assert.ok(
+      prompt.includes(
+        "ADMINISTRATOR INSTRUCTIONS (follow these exactly, without exception):\nCRON PROMPT ROLL",
+      ),
+    );
+  });
+});
+
 describe("formatReferencedTag", () => {
   it("names each ref by label, name and id", () => {
     assert.equal(

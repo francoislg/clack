@@ -2463,7 +2463,7 @@ describe("executeAndDeliver — seedChannelReplyThreadHandoff", () => {
     assert.equal(mockAppendSessionToEphemeralRule.mock.calls.length, 0);
   });
 
-  it("includes additionalSystemPrompt in registerThreadSession when present", async () => {
+  it("passes sessionInfo.channelReplyCreationContext as creationContext, not the session's additionalSystemPrompt", async () => {
     const seededSession = makeSession({ sessionId: "thread-session-2" });
     mockRegisterThreadSession.mockImplementation(async () => seededSession);
 
@@ -2476,7 +2476,39 @@ describe("executeAndDeliver — seedChannelReplyThreadHandoff", () => {
     });
 
     const client = makeClient();
-    const session = makeSession({ additionalSystemPrompt: "extra context here" });
+    const session = makeSession({ additionalSystemPrompt: "ANCHOR ADMIN PROMPT" });
+    const sessionInfo = makeSessionInfo({
+      triggerType: "channelReply",
+      channelReplyCreationContext: "RULE CONTEXT",
+    });
+
+    await executeAndDeliver({
+      client,
+      session,
+      sessionInfo,
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.equal(mockRegisterThreadSession.mock.calls.length, 1);
+    const options = mockRegisterThreadSession.mock.calls[0][2];
+    assert.equal(options.creationContext, "RULE CONTEXT");
+  });
+
+  it("omits creationContext when sessionInfo has no channelReplyCreationContext, even with an additionalSystemPrompt", async () => {
+    const seededSession = makeSession({ sessionId: "thread-session-3" });
+    mockRegisterThreadSession.mockImplementation(async () => seededSession);
+
+    mockAskClaude.mockImplementationOnce(async (...args: Parameters<typeof mockAskClaude>) => {
+      const opts = args[1] as { deliver: (o: DeliverOpts) => DeliverResult };
+      await opts.deliver({
+        blocks: [{ type: "section", text: { type: "mrkdwn", text: "answer" } }],
+      });
+      return { success: true, answer: "answer" };
+    });
+
+    const client = makeClient();
+    const session = makeSession({ additionalSystemPrompt: "ANCHOR ADMIN PROMPT" });
     const sessionInfo = makeSessionInfo({ triggerType: "channelReply" });
 
     await executeAndDeliver({
@@ -2488,11 +2520,8 @@ describe("executeAndDeliver — seedChannelReplyThreadHandoff", () => {
     });
 
     assert.equal(mockRegisterThreadSession.mock.calls.length, 1);
-    const registerArgs = mockRegisterThreadSession.mock.calls[0] as Parameters<
-      typeof mockRegisterThreadSession
-    >;
-    const options = registerArgs[2] as { attentionLevel: string; creationContext?: string };
-    assert.equal(options.creationContext, "extra context here");
+    const options = mockRegisterThreadSession.mock.calls[0][2];
+    assert.equal("creationContext" in options, false);
   });
 });
 

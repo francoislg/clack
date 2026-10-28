@@ -533,6 +533,8 @@ export interface SubmitResponseDeps {
    * and any `post_to` action targeting it without a `thread_ts` is rejected as a duplicate.
    */
   sessionChannelId?: string;
+  /** channelReply turns: refuse a `post_to` into a thread of `sessionChannelId`. */
+  refuseSameChannelThreadedPostTo?: boolean;
   /**
    * Live reader of the session's followed threads (investigation sources). Any `post_to`
    * targeting one of these `(channel, threadTs)` pairs is rejected unless the action
@@ -1160,6 +1162,7 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
     persistSnapshot,
     topLevelDeliveryChannel,
     sessionChannelId,
+    refuseSameChannelThreadedPostTo,
     sessionThreadTs,
     submitResponseMode,
     setChannelAttentionLevel,
@@ -1457,12 +1460,11 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
       const blockedFollowedThreads = getBlockedFollowedThreads
         ? await getBlockedFollowedThreads()
         : undefined;
-      const { errors: actionErrors, flat: flatActions } = collectActionErrors(
-        args,
-        intentStore,
-        effectiveTopLevelChannel,
+      const { errors: actionErrors, flat: flatActions } = collectActionErrors(args, intentStore, {
+        topLevelDeliveryChannel: effectiveTopLevelChannel,
         blockedFollowedThreads,
-      );
+        continuationChannel: refuseSameChannelThreadedPostTo ? sessionChannelId : undefined,
+      });
       const errors = [...formattingErrors, ...actionErrors];
 
       if (errors.length > 0) {

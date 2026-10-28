@@ -70,8 +70,7 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      blockedThreads,
+      { blockedFollowedThreads: blockedThreads },
     );
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("FOLLOWED READ-ONLY SOURCE");
@@ -90,8 +89,7 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      blockedThreads,
+      { blockedFollowedThreads: blockedThreads },
     );
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("FOLLOWED READ-ONLY SOURCE");
@@ -110,8 +108,7 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      blockedThreads,
+      { blockedFollowedThreads: blockedThreads },
     );
     expect(errors).toHaveLength(0);
   });
@@ -127,8 +124,7 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      blockedThreads,
+      { blockedFollowedThreads: blockedThreads },
     );
     expect(errors).toHaveLength(0);
   });
@@ -145,8 +141,7 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      blockedThreads,
+      { blockedFollowedThreads: blockedThreads },
     );
     expect(errors).toHaveLength(0);
   });
@@ -163,10 +158,52 @@ describe("collectActionErrors - followed-thread blocking", () => {
         ],
       },
       intentStore,
-      undefined,
-      undefined,
+      {},
     );
     expect(errors).toHaveLength(0);
+  });
+});
+
+describe("collectActionErrors - channel-conversation continuity", () => {
+  it("rejects a threaded post_to into the continuation channel", () => {
+    const intentStore = createIntentStore();
+    const { errors } = collectActionErrors(
+      { actions: [postTo({ channel: "C0EXAMPLE01", thread_ts: "1700000000.000100" })] },
+      intentStore,
+      { continuationChannel: "C0EXAMPLE01" },
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("breaks the conversation's continuity");
+  });
+
+  it("allows a top-level post_to into the continuation channel", () => {
+    const intentStore = createIntentStore();
+    const { errors } = collectActionErrors(
+      { actions: [postTo({ channel: "C0EXAMPLE01" })] },
+      intentStore,
+      { continuationChannel: "C0EXAMPLE01" },
+    );
+    expect(errors.some((e) => e.includes("breaks the conversation's continuity"))).toBe(false);
+  });
+
+  it("allows a threaded post_to into a different channel", () => {
+    const intentStore = createIntentStore();
+    const { errors } = collectActionErrors(
+      { actions: [postTo({ channel: "C0EXAMPLE02", thread_ts: "1700000000.000100" })] },
+      intentStore,
+      { continuationChannel: "C0EXAMPLE01" },
+    );
+    expect(errors.some((e) => e.includes("breaks the conversation's continuity"))).toBe(false);
+  });
+
+  it("allows a same-channel threaded post_to when no continuation channel is set", () => {
+    const intentStore = createIntentStore();
+    const { errors } = collectActionErrors(
+      { actions: [postTo({ channel: "C0EXAMPLE01", thread_ts: "1700000000.000100" })] },
+      intentStore,
+      {},
+    );
+    expect(errors.some((e) => e.includes("breaks the conversation's continuity"))).toBe(false);
   });
 });
 
@@ -186,8 +223,7 @@ describe("collectActionErrors - list_items_delete", () => {
     const { errors } = collectActionErrors(
       { actions: [{ type: "list_items_delete", ref }] },
       intentStore,
-      undefined,
-      undefined,
+      {},
     );
 
     expect(errors).toEqual([]);
@@ -197,8 +233,7 @@ describe("collectActionErrors - list_items_delete", () => {
     const { errors } = collectActionErrors(
       { actions: [{ type: "list_items_delete", ref: "nope" }] },
       createIntentStore(),
-      undefined,
-      undefined,
+      {},
     );
 
     expect(errors).toHaveLength(1);
@@ -212,8 +247,7 @@ describe("collectActionErrors - list_items_delete", () => {
     const { errors } = collectActionErrors(
       { actions: [{ type: "list_items_delete", ref }] },
       intentStore,
-      undefined,
-      undefined,
+      {},
     );
 
     expect(errors).toHaveLength(1);
@@ -224,7 +258,7 @@ describe("collectActionErrors - list_items_delete", () => {
     const intentStore = createIntentStore();
     const ref = stageDeletion(intentStore);
 
-    const { errors } = collectActionErrors({ actions: [] }, intentStore, undefined, undefined);
+    const { errors } = collectActionErrors({ actions: [] }, intentStore, {});
 
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(`You staged a "list_items_delete" intent (ref: ${ref})`);

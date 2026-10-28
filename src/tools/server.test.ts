@@ -41,6 +41,8 @@ import {
 import { lookupCallContext } from "../connections/callContext.js";
 import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import { getFeature, type RegisteredFeature } from "../connections/registry.js";
+import { createSubmitResponseTool } from "./presentation/submitResponse.js";
+import { getEphemeralRuleForChannel } from "../ephemeralRules.js";
 
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
@@ -72,6 +74,14 @@ vi.mock("../connections/registry.js", async (importOriginal) => {
 vi.mock("../sessions.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../sessions.js")>();
   return { ...actual, recordSessionAccessGrant: vi.fn() };
+});
+vi.mock("./presentation/submitResponse.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./presentation/submitResponse.js")>();
+  return { ...actual, createSubmitResponseTool: vi.fn(actual.createSubmitResponseTool) };
+});
+vi.mock("../ephemeralRules.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ephemeralRules.js")>();
+  return { ...actual, getEphemeralRuleForChannel: vi.fn() };
 });
 vi.mock("./worker/reportStatus.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./worker/reportStatus.js")>();
@@ -513,6 +523,55 @@ describe("buildClackTools — query mode", () => {
         keys.length > 1 && keys.includes("skip_response"),
         `channel-bound 'optional' mode keeps the full schema with skip_response — got [${keys.join(", ")}]`,
       );
+    });
+
+    function lastSubmitResponseDeps() {
+      const calls = vi.mocked(createSubmitResponseTool).mock.calls;
+      const deps = calls[calls.length - 1]?.[0];
+      assert.ok(deps, "createSubmitResponseTool must be called");
+      return deps;
+    }
+
+    it("builds a channelReply turn on a channelless session against its own channel", async () => {
+      vi.mocked(getEphemeralRuleForChannel).mockResolvedValue(null);
+      const result = buildClackTools(
+        makeQueryCtx({
+          session: {
+            ...buildChannellessSession(),
+            channelId: "channelless:job-1",
+            triggerType: "channelReply",
+          },
+          channelReply: { channelId: "C0EXAMPLE01", prompt: "p" },
+        }),
+      );
+
+      const deps = lastSubmitResponseDeps();
+      expect(deps.sessionChannelId).toBe("C0EXAMPLE01");
+      expect(deps.refuseSameChannelThreadedPostTo).toBe(true);
+      expect(deps.submitResponseMode).not.toBe("optional-post-to");
+
+      const registered = readRegisteredTools(result.mcpServers.clack.instance);
+      assert.ok(registered);
+      const keys = Object.keys(registered["submit_response"].inputSchema.shape ?? {});
+      expect(keys).toContain("post_top_level");
+      expect(keys).not.toContain("deliver_to");
+
+      assert.ok(deps.setChannelAttentionLevel, "channelReply turns get the channel mutator");
+      await deps.setChannelAttentionLevel("off");
+      expect(getEphemeralRuleForChannel).toHaveBeenCalledWith("C0EXAMPLE01");
+    });
+
+    it("keeps the 'optional-post-to' shape for a scheduled channelless session", () => {
+      buildClackTools(
+        makeQueryCtx({
+          session: { ...buildChannellessSession(), channelId: "channelless:job-1" },
+        }),
+      );
+
+      const deps = lastSubmitResponseDeps();
+      expect(deps.submitResponseMode).toBe("optional-post-to");
+      expect(deps.refuseSameChannelThreadedPostTo).toBe(false);
+      expect(deps.sessionChannelId).toBe("channelless:job-1");
     });
   });
 });

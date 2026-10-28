@@ -1049,6 +1049,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   };
 
   const triggerType = ctx.session.triggerType;
+  const deliveryChannelId = ctx.channelReply?.channelId ?? ctx.session.channelId;
   tools.push(
     createSubmitResponseTool({
       intentStore,
@@ -1062,14 +1063,15 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
       // In scheduled mode, submit_response delivers top-level to the channel.
       // Pass the channel so post_to validation can reject duplicates.
       topLevelDeliveryChannel: triggerType === "scheduled" ? ctx.session.channelId : undefined,
-      sessionChannelId: ctx.session.channelId,
+      sessionChannelId: deliveryChannelId,
+      refuseSameChannelThreadedPostTo: triggerType === "channelReply",
       allowSkip: computeAllowSkip(triggerType, ctx.skipConditions, ctx.submitResponseMode),
       skipWithoutAcknowledgment: allowsUnacknowledgedSkip(triggerType),
       allowAttentionLevel: shouldAllowAttentionLevel(triggerType),
       allowChannelAttentionLevel: shouldAllowChannelAttentionLevel(triggerType),
       ...(shouldAllowChannelAttentionLevel(triggerType) && {
         setChannelAttentionLevel: async (level: EphemeralAttentionLevel | "off") => {
-          const rule = await getEphemeralRuleForChannel(ctx.session.channelId);
+          const rule = await getEphemeralRuleForChannel(deliveryChannelId);
           if (rule) await setEphemeralRuleLevel(rule.id, level);
         },
       }),
@@ -1114,10 +1116,12 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
       // "optional-post-to"-shape submit_response schema regardless of the persisted
       // submitResponseMode — there's no bound channel for a primary response, but `post_to`
       // (which carries its own explicit channel) is the legitimate delivery path. Backs the
-      // `submit-response-mode` capability's channelless rule.
-      submitResponseMode: isChannellessChannelId(ctx.session.channelId)
-        ? "optional-post-to"
-        : ctx.submitResponseMode,
+      // `submit-response-mode` capability's channelless rule. A channelReply turn delivers
+      // to its own channel, so it keeps the regular schema even on a channelless session.
+      submitResponseMode:
+        !ctx.channelReply && isChannellessChannelId(ctx.session.channelId)
+          ? "optional-post-to"
+          : ctx.submitResponseMode,
       requiredTools: ctx.requiredTools,
       ...(ctx.hasPendingInput && { hasPendingInput: ctx.hasPendingInput }),
       ...(ctx.consumePendingPushedTexts && {

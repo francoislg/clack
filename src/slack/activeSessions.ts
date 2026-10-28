@@ -18,6 +18,8 @@ export interface SessionInfo {
   originThreadTs?: string;
   /** DM-first: timestamp of the accepted message posted to the channel */
   channelPostTs?: string;
+  /** channelReply: the rule's creation context, seeded onto a threaded handoff session */
+  channelReplyCreationContext?: string;
 }
 
 const store = new Map<string, SessionInfo>();

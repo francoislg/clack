@@ -265,6 +265,42 @@ describe("buildQuerySetup userId sourcing", () => {
   });
 });
 
+describe("buildQuerySetup channel reply", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(resolveTurnConnections).mockReset().mockResolvedValue(DM_ACCESS);
+    stubBuildQueryContext();
+  });
+
+  it("passes options.channelReply to buildQueryContext", async () => {
+    await buildQuerySetup(
+      makeSession(),
+      { channelReply: { channelId: "C0EXAMPLE01", prompt: "p" } },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ channelReply: { channelId: "C0EXAMPLE01", prompt: "p" } }),
+    );
+  });
+
+  it("passes channelReply: undefined when the options carry none", async () => {
+    await buildQuerySetup(
+      makeSession(),
+      {},
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ channelReply: undefined }),
+    );
+  });
+});
+
 describe("buildQuerySetup pre-attached topics", () => {
   beforeEach(() => {
     vi.clearAllMocks();

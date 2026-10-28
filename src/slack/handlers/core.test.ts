@@ -1894,6 +1894,54 @@ describe("processMessage — resumeSessionId", () => {
     assert.equal(mockFindSessionByThread.mock.calls.length, 0);
     assert.equal(mockCreateSession.mock.calls.length, 0);
   });
+
+  it("passes channelReply to the run without writing it to the session", async () => {
+    const anchorSession = makeSession({
+      sessionId: "anchor-session",
+      channelId: "channelless:job-1",
+    });
+    mockGetSession.mockImplementation(async () => anchorSession);
+    const channelReply = {
+      channelId: "C_CONVO",
+      channelName: "general",
+      prompt: "Channel conversation prompt",
+      creationContext: "Started from a trivia question",
+    };
+
+    const deps = makeDeps();
+    await processMessage(
+      makeParams({
+        triggerType: "channelReply",
+        resumeSessionId: "anchor-session",
+        channelReply,
+      }),
+      deps,
+    );
+
+    expect(mockExecuteAndDeliver).toHaveBeenCalledTimes(1);
+    const call = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(call.claudeOptions.channelReply).toEqual(channelReply);
+    expect(call.sessionInfo.channelReplyCreationContext).toBe("Started from a trivia question");
+    expect(mockResolveTurnConnections.mock.calls[0]![0].channelId).toBe("C_CONVO");
+    for (const [, updates] of mockUpdateSession.mock.calls) {
+      expect(updates).not.toHaveProperty("additionalSystemPrompt");
+    }
+    expect(mockCreateSession).not.toHaveBeenCalled();
+  });
+
+  it("omits channelReply from the run options when none is passed", async () => {
+    mockGetSession.mockImplementation(async () => makeSession({ sessionId: "anchor-session" }));
+
+    const deps = makeDeps();
+    await processMessage(
+      makeParams({ triggerType: "channelReply", resumeSessionId: "anchor-session" }),
+      deps,
+    );
+
+    const call = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(call.claudeOptions).not.toHaveProperty("channelReply");
+    expect(call.sessionInfo).not.toHaveProperty("channelReplyCreationContext");
+  });
 });
 
 describe("processMessage — built-in topic auto-attach", () => {

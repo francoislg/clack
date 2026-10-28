@@ -5,6 +5,7 @@ import { loadInstructions } from "../instructions.js";
 import type { UserRole } from "../roles.js";
 import { isChannellessChannelId } from "../channelless.js";
 import type { TriggerType } from "../changes/types.js";
+import type { ChannelReplyTurn } from "../ephemeralRules.js";
 import type { SessionContext, SessionUserMessage } from "../sessions.js";
 import {
   splitUserMessagesAtLastAssistant,
@@ -141,6 +142,8 @@ export interface PromptOptions {
    * are surfaced through the tool listing.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Present on `channelReply` turns: renders the channel-conversation delivery context. */
+  channelReply?: ChannelReplyTurn;
   /**
    * Effective MCP registry for the current session, used to render the "available
    * integrations" catalog block. Omit when attach_integration isn't available (worker
@@ -361,8 +364,53 @@ function attentionLevelGuidance(session: SessionContext): string[] {
   ];
 }
 
-function buildDeliveryContext(session: SessionContext): string | null {
+function creationContextLines(session: SessionContext): string[] {
+  if (!session.creationContext) return [];
+  return [
+    "",
+    "CREATION CONTEXT (why you posted the message that started this conversation — hidden from users; follow it):",
+    session.creationContext,
+  ];
+}
+
+const NO_ACCEPT_REJECT_LINE =
+  "- Do NOT include `accept` or `reject` actions — they have no meaning here.";
+
+function channelLine(channelId: string, channelName: string | undefined): string {
+  return channelName
+    ? `- Channel: #${channelName} (ID: ${channelId})`
+    : `- Channel ID: ${channelId}`;
+}
+
+function buildChannelReplyContext(session: SessionContext, channelReply: ChannelReplyTurn): string {
+  const lines: string[] = ["DELIVERY CONTEXT:"];
+  lines.push(channelLine(channelReply.channelId, channelReply.channelName));
+  lines.push(
+    "- Mode: Channel conversation (someone replied top-level in the channel to a conversation your own top-level post started)",
+  );
+  lines.push(
+    "- Your answer goes to one of exactly two places: top-level in this channel (`post_top_level: true`) for a quick conversational beat, or — the default, without `post_top_level` — a thread under the user's message for a substantive follow-up or a reply addressed to one participant.",
+  );
+  lines.push(
+    "- A thread under your original post, or any other existing thread in this channel, is NOT an available placement: it breaks the conversation's continuity, and a `post_to` targeting this channel with a `thread_ts` is refused.",
+  );
+  lines.push(NO_ACCEPT_REJECT_LINE);
+  lines.push("- If this message doesn't need your input, use `skip_response` to stay silent.");
+  lines.push(...attentionLevelGuidance(session));
+  if (channelReply.prompt) lines.push("", channelReply.prompt);
+  lines.push(...creationContextLines(session));
+  return lines.join("\n");
+}
+
+function buildDeliveryContext(
+  session: SessionContext,
+  channelReply?: ChannelReplyTurn,
+): string | null {
   if (!session.triggerType) return null;
+
+  if (session.triggerType === "channelReply" && channelReply) {
+    return buildChannelReplyContext(session, channelReply);
+  }
 
   const lines: string[] = ["DELIVERY CONTEXT:"];
 
@@ -370,11 +418,7 @@ function buildDeliveryContext(session: SessionContext): string | null {
   // scheduled runs (the synthetic sentinel isn't a real channel — exposing it would just
   // confuse Claude).
   if (session.triggerType !== "directMessages" && !isChannellessChannelId(session.channelId)) {
-    if (session.channelName) {
-      lines.push(`- Channel: #${session.channelName} (ID: ${session.channelId})`);
-    } else {
-      lines.push(`- Channel ID: ${session.channelId}`);
-    }
+    lines.push(channelLine(session.channelId, session.channelName));
   }
 
   // DM-first: session has DM coordinates and an origin channel
@@ -453,7 +497,7 @@ function buildDeliveryContext(session: SessionContext): string | null {
       lines.push(
         "- Do NOT include `post_to` for the target channel — submit_response already posts there top-level.",
       );
-      lines.push("- Do NOT include `accept` or `reject` actions — they have no meaning here.");
+      lines.push(NO_ACCEPT_REJECT_LINE);
       lines.push(
         "- You MAY include `post_to` ONLY if you need to post to a DIFFERENT channel or thread than the target.",
       );
@@ -480,7 +524,7 @@ function buildDeliveryContext(session: SessionContext): string | null {
     } else {
       lines.push("- Mode: Thread reply (you are continuing a conversation in a thread)");
     }
-    lines.push("- Do NOT include `accept` or `reject` actions — they have no meaning here.");
+    lines.push(NO_ACCEPT_REJECT_LINE);
     lines.push(
       "- If this specific message doesn't need your input but the thread might still be relevant, use `skip_response` to stay silent while remaining engaged (temporary silence, you stay tracked).",
     );
@@ -497,7 +541,7 @@ function buildDeliveryContext(session: SessionContext): string | null {
     lines.push(
       "- The response is already visible to the user. There is no separate destination to send it to.",
     );
-    lines.push("- Do NOT include `accept` or `reject` actions — they have no meaning here.");
+    lines.push(NO_ACCEPT_REJECT_LINE);
     lines.push(
       "- By default, do NOT include `post_to` — the answer is already visible in the thread.",
     );
@@ -529,13 +573,7 @@ function buildDeliveryContext(session: SessionContext): string | null {
     lines.push(session.additionalSystemPrompt);
   }
 
-  if (session.creationContext) {
-    lines.push("");
-    lines.push(
-      "CREATION CONTEXT (why you posted the message that started this conversation — hidden from users; follow it):",
-    );
-    lines.push(session.creationContext);
-  }
+  lines.push(...creationContextLines(session));
 
   return lines.join("\n");
 }
@@ -640,7 +678,7 @@ Use this context to understand the conversation flow and provide relevant answer
   }
 
   // Delivery context — derived from session state (triggerType, dmChannel, etc.)
-  const deliveryContext = buildDeliveryContext(session);
+  const deliveryContext = buildDeliveryContext(session, options?.channelReply);
   if (deliveryContext) {
     parts.push(deliveryContext);
   }

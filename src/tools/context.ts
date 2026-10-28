@@ -34,6 +34,8 @@ export interface BuildQueryContextParams {
    * server when building `submit_response`. See `CronJob.submitResponseMode` for the contract.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** See {@link QueryToolContext.channelReply}. */
+  channelReply?: QueryToolContext["channelReply"];
   /**
    * When true, `submit_response` exposes top-level `additional_messages` and `thread_replies`.
    * Only the scheduled (cron) trigger sets this; everywhere else the fields are hidden.

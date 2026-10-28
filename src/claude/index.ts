@@ -49,6 +49,7 @@ import type {
 import { McpServerManager, prepareMcpSession, completeSessionStart } from "./mcpServerManager.js";
 import type { StreamEvent } from "../streaming/types.js";
 import type { SlackRef } from "../slack/slackRefs.js";
+import type { ChannelReplyTurn } from "../ephemeralRules.js";
 import type { SlackBlocks } from "../slack/blocks.js";
 import { extractDisplayText } from "../slack/blockText.js";
 import { buildQueryContext } from "../tools/context.js";
@@ -164,6 +165,8 @@ export interface AskClaudeOptions {
    * job through `processMessage` to the tool-server build context. See `CronJob.submitResponseMode`.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Present on `channelReply` turns; reaches the prompt builder and the tool server. */
+  channelReply?: ChannelReplyTurn;
   /**
    * Effective "now" for time-sensitive tools. Threaded from the cron scheduler when a job is
    * replayed with an explicit `asOf` parameter; absent for normal scheduler-tick fires.
@@ -354,6 +357,7 @@ export async function buildQuerySetup(
     requiredTools: options?.requiredTools,
     skipConditions: options?.skipConditions,
     submitResponseMode: options?.submitResponseMode,
+    channelReply: options?.channelReply,
     preAttachedTopics: options?.preAttachedTopics,
     allowMultiMessage,
     ...(maxAdditionalMessages !== undefined && { maxAdditionalMessages }),

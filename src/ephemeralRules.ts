@@ -21,6 +21,21 @@ export interface EphemeralRule extends AutoRespondRule {
   anchorText: string;
 }
 
+/**
+ * Turn-scoped context of a `channelReply` turn (a top-level reply in a followed channel
+ * conversation). Never persisted on the session: the anchor session it resumes may belong to
+ * another surface (a channelless cron run), so the turn carries its own channel and prompt.
+ */
+export interface ChannelReplyTurn {
+  /** The triggering message's channel — where the turn delivers. */
+  channelId: string;
+  channelName?: string;
+  /** Channel-conversation prompt: the rule's creation context and the linked-sessions hint. */
+  prompt: string;
+  /** The rule's creation context, seeded onto a threaded handoff session. */
+  creationContext?: string;
+}
+
 export function isEphemeralRule(rule: AutoRespondRule): rule is EphemeralRule {
   return rule.kind === "ephemeral";
 }

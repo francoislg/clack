@@ -111,7 +111,10 @@ describe("resolveAutoRespondContext — ephemeral channel conversations", () => 
     assert.equal(result.triggerType, "channelReply");
     assert.equal(result.resumeSessionId, "anchor-sess");
     assert.equal(result.preAnalysis, "channel-respond");
-    assert.ok(result.additionalSystemPrompt?.includes("PLACEMENT"));
+    assert.equal(result.channelReply?.prompt, "");
+    assert.equal(result.channelReply?.channelId, "C001");
+    assert.equal(result.channelReply?.creationContext, undefined);
+    assert.equal(result.additionalSystemPrompt, undefined);
     assert.equal(renewEphemeralRule.mock.calls.length, 1);
     assert.equal(renewEphemeralRule.mock.calls[0][0], "eph-1");
   });
@@ -228,8 +231,8 @@ describe("resolveAutoRespondContext — ephemeral channel conversations", () => 
 
     const result = await call(deps);
 
-    assert.ok(result?.additionalSystemPrompt?.includes("2 linked sessions"));
-    assert.ok(result?.additionalSystemPrompt?.includes("find_sessions"));
+    assert.ok(result?.channelReply?.prompt.includes("2 linked sessions"));
+    assert.ok(result?.channelReply?.prompt.includes("find_sessions"));
   });
 
   it("creationContext from the seed lands in the prompt", async () => {
@@ -239,7 +242,9 @@ describe("resolveAutoRespondContext — ephemeral channel conversations", () => 
 
     const result = await call(deps);
 
-    assert.ok(result?.additionalSystemPrompt?.includes("keep it playful"));
+    assert.ok(result?.channelReply?.prompt.includes("keep it playful"));
+    assert.equal(result?.channelReply?.creationContext, "keep it playful");
+    assert.equal(result?.additionalSystemPrompt, undefined);
   });
 
   it("no ephemeral rule: falls through to standing-rule matching", async () => {

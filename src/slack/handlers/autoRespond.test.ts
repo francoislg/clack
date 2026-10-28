@@ -4,15 +4,20 @@ import type { SlackEventMiddlewareArgs } from "@slack/bolt";
 import { createSlackClientMock } from "../testSlackClient.js";
 import type { Config } from "../../config.js";
 import type { SessionContext } from "../../sessions.js";
+import type { EphemeralRule } from "../../ephemeralRules.js";
+import { processMessage } from "./core.js";
 import {
   resolveAutoRespondContext,
   handleAutoRespondMessageEvent,
+  defaultAutoRespondMessageDeps,
   type AutoRespondDeps,
   type AutoRespondMessageDeps,
 } from "./autoRespond.js";
 import type { runPreAnalysis, runActiveRunPreAnalysis } from "../../claude/preAnalysis.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
 import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
+
+vi.mock(import("./core.js"), () => ({ processMessage: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -783,5 +788,83 @@ describe("handleAutoRespondMessageEvent — working hold", () => {
     ).rejects.toThrow("boom");
 
     expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("handleAutoRespondMessageEvent — channel conversation reply", () => {
+  function ephemeralRule(): EphemeralRule {
+    return {
+      id: "eph-1",
+      kind: "ephemeral",
+      channels: ["C001"],
+      attentionLevel: "medium",
+      expiresAt: Date.now() + 30 * 60 * 1000,
+      sessionIds: ["anchor-sess"],
+      anchorText: "Deploy digest for today",
+      enabled: true,
+      creationContext: "keep it playful",
+    };
+  }
+
+  function topLevelEvent(): MessageEvent {
+    return {
+      type: "message",
+      subtype: undefined,
+      channel_type: "channel",
+      channel: "C001",
+      ts: (Date.now() / 1000).toFixed(6),
+      event_ts: (Date.now() / 1000).toFixed(6),
+      user: "U_USER",
+      text: "what about staging?",
+    } as MessageEvent;
+  }
+
+  it("hands a 'respond' verdict to processMessage as a channelReply turn", async () => {
+    const client = makeClient();
+    client.conversations.history.mockResolvedValue({ ok: true, messages: [] });
+    const resolveDeps = makeDeps({
+      getEphemeralRule: async () => ephemeralRule(),
+      channelContinuationPreAnalysis: vi.fn(async () => "respond" as const),
+    });
+    const deps = {
+      getConfig: vi.fn(() => makeConfig()),
+      getBotIdentity: vi.fn(async () => ({
+        botUserId: "U_BOT",
+        botId: "B_BOT",
+        teamId: undefined,
+      })),
+      resolveContext: vi.fn<AutoRespondMessageDeps["resolveContext"]>(
+        (channelId, messageTs, user, botMsgId, text, threadTs, config, c, botUserId, botId) =>
+          resolveAutoRespondContext(
+            channelId,
+            messageTs,
+            user,
+            botMsgId,
+            text,
+            threadTs,
+            config,
+            c,
+            botUserId,
+            botId,
+            resolveDeps,
+          ),
+      ),
+      respond: defaultAutoRespondMessageDeps.respond,
+    } satisfies AutoRespondMessageDeps;
+
+    await handleAutoRespondMessageEvent(topLevelEvent(), client, deps);
+
+    expect(processMessage).toHaveBeenCalledTimes(1);
+    const params = vi.mocked(processMessage).mock.calls[0]?.[0];
+    expect(params).toMatchObject({
+      triggerType: "channelReply",
+      resumeSessionId: "anchor-sess",
+      channelReply: {
+        channelId: "C001",
+        prompt: expect.stringContaining("keep it playful"),
+        creationContext: "keep it playful",
+      },
+    });
+    expect(params?.additionalSystemPrompt).toBeUndefined();
   });
 });

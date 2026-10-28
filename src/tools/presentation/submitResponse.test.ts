@@ -102,6 +102,7 @@ function makeDeps(
     maxAdditionalMessages: number;
     sessionThreadTs: string;
     sessionChannelId: string;
+    refuseSameChannelThreadedPostTo: boolean;
     topLevelDeliveryChannel: string;
     requiredTools: string[];
     hasPendingInput: () => boolean;
@@ -146,6 +147,7 @@ function makeDeps(
     maxAdditionalMessages: overrides.maxAdditionalMessages,
     sessionThreadTs: overrides.sessionThreadTs,
     sessionChannelId: overrides.sessionChannelId,
+    refuseSameChannelThreadedPostTo: overrides.refuseSameChannelThreadedPostTo,
     topLevelDeliveryChannel: overrides.topLevelDeliveryChannel,
     requiredTools: overrides.requiredTools,
     hasPendingInput: overrides.hasPendingInput,
@@ -2452,6 +2454,50 @@ describe("createSubmitResponseTool", () => {
       });
 
       assert.notEqual(result.isError, true);
+    });
+  });
+
+  describe("refuseSameChannelThreadedPostTo", () => {
+    const threadedSameChannelPostTo: CallToolArgs = {
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: "answer" } }],
+      actions: [
+        {
+          type: "post_to",
+          auto: true,
+          channel: "C0EXAMPLE01",
+          thread_ts: "1700000000.000100",
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: "threaded" } }],
+        },
+      ],
+    };
+
+    it("rejects a post_to into a thread of the session channel when the flag is set", async () => {
+      const deliver = vi.fn<NonNullable<ReturnType<typeof makeDeps>["deliver"]>>();
+      const deps = makeDeps({
+        allowPostTopLevel: true,
+        sessionChannelId: "C0EXAMPLE01",
+        refuseSameChannelThreadedPostTo: true,
+        deliver,
+      });
+      const result = await callTool(deps, threadedSameChannelPostTo);
+
+      assert.equal(result.isError, true);
+      expect(toolResultText(result)).toContain("breaks the conversation's continuity");
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("accepts the same post_to when the flag is off", async () => {
+      const deliver = vi.fn<NonNullable<ReturnType<typeof makeDeps>["deliver"]>>();
+      deliver.mockResolvedValue({ ok: true, ts: "9999.0001" });
+      const deps = makeDeps({
+        allowPostTopLevel: true,
+        sessionChannelId: "C0EXAMPLE01",
+        deliver,
+      });
+      const result = await callTool(deps, threadedSameChannelPostTo);
+
+      assert.notEqual(result.isError, true);
+      expect(deliver).toHaveBeenCalledTimes(1);
     });
   });
 
