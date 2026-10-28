@@ -5,6 +5,8 @@ import { startConfigWatcher } from "./configWatcher.js";
 import { stub } from "./testStubs.js";
 import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
+import { config as dotenvConfig } from "dotenv";
+import { warmPool } from "./claude/warmPool.js";
 
 vi.mock("fs", () => ({
   watch: vi.fn(),
@@ -29,9 +31,11 @@ vi.mock("./userSkillsBodyCache.js", () => ({ clearUserSkillBodyCache: vi.fn() })
 vi.mock("./logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock("./secureDir.js", () => ({ getAuthDirSync: vi.fn(() => "/secure/auth") }));
 vi.mock("./secretRegistration.js", () => ({ registerCredentialSecrets: vi.fn() }));
+vi.mock("./claude/warmPool.js", () => ({ warmPool: { discardAll: vi.fn() } }));
 
 const configJsonPath = join(process.cwd(), "data", "config.json");
 const mcpJsonPath = join(process.cwd(), "data", "mcp.json");
+const envPath = join("/secure/auth", ".env");
 
 describe("startConfigWatcher", () => {
   let watchers: Array<{ close: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> }>;
@@ -78,6 +82,19 @@ describe("startConfigWatcher", () => {
     vi.advanceTimersByTime(500);
 
     expect(checkConnectionToolMappings).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards warm spares after reloading a changed .env", () => {
+    vi.mocked(installAllPinnedMcpServers).mockResolvedValue({ failed: [] });
+    startConfigWatcher({ onConfigJsonChange: vi.fn() });
+
+    emitChange(envPath);
+    vi.advanceTimersByTime(500);
+
+    expect(warmPool.discardAll).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(dotenvConfig).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(warmPool.discardAll).mock.invocationCallOrder[0],
+    );
   });
 
   it("closes every watcher and drops a pending change when stopped", () => {

@@ -2,6 +2,7 @@ import { watch, existsSync, mkdirSync, readdirSync, type FSWatcher } from "fs";
 import { join, relative } from "path";
 import { config as dotenvConfig } from "dotenv";
 import { resetMcpCache } from "./mcp.js";
+import { warmPool } from "./claude/warmPool.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 import { resetToolMappingCache } from "./streaming/toolMappingLoader.js";
 import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
@@ -149,10 +150,12 @@ export function startConfigWatcher(opts: ConfigWatcherOptions = {}): () => void 
     envPath,
     () => {
       logger.info(
-        `Environment file changed (${envPath}) — reloading env vars and invalidating MCP cache`,
+        `Environment file changed (${envPath}) — reloading env vars, invalidating MCP cache and discarding warm spares`,
       );
       dotenvConfig({ path: envPath, override: true });
       registerCredentialSecrets();
+      // Spares keep the env they were spawned with, credentials included.
+      warmPool.discardAll();
       resetMcpCache();
       resetToolMappingCache();
       reinstallPinned(".env change");
