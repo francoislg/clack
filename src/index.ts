@@ -12,16 +12,22 @@ import { loadConfig, getConfig } from "./config.js";
 import { loadGitHubCredentials, validateGitHubApp, gitHubCredentialsExist } from "./github.js";
 import { logger } from "./logger.js";
 import { initializeRepositories, syncAllRepositories } from "./repositories.js";
-import { createSlackApp, startSlackApp, stopSlackApp, getSlackClient } from "./slack/app.js";
+import { createSlackApp, startSlackApp, stopSlackApp } from "./slack/app.js";
+import { getSlackClient } from "./slack/slackClient.js";
 import { loadInvestigationsState } from "./investigations/state.js";
 import {
-  initInvestigationsEngine,
+  refreshInvestigationSession,
   reconcileInvestigationsOnBoot,
 } from "./investigations/engine.js";
 import { ensureWorktreeDirectories, cleanupWorktrees } from "./worktrees.js";
 import { discoverSkillPluginInfo } from "./skillPlugins.js";
 import { loadAndInstallPlugins } from "./plugins-core/registry.js";
-import { startThreadConversation } from "./slack/handlers/core.js";
+import {
+  processMessage,
+  setInvestigationSessionRefresher,
+  startThreadConversation,
+} from "./slack/handlers/core.js";
+import { setMessageProcessor } from "./slack/handlers/messageProcessor.js";
 import { restoreWorkerSessions } from "./changes/restore.js";
 import { runWorktreeInstall, runWorktreeSetup } from "./changes/execution.js";
 import { initializePoolForBoot, provisionMinimumWorkers } from "./workers/index.js";
@@ -37,7 +43,8 @@ import { drainAndExit } from "./shutdown.js";
 import { computeBusy } from "./statusServer.js";
 import { validateInstructionFiles } from "./instructions.js";
 import { runBlockingMigrations, runEnhancementMigrations } from "./migrations/boot.js";
-import { startAll, stopAll, requestSoftRestart } from "./lifecycle.js";
+import { startAll, stopAll, requestSoftRestart, restartAll } from "./lifecycle.js";
+import { setRestartApp } from "./restartHook.js";
 import { executeJob } from "./cronScheduler.js";
 import { addFailedMcpServers } from "./mcpStatus.js";
 import { diagnoseMcpServer, type DiagnosableConfig } from "./mcpDiagnose.js";
@@ -93,6 +100,7 @@ if (process.env.ENABLE_TOOL_SEARCH === undefined) {
 console.log(`[startup] ENABLE_TOOL_SEARCH=${process.env.ENABLE_TOOL_SEARCH}`);
 
 async function main(): Promise<void> {
+  setMessageProcessor(processMessage);
   logger.startup("Starting Clack...");
   startDroppedToolWarningWatch();
 
@@ -326,7 +334,7 @@ async function main(): Promise<void> {
   if (getConfig().investigations?.enabled) {
     try {
       await loadInvestigationsState();
-      initInvestigationsEngine();
+      setInvestigationSessionRefresher(refreshInvestigationSession);
       logger.info("Split investigations enabled");
     } catch (error) {
       logger.warn("Failed to initialize split investigations:", error);
@@ -363,6 +371,7 @@ async function main(): Promise<void> {
 
   // Step 5: Start all schedulers, watchers, and monitors (after Slack app is ready)
   startAll();
+  setRestartApp(() => restartAll());
 
   // Step 6: Start the loopback runtime status endpoint (auxiliary; non-fatal on failure)
   const statusServer = startStatusServer();

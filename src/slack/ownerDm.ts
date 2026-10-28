@@ -1,7 +1,7 @@
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
 import { loadRoles } from "../roles.js";
-import { getSlackClient } from "./app.js";
+import { getSlackClient } from "./slackClient.js";
 import { openDmChannel } from "./channelResolver.js";
 import { unfurlOptions } from "./unfurlOptions.js";
 import { scrub } from "../secretRedaction.js";

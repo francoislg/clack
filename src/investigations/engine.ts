@@ -21,7 +21,7 @@ import {
   type SessionContext,
 } from "../sessions.js";
 import type { AccessGrant } from "../accessGrants.js";
-import { processMessage, setInvestigationSessionRefresher } from "../slack/handlers/core.js";
+import { getMessageProcessor } from "../slack/handlers/messageProcessor.js";
 import { runInvestigationPreAnalysis } from "../claude/preAnalysis.js";
 import { isBotMessage } from "../slack/isBotMessage.js";
 import { getUserPreference } from "../userPreferences.js";
@@ -90,9 +90,10 @@ async function originAccessGrants(channel: string, threadTs: string): Promise<Ac
 
 /**
  * Drain the session's followed threads, rebuild its investigation delivery context (+ deltas)
- * into `additionalSystemPrompt`, and advance cursors. Registered as the core session refresher
- * so EVERY round — engine-driven or a human reply in the main thread — drains uniformly. A
- * second call in the same round finds nothing new (cursors already advanced) and is a no-op.
+ * into `additionalSystemPrompt`, and advance cursors. This is the drain/refresh hook startup
+ * registers with the message pipeline, so EVERY round — engine-driven or a human reply in the
+ * main thread — drains uniformly. A second call in the same round finds nothing new (cursors
+ * already advanced) and is a no-op.
  */
 export async function refreshInvestigationSession(
   session: SessionContext,
@@ -127,11 +128,6 @@ export async function refreshInvestigationSession(
   return updated ?? session;
 }
 
-/** Register the drain/refresh hook with the core message pipeline. Call once at boot. */
-export function initInvestigationsEngine(): void {
-  setInvestigationSessionRefresher(refreshInvestigationSession);
-}
-
 /** Drive one investigation round as a resumed turn on the main-surface session. The core
  *  refresh hook drains the followed threads before the turn. */
 export async function runInvestigationRound(
@@ -145,7 +141,7 @@ export async function runInvestigationRound(
     logger.warn(`runInvestigationRound: no open investigation for session ${sessionId}`);
     return;
   }
-  await processMessage({
+  await getMessageProcessor()({
     client,
     userId,
     channelId: anchor.mainChannel,

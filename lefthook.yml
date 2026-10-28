@@ -3,10 +3,10 @@ pre-commit:
   commands:
     typecheck:
       glob: "*.{ts,json}"
-      run: npm run typecheck
+      run: npm run -s typecheck
     typecheck-scripts:
       glob: "*.{ts,json}"
-      run: npm run typecheck:scripts
+      run: npm run -s typecheck:scripts
     lint:
       glob: "*.{ts,js}"
       run: npx oxlint --deny-warnings {staged_files}
@@ -15,4 +15,4 @@ pre-commit:
       run: npx oxfmt --check {staged_files}
     test:
       glob: "*.ts"
-      run: npm run test:related -- {staged_files}
+      run: npm run -s test:precommit -- {staged_files}

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WebClient } from "@slack/web-api";
 
 vi.mock("../roles.js", () => ({ loadRoles: vi.fn() }));
-vi.mock("./app.js", () => ({ getSlackClient: vi.fn() }));
+vi.mock("./slackClient.js", () => ({ getSlackClient: vi.fn() }));
 vi.mock("./channelResolver.js", () => ({ openDmChannel: vi.fn() }));
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn() }));
 
@@ -18,7 +18,7 @@ import {
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { loadRoles } from "../roles.js";
-import { getSlackClient } from "./app.js";
+import { getSlackClient } from "./slackClient.js";
 import { openDmChannel } from "./channelResolver.js";
 import { scrub } from "../secretRedaction.js";
 

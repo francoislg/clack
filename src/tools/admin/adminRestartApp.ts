@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult } from "../helpers.js";
-import { restartAll } from "../../lifecycle.js";
+import { getRestartApp } from "../../restartHook.js";
 
 export function createAdminRestartAppTool() {
   return tool(
@@ -11,8 +11,16 @@ export function createAdminRestartAppTool() {
       _placeholder: z.boolean().optional().describe("Unused parameter (tool takes no input)"),
     },
     async () => {
+      const restartApp = getRestartApp();
+      if (!restartApp) {
+        return textResult({
+          success: false,
+          error: "Restart is not available: the app hasn't finished starting.",
+          message: "The app continues running with its previous configuration.",
+        });
+      }
       try {
-        const summary = await restartAll();
+        const summary = await restartApp();
 
         return textResult({
           success: true,

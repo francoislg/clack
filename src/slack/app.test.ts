@@ -1,12 +1,9 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
-import {
-  createSlackApp,
-  startSlackApp,
-  stopSlackApp,
-  getSlackClient,
-  type AppDeps,
-} from "./app.js";
+import { createSlackApp, startSlackApp, stopSlackApp, type AppDeps } from "./app.js";
+import { setSlackClient } from "./slackClient.js";
+
+vi.mock("./slackClient.js", () => ({ setSlackClient: vi.fn(), getSlackClient: vi.fn() }));
 
 interface AppConstructorConfig {
   token: string;
@@ -339,16 +336,15 @@ describe("stopSlackApp", () => {
   });
 });
 
-describe("getSlackClient", () => {
+describe("createSlackApp client registration", () => {
   beforeEach(() => {
     resetAllMocks();
   });
 
-  it("returns client after createSlackApp", () => {
+  it("records the created app's client with setSlackClient", () => {
     const deps = makeDeps();
     createSlackApp(deps);
-    const client = getSlackClient();
 
-    assert.equal(client, mockClient);
+    expect(vi.mocked(setSlackClient)).toHaveBeenCalledWith(mockAppInstance.client);
   });
 });

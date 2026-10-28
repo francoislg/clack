@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { App } from "@slack/bolt";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
-import { getSlackClient } from "../../slack/app.js";
+import { getSlackClient } from "../../slack/slackClient.js";
 import { unfurlOptions } from "../../slack/unfurlOptions.js";
 import { errorMessage } from "../../errors.js";
 import { scrub } from "../../secretRedaction.js";

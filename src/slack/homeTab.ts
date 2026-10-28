@@ -33,7 +33,7 @@ import {
 import type { QuarantineEntry } from "../state/resilientCollection.js";
 import { humanReadableSchedule } from "../cronFormatter.js";
 import { readUsageLimits, type UsageLimitsState, type UsageLimitWindow } from "../usageLimits.js";
-import { getSlackClient } from "./app.js";
+import { getSlackClient } from "./slackClient.js";
 import { getUserInfo } from "./userCache.js";
 import { truncate } from "../text.js";
 import { t } from "../i18n/t.js";

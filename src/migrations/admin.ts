@@ -1,5 +1,5 @@
 import { loadRoles } from "../roles.js";
-import { getSlackClient } from "../slack/app.js";
+import { getSlackClient } from "../slack/slackClient.js";
 import { openDmChannel } from "../slack/channelResolver.js";
 import { unfurlOptions } from "../slack/unfurlOptions.js";
 import { logger } from "../logger.js";

@@ -23,7 +23,7 @@ import { createPreferencesSurface } from "./preferences.js";
 import type { RoleDir } from "../../cascadingConfigResolver.js";
 import { openDmChannel } from "../../slack/channelResolver.js";
 import { logger } from "../../logger.js";
-import { getSlackClient as defaultGetSlackClient } from "../../slack/app.js";
+import { getSlackClient as defaultGetSlackClient } from "../../slack/slackClient.js";
 import type { PluginActionHandler, PluginViewHandler } from "../../slack/pluginActionRegistry.js";
 import { findByPluginOwner, createJob, updateJob, deleteJob } from "../../cronJobs.js";
 import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";

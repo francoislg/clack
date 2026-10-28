@@ -6,7 +6,7 @@
 
 ## Tech Stack
 
-- **Language:** TypeScript 5.7 (strict mode), ES2022 target, ESM (`"type": "module"`)
+- **Language:** TypeScript 7 (the native `tsc`; the package ships no JavaScript compiler API, so source analysis uses `oxc-parser`), strict mode, ES2022 target, ESM (`"type": "module"`)
 - **Runtime:** Node.js 20+ (Dockerfile pins `node:22-alpine`; some MCP deps like `@google-cloud/observability-mcp` require Node 20)
 - **Build:** `tsc` → `dist/` (no bundler)
 - **Slack:** `@slack/bolt` v4 (Socket Mode)
@@ -21,13 +21,15 @@ npm run build              # Compile TypeScript into dist/
 npm run dev                # Watch mode (tsc --watch & node --watch)
 npm run start              # Run compiled output
 npm run check              # Every gate CI runs: all type-checks, lint, format check, full test suite
-npm run typecheck          # tsc --noEmit over src/, test files included
-npm run typecheck:scripts  # tsc --noEmit over scripts/
+npm run typecheck          # Incremental tsc --noEmit over src/, test files included (cache: .tscache/)
+npm run typecheck:scripts  # Incremental tsc --noEmit over scripts/ (cache: .tscache/)
 npm run typecheck:external-plugin  # Emit the SDK declarations, then type-check fixtures/external-plugin/ against them
 npm run lint               # oxlint --deny-warnings over src/, scripts/, fixtures/, vitest.config.ts
 npm run format:check       # oxfmt --check over the same paths (`npm run format` fixes)
 npm test                   # Full vitest suite
 npm run test:related -- <files>  # Only the tests that import <files>
+npm run test:precommit -- <files>  # The pre-commit test step: related tests, or the files' own tests past 60
+npm run import-graph       # Runtime import graph: largest cycle, modules each test file loads
 ```
 
 Never run a bare `npx tsc`: it writes compiled files into the repo. Type-check with the scripts above, or add `--noEmit`.
@@ -38,7 +40,7 @@ Never run a bare `npx tsc`: it writes compiled files into the repo. Type-check w
 
 **CI** (`.github/workflows/ci.yml`) runs `npm run check`.
 
-**Pre-commit hook (lefthook):** runs in parallel — both type-checks over the whole project, `oxlint --deny-warnings` and `oxfmt --check` on the staged files, and `vitest related` on the staged `.ts` files. All must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage. `vitest related` follows imports only, so guard tests that scan the filesystem (plugin boundary, credential paths, i18n parity) run only in the full suite — run `npm run check` before pushing a change they cover.
+**Pre-commit hook (lefthook):** runs in parallel — both type-checks over the whole project, incrementally (the cache lives in the gitignored `.tscache/`, so the first commit in a checkout builds it), `oxlint --deny-warnings` and `oxfmt --check` on the staged files, and `scripts/precommitTests.ts` on the staged `.ts` files: the tests that import them (the same set as `vitest related`) when there are at most 60, otherwise only the staged files' own tests. CI's `npm run check` runs the full suite. All must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage. The test step follows imports only, so guard tests that scan the filesystem (plugin boundary, credential paths, i18n parity) run only in the full suite — run `npm run check` before pushing a change they cover.
 
 ## Key Conventions
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,9 +9,8 @@ import type { DrainMessage } from "./drain.js";
 
 // Mock only the boundaries: the Claude run (processMessage), bot identity, and the classifier.
 // State, sessions, drain, and delivery-context run for real.
-vi.mock("../slack/handlers/core.js", () => ({
-  processMessage: vi.fn(() => Promise.resolve({ success: true })),
-  setInvestigationSessionRefresher: vi.fn(),
+vi.mock("../slack/handlers/messageProcessor.js", () => ({
+  getMessageProcessor: vi.fn(),
 }));
 vi.mock("../slack/botIdentity.js", () => ({
   getBotIdentity: vi.fn(() => Promise.resolve({ botUserId: "BOT", botId: "B1" })),
@@ -56,7 +55,7 @@ import {
 } from "./state.js";
 import { createSession, getSession, updateSession } from "../sessions.js";
 import { runInvestigationPreAnalysis } from "../claude/preAnalysis.js";
-import { processMessage } from "../slack/handlers/core.js";
+import { getMessageProcessor, type ProcessMessage } from "../slack/handlers/messageProcessor.js";
 import { getUserInfo } from "../slack/userCache.js";
 import { openDmChannel } from "../slack/channelResolver.js";
 import { setUserPreference, clearPreferencesCache } from "../userPreferences.js";
@@ -138,6 +137,7 @@ async function setupInvestigation(mode: FollowedThread["mode"]): Promise<string>
 describe("investigations engine (integration)", () => {
   const tmpBase = resolve(tmpdir(), `inv-engine-${process.pid}`);
   const originalCwd = process.cwd();
+  let processMessage: Mock<ProcessMessage>;
 
   beforeEach(async () => {
     if (existsSync(tmpBase)) rmSync(tmpBase, { recursive: true });
@@ -149,7 +149,8 @@ describe("investigations engine (integration)", () => {
     setInvestigationsStateDeps(inMemoryStateDeps());
     await loadInvestigationsState();
     clearPreferencesCache();
-    vi.mocked(processMessage).mockClear();
+    processMessage = vi.fn<ProcessMessage>(() => Promise.resolve({ success: true, answer: "" }));
+    vi.mocked(getMessageProcessor).mockReturnValue(processMessage);
     vi.mocked(runInvestigationPreAnalysis).mockReset();
   });
 

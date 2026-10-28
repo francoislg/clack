@@ -10,7 +10,8 @@ import {
   type CronJob,
   type SkipDate,
 } from "./cronJobs.js";
-import { processMessage } from "./slack/handlers/core.js";
+import type { processMessage } from "./slack/handlers/core.js";
+import { getMessageProcessor } from "./slack/handlers/messageProcessor.js";
 import { findSessionByMessage } from "./sessions.js";
 import { logger } from "./logger.js";
 import { getConfig } from "./config.js";
@@ -272,7 +273,7 @@ export function matchesSkipDate(
 // ============================================================================
 
 const defaultDeps: CronSchedulerDeps = {
-  processMessage,
+  processMessage: (params) => getMessageProcessor()(params),
   findSessionByMessage,
   markJobStarted,
   updateJobRunStatus,

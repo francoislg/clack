@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
-import { getSlackClient } from "../../slack/app.js";
+import { getSlackClient } from "../../slack/slackClient.js";
 import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
 import { markUploaded, reservePath, type UploadedFileInfo } from "../../managedFiles/files.js";

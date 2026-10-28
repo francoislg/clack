@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Config } from "../config.js";
 import type { SessionContext } from "../sessions.js";
 import type { FollowMode, FollowedThread, InvestigationSummary } from "./types.js";
@@ -8,9 +8,8 @@ import type { OpenInvestigationEntry } from "./types.js";
 // Every collaborator the tested paths touch is mocked at the module boundary; the engine
 // orchestration runs for real. Each mock is programmed per test with exactly what the claim
 // needs, and interactions are asserted off the mock.
-vi.mock("../slack/handlers/core.js", () => ({
-  processMessage: vi.fn(),
-  setInvestigationSessionRefresher: vi.fn(),
+vi.mock("../slack/handlers/messageProcessor.js", () => ({
+  getMessageProcessor: vi.fn(),
 }));
 vi.mock("../slack/botIdentity.js", () => ({
   getBotIdentity: vi.fn(),
@@ -59,7 +58,7 @@ import {
 import { getConfig } from "../config.js";
 import { getBotIdentity } from "../slack/botIdentity.js";
 import { runInvestigationPreAnalysis } from "../claude/preAnalysis.js";
-import { processMessage } from "../slack/handlers/core.js";
+import { getMessageProcessor, type ProcessMessage } from "../slack/handlers/messageProcessor.js";
 import {
   findInvestigationByFollowedThread,
   getInvestigationsChannel,
@@ -130,8 +129,12 @@ function makeSession(sessionId: string, followedThreads: FollowedThread[]): Sess
 }
 
 describe("investigations engine (unit)", () => {
+  let processMessage: Mock<ProcessMessage>;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    processMessage = vi.fn<ProcessMessage>();
+    vi.mocked(getMessageProcessor).mockReturnValue(processMessage);
     vi.mocked(getConfig).mockReturnValue(
       stub<Config>({
         investigations: { enabled: true, emoji: "mag" },

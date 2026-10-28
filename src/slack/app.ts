@@ -1,6 +1,7 @@
 import { App, type BlockAction, type ViewSubmitAction } from "@slack/bolt";
 import { getConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { setSlackClient } from "./slackClient.js";
 import {
   dispatchAction as dispatchPluginAction,
   dispatchView as dispatchPluginView,
@@ -108,6 +109,7 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
     signingSecret: config.slack.signingSecret,
     socketMode: true,
   });
+  setSlackClient(app.client);
 
   // Home tab handler (always enabled for role management)
   deps.registerHomeTabHandler(app);
@@ -210,11 +212,4 @@ export async function stopSlackApp(deps: AppDeps = defaultAppDeps): Promise<void
     await app.stop();
     deps.logger.debug("Slack app stopped");
   }
-}
-
-/**
- * Get the Slack app client for sending messages
- */
-export function getSlackClient(): App["client"] | null {
-  return app?.client ?? null;
 }

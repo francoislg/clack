@@ -11,7 +11,7 @@ import {
   stopSyncScheduler,
 } from "./repositories.js";
 import { startCleanupScheduler, stopCleanupScheduler } from "./sessions.js";
-import { getSlackClient } from "./slack/app.js";
+import { getSlackClient } from "./slack/slackClient.js";
 import { ensureWorktreeDirectories } from "./worktrees.js";
 import { startCompletionMonitor, stopCompletionMonitor } from "./changes/monitor.js";
 import { validateInstructionFiles } from "./instructions.js";
