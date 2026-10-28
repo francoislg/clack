@@ -60,7 +60,13 @@ Each spare SHALL carry a key derived from every option fixed when it was started
 
 ### Requirement: Claim eligibility
 
-A query turn SHALL claim a spare only when the pool is enabled, the turn starts a fresh SDK conversation (no resume target and no fork), and a live spare with a matching key is available. Every other turn SHALL spawn its own CLI process. Worker-mode runs and `clackQuery` runs SHALL never claim a spare.
+A query turn SHALL claim a spare only when the pool is enabled, the turn is interactive (any trigger but scheduled, with a requester), the turn starts a fresh SDK conversation (no resume target and no fork), and a live spare with a matching key is available. Every other turn SHALL spawn its own CLI process. Scheduled turns, turns with no requester, worker-mode runs and `clackQuery` runs SHALL never claim a spare or start one.
+
+#### Scenario: Scheduled turn neither claims nor seeds
+
+- **WHEN** a cron job fires a fresh-conversation turn
+- **THEN** the turn spawns its own CLI process
+- **AND** the pool's spares are left unchanged and no spare is started for the job's key
 
 #### Scenario: Fresh DM claims a spare
 

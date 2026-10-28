@@ -817,6 +817,25 @@ describe("askClaude warm spares", () => {
     expect(warmPool.noteColdStart).not.toHaveBeenCalled();
   });
 
+  it("never claims or seeds for a scheduled turn", async () => {
+    await askClaude(
+      makeSession({ trigger: { type: "scheduled", prompt: "daily" }, triggerType: "scheduled" }),
+      { requester: { userId: "U_OTHER" } },
+    );
+
+    expect(lastClackSessionParams()).not.toHaveProperty("spare");
+    expect(warmPool.claim).not.toHaveBeenCalled();
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+  });
+
+  it("never claims or seeds for a turn with no requester", async () => {
+    await askClaude(makeSession(), { noRequester: true });
+
+    expect(lastClackSessionParams()).not.toHaveProperty("spare");
+    expect(warmPool.claim).not.toHaveBeenCalled();
+    expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+  });
+
   it("never claims for a forked turn", async () => {
     vi.mocked(resolveTurnConnections).mockResolvedValue(DM_ACCESS);
 

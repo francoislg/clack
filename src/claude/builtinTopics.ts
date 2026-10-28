@@ -20,10 +20,15 @@ const INTERACTIVE_TRIGGERS: ReadonlySet<TriggerType> = new Set<TriggerType>([
   "channelReply",
 ]);
 
+/** Whether a trigger answers someone in Slack (every trigger but `scheduled`). */
+export function isInteractiveTrigger(triggerType: TriggerType): boolean {
+  return INTERACTIVE_TRIGGERS.has(triggerType);
+}
+
 /** Built-in topics for a trigger type: `["response-rendering"]` for interactive triggers,
  * `[]` for `scheduled`. */
 export function builtinTopicsForTrigger(triggerType: TriggerType): string[] {
-  return INTERACTIVE_TRIGGERS.has(triggerType) ? [RESPONSE_RENDERING_TOPIC] : [];
+  return isInteractiveTrigger(triggerType) ? [RESPONSE_RENDERING_TOPIC] : [];
 }
 
 /**

@@ -1,6 +1,7 @@
 import { type McpServerConfig, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { clackSession, type SandboxedOptions, type WarmSpare } from "./query.js";
 import { spareKey, warmPool } from "./warmPool.js";
+import { isInteractiveTrigger } from "./builtinTopics.js";
 import type { ClaudeRunDriver, ClaudeRunHandle } from "./runHandle.js";
 import {
   register as registerActiveRun,
@@ -608,15 +609,21 @@ export function handleQueryError(
 }
 
 /**
- * Claim a warm spare for a run that starts a fresh conversation, logging the outcome. A run that
- * gets none seeds the pool for its key; resumed and forked runs never claim.
+ * Claim a warm spare for an interactive run that starts a fresh conversation, logging the outcome.
+ * A run that gets none seeds the pool for its key. Resumed and forked runs, scheduled runs and
+ * runs with no requester (plugin turns, system jobs) never claim or seed: nobody waits on them.
  */
 function claimWarmSpare(
-  sessionId: string,
+  session: SessionContext,
   conversation: ConversationChoice,
   options: SandboxedOptions,
+  noRequester: boolean | undefined,
 ): WarmSpare | undefined {
   if (conversation.resumeId || conversation.fork) return undefined;
+  if (noRequester || !isInteractiveTrigger(session.triggerType ?? session.trigger.type)) {
+    return undefined;
+  }
+  const { sessionId } = session;
   const key = spareKey(options);
   const result = warmPool.claim(key);
   if ("spare" in result) {
@@ -701,7 +708,7 @@ export async function askClaude(
     title: session.sessionId,
     stderr: (data) => stderrLines.push(data),
   };
-  const spare = claimWarmSpare(session.sessionId, conversation, runOptions);
+  const spare = claimWarmSpare(session, conversation, runOptions, options?.noRequester);
 
   const run = clackSession({
     prompt: userPrompt,

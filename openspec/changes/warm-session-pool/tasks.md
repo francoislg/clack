@@ -43,6 +43,7 @@
 - [x] 6.1 In `askClaude`, when the pool is enabled and the conversation has no `resumeId` and no fork, compute the key, claim a spare and pass it to `clackSession`. On a miss, call `noteColdStart`, which starts the seed spare after the refill delay. Log a claim or a cold start with its reason (no spare, key mismatch, claim refused, attach failure). Verify with `askClaude` unit tests, with the pool mocked at its module boundary:
   - a fresh turn claims a spare;
   - a resumed turn and a fork never call `claim`;
+  - a scheduled turn and a turn with no requester never call `claim` or `noteColdStart`;
   - a miss calls `noteColdStart` with the turn's key.
 - [x] 6.2 Call `discardAll()` from `stopSchedulers` in `src/lifecycle.ts`, through a new `LifecycleDeps` member. Verify with lifecycle unit tests that `restartAll` and `stopAll` both call it.
 

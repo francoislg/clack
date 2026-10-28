@@ -33,7 +33,7 @@
 
 ### 2. The pool sits beside `clackSession`, and `askClaude` decides
 
-The SDK owns each spare's process lifecycle: spawn, parking, binding on claim, and reporting a dead or refused spare through `claim` throwing or `claimed` rejecting. A new `src/claude/warmPool.ts` owns only which spares exist: `claim(key)`, `noteColdStart(key, prewarmOptions)` (refill seed) and `discardAll()`. `askClaude` computes the key and the eligibility (no `conversation.resumeId`, no fork) after `buildQuerySetup`, and passes a claimed spare to `clackSession`. `clackSession` takes an optional `spare` parameter; with it, `startSdkQuery` calls `spare.process.claim({ prompt: inputStream, options: claimOptions })` instead of `deps.query(...)`.
+The SDK owns each spare's process lifecycle: spawn, parking, binding on claim, and reporting a dead or refused spare through `claim` throwing or `claimed` rejecting. A new `src/claude/warmPool.ts` owns only which spares exist: `claim(key)`, `noteColdStart(key, prewarmOptions)` (refill seed) and `discardAll()`. `askClaude` computes the key and the eligibility (an interactive trigger with a requester, no `conversation.resumeId`, no fork) after `buildQuerySetup`, and passes a claimed spare to `clackSession`. `clackSession` takes an optional `spare` parameter; with it, `startSdkQuery` calls `spare.process.claim({ prompt: inputStream, options: claimOptions })` instead of `deps.query(...)`.
 
 *Alternative:* hide the pool inside `clackSession`. Rejected: `clackSession` cannot tell a fresh conversation the caller wants from a resume fallback, and the key comes from the caller's system prompt.
 
@@ -72,7 +72,7 @@ If `claimed` rejects or `setMcpServers` fails before the push, the spare is clos
 
 ### 7. Refill is delayed, sized and newest-key-wins
 
-A claim schedules a replacement with the same key after 5 s, so the roughly 1.5 s of CPU a spawn takes on the 2-vCPU host doesn't land on the turn that just claimed. A cold fresh-conversation turn calls `noteColdStart`, which prewarms a spare for its key after the same delay when none exists or is pending, so the seed spawn doesn't land on the cold turn's own spawn, closing the least recently used spare when the pool already holds `size`. The default `size` is 2, so the two most recent keys (for example the owner's and one member role's) each keep a spare. At about 27 interactive turns a day, two fresh turns sharing a key within one refill window are rare.
+A claim schedules a replacement with the same key after 5 s, so the roughly 1.5 s of CPU a spawn takes on the 2-vCPU host doesn't land on the turn that just claimed. A cold fresh-conversation turn calls `noteColdStart`, which prewarms a spare for its key after the same delay when none exists or is pending, so the seed spawn doesn't land on the cold turn's own spawn, closing the least recently used spare when the pool already holds `size`. The default `size` is 2, so the two most recent keys (for example the owner's and one member role's) each keep a spare. At about 27 interactive turns a day, two fresh turns sharing a key within one refill window are rare. Scheduled and requester-less turns neither claim nor seed: in production a 15-minute cron and the idler's crons took every claim and evicted the DM keys, while nobody waits on their latency.
 
 ### 8. Discard
 
