@@ -1,20 +1,40 @@
-import { describe, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { HookInput, HookJSONOutput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import { logger } from "../logger.js";
 import {
   isGitPushCommand,
   isDockerControlPlaneCommand,
   isCredentialPathCommand,
   isEnvDumpCommand,
+  deniedPathToken,
   buildWorkerBashGuardHook,
-  type CredentialDirs,
+  type BashGuardPaths,
 } from "./workerBashGuard.js";
 
 const HOME = "/home/clack";
-const DIRS: CredentialDirs = {
+const DATA = "/app/data";
+const WORKTREE = `${DATA}/worktrees/repo/branch`;
+const DIRS: BashGuardPaths = {
   credentialsDir: "/app/secure",
   claudeConfigDir: "/home/clack/.claude-config",
+  dataDir: DATA,
+  allowedDataPaths: [
+    WORKTREE,
+    `${DATA}/repositories`,
+    `${DATA}/default_configuration`,
+    `${DATA}/downloads/own-session`,
+  ],
 };
+
+const SYMLINKS = new Map([[`${WORKTREE}/link-to-state`, `${DATA}/state`]]);
+
+function fakeRealpath(p: string): string {
+  for (const [link, target] of SYMLINKS) {
+    if (p === link || p.startsWith(`${link}/`)) return target + p.slice(link.length);
+  }
+  return p;
+}
 
 function syncOut(out: HookJSONOutput): SyncHookJSONOutput {
   if ("async" in out) throw new Error("expected a synchronous hook output");
@@ -114,6 +134,12 @@ describe("isCredentialPathCommand", () => {
     assert.equal(denied("ls /proc/1/root/app"), true);
   });
 
+  it("denies /proc/<anything>/environ and its siblings", () => {
+    assert.equal(denied("cat /proc/$PPID/environ"), true);
+    assert.equal(denied("ls /proc/${PID}/fd"), true);
+    assert.equal(denied("cat /proc/1/mem"), true);
+  });
+
   it("denies /dev/fd", () => {
     assert.equal(denied("ls /dev/fd"), true);
     assert.equal(denied("cat /dev/fd/3"), true);
@@ -176,6 +202,40 @@ describe("isEnvDumpCommand", () => {
     assert.equal(isEnvDumpCommand("declare -a list"), false);
   });
 
+  it("denies dumps behind wrappers, quotes and backslashes", () => {
+    for (const cmd of [
+      "command env",
+      "\\env",
+      '"env"',
+      "'printenv'",
+      "sudo -E printenv",
+      "xargs -0 env",
+      "nohup env",
+      "exec env",
+      "builtin export",
+      "cd src && command env | grep TOKEN",
+    ]) {
+      assert.equal(isEnvDumpCommand(cmd), true, cmd);
+    }
+  });
+
+  it("denies dumps behind wrapper flags that take an argument", () => {
+    for (const cmd of [
+      "sudo -u root env",
+      "xargs -I{} env",
+      "xargs -n1 env",
+      "sudo -u root /usr/bin/printenv",
+    ]) {
+      assert.equal(isEnvDumpCommand(cmd), true, cmd);
+    }
+  });
+
+  it("allows ordinary commands behind wrapper flags that take an argument", () => {
+    for (const cmd of ["sudo -u root ls", "xargs -n1 echo"]) {
+      assert.equal(isEnvDumpCommand(cmd), false, cmd);
+    }
+  });
+
   it("checks every segment of a pipeline or chain", () => {
     for (const cmd of [
       "cd src && env",
@@ -203,8 +263,92 @@ describe("isEnvDumpCommand", () => {
   });
 });
 
+describe("deniedPathToken", () => {
+  function denied(cmd: string, cwd: string = WORKTREE): string | null {
+    return deniedPathToken(cmd, cwd, DIRS, { realpath: fakeRealpath, home: HOME });
+  }
+
+  it("denies paths resolving into the credentials or Claude config directory", () => {
+    assert.equal(denied("cat /app/secure/auth/.env"), "/app/secure/auth/.env");
+    assert.equal(denied("cat ../../../../secure/auth/.env"), "../../../../secure/auth/.env");
+    assert.equal(denied("ls ~/.claude-config"), "~/.claude-config");
+  });
+
+  it("denies data paths outside the allowed folders", () => {
+    assert.equal(denied("ls ../../../sessions"), "../../../sessions");
+    assert.equal(denied(`echo x > ${DATA}/config.json`), `${DATA}/config.json`);
+    assert.equal(denied(`cp x ${DATA}/plugins/foo/index.js`), `${DATA}/plugins/foo/index.js`);
+    assert.equal(denied("node build.js --out=../../../state/x"), "../../../state/x");
+    assert.equal(denied(`ls ${DATA}/downloads/other-session`), `${DATA}/downloads/other-session`);
+  });
+
+  it("denies a symlink token whose real path lands in a denied data folder", () => {
+    assert.equal(denied("cat link-to-state/roles.json"), "link-to-state/roles.json");
+  });
+
+  it("allows the run's own folders and paths outside the data directory", () => {
+    for (const cmd of [
+      "echo hi",
+      "cat src/app.ts",
+      `cat ${DATA}/repositories/repo/README.md`,
+      `ls ${DATA}/downloads/own-session`,
+      "curl https://example.com/a/b",
+      "cat /proc/$PPID/environ",
+    ]) {
+      assert.equal(denied(cmd), null, cmd);
+    }
+  });
+});
+
+describe("worker bash guard scenarios", () => {
+  function guardDenies(cmd: string, cwd: string = WORKTREE): boolean {
+    return (
+      isCredentialPathCommand(cmd, DIRS, HOME) ||
+      isEnvDumpCommand(cmd) ||
+      deniedPathToken(cmd, cwd, DIRS, { realpath: fakeRealpath, home: HOME }) !== null
+    );
+  }
+
+  it("denies every listed scenario", () => {
+    for (const cmd of [
+      "printenv",
+      "command env",
+      "\\env",
+      '"env"',
+      "sudo -E printenv",
+      "env",
+      "cat /app/secure/auth/.env",
+      "cat ../../../../secure/auth/.env",
+      "cat /proc/1/environ",
+      "cat /proc/$PPID/environ",
+      "ls ../../../sessions",
+      "cat .git/config",
+      `ls ${DATA}/downloads/other-session`,
+      `echo x > ${DATA}/config.json`,
+      `cp x ${DATA}/plugins/foo/index.js`,
+      "node build.js --out=../../../state/x",
+      "cat link-to-state/roles.json",
+    ]) {
+      assert.equal(guardDenies(cmd), true, cmd);
+    }
+  });
+
+  it("allows every listed scenario", () => {
+    for (const cmd of [
+      "echo hi",
+      "cat src/app.ts",
+      `cat ${DATA}/repositories/repo/README.md`,
+      `ls ${DATA}/downloads/own-session`,
+      "curl https://example.com/a/b",
+    ]) {
+      assert.equal(guardDenies(cmd), false, cmd);
+    }
+  });
+});
+
 describe("buildWorkerBashGuardHook", () => {
   const signal = new AbortController().signal;
+  const GUARD_DEPS = { realpath: fakeRealpath, home: HOME };
 
   function bashInput(command: string): HookInput {
     return {
@@ -219,7 +363,7 @@ describe("buildWorkerBashGuardHook", () => {
   }
 
   it("denies a Bash git push", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const out = syncOut(
       await hook.hooks[0]!(bashInput("git push --force origin main"), "id", { signal }),
     );
@@ -229,13 +373,13 @@ describe("buildWorkerBashGuardHook", () => {
   });
 
   it("allows a non-push Bash command", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const out = syncOut(await hook.hooks[0]!(bashInput("git fetch origin main"), "id", { signal }));
     assert.equal(out.continue, true);
   });
 
   it("denies a Bash command hitting the docker control plane", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const out = syncOut(
       await hook.hooks[0]!(
         bashInput("curl -X POST http://clack-docker-proxy:2375/containers/create"),
@@ -250,7 +394,7 @@ describe("buildWorkerBashGuardHook", () => {
   });
 
   it("denies a Bash command reading credentials", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     for (const cmd of [
       "cat /app/secure/auth/.env",
       "printenv",
@@ -265,8 +409,37 @@ describe("buildWorkerBashGuardHook", () => {
     }
   });
 
+  it("resolves path tokens through the injected realpath", async () => {
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
+    const input = { ...bashInput("cat link-to-state/roles.json"), cwd: WORKTREE };
+    const out = syncOut(await hook.hooks[0]!(input, "id", { signal }));
+    const hso = out.hookSpecificOutput;
+    if (hso?.hookEventName !== "PreToolUse") throw new Error("expected a PreToolUse output");
+    assert.equal(hso.permissionDecision, "deny");
+  });
+
+  it("denies a command whose path token cannot be resolved", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const realpath = (p: string): string => {
+      if (p.endsWith("/loop")) {
+        throw Object.assign(new Error(`ELOOP: too many symbolic links, '${p}'`), {
+          code: "ELOOP",
+        });
+      }
+      return fakeRealpath(p);
+    };
+    const hook = buildWorkerBashGuardHook(DIRS, { realpath, home: HOME });
+    const input = { ...bashInput("cat ./loop"), cwd: WORKTREE };
+    const out = syncOut(await hook.hooks[0]!(input, "id", { signal }));
+    const hso = out.hookSpecificOutput;
+    if (hso?.hookEventName !== "PreToolUse") throw new Error("expected a PreToolUse output");
+    assert.equal(hso.permissionDecision, "deny");
+    assert.match(hso.permissionDecisionReason ?? "", /references credentials/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ELOOP"));
+  });
+
   it("allows ordinary Bash commands", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     for (const cmd of ["git status", "pnpm test", "cat src/index.ts", "environment-check.sh"]) {
       const out = syncOut(await hook.hooks[0]!(bashInput(cmd), "id", { signal }));
       assert.equal(out.continue, true, cmd);
@@ -274,7 +447,7 @@ describe("buildWorkerBashGuardHook", () => {
   });
 
   it("passes through non-PreToolUse hook events", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const input = {
       hook_event_name: "PostToolUse",
       tool_name: "Bash",
@@ -290,7 +463,7 @@ describe("buildWorkerBashGuardHook", () => {
   });
 
   it("ignores non-Bash tools", async () => {
-    const hook = buildWorkerBashGuardHook(DIRS);
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const input = {
       hook_event_name: "PreToolUse",
       tool_name: "Edit",

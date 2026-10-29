@@ -186,8 +186,9 @@ if ! mountpoint -q "\$MOUNT_POINT"; then
   mount -o discard,defaults "\$DISK_DEV" "\$MOUNT_POINT"
 fi
 
-# Allow non-root container processes to write into the mount
-chmod a+rwx "\$MOUNT_POINT"
+# The mount is owned by the container user and closed to other users
+chown ${CONTAINER_UID_GID} "\$MOUNT_POINT"
+chmod 0750 "\$MOUNT_POINT"
 
 # Containers race this mount at boot: their binds under the mountpoint resolve
 # to empty paths pre-mount (the tester sidecar exits 127; clack can come up
@@ -219,9 +220,9 @@ seed_data_disk_if_empty() {
     # artifacts. Everything else (config, sessions, state, configuration overrides,
     # default_configuration, repositories, worktrees) is synced.
 
-    # Ensure the remote data dir exists and is writable, then stream the tree in.
+    # Ensure the remote data dir exists, owned by the container user, then stream the tree in.
     gce_ssh \
-        --command="sudo mkdir -p '$REMOTE_DATA_DIR' && sudo chmod a+rwx '$REMOTE_DATA_DIR'"
+        --command="sudo mkdir -p '$REMOTE_DATA_DIR' && sudo chown $CONTAINER_UID_GID '$REMOTE_DATA_DIR' && sudo chmod 0750 '$REMOTE_DATA_DIR'"
 
     COPYFILE_DISABLE=1 tar -C "$PROJECT_DIR" -cf - "${DATA_TAR_EXCLUDES[@]}" data \
         | gce_ssh \
@@ -230,7 +231,7 @@ seed_data_disk_if_empty() {
     # The container runs as the 'clack' user (UID 1001 per Dockerfile). Make the
     # entire data tree owned by that UID/GID so the bot can read + write everything.
     gce_ssh \
-        --command="sudo chown -R $CONTAINER_UID_GID '$REMOTE_DATA_DIR'"
+        --command="sudo chown -R $CONTAINER_UID_GID '$REMOTE_DATA_DIR' && sudo chmod 0750 '$REMOTE_DATA_DIR'"
 
     echo -e "${GREEN}✓ Empty data disk seeded from ./data/${NC}"
 }

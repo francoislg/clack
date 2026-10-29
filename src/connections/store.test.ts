@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../logger.js";
 import {
   connectionKey,
   deleteConnection,
@@ -6,6 +7,7 @@ import {
   listAllConnections,
   listConnections,
   markConnectionExpired,
+  onGrantChanged,
   setConnectionFeatures,
   setConnectionStoreDeps,
   updateConnectionSecret,
@@ -222,5 +224,102 @@ describe("connection store", () => {
     seed(entries);
     expect(await listAllConnections()).toEqual(Object.values(entries));
     expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  describe("grant-changed events", () => {
+    let emitGrantChanged: ReturnType<typeof vi.fn<(userId: string, provider: string) => void>>;
+    let off: () => void;
+
+    beforeEach(() => {
+      emitGrantChanged = vi.fn<(userId: string, provider: string) => void>();
+      off = onGrantChanged(emitGrantChanged);
+    });
+
+    afterEach(() => {
+      off();
+    });
+
+    it("emits once when an upsert writes", async () => {
+      expect(await upsertConnection(grant())).toBe(true);
+      expect(emitGrantChanged).toHaveBeenCalledExactlyOnceWith("U1", "google");
+    });
+
+    it("does not emit when an upsert is refused by a frozen store", async () => {
+      fileExists.mockResolvedValue(true);
+      readFile.mockResolvedValue("{ not json");
+      expect(await upsertConnection(grant())).toBe(false);
+      expect(emitGrantChanged).not.toHaveBeenCalled();
+    });
+
+    it("emits once on a delete and not on a missing grant", async () => {
+      seed({ "U1|google": grant() });
+      expect(await deleteConnection("U1", "google")).toBe(true);
+      expect(emitGrantChanged).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      emitGrantChanged.mockClear();
+      expect(await deleteConnection("U9", "google")).toBe(false);
+      expect(emitGrantChanged).not.toHaveBeenCalled();
+    });
+
+    it("emits once on an expiry and not on a missing grant", async () => {
+      seed({ "U1|google": grant() });
+      expect(await markConnectionExpired("U1", "google")).toBe(true);
+      expect(emitGrantChanged).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      emitGrantChanged.mockClear();
+      expect(await markConnectionExpired("U9", "google")).toBe(false);
+      expect(emitGrantChanged).not.toHaveBeenCalled();
+    });
+
+    it("emits once on a feature change and not on a refused one", async () => {
+      seed({ "U1|google": grant(), "U2|google": grant({ userId: "U2", status: "expired" }) });
+      expect(await setConnectionFeatures("U1", "google", ["google:docs"])).toBe(true);
+      expect(emitGrantChanged).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      emitGrantChanged.mockClear();
+      expect(await setConnectionFeatures("U2", "google", ["google:docs"])).toBe(false);
+      expect(emitGrantChanged).not.toHaveBeenCalled();
+    });
+
+    it("does not emit on a secret rotation", async () => {
+      seed({ "U1|google": grant() });
+      const secret = { iv: "bmV3", ciphertext: "bmV3Y3Q=", tag: "bmV3dGFn" };
+      expect(await updateConnectionSecret("U1", "google", secret)).toBe(true);
+      expect(emitGrantChanged).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("onGrantChanged", () => {
+    it("calls every listener with the user and provider", async () => {
+      const a = vi.fn();
+      const b = vi.fn();
+      const offA = onGrantChanged(a);
+      const offB = onGrantChanged(b);
+      await upsertConnection(grant());
+      expect(a).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      expect(b).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      offA();
+      offB();
+    });
+
+    it("stops calling a listener once unsubscribed", async () => {
+      const listener = vi.fn();
+      const off = onGrantChanged(listener);
+      off();
+      await upsertConnection(grant());
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("logs a throwing listener and still calls the others", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      const failing = vi.fn(() => {
+        throw new Error("boom");
+      });
+      const after = vi.fn();
+      const offFailing = onGrantChanged(failing);
+      const offAfter = onGrantChanged(after);
+      await upsertConnection(grant());
+      expect(after).toHaveBeenCalledExactlyOnceWith("U1", "google");
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("boom"));
+      offFailing();
+      offAfter();
+    });
   });
 });

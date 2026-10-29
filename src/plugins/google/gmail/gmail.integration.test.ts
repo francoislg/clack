@@ -8,6 +8,7 @@ import type { GmailMessagePart } from "./gmailSchema.js";
 import { createGetEmailTool } from "./tools/getEmail.js";
 import { createGetEmailThreadTool } from "./tools/getEmailThread.js";
 import { createSearchGmailTool } from "./tools/searchGmail.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const LABELS_URL = `${GMAIL_API_URL}/labels`;
@@ -79,7 +80,7 @@ describe("google gmail tools (integration)", () => {
       if (url === LABELS_URL) return json({ labels: LABELS });
       return route(url) ?? response(`unexpected URL ${url}`, 500);
     });
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   const urlsCalled = (): string[] => fetch.mock.calls.map((call) => call[2]);

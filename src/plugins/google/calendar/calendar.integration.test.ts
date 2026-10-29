@@ -1,14 +1,20 @@
 import { WebClient } from "@slack/web-api";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
-import { parseToolResult } from "../../../plugins-sdk/testHelpers.js";
+import type { ClackSdk, TurnContext } from "../../../plugins-sdk/sdk.js";
+import { createTestClackSdk, parseToolResult } from "../../../plugins-sdk/testHelpers.js";
 import { CALENDAR_API_URL } from "../constants.js";
+import { GOOGLE_DICTIONARY } from "../i18n.js";
+import { CREATE_EVENT_ACTION, registerCalendarActions } from "./actions.js";
 import { CALENDAR_API_DISABLED_MESSAGE } from "./calendarApi.js";
 import { createCreateEventTool } from "./tools/createEvent.js";
 import { createFindFreeTimeTool } from "./tools/findFreeTime.js";
 import { createSearchCalendarTool } from "./tools/searchCalendar.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
+import { MAX_ACTION_SUMMARY_CHARS } from "../../../connections/pendingActions.js";
+import { MAX_SUMMARY_CHARS } from "./actionSummary.js";
 
 const CTX = { sentinel: "turn-context" };
+const CONFIRM_CTX: TurnContext = { requesterId: "U1", conversation: "dm", callId: "call-1" };
 const NOW = "2026-10-23T14:00:00.000Z";
 const PRIMARY_URL = `${CALENDAR_API_URL}/users/me/calendarList/primary`;
 const EVENTS_URL = `${CALENDAR_API_URL}/calendars/primary/events`;
@@ -76,7 +82,11 @@ const ALL_DAY_EVENT = {
 describe("google calendar tools (integration)", () => {
   let fetch: ReturnType<typeof vi.fn<ClackSdk["connections"]["fetch"]>>;
   let client: ReturnType<typeof createClient>;
-  let sdk: Pick<ClackSdk, "connections" | "getSlackClient">;
+  let sdk: {
+    connections: ReturnType<typeof createFakeConnections>;
+    getSlackClient: () => ReturnType<typeof createClient>;
+    t: ClackSdk["t"];
+  };
   let apiDisabled: boolean;
 
   beforeEach(() => {
@@ -126,7 +136,14 @@ describe("google calendar tools (integration)", () => {
       }
       return response("", 404);
     });
-    sdk = { connections: { fetch }, getSlackClient: () => client };
+    const clack = createTestClackSdk("google", "/tmp/google-calendar-integration").sdk;
+    clack.registerDictionary(GOOGLE_DICTIONARY);
+    sdk = {
+      connections: createFakeConnections(fetch),
+      getSlackClient: () => client,
+      t: clack.t,
+    };
+    sdk.connections.stageAction.mockResolvedValue({ ok: true });
   });
 
   afterEach(() => {
@@ -202,21 +219,39 @@ describe("google calendar tools (integration)", () => {
     ]);
   });
 
-  it("create_event does not notify guests unless asked", async () => {
-    const tool = createCreateEventTool(sdk);
-    const quiet = parseToolResult(await tool.handler(createArgs({}), CTX));
+  it("create_event writes nothing until the confirmed action runs, and notifies only when asked", async () => {
+    registerCalendarActions(sdk);
+    const execute = sdk.connections.registerAction.mock.calls.find(
+      ([key]) => key === CREATE_EVENT_ACTION,
+    )?.[1];
+    const tool = createCreateEventTool(sdk, "example.com");
+
+    const staged = parseToolResult(await tool.handler(createArgs({}), CTX));
+    expect(staged.pending).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    const quietAction = sdk.connections.stageAction.mock.calls[0][1];
+    expect(quietAction.summary).toContain("ana@example.com");
+    const quiet = await execute?.(quietAction.payload, CONFIRM_CTX);
     expect(urlsCalled().at(-1)).toBe(`${EVENTS_URL}?sendUpdates=none`);
-    expect(quiet.guestsNotified).toBe(false);
-    expect(quiet.event).toMatchObject({
-      id: "evt1",
-      title: "Sync",
-      attendees: [{ email: "ana@example.com" }],
+    expect(quiet).toEqual({
+      ok: true,
+      text: "Created the calendar event Sync. Guests were not notified.",
     });
 
-    const notified = parseToolResult(await tool.handler(createArgs({ notify: true }), CTX));
+    await tool.handler(createArgs({ notify: true }), CTX);
+    const notified = await execute?.(
+      sdk.connections.stageAction.mock.calls[1][1].payload,
+      CONFIRM_CTX,
+    );
     expect(urlsCalled().at(-1)).toBe(`${EVENTS_URL}?sendUpdates=all`);
-    expect(notified.guestsNotified).toBe(true);
-    expect(notified.event).toMatchObject({ id: "evt1", title: "Sync" });
+    expect(notified).toEqual({
+      ok: true,
+      text: "Created the calendar event Sync. Guests were notified.",
+    });
+  });
+
+  it("builds summaries under the length core accepts for a pending action", () => {
+    expect(MAX_SUMMARY_CHARS).toBeLessThan(MAX_ACTION_SUMMARY_CHARS);
   });
 
   it("search_calendar reports the Calendar API being disabled", async () => {

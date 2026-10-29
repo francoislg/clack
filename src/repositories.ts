@@ -51,9 +51,13 @@ export function getGitInstance(baseDir?: string): SimpleGit {
  * Set the remote URL to an authenticated HTTPS URL with a fresh token.
  * Called before fetch/pull/push to ensure the token is current.
  */
-export async function setAuthenticatedRemote(repoPath: string, repoUrl: string): Promise<void> {
+export async function setAuthenticatedRemote(
+  repoPath: string,
+  repoUrl: string,
+  opts: { scoped?: boolean } = {},
+): Promise<void> {
   const git = getGitInstance(repoPath);
-  const authenticatedUrl = await deps.getAuthenticatedCloneUrl(repoUrl);
+  const authenticatedUrl = await deps.getAuthenticatedCloneUrl(repoUrl, opts);
   await git.remote(["set-url", "origin", authenticatedUrl]);
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { UUID } from "node:crypto";
@@ -9,6 +9,7 @@ import type { WorktreeInfo } from "../worktrees.js";
 import type { ChangePlan, ChangeRequest } from "./types.js";
 import { executeChange } from "./execution.js";
 import { loadSetupNotes } from "../memory/setupMemory.js";
+import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 
 const clackSessionMock = vi.hoisted(() => vi.fn());
 vi.mock("../secureDir.js", async (importOriginal) => ({
@@ -18,6 +19,11 @@ vi.mock("../secureDir.js", async (importOriginal) => ({
 vi.mock("../claude/query.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../claude/query.js")>();
   return { ...original, clackSession: clackSessionMock };
+});
+
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
+  return { ...actual, workerDataAccess: vi.fn(actual.workerDataAccess) };
 });
 
 const getConfigMock = vi.hoisted(() => vi.fn());
@@ -211,5 +217,37 @@ describe("executeChange — worker setup-notes injection", () => {
 
     const systemPrompt = capturedSystemPrompt();
     assert.ok(systemPrompt.includes("Report your final status using the report_status tool"));
+  });
+});
+
+describe("executeChange — data access", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getConfigMock.mockReturnValue({ repositories: [] } as Partial<Config> as Config);
+    clackSessionMock.mockImplementation(() => makeRunFromMessages([successResult("done")]));
+    loadSetupNotesMock.mockResolvedValue(null);
+  });
+
+  it("runs Claude with the worker data access for the worktree and session", async () => {
+    const access: DataAccess = {
+      readable: ["/sentinel/read"],
+      readableFiles: [],
+      writable: ["/sentinel/write"],
+      confineWrites: true,
+    };
+    vi.mocked(workerDataAccess).mockReturnValue(access);
+
+    await executeChange({
+      plan: makeImplementPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(workerDataAccess).toHaveBeenCalledWith({
+      worktreePath: worktree.worktreePath,
+      sessionId: "s1",
+    });
+    expect(clackSessionMock).toHaveBeenCalledWith(expect.objectContaining({ dataAccess: access }));
   });
 });

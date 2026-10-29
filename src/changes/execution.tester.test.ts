@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type {
   SDKAssistantMessage,
@@ -13,6 +13,7 @@ import type { WorktreeInfo } from "../worktrees.js";
 import type { ChangePlan, ChangeRequest } from "./types.js";
 import { executeChange } from "./execution.js";
 import type { LoadedSetupNotes } from "../memory/setupMemory.js";
+import { testerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 
 const clackSessionMock = vi.hoisted(() => vi.fn());
 vi.mock("../secureDir.js", async (importOriginal) => ({
@@ -22,6 +23,11 @@ vi.mock("../secureDir.js", async (importOriginal) => ({
 vi.mock("../claude/query.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../claude/query.js")>();
   return { ...original, clackSession: clackSessionMock };
+});
+
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
+  return { ...actual, testerDataAccess: vi.fn(actual.testerDataAccess) };
 });
 
 const getConfigMock = vi.hoisted(() => vi.fn());
@@ -481,5 +487,70 @@ describe("executeChange — tester deliverable gate", () => {
     assert.equal(clackSessionMock.mock.calls.length, 1);
     assert.ok(logLines().includes("Corrective resume: skipped (no SDK session id)"));
     assert.equal(teardownAppProcessMock.mock.calls.length, 1);
+  });
+});
+
+describe("executeChange — tester data access", () => {
+  const access: DataAccess = {
+    readable: ["/sentinel/read"],
+    readableFiles: [],
+    writable: ["/sentinel/write"],
+    confineWrites: true,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getConfigMock.mockReturnValue(testerConfig());
+    loadSetupNotesMock.mockResolvedValue(null);
+    setupEntryWasRewrittenMock.mockResolvedValue(false);
+    vi.mocked(testerDataAccess).mockReturnValue(access);
+  });
+
+  it("runs the tester with the tester data access, the recordings folder readable", async () => {
+    clackSessionMock.mockImplementation(() =>
+      makeRunFromMessages([assistantToolUse("mcp__clack__report_status"), successResult("done")]),
+    );
+
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(testerDataAccess).toHaveBeenCalledWith({
+      worktreePath: worktree.worktreePath,
+      sessionId: "s1",
+      recordingsDir: "/recordings",
+    });
+    expect(clackSessionMock).toHaveBeenCalledWith(expect.objectContaining({ dataAccess: access }));
+  });
+
+  it("runs the corrective resume with the tester data access", async () => {
+    clackSessionMock
+      .mockImplementationOnce((params: { onSessionId?: (id: string) => void }) => {
+        params.onSessionId?.("sdk-session-1");
+        return makeRunFromMessages([successResult("nothing delivered")]);
+      })
+      .mockImplementationOnce(() =>
+        makeRunFromMessages([assistantToolUse("mcp__clack__report_status"), successResult("done")]),
+      );
+
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(clackSessionMock).toHaveBeenCalledTimes(2);
+    expect(testerDataAccess).toHaveBeenNthCalledWith(2, {
+      worktreePath: worktree.worktreePath,
+      sessionId: "s1",
+      recordingsDir: "/recordings",
+    });
+    expect(clackSessionMock.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ resumeSessionId: "sdk-session-1", dataAccess: access }),
+    );
   });
 });

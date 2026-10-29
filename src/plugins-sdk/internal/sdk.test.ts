@@ -18,11 +18,14 @@ import type { ClackSdk, ClackSdkDeps, AttentionLevel, ThreadEngagementOrigin } f
 import type { RolesConfig } from "../../roles.js";
 import type { CronJob } from "../../cronJobs.js";
 import {
+  registerConnectionActionExecutor,
   registerConnectionFeature,
   registerConnectionProvider,
+  type ConnectionActionExecutor,
   type ConnectionProviderSpec,
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
+import { stageConnectionAction } from "../../connections/pendingActions.js";
 import {
   registerConnectionPermission,
   type ConnectionPermissionSpec,
@@ -34,8 +37,13 @@ vi.mock("../../connections/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/registry.js")>()),
   registerConnectionProvider: vi.fn(),
   registerConnectionFeature: vi.fn(),
+  registerConnectionActionExecutor: vi.fn(),
 }));
 vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
+vi.mock("../../connections/pendingActions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../connections/pendingActions.js")>()),
+  stageConnectionAction: vi.fn(),
+}));
 vi.mock("../../connections/permissions.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/permissions.js")>()),
   registerConnectionPermission: vi.fn(),
@@ -539,6 +547,27 @@ describe("ClackSdk", () => {
         init,
       );
       expect(result).toEqual({ ok: true, status: 200, headers: [], body: "{}" });
+    });
+
+    it("registers a connection action executor under the plugin's own name", () => {
+      const { sdk } = makeSdk("google");
+      const executor = vi.fn<ConnectionActionExecutor>();
+
+      sdk.connections.registerAction("send", executor);
+
+      expect(registerConnectionActionExecutor).toHaveBeenCalledWith("google", "send", executor);
+    });
+
+    it("stages a connection action through core with the plugin's own name", async () => {
+      vi.mocked(stageConnectionAction).mockResolvedValue({ ok: false, error: "nope" });
+      const { sdk } = makeSdk("google");
+      const ctx = { callId: "c" };
+      const action = { key: "send", payload: { to: "x" }, summary: "Send it" };
+
+      const result = await sdk.connections.stageAction(ctx, action);
+
+      expect(stageConnectionAction).toHaveBeenCalledWith("google", ctx, action);
+      expect(result).toEqual({ ok: false, error: "nope" });
     });
 
     it("registers a reference kind whose reader must be one of the plugin's tools", () => {

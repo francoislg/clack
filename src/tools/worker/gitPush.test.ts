@@ -34,7 +34,15 @@ function makeDeps(opts: { pushImpl?: (args: string[]) => Promise<void> } = {}) {
     simpleGit: mockSimpleGit,
   };
 
-  return { deps, mockAppendExecutionLog, mockRemote, mockFetch, mockPush, mockRevparse };
+  return {
+    deps,
+    mockAppendExecutionLog,
+    mockRemote,
+    mockFetch,
+    mockPush,
+    mockRevparse,
+    mockGetAuthenticatedCloneUrl,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -43,7 +51,7 @@ function makeDeps(opts: { pushImpl?: (args: string[]) => Promise<void> } = {}) {
 
 describe("gitPush tool", () => {
   it("pushes the branch with a same-name refspec and returns success", async () => {
-    const { deps, mockRemote, mockPush, mockFetch } = makeDeps();
+    const { deps, mockRemote, mockPush, mockFetch, mockGetAuthenticatedCloneUrl } = makeDeps();
     const ctx = makeWorkerCtx();
     const result = await createGitPushTool(ctx, deps).handler(
       { force: undefined },
@@ -53,6 +61,7 @@ describe("gitPush tool", () => {
     assert.equal(parseToolResult(result).success, true);
     assert.equal(result.isError, undefined);
 
+    assert.deepEqual(mockGetAuthenticatedCloneUrl.mock.calls, [[ctx.repoUrl, { scoped: true }]]);
     assert.deepEqual(mockRemote.mock.calls[0]![0], [
       "set-url",
       "origin",

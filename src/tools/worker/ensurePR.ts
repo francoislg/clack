@@ -12,7 +12,7 @@ import { scrub } from "../../secretRedaction.js";
 import type { ChangeStatus } from "../../changes/types.js";
 
 export interface EnsurePRDeps {
-  getOctokit: () => Promise<Octokit>;
+  getOctokit: (scope?: { repoUrl: string }) => Promise<Octokit>;
   parseRepoUrl: (url: string) => { owner: string; repo: string };
   findRepoByName: (name: string, config: Config) => RepositoryConfig | undefined;
   updateActiveChangePrUrl: (sessionId: string, prUrl: string) => void;
@@ -102,7 +102,7 @@ export function createEnsurePRTool(
         .array(z.string())
         .optional()
         .describe(
-          "GitHub logins to request as reviewers, chosen by your judgement. Only honored when the workspace has requirePRReviewers enabled; otherwise ignored. The PR author is excluded automatically. Resolve unmapped reviewers via repo collaborators + update_user before passing them here.",
+          "GitHub logins to request as reviewers, chosen by your judgement. Only honored when the workspace has requirePRReviewers enabled; otherwise ignored. The PR author is excluded automatically. Pass only logins you were given; never guess one from a name.",
         ),
     },
     async (args) => {
@@ -115,7 +115,7 @@ export function createEnsurePRTool(
         }
 
         const { owner, repo: repoName } = deps.parseRepoUrl(repo.url);
-        const octokit = await deps.getOctokit();
+        const octokit = await deps.getOctokit({ repoUrl: ctx.repoUrl });
 
         // Check for existing open PRs on this branch
         const { data: existingPRs } = await octokit.pulls.list({

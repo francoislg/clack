@@ -68,6 +68,11 @@ describe("registerPemOrJsonFile", () => {
     expect(mod.scrub(`leaked: ${pem}`)).toBe("leaked: [redacted]");
     expect(mod.scrub(`body: ${pemBodyLines.join("")}`)).toBe("body: [redacted]");
   });
+
+  it("registers a one-value file without its trailing newline", () => {
+    mod.registerPemOrJsonFile("c2VjcmV0LWtleS1ieXRlcy0wMTIzNDU2Nzg5YWJj\n");
+    expect(mod.scrub("key=c2VjcmV0LWtleS1ieXRlcy0wMTIzNDU2Nzg5YWJj;")).toBe("key=[redacted];");
+  });
 });
 
 describe("scrubDeep", () => {

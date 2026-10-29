@@ -78,10 +78,12 @@ export type {
   WhereValue,
 };
 import type {
+  ConnectionActionResult,
   ConnectionFeatureSpec,
   ConnectionProviderSpec,
   RegistrationResult,
 } from "../connections/registry.js";
+export type { ConnectionActionResult };
 import type { ConnectionsFetchInit, ConnectionsFetchResult } from "../connections/fetch.js";
 import type { PluginRefKindSpec, RegisterRefKindResult } from "../slack/pluginRefKinds.js";
 import type { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "./toolResults.js";
@@ -549,6 +551,27 @@ export interface ClackSdkConnections {
     url: string,
     init?: ConnectionsFetchInit,
   ): Promise<ConnectionsFetchResult>;
+  /**
+   * Register the executor for staged actions under `key`. It runs when the requester confirms an
+   * action staged with {@link stageAction}. `ctx` is live while the executor runs, so
+   * `connections.fetch` works with it. The returned `text` is shown to the requester in place of
+   * the prompt; localize it with `sdk.t`.
+   */
+  registerAction(
+    key: string,
+    executor: (payload: unknown, ctx: TurnContext) => Promise<ConnectionActionResult>,
+  ): void;
+  /**
+   * Stage a write instead of performing it, from inside a connection-gated tool's handler (`ctx`
+   * is the `TurnContext` it received). Core shows the requester a Confirm/Cancel prompt with
+   * `summary` (Slack mrkdwn, localized with `sdk.t`) and runs the executor registered for `key`
+   * with `payload` only when they confirm. The tool should then return a result telling Claude
+   * the change is pending the requester's confirmation.
+   */
+  stageAction(
+    ctx: unknown,
+    action: { key: string; payload: unknown; summary: string },
+  ): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export interface ClackSdkSecrets {

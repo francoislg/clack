@@ -59,9 +59,11 @@ type BuildVirtualDefaultsFn = AttachIntegrationDeps["buildVirtualDefaults"];
 type IsConnectionServerFn = AttachIntegrationDeps["isConnectionServer"];
 type ResolveConnectionServerFn = AttachIntegrationDeps["resolveConnectionServer"];
 type ConnectionServerConfigFn = AttachIntegrationDeps["connectionServerConfig"];
+type IsFeatureUsableFn = AttachIntegrationDeps["isFeatureUsable"];
 type AddPrivateAttachedServerFn = AttachIntegrationDeps["addPrivateAttachedServer"];
 type GetProviderFn = AttachIntegrationDeps["getProvider"];
 type GetLoadedPluginsFn = AttachIntegrationDeps["getLoadedPlugins"];
+type OnGrantChangedFn = AttachIntegrationDeps["onGrantChanged"];
 
 interface Setup {
   /** Registry state of the name: unknown, known but never handed to the SDK, or registered. */
@@ -104,8 +106,10 @@ function setup(opts: Setup) {
     isConnectionServer: vi.fn<IsConnectionServerFn>(() => false),
     resolveConnectionServer: vi.fn<ResolveConnectionServerFn>(() => undefined),
     connectionServerConfig: vi.fn<ConnectionServerConfigFn>(),
+    isFeatureUsable: vi.fn<IsFeatureUsableFn>(async () => true),
     addPrivateAttachedServer: vi.fn<AddPrivateAttachedServerFn>(async () => null),
     getProvider: vi.fn<GetProviderFn>(() => undefined),
+    onGrantChanged: vi.fn<OnGrantChangedFn>(() => () => undefined),
     getLoadedPlugins: vi.fn<GetLoadedPluginsFn>(() => ({ results: [] })),
     ...opts.deps,
   };
@@ -738,10 +742,18 @@ describe("attach_integration tool", () => {
       expect(text).toBe(
         `Attached integration: gdocs. ${TOOLS_NOTE}\n\nTopic instructions for gdocs`,
       );
-      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function));
-      const getConfig = t.manager.attachConnectionServer.mock.calls[0]![1];
+      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function), {
+        userId: "U123",
+        provider: "google",
+        isUsable: expect.any(Function),
+        subscribe: t.deps.onGrantChanged,
+      });
+      const [, getConfig, binding] = t.manager.attachConnectionServer.mock.calls[0]!;
       await expect(getConfig()).resolves.toEqual({ ok: true, config: TOKEN_CFG, expiresAt: 1_000 });
       expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "U123");
+      vi.mocked(t.deps.isFeatureUsable).mockResolvedValueOnce(false);
+      await expect(binding!.isUsable()).resolves.toBe(false);
+      expect(t.deps.isFeatureUsable).toHaveBeenCalledWith(DOCS_SERVER.feature, "U123");
       expect(t.manager.attach).not.toHaveBeenCalled();
       expect(t.manager.recordTopicAttached).toHaveBeenCalledWith("gdocs");
       expect(t.recordMcpAttach).toHaveBeenCalledTimes(1);
@@ -774,7 +786,12 @@ describe("attach_integration tool", () => {
       const { text } = await t.run("gdocs");
 
       expect(text).toBe("Integration already attached: gdocs. No additional action taken.");
-      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function));
+      expect(t.manager.attachConnectionServer).toHaveBeenCalledWith("gdocs", expect.any(Function), {
+        userId: "U123",
+        provider: "google",
+        isUsable: expect.any(Function),
+        subscribe: t.deps.onGrantChanged,
+      });
       expect(t.deps.addPrivateAttachedServer).not.toHaveBeenCalled();
       expect(t.lastRecord().entry.outcome).toBe("duplicate");
     });

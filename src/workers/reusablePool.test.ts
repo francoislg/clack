@@ -6,6 +6,7 @@ import { resolve, join } from "node:path";
 import { ReusablePool } from "./reusablePool.js";
 import type { SetupRunner } from "./reusablePool.js";
 import type { RepositoryConfig } from "../config.js";
+import { setAuthenticatedRemote } from "../repositories.js";
 
 // Per-test knobs for the fake git boundary: what `diff` (dirty-check) and
 // `rev-list` (unpushed-check) report.
@@ -41,7 +42,7 @@ vi.mock("../repositories.js", () => {
   });
   return {
     getGitInstance: () => makeFakeGit(),
-    setAuthenticatedRemote: async () => {},
+    setAuthenticatedRemote: vi.fn(async () => {}),
   };
 });
 
@@ -112,6 +113,21 @@ describe("ReusablePool.acquire self-heal on missing worker folder", () => {
     assert.equal(worker.status, "busy");
     assert.ok(existsSync(workerPath), "the worker folder is re-created on disk");
     assert.equal(pool.list("test-repo").length, 1, "no duplicate/leaked workers");
+  });
+
+  it("authenticates the new worker's remotes with a repo-scoped token", async () => {
+    const { pool, workerPath } = await poolWithMissingIdleWorker();
+    vi.mocked(setAuthenticatedRemote).mockClear();
+
+    await pool.acquire(makeRepo(), "clack/fix/x", "session-1");
+
+    const calls = vi.mocked(setAuthenticatedRemote).mock.calls;
+    const url = "https://github.com/org/test-repo.git";
+    assert.deepEqual(calls.slice(0, 2), [
+      [join(tmpDataDir, "repositories", "test-repo"), url, { scoped: true }],
+      [workerPath, url, { scoped: true }],
+    ]);
+    assert.ok(calls.every(([, , opts]) => opts?.scoped === true));
   });
 
   it("recovered worker is usable on the requested branch with no simple-git error", async () => {

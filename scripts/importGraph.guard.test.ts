@@ -9,7 +9,7 @@ import { analyzeImportGraph, buildImportGraph, loadSources } from "./importGraph
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-const MEAN_TEST_MODULE_LOADS_BASELINE = 58.4;
+const MEAN_TEST_MODULE_LOADS_BASELINE = 58.4; // Never raise this to pass the guard: cut imports instead. Only the user may approve a raise.
 
 describe("import graph baseline", () => {
   const report = analyzeImportGraph(buildImportGraph(loadSources(ROOT)));

@@ -427,6 +427,72 @@ rewrite_env_references
 reset_permissions
 RELOCATE
 }
+
+# Moves CLACK_SECRETS_KEY out of <auth>/.env into <auth>/secrets-key (0600, owned by
+# the container user), passed to the container as CLACK_SECRETS_KEY_FILE. Args:
+# mode (check | apply), auth dir, owner (uid:gid). A duplicate key line, or an
+# existing secrets-key with a different value, fails both modes with nothing
+# changed. `check` stops there; `apply` writes the file (verified), removes the
+# line from .env, and fails when the line is still there.
+secrets_key_move_script() {
+    cat <<'KEYMOVE'
+set -eu
+mode=$1 auth=$2 owner=$3
+env_file="$auth/.env"
+target="$auth/secrets-key"
+key_re='^[[:space:]]*(export[[:space:]]+)?CLACK_SECRETS_KEY[[:space:]]*='
+
+trim() {
+    local s=$1
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
+[ -f "$env_file" ] || exit 0
+count=$(grep -cE "$key_re" "$env_file" || true)
+[ "$count" = 0 ] && exit 0
+if [ "$count" -gt 1 ]; then
+    echo "CLACK_SECRETS_KEY appears more than once in $auth/.env; remove the extra lines by hand and re-run."
+    exit 1
+fi
+
+line=$(grep -E "$key_re" "$env_file")
+value=$(trim "${line#*=}")
+case "$value" in
+    \"*\") value=${value#\"} value=${value%\"} ;;
+    \'*\') value=${value#\'} value=${value%\'} ;;
+esac
+value=$(trim "$value")
+
+if [ -e "$target" ] && [ "$(trim "$(cat "$target")")" != "$value" ]; then
+    echo "Secrets key conflict: $auth/secrets-key differs from CLACK_SECRETS_KEY in $auth/.env. Nothing was changed; resolve it by hand and re-run."
+    exit 1
+fi
+[ "$mode" = apply ] || exit 0
+
+if [ ! -e "$target" ]; then
+    (umask 077 && printf '%s\n' "$value" > "$target")
+    chown "$owner" "$target"
+    chmod 600 "$target"
+    if [ "$(cat "$target")" != "$value" ]; then
+        rm -f "$target"
+        echo "Secrets key write to $target failed verification; $auth/.env was kept."
+        exit 1
+    fi
+fi
+(umask 077 && { grep -vE "$key_re" "$env_file" || [ $? = 1 ]; } > "$auth/.env.keymove")
+cat "$auth/.env.keymove" > "$env_file"
+rm -f "$auth/.env.keymove"
+echo "Moved CLACK_SECRETS_KEY from $auth/.env to $auth/secrets-key"
+
+if grep -qE "$key_re" "$env_file"; then
+    echo "CLACK_SECRETS_KEY is still in $auth/.env; the deploy stops before swapping."
+    exit 1
+fi
+KEYMOVE
+}
+SECRETS_KEY_MOVE_B64=$(secrets_key_move_script | base64 | tr -d '\n')
 SECURE_RELOCATE_B64=$(secure_relocate_script | base64 | tr -d '\n')
 SECURE_RELOCATE_ARGS="'$REMOTE_DATA_DIR/auth' '$SECURE_HOST_DIR' '$CONTAINER_DATA_DIR' '$SECURE_CONTAINER_DIR/auth' '$CONTAINER_UID_GID'"
 
@@ -441,18 +507,20 @@ gce_ssh --command="
     # Stop here, before any container changes, on a credentials conflict or a
     # missing .env. The move itself runs right before the old container stops.
     echo '$SECURE_RELOCATE_B64' | base64 -d | sudo bash -s -- check $SECURE_RELOCATE_ARGS
+    echo '$SECRETS_KEY_MOVE_B64' | base64 -d | sudo bash -s -- check '$SECURE_HOST_DIR/auth' '$CONTAINER_UID_GID'
 
-    # Reclaim any file not owned by the container user (1001) — a manual sudo
+    # Reclaim any file not owned by the container user — a manual sudo
     # edit on the VM leaves root-owned files the app then EACCESes on.
     # repositories/ and worktrees/ are skipped: they're huge trees and only
-    # ever written by the app itself.
-    for entry in $DATA_MOUNT_POINT/data/* $DATA_MOUNT_POINT/data/.[!.]*; do
-        [ -e \"\$entry\" ] || continue
-        case \"\$entry\" in
-            */repositories|*/worktrees) continue ;;
-        esac
-        sudo chown -R 1001:1001 \"\$entry\"
-    done
+    # ever written by the app itself. Listed with sudo: the data dir is closed to
+    # the SSH user.
+    sudo find '$REMOTE_DATA_DIR' -mindepth 1 -maxdepth 1 \
+        ! -name repositories ! -name worktrees \
+        -exec chown -R $CONTAINER_UID_GID {} +
+
+    # The mount and the data dir belong to the container user, closed to other users.
+    sudo chown $CONTAINER_UID_GID '$DATA_MOUNT_POINT' '$REMOTE_DATA_DIR'
+    sudo chmod 0750 '$DATA_MOUNT_POINT' '$REMOTE_DATA_DIR'
 
     # Register Artifact Registry credential helper for THIS user (writes to SSH
     # user's \$HOME, which is writable; /root is read-only on COS so sudo would fail).
@@ -531,6 +599,7 @@ gce_ssh --command="
     # Move the credentials while the old container still runs, so a failed move
     # aborts the deploy before anything is stopped.
     echo '$SECURE_RELOCATE_B64' | base64 -d | sudo bash -s -- apply $SECURE_RELOCATE_ARGS
+    echo '$SECRETS_KEY_MOVE_B64' | base64 -d | sudo bash -s -- apply '$SECURE_HOST_DIR/auth' '$CONTAINER_UID_GID'
     # Keep containers off the metadata server (METADATA_BLOCK_RULE in gce-common.sh).
     sudo iptables -N DOCKER-USER 2>/dev/null || true
     sudo iptables -C DOCKER-USER $METADATA_BLOCK_RULE 2>/dev/null || sudo iptables -I DOCKER-USER 1 $METADATA_BLOCK_RULE
@@ -538,13 +607,22 @@ gce_ssh --command="
     docker rm clack 2>/dev/null || true
     # sudo: the env file is 0600 in a 0700 directory owned by the container user,
     # and the docker CLI reads --env-file itself.
+    KEY_FILE_ARG=
+    if sudo test -f '$SECURE_HOST_DIR/auth/secrets-key'; then
+        KEY_FILE_ARG=\"-e CLACK_SECRETS_KEY_FILE=$SECURE_CONTAINER_DIR/auth/secrets-key\"
+    fi
     sudo docker run -d \\
         --name clack \\
         --restart unless-stopped \\
         --memory \${CLACK_MEM_MB}m \\
         --memory-swap \${CLACK_MEM_MB}m \\
+        --cap-drop=ALL \\
+        --security-opt no-new-privileges \\
+        --pids-limit 4096 \\
+        --ulimit core=0 \\
         --env-file '$SECURE_HOST_DIR/auth/.env' \\
         -e CLACK_SECURE_DIR='$SECURE_CONTAINER_DIR' \\
+        \$KEY_FILE_ARG \\
         -p 127.0.0.1:${STATUS_PORT}:${STATUS_PORT} \\
         -v $DATA_MOUNT_POINT/data:$CONTAINER_DATA_DIR \\
         -v '$SECURE_HOST_DIR:$SECURE_CONTAINER_DIR' \\
@@ -575,7 +653,6 @@ if [ "$TESTER_ENABLED" = "true" ]; then
         | gce_ssh --command="
             set -e
             sudo mkdir -p '$REMOTE_DATA_DIR/tester/recordings' '$DATA_MOUNT_POINT/clack-playwright'
-            sudo chmod 777 '$REMOTE_DATA_DIR/tester/recordings'
             docker network create clack 2>/dev/null || true
             CFG='$DATA_MOUNT_POINT/clack-playwright/config.json'
             if [ \"\$(sudo sha256sum \"\$CFG\" 2>/dev/null | cut -d' ' -f1)\" = '$PW_HASH' ]; then
@@ -588,6 +665,11 @@ if [ "$TESTER_ENABLED" = "true" ]; then
             if [ '$REFRESH_SIDECARS' = true ] || ! docker image inspect \"\$IMG\" >/dev/null 2>&1; then
                 docker pull \"\$IMG\"; PULLED=1
             fi
+            # Recordings: owned by the Playwright image's user, group = the container
+            # user's gid (setgid, so new recordings keep it), closed to other users.
+            PW_UID=\$(docker run --rm --entrypoint id \"\$IMG\" -u)
+            sudo chown \"\$PW_UID:${CONTAINER_UID_GID#*:}\" '$REMOTE_DATA_DIR/tester/recordings'
+            sudo chmod 2770 '$REMOTE_DATA_DIR/tester/recordings'
             if [ \"\$CHANGED\" = 1 ] || [ \"\$PULLED\" = 1 ] || ! docker ps --format '{{.Names}}' | grep -qx clack-playwright; then
                 docker rm -f clack-playwright 2>/dev/null || true
                 docker run -d \\

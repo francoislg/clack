@@ -1,5 +1,6 @@
 import { type McpServerConfig, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { clackSession, type SandboxedOptions, type WarmSpare } from "./query.js";
+import { queryDataAccess } from "../agentSandbox/credentialGuard.js";
 import { spareKey, warmPool } from "./warmPool.js";
 import { isInteractiveTrigger } from "./builtinTopics.js";
 import type { ClaudeRunDriver, ClaudeRunHandle } from "./runHandle.js";
@@ -720,6 +721,7 @@ export async function askClaude(
     resumeSessionId: conversation.resumeId,
     ...(conversation.fork && { forkSession: true }),
     ...(spare && { spare }),
+    dataAccess: queryDataAccess(session.sessionId),
     onSessionId: (id) => {
       pendingSessionIdSave = saveConversationState(session.sessionId, conversation, {
         sdkSessionId: id,

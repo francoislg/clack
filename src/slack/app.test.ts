@@ -73,6 +73,7 @@ const mockRegisterFollowupHandler = vi.fn(() => {});
 const mockRegisterChangeActionHandler = vi.fn(() => {});
 const mockRegisterConfigUpdateActionHandler = vi.fn(() => {});
 const mockRegisterListItemsDeleteActionHandler = vi.fn(() => {});
+const mockRegisterConnectionActionButtonHandlers = vi.fn(() => {});
 const mockRegisterSkillActionHandler = vi.fn(() => {});
 const mockRegisterUserSkillsHomeActions = vi.fn(() => {});
 const mockRegisterWorkersHomeActions = vi.fn(() => {});
@@ -101,6 +102,7 @@ function makeDeps(): AppDeps {
     registerChangeActionHandler: mockRegisterChangeActionHandler,
     registerConfigUpdateActionHandler: mockRegisterConfigUpdateActionHandler,
     registerListItemsDeleteActionHandler: mockRegisterListItemsDeleteActionHandler,
+    registerConnectionActionButtonHandlers: mockRegisterConnectionActionButtonHandlers,
     registerSkillActionHandler: mockRegisterSkillActionHandler,
     registerUserSkillsHomeActions: mockRegisterUserSkillsHomeActions,
     registerWorkersHomeActions: mockRegisterWorkersHomeActions,
@@ -132,6 +134,7 @@ function resetAllMocks() {
   mockRegisterChangeActionHandler.mockClear();
   mockRegisterConfigUpdateActionHandler.mockClear();
   mockRegisterListItemsDeleteActionHandler.mockClear();
+  mockRegisterConnectionActionButtonHandlers.mockClear();
   mockRegisterChangeThreadActionHandlers.mockClear();
   mockRegisterDmActionHandlers.mockClear();
   mockRegisterWorkersHomeActions.mockClear();
@@ -190,6 +193,7 @@ describe("createSlackApp", () => {
     assert.equal(mockRegisterChangeActionHandler.mock.calls.length, 1);
     assert.equal(mockRegisterConfigUpdateActionHandler.mock.calls.length, 1);
     assert.equal(mockRegisterListItemsDeleteActionHandler.mock.calls.length, 1);
+    assert.equal(mockRegisterConnectionActionButtonHandlers.mock.calls.length, 1);
     assert.equal(mockRegisterChangeThreadActionHandlers.mock.calls.length, 1);
     assert.equal(mockRegisterDmActionHandlers.mock.calls.length, 1);
     assert.equal(mockRegisterWorkersHomeActions.mock.calls.length, 1);

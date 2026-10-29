@@ -7,6 +7,7 @@ import type * as PagingModule from "../../paging.js";
 import type { GmailMessage } from "../gmailSchema.js";
 import { CONTENT_GUIDANCE, UNTRUSTED_CONTENT } from "../emailView.js";
 import { createGetEmailTool } from "./getEmail.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   getMessage: vi.fn<typeof GmailApiModule.getMessage>(),
@@ -65,7 +66,7 @@ describe("get_email", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createGetEmailTool(sdk);
     mocks.getMessage.mockResolvedValue({ ok: true, value: MESSAGE });
     mocks.listLabels.mockResolvedValue({

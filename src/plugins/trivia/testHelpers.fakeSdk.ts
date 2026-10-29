@@ -132,9 +132,14 @@ export type FakeSdkFiles = {
   reservePath: Mock<ClackSdkFiles["reservePath"]>;
 };
 
-/** `ClackSdkConnections` with `fetch` observable; it refuses every request by default. */
+/**
+ * `ClackSdkConnections` with every member observable; `fetch` and `stageAction` refuse by
+ * default, `registerAction` records nothing.
+ */
 export type FakeSdkConnections = {
   fetch: Mock<ClackSdkConnections["fetch"]>;
+  registerAction: Mock<ClackSdkConnections["registerAction"]>;
+  stageAction: Mock<ClackSdkConnections["stageAction"]>;
 };
 
 /**
@@ -444,6 +449,11 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     ),
     connections: {
       fetch: vi.fn<ClackSdkConnections["fetch"]>(async () => ({
+        ok: false,
+        error: "connections are not available in the fake SDK",
+      })),
+      registerAction: vi.fn<ClackSdkConnections["registerAction"]>(),
+      stageAction: vi.fn<ClackSdkConnections["stageAction"]>(async () => ({
         ok: false,
         error: "connections are not available in the fake SDK",
       })),

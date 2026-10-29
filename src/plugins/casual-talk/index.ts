@@ -6,7 +6,7 @@ import { resolveFallbackTopics } from "./fallbackTopics.js";
 import { PERSONA_CONTENT } from "./persona.js";
 import { ENGAGEMENT_CONTENT } from "./engagement.js";
 import { en as casualTalkEn, fr as casualTalkFr } from "./i18n/strings.js";
-import { createSetConfigTool } from "./tools/setConfig.js";
+import { createGetConfigTool, createSetConfigTool } from "./tools/setConfig.js";
 import {
   createAddChannelTool,
   createRemoveChannelTool,
@@ -61,6 +61,7 @@ export const casualTalkPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   // `attach_integration("casual-talk:management")` to reveal them.
   const management = sdk.registerToolGroup("management", { description: MANAGEMENT_DESCRIPTION });
 
+  management.registerTool("admin", createGetConfigTool(sdk), "Reading casual-talk config");
   management.registerTool("admin", createSetConfigTool(sdk), "Replacing casual-talk config");
   management.registerTool("admin", createAddChannelTool(sdk), "Adding casual-talk channel — {id}");
   management.registerTool(

@@ -1,26 +1,31 @@
 /**
  * Worker-mode PreToolUse guard for the `Bash` tool.
  *
- * It denies raw `git push`, access to the docker control plane, and commands that
- * reference credentials: the credentials directory, the Claude config directory,
- * `/proc/{self,thread-self,<pid>}/…`, `/dev/fd`, any `.git/config`, and
- * environment dumps (`env`, `printenv`, `set` or `export` with no arguments, `export -p`,
- * `declare -p` / `declare -x` / `typeset -p` / `typeset -x`).
+ * It denies raw `git push`, access to the docker control plane, environment dumps,
+ * and commands that reference the credentials directory, the Claude config
+ * directory, Clack's data directory outside the run's allowed paths, `/proc/<pid>`
+ * paths, `/dev/fd`, or any `.git/config`. It matches command text and resolves path
+ * tokens against the command's cwd, through symlinks.
  *
- * This is a best-effort, defense-in-depth layer that matches command text. It
- * does not stop deliberate obfuscation: paths or commands built through shell
- * variables or other indirection, base64-decoded or `eval`ed commands,
- * interpreters reading files themselves (`node -e`, `python -c`, …), hardlinks or
- * symlinks to protected files, and `/proc/<pid>/root` or other paths it does not
- * recognize all get through. The isolation of the agent's environment and
- * filesystem is the real boundary.
+ * It is defense in depth. It does not withstand deliberate obfuscation,
+ * interpreters building paths at runtime (`node -e`, `python -c`), paths held in
+ * variables or run through `eval`, or hardlinks. The boundaries are the agent file
+ * hook, the stripped Bash environment and the scoped git credentials.
  */
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 import type {
   HookCallbackMatcher,
   HookInput,
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
+import {
+  canonicalizeSync,
+  defaultSyncContainmentDeps,
+  isWithinOrEqual,
+} from "../pathContainment.js";
+import { errorMessage } from "../errors.js";
+import { logger } from "../logger.js";
 
 const GIT_GLOBAL_FLAGS_WITH_ARG = new Set(["-C", "-c"]);
 
@@ -69,18 +74,22 @@ export function isDockerControlPlaneCommand(command: string): boolean {
   return DOCKER_CONTROL_PLANE_PATTERNS.some((pattern) => pattern.test(command));
 }
 
-/** Directories whose contents a worker Bash command must never reference. */
-export interface CredentialDirs {
-  /** The credentials directory (the secure dir holding `auth/`). */
+export interface BashGuardPaths {
   credentialsDir: string;
-  /** The Claude Code config directory (session transcripts, CLI credentials). */
   claudeConfigDir: string;
+  /** Clack's data directory; a path inside it is denied unless it is inside an allowed path. */
+  dataDir: string;
+  /** Paths inside `dataDir` the run may reference (its worktree, repositories/, default_configuration/, its own downloads folder). */
+  allowedDataPaths: string[];
 }
 
 const PATH_END = String.raw`(?![\w.-])`;
 const PATH_START = String.raw`(?<![\w.-])`;
 
 const PROC_PATTERN = new RegExp(String.raw`/proc/(?:self|thread-self|\d+)` + PATH_END);
+const PROC_GENERIC_PATTERN = new RegExp(
+  String.raw`/proc/[^/\s]+/(?:environ|cmdline|root|cwd|fd|mem)` + PATH_END,
+);
 const DEV_FD_PATTERN = new RegExp(String.raw`/dev/fd` + PATH_END);
 const GIT_CONFIG_PATTERN = /(?:^|[^\w-])\.git\/config(?![\w-])/;
 
@@ -99,10 +108,10 @@ function directoryForms(dir: string, home: string): string[] {
   return forms;
 }
 
-function directoryPatterns(dirs: CredentialDirs, home: string): RegExp[] {
+function directoryPatterns(paths: BashGuardPaths, home: string): RegExp[] {
   const forms = [
-    ...directoryForms(dirs.credentialsDir, home),
-    ...directoryForms(dirs.claudeConfigDir, home),
+    ...directoryForms(paths.credentialsDir, home),
+    ...directoryForms(paths.claudeConfigDir, home),
     "~/.claude",
     "$HOME/.claude",
     "${HOME}/.claude",
@@ -113,13 +122,35 @@ function directoryPatterns(dirs: CredentialDirs, home: string): RegExp[] {
 }
 
 const ENV_DUMP_SEGMENT_SPLIT = /&&|\|\||\$\(|[;|\n&(){}`]/;
+const QUOTES_AND_BACKSLASHES = /['"\\]/g;
+const WRAPPER_HEADS = new Set(["command", "builtin", "exec", "nohup", "xargs", "sudo"]);
 
 function isEnvDumpSegment(segment: string): boolean {
-  const tokens = segment.trim().split(/\s+/).filter(Boolean);
-  const raw = tokens[0];
+  const tokens = segment
+    .trim()
+    .split(/\s+/)
+    .map((token) => token.replace(QUOTES_AND_BACKSLASHES, ""))
+    .filter(Boolean);
+  let i = 0;
+  let skippedWrapper = false;
+  while (i < tokens.length && WRAPPER_HEADS.has(tokens[i])) {
+    skippedWrapper = true;
+    i++;
+    while (i < tokens.length && tokens[i].startsWith("-")) i++;
+  }
+  if (
+    skippedWrapper &&
+    tokens.slice(i).some((token) => {
+      const base = token.slice(token.lastIndexOf("/") + 1);
+      return base === "env" || base === "printenv";
+    })
+  ) {
+    return true;
+  }
+  const raw = tokens[i];
   if (raw === undefined) return false;
   const head = raw.slice(raw.lastIndexOf("/") + 1);
-  const args = tokens.slice(1);
+  const args = tokens.slice(i + 1);
   switch (head) {
     case "env":
     case "printenv":
@@ -138,9 +169,13 @@ function isEnvDumpSegment(segment: string): boolean {
 
 /**
  * Whether a shell command dumps the process environment. Each segment of a
- * pipeline, `&&` / `||` / `;` chain, or `$(…)` / backtick substitution is checked
- * for a head of `env`, `printenv`, `set` or `export` with no arguments, `export -p`, or
+ * pipeline, `&&` / `||` / `;` chain, or `$(…)` / backtick substitution is checked,
+ * with quotes and backslashes removed and leading wrappers (`command`, `builtin`,
+ * `exec`, `nohup`, `xargs`, `sudo`, each with its flags) skipped, for a head of
+ * `env`, `printenv`, `set` or `export` with no arguments, `export -p`, or
  * `declare -p` / `declare -x` / `typeset -p` / `typeset -x`, including absolute paths such as `/usr/bin/env`.
+ * After a wrapper, an `env` or `printenv` token anywhere in the segment counts, so a
+ * wrapper flag's argument (`sudo -u root env`, `xargs -n1 env`) cannot hide it.
  */
 export function isEnvDumpCommand(command: string): boolean {
   return command.split(ENV_DUMP_SEGMENT_SPLIT).some(isEnvDumpSegment);
@@ -149,17 +184,66 @@ export function isEnvDumpCommand(command: string): boolean {
 /**
  * Whether a shell command references credentials: the credentials directory or
  * the Claude config directory (absolute, `~/…`, or `$HOME/…` forms), a
- * `/proc/{self,thread-self,<pid>}` path, `/dev/fd`, or any `.git/config`.
+ * `/proc/{self,thread-self,<pid>}` path, a `/proc/<anything>/{environ,cmdline,root,cwd,fd,mem}`
+ * path, `/dev/fd`, or any `.git/config`.
  */
 export function isCredentialPathCommand(
   command: string,
-  dirs: CredentialDirs,
+  paths: BashGuardPaths,
   home: string = homedir(),
 ): boolean {
   if (PROC_PATTERN.test(command)) return true;
+  if (PROC_GENERIC_PATTERN.test(command)) return true;
   if (DEV_FD_PATTERN.test(command)) return true;
   if (GIT_CONFIG_PATTERN.test(command)) return true;
-  return directoryPatterns(dirs, home).some((pattern) => pattern.test(command));
+  return directoryPatterns(paths, home).some((pattern) => pattern.test(command));
+}
+
+const PATH_TOKEN_SPLIT = /[\s;&|()<>`=]+/;
+const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
+
+export interface DeniedPathTokenDeps {
+  realpath?: (p: string) => string;
+  home?: string;
+}
+
+/**
+ * The first path token of a shell command that resolves, against `cwd` and through
+ * symlinks, into the credentials directory, the Claude config directory, or Clack's data
+ * directory outside the run's allowed paths; null when there is none. A token is a path
+ * when it contains `/`, is `..`, or starts with `~`; a leading `~`, `$HOME` or `${HOME}`
+ * is expanded, and tokens still holding `$` and URLs are skipped.
+ */
+export function deniedPathToken(
+  command: string,
+  cwd: string,
+  paths: BashGuardPaths,
+  deps: DeniedPathTokenDeps = {},
+): string | null {
+  const realpathSync = deps.realpath ?? defaultSyncContainmentDeps.realpathSync;
+  const home = deps.home ?? homedir();
+  const canonical = (p: string): string => canonicalizeSync(p, { realpathSync });
+  const forms = (p: string): string[] => [resolve(p), canonical(p)];
+  const credentialRoots = [paths.credentialsDir, paths.claudeConfigDir].flatMap(forms);
+  const dataRoots = forms(paths.dataDir);
+  const allowedRoots = paths.allowedDataPaths.flatMap(forms);
+
+  const offending = (p: string): boolean => {
+    if (credentialRoots.some((root) => isWithinOrEqual(p, root))) return true;
+    if (!dataRoots.some((root) => isWithinOrEqual(p, root))) return false;
+    return !allowedRoots.some((root) => isWithinOrEqual(p, root));
+  };
+
+  for (const raw of command.split(PATH_TOKEN_SPLIT)) {
+    const token = raw.replace(QUOTES_AND_BACKSLASHES, "");
+    if (!token) continue;
+    if (!token.includes("/") && token !== ".." && !token.startsWith("~")) continue;
+    const expanded = token.replace(HOME_PREFIX, () => home);
+    if (expanded.includes("$") || expanded.includes("://")) continue;
+    const lexical = resolve(cwd, expanded);
+    if (offending(lexical) || offending(canonical(lexical))) return token;
+  }
+  return null;
 }
 
 function extractCommand(toolInput: unknown): string {
@@ -170,16 +254,23 @@ function extractCommand(toolInput: unknown): string {
   return "";
 }
 
+const CREDENTIAL_PATH_DENY_REASON =
+  "This command references credentials, Clack's runtime data outside this run's allowed folders, or the process environment (credentials or Claude config directory, data paths such as sessions/state/config, /proc/<pid>, /dev/fd, .git/config, or an environment dump), which is not allowed. Work only with the repository's source files and this run's own folders.";
+
 const workerBashGuards = new WeakSet<HookCallbackMatcher>();
 
 /**
  * PreToolUse hook matcher that denies any `Bash` command invoking `git push`
  * (steering the worker to the `git_push` tool, which enforces protected-branch
  * and force-with-lease rules), reaching the docker control plane, referencing
- * credentials, or dumping the environment. Registered on every worker SDK
+ * credentials or Clack's runtime data outside the run's allowed folders, or dumping
+ * the environment. Registered on every worker SDK
  * invocation.
  */
-export function buildWorkerBashGuardHook(dirs: CredentialDirs): HookCallbackMatcher {
+export function buildWorkerBashGuardHook(
+  paths: BashGuardPaths,
+  deps: DeniedPathTokenDeps = {},
+): HookCallbackMatcher {
   const matcher: HookCallbackMatcher = {
     matcher: "Bash",
     hooks: [
@@ -207,13 +298,24 @@ export function buildWorkerBashGuardHook(dirs: CredentialDirs): HookCallbackMatc
             },
           };
         }
-        if (isCredentialPathCommand(command, dirs) || isEnvDumpCommand(command)) {
+        let denied: boolean;
+        try {
+          denied =
+            isCredentialPathCommand(command, paths) ||
+            isEnvDumpCommand(command) ||
+            deniedPathToken(command, input.cwd, paths, deps) !== null;
+        } catch (error) {
+          logger.warn(
+            `Worker bash guard denied a command it could not check: ${errorMessage(error)}`,
+          );
+          denied = true;
+        }
+        if (denied) {
           return {
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              permissionDecisionReason:
-                "This command reads credentials or the process environment (credentials or Claude config directory, /proc/<pid>, /dev/fd, .git/config, or an environment dump), which is not allowed in worker mode. Work only with the repository's source files.",
+              permissionDecisionReason: CREDENTIAL_PATH_DENY_REASON,
             },
           };
         }

@@ -23,7 +23,7 @@ export interface MinimalGit {
 }
 
 export interface GitPushDeps {
-  getAuthenticatedCloneUrl: (repoUrl: string) => Promise<string>;
+  getAuthenticatedCloneUrl: (repoUrl: string, opts?: { scoped?: boolean }) => Promise<string>;
   appendExecutionLog: (branchName: string, message: string) => void;
   findRepoByName: (name: string, config: Config) => RepositoryConfig | undefined;
   simpleGit: (opts: { baseDir: string }) => MinimalGit;
@@ -78,7 +78,7 @@ export function createGitPushTool(ctx: WorkerToolContext, deps: GitPushDeps = de
           );
         }
 
-        const authenticatedUrl = await deps.getAuthenticatedCloneUrl(ctx.repoUrl);
+        const authenticatedUrl = await deps.getAuthenticatedCloneUrl(ctx.repoUrl, { scoped: true });
         const git = deps.simpleGit({ baseDir: ctx.worktreePath });
         await git.remote(["set-url", "origin", authenticatedUrl]);
 

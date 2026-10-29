@@ -1,12 +1,17 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import type { Octokit } from "@octokit/rest";
 import {
   createResolveReviewThreadTool,
+  defaultResolveReviewThreadDeps,
   type ResolveReviewThreadDeps,
 } from "./resolveReviewThread.js";
 import type { QueryToolContext } from "../types.js";
 import { parseToolResult } from "../testHelpers.js";
 import { stub } from "../../testStubs.js";
+import { getOctokit } from "../../github.js";
+
+vi.mock("../../github.js", () => ({ getOctokit: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -93,6 +98,33 @@ describe("resolveReviewThread tool", () => {
     const callArgs = graphqlMock.mock.calls[0]!;
     // First arg is the mutation string, second is the variables
     assert.equal(callArgs[1]!.threadId, "PRRT_xyz789");
+  });
+
+  it("passes no repository scope when built without a repo URL", async () => {
+    const graphqlMock = vi.fn<ResolveReviewThreadDeps["graphql"]>(async () => ({
+      resolveReviewThread: { thread: { id: "PRRT_1", isResolved: true } },
+    }));
+
+    await createResolveReviewThreadTool(makeCtx(), makeDeps({ graphql: graphqlMock })).handler(
+      { threadId: "PRRT_1" },
+      { sessionId: "test" },
+    );
+
+    assert.equal(graphqlMock.mock.calls[0]![2], undefined);
+  });
+
+  it("passes the repo URL it was built with to the GraphQL call", async () => {
+    const graphqlMock = vi.fn<ResolveReviewThreadDeps["graphql"]>(async () => ({
+      resolveReviewThread: { thread: { id: "PRRT_1", isResolved: true } },
+    }));
+
+    await createResolveReviewThreadTool(
+      makeCtx(),
+      makeDeps({ graphql: graphqlMock }),
+      "https://github.com/org/repo.git",
+    ).handler({ threadId: "PRRT_1" }, { sessionId: "test" });
+
+    assert.equal(graphqlMock.mock.calls[0]![2], "https://github.com/org/repo.git");
   });
 
   it("returns error when graphql throws", async () => {
@@ -185,5 +217,37 @@ describe("resolveReviewThread tool", () => {
     assert.ok(mutationStr.includes("resolveReviewThread"));
     assert.ok(mutationStr.includes("mutation"));
     assert.ok(mutationStr.includes("$threadId"));
+  });
+});
+
+describe("defaultResolveReviewThreadDeps.graphql", () => {
+  function programOctokit() {
+    vi.mocked(getOctokit).mockClear();
+    const graphql = vi.fn(async () => ({
+      resolveReviewThread: { thread: { id: "PRRT_1", isResolved: true } },
+    }));
+    vi.mocked(getOctokit).mockResolvedValue(stub<Octokit>({ graphql }));
+  }
+
+  it("uses a token scoped to the repo when given a repo URL", async () => {
+    programOctokit();
+
+    await defaultResolveReviewThreadDeps.graphql(
+      "q",
+      { threadId: "PRRT_1" },
+      "https://github.com/org/repo.git",
+    );
+
+    assert.deepEqual(vi.mocked(getOctokit).mock.calls, [
+      [{ repoUrl: "https://github.com/org/repo.git" }],
+    ]);
+  });
+
+  it("uses the installation token without a repo URL", async () => {
+    programOctokit();
+
+    await defaultResolveReviewThreadDeps.graphql("q", { threadId: "PRRT_1" });
+
+    assert.deepEqual(vi.mocked(getOctokit).mock.calls, [[undefined]]);
   });
 });

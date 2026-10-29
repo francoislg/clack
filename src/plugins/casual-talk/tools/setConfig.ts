@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
-import { casualTalkConfigSchema, saveConfig } from "../config.js";
+import { casualTalkConfigSchema, loadConfig, saveConfig } from "../config.js";
 import { errorResult, textResult } from "../../../plugins-sdk/sdk.js";
 
 const channelInputSchema = z.union([
@@ -18,6 +18,15 @@ const workHoursInputSchema = z.object({
   tz: z.string(),
   days: z.array(z.number().int()),
 });
+
+export function createGetConfigTool(sdk: ClackSdk) {
+  return tool(
+    "get_casual_talk_config",
+    "Read the casual-talk plugin's current config: enabled, channels (with prompt suggestions), work hours, expected rate, die, small-talk topics and fallback-topic setting.",
+    {},
+    async () => textResult(await loadConfig(sdk)),
+  );
+}
 
 export function createSetConfigTool(sdk: ClackSdk) {
   return tool(

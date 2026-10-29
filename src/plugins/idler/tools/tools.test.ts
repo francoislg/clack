@@ -461,7 +461,7 @@ describe("idler breaker signal", () => {
   });
 
   it("record_fire_outcome empty increments consecutiveEmpty", async () => {
-    const sdk = buildSdk(tempDir);
+    const sdk = buildSdk(tempDir, statefulMemory());
     await invoke(createRecordFireOutcomeTool(sdk), { outcome: "empty", asyncKey: undefined });
     const state = await loadBreakerState(sdk);
     assert.equal(state.consecutiveEmpty, 1);

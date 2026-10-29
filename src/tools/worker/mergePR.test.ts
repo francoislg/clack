@@ -16,7 +16,7 @@ function makeDeps() {
   const mockGetSession = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({
     activeChange: { prUrl: "https://github.com/org/my-repo/pull/42" },
   }));
-  const mockGetOctokit = vi.fn<() => Promise<unknown>>(async () => ({
+  const mockGetOctokit = vi.fn<(scope?: { repoUrl: string }) => Promise<unknown>>(async () => ({
     pulls: { merge: vi.fn(async () => ({})) },
     git: { deleteRef: vi.fn(async () => ({})) },
   }));
@@ -132,6 +132,9 @@ describe("mergePR tool", () => {
     assert.equal(mergeArgs[0].repo, "my-repo");
     assert.equal(mergeArgs[0].pull_number, 42);
     assert.equal(mergeArgs[0].merge_method, "squash");
+    assert.deepEqual(mockGetOctokit.mock.calls, [
+      [{ repoUrl: "https://github.com/org/my-repo.git" }],
+    ]);
 
     // Verify cleanup was called
     assert.equal(mockCleanupAfterPRAction.mock.calls.length, 1);

@@ -1,7 +1,15 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { getClaudeConfigDir, getRepositoriesDir } from "./config.js";
+import {
+  getBackupsDir,
+  getClaudeConfigDir,
+  getDataDir,
+  getRepositoriesDir,
+  getSessionsDir,
+  getStateDir,
+  getWorktreeSessionsDir,
+} from "./config.js";
 import { errorMessage } from "./errors.js";
 import { logger } from "./logger.js";
 import { canonicalizeSync, isWithinOrEqual } from "./pathContainment.js";
@@ -17,6 +25,12 @@ export interface StdioServerSpec {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
+}
+
+/** The parts of a remote MCP server that can name a path. */
+export interface RemoteServerSpec {
+  url: string;
+  headers?: Record<string, string>;
 }
 
 export type CredentialCheckResult = { refused: false } | { refused: true; reason: string };
@@ -45,12 +59,20 @@ export const defaultCredentialCheckDeps: CredentialCheckDeps = {
   env: process.env,
 };
 
-/** The credentials directory, the Claude config directory and the repositories directory. */
+/**
+ * The credentials, Claude config and repositories directories, and the runtime data
+ * directories that hold sessions, state, backups and plugin data.
+ */
 export function getProtectedRoots(): ProtectedRoot[] {
   return [
     { label: "credentials directory", path: getSecureDirSync() },
     { label: "Claude config directory", path: getClaudeConfigDir() },
     { label: "repositories directory", path: getRepositoriesDir() },
+    { label: "sessions directory", path: getSessionsDir() },
+    { label: "worktree sessions directory", path: getWorktreeSessionsDir() },
+    { label: "state directory", path: getStateDir() },
+    { label: "backups directory", path: getBackupsDir() },
+    { label: "plugin data directory", path: join(getDataDir(), "plugins") },
   ];
 }
 
@@ -108,6 +130,64 @@ function envPath(value: string): string | null {
   return value.startsWith("~") || value.startsWith(".") || value.includes("/") ? value : null;
 }
 
+const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/\S*/gi;
+const FRAGMENT_SEPARATORS = /[\s=,:;'"`()[\]{}<>|]+/;
+
+/**
+ * The path-like pieces embedded in `value` (inline code, `-v src:dst`, `--mount src=...`):
+ * the pieces between separators that start with `/`, `~` or `.`, never `.`/`..` alone and
+ * never anything inside a URL.
+ */
+function pathFragments(value: string): string[] {
+  return value
+    .replace(URL_PATTERN, " ")
+    .split(FRAGMENT_SEPARATORS)
+    .filter(
+      (piece) =>
+        piece !== "" &&
+        piece !== "." &&
+        piece !== ".." &&
+        (piece.startsWith("/") || piece.startsWith("~") || piece.startsWith(".")),
+    );
+}
+
+function canonicalRoots(
+  protectedRoots: readonly ProtectedRoot[],
+  deps: CredentialCheckDeps,
+): ProtectedRoot[] {
+  return protectedRoots.map((root) => ({
+    label: root.label,
+    path: canonicalizeAgainstCwd(expand(root.path, deps), deps),
+  }));
+}
+
+/**
+ * Refusal for the first fragment of `value` that is or lies inside a canonical root. The
+ * "contains" relation is not checked: a relative fragment like `./x` resolves under the cwd,
+ * which may itself contain a root.
+ */
+function fragmentRefusal(
+  what: string,
+  value: string,
+  roots: readonly ProtectedRoot[],
+  deps: CredentialCheckDeps,
+  skip: string | null = null,
+): CredentialCheckResult | null {
+  for (const fragment of pathFragments(value)) {
+    if (fragment === skip) continue;
+    const canonical = canonicalizeAgainstCwd(expand(fragment, deps), deps);
+    for (const root of roots) {
+      if (!isWithinOrEqual(canonical, root.path)) continue;
+      const relation = canonical === root.path ? "is" : "is inside";
+      return {
+        refused: true,
+        reason: `${what} names ${canonical}, which ${relation} the ${root.label} (${root.path})`,
+      };
+    }
+  }
+  return null;
+}
+
 /**
  * Refuse a stdio MCP server whose command or an arg names a path that is, contains, or lies
  * inside a protected root, or whose env value resolves to such a directory. An env value that
@@ -118,10 +198,7 @@ export function checkStdioServer(
   protectedRoots: readonly ProtectedRoot[],
   deps: CredentialCheckDeps = defaultCredentialCheckDeps,
 ): CredentialCheckResult {
-  const roots = protectedRoots.map((root) => ({
-    label: root.label,
-    path: canonicalizeAgainstCwd(expand(root.path, deps), deps),
-  }));
+  const roots = canonicalRoots(protectedRoots, deps);
 
   const refusal = (what: string, raw: string, canonical: string): CredentialCheckResult | null => {
     for (const root of roots) {
@@ -144,9 +221,12 @@ export function checkStdioServer(
 
   for (const arg of server.args ?? []) {
     const path = argPath(arg);
-    if (!path) continue;
-    const found = refusal("arg", arg, canonicalizeAgainstCwd(expand(path, deps), deps));
-    if (found) return found;
+    if (path) {
+      const found = refusal("arg", arg, canonicalizeAgainstCwd(expand(path, deps), deps));
+      if (found) return found;
+    }
+    const embedded = fragmentRefusal(`arg "${arg}"`, arg, roots, deps, path);
+    if (embedded) return embedded;
   }
 
   for (const [key, value] of Object.entries(server.env ?? {})) {
@@ -170,8 +250,48 @@ export function checkStdioServerSafely(
   getRoots: () => readonly ProtectedRoot[],
   deps: CredentialCheckDeps = defaultCredentialCheckDeps,
 ): CredentialCheckResult {
+  return runSafely(checkStdioServer, server, getRoots, deps);
+}
+
+/** Refuse a remote MCP server whose header value names a path in or at a protected root. */
+export function checkRemoteServer(
+  server: RemoteServerSpec,
+  protectedRoots: readonly ProtectedRoot[],
+  deps: CredentialCheckDeps = defaultCredentialCheckDeps,
+): CredentialCheckResult {
+  const roots = canonicalRoots(protectedRoots, deps);
+  for (const [name, value] of Object.entries(server.headers ?? {})) {
+    const found = fragmentRefusal(`header ${name}`, value, roots, deps);
+    if (found) return found;
+  }
+  return { refused: false };
+}
+
+/**
+ * `checkRemoteServer` against the roots `getRoots` returns, where anything thrown refuses
+ * the server with the error as the reason.
+ */
+export function checkRemoteServerSafely(
+  server: RemoteServerSpec,
+  getRoots: () => readonly ProtectedRoot[],
+  deps: CredentialCheckDeps = defaultCredentialCheckDeps,
+): CredentialCheckResult {
+  return runSafely(checkRemoteServer, server, getRoots, deps);
+}
+
+/** Run `check` against the roots `getRoots` returns, refusing the server on anything thrown. */
+function runSafely<S>(
+  check: (
+    server: S,
+    protectedRoots: readonly ProtectedRoot[],
+    deps: CredentialCheckDeps,
+  ) => CredentialCheckResult,
+  server: S,
+  getRoots: () => readonly ProtectedRoot[],
+  deps: CredentialCheckDeps,
+): CredentialCheckResult {
   try {
-    return checkStdioServer(server, getRoots(), deps);
+    return check(server, getRoots(), deps);
   } catch (error) {
     return {
       refused: true,
@@ -206,15 +326,17 @@ export function reportRefusedMcpServer(
   });
 }
 
-/** What the MCP registry loader uses to vet and report stdio servers. */
+/** What the MCP registry loader uses to vet and report stdio and remote servers. */
 export interface McpCredentialGuard {
   check: (server: StdioServerSpec) => CredentialCheckResult;
+  checkRemote: (server: RemoteServerSpec) => CredentialCheckResult;
   report: (name: string, reason: string) => void;
   flushNotices: () => Promise<void>;
 }
 
 export const defaultMcpCredentialGuard: McpCredentialGuard = {
   check: (server) => checkStdioServerSafely(server, () => getProtectedRoots()),
+  checkRemote: (server) => checkRemoteServerSafely(server, () => getProtectedRoots()),
   report: (name, reason) => reportRefusedMcpServer(name, reason),
   flushNotices: () => flushOwnerNotices(),
 };

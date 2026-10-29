@@ -12,14 +12,19 @@ interface ResolveThreadResult {
 }
 
 export interface ResolveReviewThreadDeps {
-  graphql: (query: string, variables: { threadId: string }) => Promise<ResolveThreadResult>;
+  graphql: (
+    query: string,
+    variables: { threadId: string },
+    repoUrl?: string,
+  ) => Promise<ResolveThreadResult>;
 }
 
 async function defaultGraphql(
   query: string,
   variables: { threadId: string },
+  repoUrl?: string,
 ): Promise<ResolveThreadResult> {
-  const octokit = await getOctokit();
+  const octokit = await getOctokit(repoUrl ? { repoUrl } : undefined);
   return octokit.graphql<ResolveThreadResult>(query, variables);
 }
 
@@ -30,6 +35,7 @@ export const defaultResolveReviewThreadDeps: ResolveReviewThreadDeps = {
 export function createResolveReviewThreadTool(
   _ctx: QueryToolContext | WorkerToolContext,
   deps: ResolveReviewThreadDeps = defaultResolveReviewThreadDeps,
+  repoUrl?: string,
 ) {
   return tool(
     "resolve_review_thread",
@@ -46,6 +52,7 @@ export function createResolveReviewThreadTool(
             }
           }`,
           { threadId: args.threadId },
+          repoUrl,
         );
 
         return textResult({

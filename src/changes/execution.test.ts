@@ -1,22 +1,68 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { UUID } from "node:crypto";
-import { runClaude, type RunClaudeDeps } from "./execution.js";
-import { getWorkerSettingsPath, type Config } from "../config.js";
-import type { ClackSessionRun, ClackSessionParams } from "../claude/query.js";
+import {
+  runClaude,
+  runClaudeInWorktree,
+  runWorktreeInstall,
+  runWorktreeSetup,
+  type RunClaudeDeps,
+} from "./execution.js";
+import {
+  findRepoByName,
+  getConfig,
+  getConfigurationDir,
+  getDataDir,
+  getWorkerSettingsPath,
+  type Config,
+  type RepositoryConfig,
+} from "../config.js";
+import { setAuthenticatedRemote } from "../repositories.js";
+import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
+import { clackSession, type ClackSessionRun, type ClackSessionParams } from "../claude/query.js";
+import { resolveInstructionFile } from "../instructions.js";
 import { createRunHandle } from "../claude/runHandle.js";
 import { buildWorkerBashGuardHook } from "./workerBashGuard.js";
 
-vi.mock("node:fs", async (importActual) => ({
-  ...(await importActual<typeof import("node:fs")>()),
-  existsSync: vi.fn(),
-}));
+vi.mock("node:fs", async (importActual) => {
+  const actual = await importActual<typeof import("node:fs")>();
+  return { ...actual, existsSync: vi.fn(), readFileSync: vi.fn(actual.readFileSync) };
+});
 vi.mock("../secureDir.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../secureDir.js")>()),
   getSecureDirSync: () => "/secure",
 }));
+vi.mock("../config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config.js")>();
+  return {
+    ...actual,
+    getConfig: vi.fn(actual.getConfig),
+    findRepoByName: vi.fn(actual.findRepoByName),
+  };
+});
+vi.mock("../repositories.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../repositories.js")>()),
+  setAuthenticatedRemote: vi.fn(async () => {}),
+}));
+vi.mock("../claude/query.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../claude/query.js")>()),
+  clackSession: vi.fn(),
+}));
+vi.mock("../instructions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../instructions.js")>()),
+  resolveInstructionFile: vi.fn(() => null),
+}));
+vi.mock("../skillPlugins.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../skillPlugins.js")>()),
+  discoverEagerSkillPlugins: vi.fn(() => []),
+}));
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
+  return { ...actual, workerDataAccess: vi.fn(actual.workerDataAccess) };
+});
 vi.mock("./workerBashGuard.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./workerBashGuard.js")>()),
   buildWorkerBashGuardHook: vi.fn(),
@@ -25,6 +71,13 @@ vi.mock("./workerBashGuard.js", async (importOriginal) => ({
 // ============================================================================
 // Helpers
 // ============================================================================
+
+const ACCESS: DataAccess = {
+  readable: ["/data/repositories", "/data/worktrees/r/w"],
+  readableFiles: ["/data/cache/files"],
+  writable: ["/data/worktrees/r/w", "/tmp"],
+  confineWrites: true,
+};
 
 function makeConfig(overrides: Partial<Config> = {}): Config {
   return {
@@ -87,6 +140,7 @@ describe("runClaude — timeout abort", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       // 0 minutes → setTimeout fires with 0ms delay, run.stop("timeout") aborts the
       // driver's internal controller, which is what the hanging iterator listens on.
       timeout: 0,
@@ -108,6 +162,7 @@ describe("runClaude — timeout abort", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       timeout: 60,
       abortController: ac,
       _deps: deps,
@@ -134,6 +189,7 @@ describe("runClaude — timeout abort", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -194,6 +250,7 @@ describe("runClaude — usage capture", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -239,6 +296,7 @@ describe("runClaude — worker settings forwarding", () => {
       cwd: "/some/worktree/path",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -256,6 +314,7 @@ describe("runClaude — worker settings forwarding", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -272,6 +331,7 @@ describe("runClaude — worker settings forwarding", () => {
         cwd: "/tmp",
         tools: [],
         toolRedactions: new Map(),
+        dataAccess: ACCESS,
         _deps: deps,
       });
 
@@ -288,10 +348,37 @@ describe("runClaude — worker settings forwarding", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
     assert.equal(vi.mocked(buildWorkerBashGuardHook).mock.calls[0]?.[0].credentialsDir, "/secure");
+  });
+
+  it("gives the run its data access and the bash guard its allowed data paths", async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    const clackSession = vi.fn((_params: ClackSessionParams) =>
+      makeRunFromMessages([resultSuccessWithUsage("ok", {} as SDKResultSuccess["usage"])]),
+    );
+
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      dataAccess: ACCESS,
+      _deps: { getConfig: vi.fn(() => makeConfig()), clackSession },
+    });
+
+    assert.equal(clackSession.mock.calls[0]![0].dataAccess, ACCESS);
+    const paths = vi.mocked(buildWorkerBashGuardHook).mock.lastCall?.[0];
+    assert.equal(paths?.dataDir, getDataDir());
+    assert.deepEqual(paths?.allowedDataPaths, [
+      "/data/repositories",
+      "/data/worktrees/r/w",
+      "/data/cache/files",
+      "/tmp",
+    ]);
   });
 
   it("passes only the git identity as env extras, never the process environment", async () => {
@@ -303,6 +390,7 @@ describe("runClaude — worker settings forwarding", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -343,6 +431,7 @@ describe("runClaude — model selection", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -359,6 +448,7 @@ describe("runClaude — model selection", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -373,6 +463,7 @@ describe("runClaude — model selection", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
@@ -387,9 +478,98 @@ describe("runClaude — model selection", () => {
       cwd: "/tmp",
       tools: [],
       toolRedactions: new Map(),
+      dataAccess: ACCESS,
       _deps: deps,
     });
 
     assert.ok(!("preAttachedTopics" in (getOptions() ?? {})));
+  });
+});
+
+// ============================================================================
+// runClaudeInWorktree — scoped remote
+// ============================================================================
+
+describe("runClaudeInWorktree — scoped remote", () => {
+  const REPO: RepositoryConfig = {
+    name: "my-repo",
+    url: "https://github.com/acme/my-repo.git",
+    description: "",
+  };
+
+  let config: Config;
+
+  beforeEach(() => {
+    config = makeConfig({ repositories: [REPO] });
+    vi.mocked(getConfig).mockReturnValue(config);
+    vi.mocked(setAuthenticatedRemote).mockReset().mockResolvedValue(undefined);
+  });
+
+  function runInWorktree(): ReturnType<typeof runClaudeInWorktree> {
+    return runClaudeInWorktree("my-repo", {
+      // An empty prompt makes runClaude return before it starts a session.
+      prompt: "",
+      cwd: "/data/worktrees/my-repo/w",
+      tools: [],
+      toolRedactions: new Map(),
+      dataAccess: ACCESS,
+      _deps: makeHangingDeps(),
+    });
+  }
+
+  it("refreshes the worktree remote with a scoped token when the repo is found", async () => {
+    vi.mocked(findRepoByName).mockReturnValue(REPO);
+
+    await runInWorktree();
+
+    expect(findRepoByName).toHaveBeenCalledWith("my-repo", config);
+    expect(setAuthenticatedRemote).toHaveBeenCalledWith("/data/worktrees/my-repo/w", REPO.url, {
+      scoped: true,
+    });
+  });
+
+  it("does not touch the remote when the repo is not found", async () => {
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+
+    await runInWorktree();
+
+    expect(setAuthenticatedRemote).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================================
+// runWorktreeSetup / runWorktreeInstall — data access
+// ============================================================================
+
+describe("worktree setup and install runs — data access", () => {
+  const WORKTREE = "/data/worktrees/my-repo/w";
+
+  beforeEach(() => {
+    vi.mocked(getConfig).mockReturnValue(makeConfig());
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+    vi.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(resolveInstructionFile).mockReturnValue("/instructions/steps.md");
+    vi.mocked(readFileSync).mockReturnValue("run the steps");
+    vi.mocked(workerDataAccess).mockReturnValue(ACCESS);
+    vi.mocked(clackSession).mockImplementation(() =>
+      makeRunFromMessages([resultSuccessWithUsage("ok", {} as SDKResultSuccess["usage"])]),
+    );
+  });
+
+  it("runs the setup with the worker data access, the repo's configuration folder readable", async () => {
+    await runWorktreeSetup("my-repo", WORKTREE);
+
+    expect(workerDataAccess).toHaveBeenCalledWith({
+      worktreePath: WORKTREE,
+      extraReadable: [join(getConfigurationDir(), "my-repo")],
+    });
+    expect(clackSession).toHaveBeenCalledWith(expect.objectContaining({ dataAccess: ACCESS }));
+  });
+
+  it("runs the install with the worker data access for the worktree", async () => {
+    await runWorktreeInstall("my-repo", WORKTREE);
+
+    expect(workerDataAccess).toHaveBeenCalledWith({ worktreePath: WORKTREE });
+    expect(clackSession).toHaveBeenCalledWith(expect.objectContaining({ dataAccess: ACCESS }));
   });
 });

@@ -4,6 +4,7 @@ import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
 import type * as CalendarApiModule from "../calendarApi.js";
 import type * as EventViewModule from "../eventView.js";
 import { createGetEventTool } from "./getEvent.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   getEvent: vi.fn<typeof CalendarApiModule.getEvent>(),
@@ -28,7 +29,7 @@ describe("get_event", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createGetEventTool(sdk);
     mocks.getEvent.mockResolvedValue({ ok: true, value: { id: "evt", summary: "Sync" } });
     mocks.toEventView.mockReturnValue({ id: "evt", title: "Sync", allDay: false, attendees: [] });

@@ -6,6 +6,7 @@ import { googleStatusError } from "../googleApi.js";
 import type * as DriveQueryModule from "./driveQuery.js";
 import type * as DriveFileTypesModule from "./driveFileTypes.js";
 import { createSearchDriveTool } from "./searchDrive.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   buildDriveQuery: vi.fn<typeof DriveQueryModule.buildDriveQuery>(),
@@ -59,7 +60,7 @@ describe("search_drive", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    tool = createSearchDriveTool({ connections: { fetch } });
+    tool = createSearchDriveTool({ connections: createFakeConnections(fetch) });
     mocks.buildDriveQuery.mockReturnValue({
       ok: true,
       value: { q: "built-q", orderBy: "modifiedTime desc", notes: [] },

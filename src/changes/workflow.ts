@@ -62,6 +62,7 @@ import {
 import { getUserRecord } from "../userRegistry.js";
 import { getOwnerUserId, sendOwnerDm } from "../slack/ownerDm.js";
 import { buildClackTools } from "../tools/server.js";
+import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { fetchPRReviewContext } from "./pr.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
 import type { StreamEvent } from "../streaming/types.js";
@@ -92,6 +93,7 @@ interface RunClaudeInWorktreeOptions {
   resumeSessionId?: string;
   onSessionId?: (id: string) => void;
   toolRedactions: ReadonlyMap<string, ToolRedaction>;
+  dataAccess: DataAccess;
 }
 
 export interface WorkflowDeps {
@@ -982,6 +984,10 @@ export async function handleFollowUp(
   const workerTools = deps.buildClackTools(workerCtx);
 
   const changesInstructions = deps.resolveChangesInstructions(activeChange.repo);
+  const workerAccess = workerDataAccess({
+    worktreePath: worktree.worktreePath,
+    sessionId: session.sessionId,
+  });
 
   try {
     switch (command) {
@@ -1008,6 +1014,7 @@ export async function handleFollowUp(
           branchName: activeChange.branch,
           mcpServers: { clack: workerTools.mcpServer },
           toolRedactions: workerTools.toolRedactions,
+          dataAccess: workerAccess,
           onEvent,
           abortController,
           onHandle: captureHandle,
@@ -1110,6 +1117,7 @@ The instructions above were generated from the user's full Slack thread context 
           cwd: worktree.worktreePath,
           tools: ["ToolSearch"],
           toolRedactions: workerTools.toolRedactions,
+          dataAccess: workerAccess,
           allowedTools: [],
           disallowedTools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task"],
           timeout: 2,
@@ -1154,6 +1162,7 @@ The instructions above were generated from the user's full Slack thread context 
           cwd: worktree.worktreePath,
           tools: ["ToolSearch"],
           toolRedactions: workerTools.toolRedactions,
+          dataAccess: workerAccess,
           allowedTools: [],
           disallowedTools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task"],
           timeout: 2,

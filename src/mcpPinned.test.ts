@@ -46,7 +46,12 @@ function makeDeps(): McpDeps {
     readFileSync: mockReadFileSync,
     execSync: mockExecSync,
     getInstallationToken: mockGetInstallationToken,
-    credentialGuard: { check: mockGuardCheck, report: vi.fn(), flushNotices: mockGuardFlush },
+    credentialGuard: {
+      check: mockGuardCheck,
+      checkRemote: vi.fn<McpCredentialGuard["checkRemote"]>(() => ({ refused: false })),
+      report: vi.fn(),
+      flushNotices: mockGuardFlush,
+    },
   };
 }
 

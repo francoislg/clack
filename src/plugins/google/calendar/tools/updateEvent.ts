@@ -1,15 +1,19 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { textResult, errorResult, type ClackSdk } from "../../../../plugins-sdk/sdk.js";
+import { errorResult, type ClackSdk } from "../../../../plugins-sdk/sdk.js";
 import { resolveAttendees } from "../attendees.js";
-import { patchEvent, type EventInput } from "../calendarApi.js";
+import { updateEventSummary } from "../actionSummary.js";
+import { UPDATE_EVENT_ACTION, stageCalendarAction, type UpdateEventPayload } from "../actions.js";
+import { getEvent, type EventInput } from "../calendarApi.js";
 import { sendUpdatesFor, toEventTimes } from "../eventInput.js";
-import { toEventView } from "../eventView.js";
 
-export function createUpdateEventTool(sdk: Pick<ClackSdk, "connections" | "getSlackClient">) {
+export function createUpdateEventTool(
+  sdk: Pick<ClackSdk, "connections" | "getSlackClient" | "t">,
+  workspaceDomain: string,
+) {
   return tool(
     "update_event",
-    "Change an event of the requester's Google Calendar: only the fields given change; attendees, when given, replace the whole list. Give start and end together. Google emails the attendees about the change only when notify is true: set it only when the user asks to send updates; the result's guestsNotified says whether Google was asked to email the guests.",
+    "Propose a change to an event of the requester's Google Calendar. Nothing is written on this call: the requester gets a Confirm/Cancel prompt and the event changes only when they confirm. Only the fields given change; attendees, when given, replace the whole list. Give start and end together. Google emails the attendees about the change only when notify is true: set it only when the user asks to send updates; the confirmation says whether guests were notified.",
     {
       eventId: z.string().min(1).max(1024).describe("Event id."),
       calendar: z.string().max(300).optional().describe("Calendar id (default primary)."),
@@ -58,19 +62,27 @@ export function createUpdateEventTool(sdk: Pick<ClackSdk, "connections" | "getSl
       if (args.title !== undefined) patch.summary = args.title;
       if (args.description !== undefined) patch.description = args.description;
       if (args.location !== undefined) patch.location = args.location;
-      const updated = await patchEvent(
+      const calendar = args.calendar ?? "primary";
+      const current = await getEvent(sdk, ctx, calendar, args.eventId);
+      if (!current.ok) return errorResult(current.error);
+      const payload: UpdateEventPayload = {
+        calendar,
+        eventId: args.eventId,
+        patch,
+        sendUpdates: sendUpdatesFor(args.notify),
+      };
+      const summary = updateEventSummary(sdk.t, workspaceDomain, {
+        calendar,
+        current: current.value,
+        patch,
+        notify: args.notify === true,
+      });
+      return stageCalendarAction(
         sdk,
         ctx,
-        args.calendar ?? "primary",
-        args.eventId,
-        patch,
-        sendUpdatesFor(args.notify),
+        { key: UPDATE_EVENT_ACTION, payload, summary },
+        "changed",
       );
-      if (!updated.ok) return errorResult(updated.error);
-      return textResult({
-        event: toEventView(updated.value),
-        guestsNotified: args.notify === true && (updated.value.attendees ?? []).length > 0,
-      });
     },
   );
 }

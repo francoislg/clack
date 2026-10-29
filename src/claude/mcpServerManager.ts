@@ -53,6 +53,15 @@ export interface AttachFailure {
 
 export type AttachResult = AttachSuccess | AttachFailure;
 
+/** The requester grant a connection-bound server acts with, and how to re-check it. */
+export interface ConnectionServerBinding {
+  userId: string;
+  provider: string;
+  isUsable: () => Promise<boolean>;
+  /** Subscribe to grant changes; returns the unsubscribe. */
+  subscribe: (listener: (userId: string, provider: string) => void) => () => void;
+}
+
 const RUN_ENDED: AttachFailure = { ok: false, error: "the run has ended", retryable: false };
 
 type ServerStatus = McpServerStatus["status"];
@@ -135,6 +144,8 @@ export class McpServerManager {
   private unavailableGroups = new Set<string>();
   /** One pending token refresh per connection-bound server. */
   private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** One grant-changed subscription per connection-bound server attached with a binding. */
+  private grantSubscriptions = new Map<string, () => void>();
   /** Set by `dispose()`; a refresh that fires afterwards does nothing. */
   private disposed = false;
 
@@ -449,6 +460,7 @@ export class McpServerManager {
   async attachConnectionServer(
     name: string,
     getConfig: () => Promise<ConnectionServerConfig>,
+    binding?: ConnectionServerBinding,
   ): Promise<AttachResult> {
     if (this.disposed) return RUN_ENDED;
     const built = await this.buildConnectionConfig(getConfig);
@@ -462,8 +474,45 @@ export class McpServerManager {
     if (result.alreadyLive && !this.isInSessionStart(name)) {
       sent = await this.queueRefreshedSend(name, this.resolveConfig(built.config));
     }
-    this.armRefresh(name, getConfig, sent ? built.expiresAt : null);
+    this.armRefresh(name, getConfig, sent ? built.expiresAt : null, binding);
+    this.unsubscribeGrant(name);
+    if (binding) this.subscribeGrant(name, binding);
     return result;
+  }
+
+  /** Re-check `binding` whenever its grant changes, and drop `name` once it isn't usable. */
+  private subscribeGrant(name: string, binding: ConnectionServerBinding): void {
+    const unsubscribe = binding.subscribe((userId, provider) => {
+      if (userId !== binding.userId || provider !== binding.provider) return;
+      void this.dropIfUnusable(name, binding);
+    });
+    this.grantSubscriptions.set(name, unsubscribe);
+  }
+
+  private unsubscribeGrant(name: string): void {
+    this.grantSubscriptions.get(name)?.();
+    this.grantSubscriptions.delete(name);
+  }
+
+  private async isBindingUsable(name: string, binding: ConnectionServerBinding): Promise<boolean> {
+    try {
+      return await binding.isUsable();
+    } catch (error) {
+      logger.warn(
+        `Connection check for MCP server '${name}' failed; treating it as unusable: ${scrub(errorMessage(error))}`,
+      );
+      return false;
+    }
+  }
+
+  /** Drop `name` when `binding` is no longer usable; true when it dropped it. */
+  private async dropIfUnusable(name: string, binding: ConnectionServerBinding): Promise<boolean> {
+    if (this.disposed || !(name in this.attached)) return false;
+    if (await this.isBindingUsable(name, binding)) return false;
+    if (this.disposed) return true;
+    await this.dropServers([name]);
+    logger.info(`Detached MCP server '${name}': the requester's connection is no longer usable`);
+    return true;
   }
 
   /**
@@ -481,6 +530,7 @@ export class McpServerManager {
       const timer = this.refreshTimers.get(name);
       if (timer) clearTimeout(timer);
       this.refreshTimers.delete(name);
+      this.unsubscribeGrant(name);
       delete this.attached[name];
     }
     const fn = this.setMcpServersFn;
@@ -505,6 +555,8 @@ export class McpServerManager {
     this.disposed = true;
     for (const timer of this.refreshTimers.values()) clearTimeout(timer);
     this.refreshTimers.clear();
+    for (const unsubscribe of this.grantSubscriptions.values()) unsubscribe();
+    this.grantSubscriptions.clear();
   }
 
   private async buildConnectionConfig(
@@ -521,6 +573,7 @@ export class McpServerManager {
     name: string,
     getConfig: () => Promise<ConnectionServerConfig>,
     expiresAt: number | null,
+    binding: ConnectionServerBinding | undefined,
   ): void {
     if (this.disposed) return;
     const existing = this.refreshTimers.get(name);
@@ -535,7 +588,7 @@ export class McpServerManager {
           );
     const timer = setTimeout(() => {
       this.refreshTimers.delete(name);
-      void this.refreshConnectionServer(name, getConfig);
+      void this.refreshConnectionServer(name, getConfig, binding);
     }, delay);
     this.refreshTimers.set(name, timer);
   }
@@ -544,11 +597,15 @@ export class McpServerManager {
   private async refreshConnectionServer(
     name: string,
     getConfig: () => Promise<ConnectionServerConfig>,
+    binding: ConnectionServerBinding | undefined,
   ): Promise<void> {
+    if (this.disposed) return;
+    if (binding && (await this.dropIfUnusable(name, binding))) return;
     if (this.disposed) return;
     const built = await this.buildConnectionConfig(getConfig);
     if (this.disposed) return;
     if (!built.ok) {
+      if (binding && (await this.dropIfUnusable(name, binding))) return;
       logger.warn(
         `Token refresh for MCP server '${name}' failed; keeping its current config: ${scrub(built.error)}`,
       );
@@ -557,7 +614,7 @@ export class McpServerManager {
     const sent = await this.queueRefreshedSend(name, this.resolveConfig(built.config));
     // Dropped while the refresh ran: it stays dropped.
     if (!(name in this.attached)) return;
-    this.armRefresh(name, getConfig, sent ? built.expiresAt : null);
+    this.armRefresh(name, getConfig, sent ? built.expiresAt : null, binding);
   }
 
   /** Run `sendRefreshed` on the attach queue so it never interleaves with an attach. */

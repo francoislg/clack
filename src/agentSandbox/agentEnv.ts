@@ -1,3 +1,11 @@
+import type {
+  HookCallbackMatcher,
+  HookInput,
+  HookJSONOutput,
+} from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { logger } from "../logger.js";
+
 /**
  * Environment variables passed to the Claude Code CLI. The CLI and its stdio
  * MCP children get only these; MCP servers receive credentials solely via
@@ -16,10 +24,9 @@ export const AGENT_ENV_ALLOWLIST = [
 ] as const;
 
 /** The Claude Code CLI's own credentials; an MCP server started by Clack never gets them. */
-const CLI_CREDENTIAL_KEYS: ReadonlySet<string> = new Set([
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-]);
+export const CLI_CREDENTIAL_ENV_NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
+
+const CLI_CREDENTIAL_KEYS: ReadonlySet<string> = new Set(CLI_CREDENTIAL_ENV_NAMES);
 
 const SECURE_DIR_KEY = "CLACK_SECURE_DIR";
 const MCP_ALLOWLIST_ENV_KEY = "CLAUDE_CODE_MCP_ALLOWLIST_ENV";
@@ -61,4 +68,38 @@ export function buildAgentEnv(
     env[key] = value;
   }
   return env;
+}
+
+const bashInputZod = z.object({ command: z.string() }).passthrough();
+
+const UNSET_PREFIX = `unset ${CLI_CREDENTIAL_ENV_NAMES.join(" ")};\n`;
+
+/**
+ * The Bash child process inherits the CLI's environment, which holds the CLI credential; this
+ * hook makes every command start without it by prefixing an `unset` of the credential variables.
+ * It runs after the credential guard and the worker bash guard have judged the original command,
+ * and sets no permission decision, so those hooks' decisions stand.
+ */
+export function createBashEnvStripHook(): HookCallbackMatcher {
+  return {
+    matcher: "Bash",
+    hooks: [
+      async (input: HookInput): Promise<HookJSONOutput> => {
+        if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
+          return { continue: true };
+        }
+        const parsed = bashInputZod.safeParse(input.tool_input);
+        if (!parsed.success) {
+          logger.warn("Bash env strip skipped: tool input has no command string");
+          return { continue: true };
+        }
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            updatedInput: { ...parsed.data, command: `${UNSET_PREFIX}${parsed.data.command}` },
+          },
+        };
+      },
+    ],
+  };
 }

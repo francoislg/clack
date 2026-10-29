@@ -48,6 +48,7 @@ const mockGetInstallationToken = vi.fn<
   }>
 >();
 const mockGuardCheck = vi.fn<McpCredentialGuard["check"]>();
+const mockGuardCheckRemote = vi.fn<McpCredentialGuard["checkRemote"]>();
 const mockGuardReport = vi.fn<McpCredentialGuard["report"]>();
 const mockGuardFlush = vi.fn<McpCredentialGuard["flushNotices"]>();
 
@@ -76,6 +77,7 @@ function makeDeps(): McpDeps {
     getInstallationToken: mockGetInstallationToken,
     credentialGuard: {
       check: mockGuardCheck,
+      checkRemote: mockGuardCheckRemote,
       report: mockGuardReport,
       flushNotices: mockGuardFlush,
     },
@@ -134,9 +136,11 @@ function resetMocks(): void {
   mockExecSync.mockClear();
   mockGetInstallationToken.mockClear();
   mockGuardCheck.mockReset();
+  mockGuardCheckRemote.mockReset();
   mockGuardReport.mockReset();
   mockGuardFlush.mockReset();
   mockGuardCheck.mockReturnValue({ refused: false });
+  mockGuardCheckRemote.mockReturnValue({ refused: false });
   mockGuardFlush.mockResolvedValue(undefined);
 
   // Defaults: nothing exists, binary not found
@@ -1102,6 +1106,29 @@ describe("credential guard on mcp.json load", () => {
     expect(mockGuardReport).toHaveBeenCalledWith("fs", REASON);
   });
 
+  it("leaves a remote server the guard refuses out of the loaded servers and reports it", async () => {
+    const remoteReason =
+      "header X-Key names /project/secure/auth/key, which is inside the credentials directory (/project/secure)";
+    mockGuardCheckRemote.mockImplementation((server) =>
+      server.url === "https://example.com/mcp"
+        ? { refused: true, reason: remoteReason }
+        : { refused: false },
+    );
+    setExistingPaths([mcpConfigPath()]);
+    mockReadFileSync.mockImplementation(() => guardedMcpJson());
+    const deps = makeDeps();
+
+    const all = await loadMcpServers(deps);
+
+    expect(mockGuardCheckRemote).toHaveBeenCalledWith({
+      url: "https://example.com/mcp",
+      headers: undefined,
+    });
+    expect(Object.keys(all ?? {})).not.toContain("remote");
+    expect(getConfiguredMcpServerNames(deps)).not.toContain("remote");
+    expect(mockGuardReport).toHaveBeenCalledWith("remote", remoteReason);
+  });
+
   it("flushes queued refusal notices on async loads", async () => {
     await loadMcpServers(makeDeps());
     await loadMcpServer("anything", makeDeps());
@@ -1164,6 +1191,22 @@ describe("connection-bound servers", () => {
     }
     expect(thrown).toBeInstanceOf(Error);
     expect(String(thrown)).not.toContain("ghs-secret-env-value");
+  });
+
+  it("leaves a connection-bound server the guard refuses out and reports it", () => {
+    const remoteReason = "url names the credentials directory";
+    mockGuardCheckRemote.mockImplementation((server) =>
+      server.url === ACME.url ? { refused: true, reason: remoteReason } : { refused: false },
+    );
+    const deps = loadMcpJson({ acme: ACME, other: { ...ACME, url: "https://other.example/mcp" } });
+
+    const servers = getConnectionMcpServers(deps);
+
+    expect(mockGuardCheckRemote).toHaveBeenCalledWith({ url: ACME.url, headers: ACME.headers });
+    expect(servers).not.toHaveProperty("acme");
+    expect(servers).toHaveProperty("other");
+    expect(getConfiguredMcpServerNames(deps)).not.toContain("acme");
+    expect(mockGuardReport).toHaveBeenCalledWith("acme", remoteReason);
   });
 
   it("honors an explicit redactResults: false", () => {

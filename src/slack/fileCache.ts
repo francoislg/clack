@@ -1,18 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
-import { getDataDir } from "../config.js";
+import { getCacheDir } from "../config.js";
 import { fileExists } from "../fs.js";
-
-const CACHE_SUBDIR = "cache/files";
 
 export interface CachedFileMeta {
   mimeType: string;
   originalName: string;
   cachedAt: string;
-}
-
-export function getCacheDir(): string {
-  return resolve(getDataDir(), CACHE_SUBDIR);
 }
 
 function extensionForMime(mimeType: string): string {

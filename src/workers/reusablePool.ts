@@ -434,7 +434,7 @@ export class ReusablePool implements WorkerPool {
     const worktreePath = resolve(repoWorktreesDir, id);
     const defaultBranch = repo.branch || "main";
 
-    await setAuthenticatedRemote(mainRepoPath, repo.url);
+    await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
     const git = getGitInstance(mainRepoPath);
     try {
       await git.fetch(["--all"]);
@@ -443,7 +443,7 @@ export class ReusablePool implements WorkerPool {
     }
 
     await git.raw(["worktree", "add", "--detach", worktreePath, `origin/${defaultBranch}`]);
-    await setAuthenticatedRemote(worktreePath, repo.url);
+    await setAuthenticatedRemote(worktreePath, repo.url, { scoped: true });
 
     const now = new Date();
     const worker: Worker = {

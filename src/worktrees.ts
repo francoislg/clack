@@ -103,7 +103,7 @@ export async function createWorktree(
   logger.debug(`Creating worktree for ${repo.name} at ${worktreePath}...`);
 
   // Refresh remote URL with fresh token before fetching
-  await setAuthenticatedRemote(mainRepoPath, repo.url);
+  await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
   const git = getGitInstance(mainRepoPath);
 
   // Fetch latest changes first
@@ -136,7 +136,7 @@ export async function createWorktree(
   await git.raw(["worktree", "add", "-b", branchName, worktreePath, base]);
 
   // Set authenticated remote in the worktree as well (for push)
-  await setAuthenticatedRemote(worktreePath, repo.url);
+  await setAuthenticatedRemote(worktreePath, repo.url, { scoped: true });
 
   logger.debug(`Successfully created worktree at ${worktreePath}`);
 
@@ -212,7 +212,7 @@ export async function deleteBranch(
     // Refresh remote URL with fresh token before pushing
     const repo = findRepoConfig(repoName);
     if (repo) {
-      await setAuthenticatedRemote(mainRepoPath, repo.url);
+      await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
     }
     try {
       await git.raw(["push", "origin", "--delete", branchName]);

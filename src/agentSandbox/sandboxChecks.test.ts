@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { scrub } from "../secretRedaction.js";
-import { CREDENTIAL_DENY_REASON } from "./credentialGuard.js";
+import { CREDENTIAL_DENY_REASON, defaultDataAccess } from "./credentialGuard.js";
 import {
   checkCredentialGuardDeniesEnv,
   findUnlistableMcpServers,
@@ -78,6 +78,7 @@ function makeSandboxFixture(): SandboxFixture {
     getSecureDirSync: () => "/secure",
     getAuthDirSync: () => "/secure/auth",
     getClaudeConfigDir: () => "/home/claude/.claude",
+    getDataDir: () => "/app/data",
     loadMcpServers,
     ensureSystemDownloadsDir: async () => "/downloads/_system",
     buildMcpServerEnv,
@@ -110,6 +111,8 @@ describe("checkCredentialGuardDeniesEnv", () => {
 
     expect(fx.createCredentialGuard).toHaveBeenCalledWith({
       protectedRoots: ["/secure", "/home/claude/.claude"],
+      dataDir: "/app/data",
+      access: defaultDataAccess,
     });
     expect(fx.hook).toHaveBeenCalledWith(
       expect.objectContaining({

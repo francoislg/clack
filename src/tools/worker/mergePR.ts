@@ -13,7 +13,7 @@ import { cleanupAfterPRAction } from "./prHelpers.js";
 
 export interface MergePRDeps {
   getSession: (sessionId: string) => Promise<SessionContext | null>;
-  getOctokit: () => Promise<Octokit>;
+  getOctokit: (scope?: { repoUrl: string }) => Promise<Octokit>;
   parsePrUrl: (url: string) => ParsedPrUrl | null;
   findRepoByName: (name: string, config: Config) => RepositoryConfig | undefined;
   appendExecutionLog: (branchName: string, message: string) => void;
@@ -63,7 +63,7 @@ export function createMergePRTool(ctx: WorkerToolContext, deps: MergePRDeps = de
         const mergeStrategy = repoConfig?.mergeStrategy ?? "squash";
 
         // Merge the PR
-        const octokit = await deps.getOctokit();
+        const octokit = await deps.getOctokit({ repoUrl: ctx.repoUrl });
         await octokit.pulls.merge({
           owner,
           repo,

@@ -171,6 +171,40 @@ const readDocTool = tool("read_doc", "…", { id: z.string() }, async (args, ctx
 
 Core refuses the request when the context is no longer live (the call returned), the grant isn't usable, the URL isn't https on one of the provider's `apiHosts`, or the request sets its own `authorization` header. Otherwise it attaches the access token of the call's grant (the requester's, or the grantor's for a shared resource), refreshing it when needed. It doesn't follow redirects, and it returns the status, the body and the response headers minus `authorization`, `set-cookie` and `www-authenticate`.
 
+### Pending actions
+
+A tool that writes can ask the requester to confirm first. Register an executor per action key with `sdk.connections.registerAction(key, executor)`, and from the tool's handler call `sdk.connections.stageAction(ctx, { key, payload, summary })` instead of writing:
+
+```ts
+sdk.connections.registerAction("rename-doc", async (payload, ctx) => {
+  const { id, title } = renamePayload.parse(payload);
+  const res = await sdk.connections.fetch(ctx, "acme", `https://api.example.com/docs/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title }),
+  });
+  return res.ok
+    ? { ok: true, text: sdk.t("renamed") }
+    : { ok: false, text: sdk.t("rename_failed") };
+});
+
+const renameDocTool = tool(
+  "rename_doc",
+  "…",
+  { id: z.string(), title: z.string() },
+  async (args, ctx) => {
+    const staged = await sdk.connections.stageAction(ctx, {
+      key: "rename-doc",
+      payload: args,
+      summary: sdk.t("rename_summary", { title: args.title }),
+    });
+    if (!staged.ok) return sdk.errorResult(staged.error);
+    return sdk.textResult("The rename is waiting for the requester to confirm it in Slack.");
+  },
+);
+```
+
+Core posts the requester a prompt in the turn's conversation (a message in a DM, an ephemeral message elsewhere) with the `summary` (Slack mrkdwn, at most 2,900 characters) and Confirm/Cancel buttons. Only the requester can click them; anyone else gets an ephemeral notice and the action stays pending. On Confirm, core checks that the requester's grant still makes the feature usable, then runs the executor once with the `payload` and a fresh turn context that is live only while the executor runs, so `connections.fetch` works with it. The executor's `text` replaces the prompt. A staged action lives in memory only and expires 24 hours after staging, and a restart drops it. Reloading the plugin drops its executors: a click on an action staged before then reports that it is no longer available. `stageAction` is refused outside a connection-gated tool call, without a requester or a conversation, for a key with no executor, and for an empty or overlong summary.
+
 ## Connection-bound MCP servers
 
 A remote MCP server that authorizes each user with their own token can be declared in `data/mcp.json` with no credential. Core attaches it with the requester's access token for one feature:
@@ -234,7 +268,8 @@ with the server in `data/mcp.json`:
 - A plugin built against an older Clack guards the call:
 
 ```ts
-if (typeof sdk.registerConnectionToolMappings === "function") sdk.registerConnectionToolMappings("admin", mapping);
+if (typeof sdk.registerConnectionToolMappings === "function")
+  sdk.registerConnectionToolMappings("admin", mapping);
 ```
 
 ## Link references

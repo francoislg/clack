@@ -52,6 +52,8 @@ function readPrivateKeyField(content: string): string | null {
 
 export function registerPemOrJsonFile(content: string): void {
   registerSecret(content);
+  // A one-value file (the secrets key) usually ends in a newline its uses don't carry.
+  if (content.trim() !== content) registerSecret(content.trim());
   registerPemBodies(content);
   const privateKey = readPrivateKeyField(content);
   if (privateKey !== null) {

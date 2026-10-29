@@ -8,6 +8,7 @@ import { z } from "zod";
 import { logger } from "../logger.js";
 import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
 import { whereValueZod, type WhereValue } from "./gate.js";
+import type { TurnContext } from "../plugins-sdk/sdk.js";
 
 const KEY_PATTERN = /^[a-z0-9-]+$/;
 const HOSTNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
@@ -215,6 +216,7 @@ export function clearPluginConnections(pluginName: string): void {
   for (const [id, entry] of features) {
     if (entry.ownerPlugin === pluginName) features.delete(id);
   }
+  clearPluginConnectionActionExecutors(pluginName);
 }
 
 export function getProvider(key: string): RegisteredProvider | undefined {
@@ -240,4 +242,50 @@ export function hasProviders(): boolean {
 export function resetConnectionRegistryForTesting(): void {
   providers.clear();
   features.clear();
+}
+
+// --- Connection action executors ---
+//
+// Executors plugins register for the connection actions their tools stage, keyed by plugin and
+// action key. Held in memory only.
+
+/** What an executor reports; `text` replaces the prompt the requester sees. */
+export type ConnectionActionResult = { ok: true; text: string } | { ok: false; text: string };
+
+export type ConnectionActionExecutor = (
+  payload: unknown,
+  ctx: TurnContext,
+) => Promise<ConnectionActionResult>;
+
+const executors = new Map<string, ConnectionActionExecutor>();
+
+function executorKey(pluginName: string, key: string): string {
+  return `${pluginName}\u0000${key}`;
+}
+
+export function registerConnectionActionExecutor(
+  pluginName: string,
+  key: string,
+  executor: ConnectionActionExecutor,
+): void {
+  executors.set(executorKey(pluginName, key), executor);
+}
+
+export function getConnectionActionExecutor(
+  pluginName: string,
+  key: string,
+): ConnectionActionExecutor | undefined {
+  return executors.get(executorKey(pluginName, key));
+}
+
+/** Drop a plugin's executors (on reload). Its pending actions stay. */
+export function clearPluginConnectionActionExecutors(pluginName: string): void {
+  const prefix = `${pluginName}\u0000`;
+  for (const key of executors.keys()) {
+    if (key.startsWith(prefix)) executors.delete(key);
+  }
+}
+
+export function resetConnectionActionExecutorsForTesting(): void {
+  executors.clear();
 }

@@ -107,6 +107,12 @@ vi.mock("../sessions.js", async (importOriginal) => {
   };
 });
 
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>()),
+  defaultDataAccess: vi.fn(),
+  queryDataAccess: vi.fn(),
+}));
+
 vi.mock("./query.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./query.js")>();
   return { ...actual, clackSession: vi.fn<typeof actual.clackSession>() };
@@ -124,6 +130,7 @@ vi.mock("./warmPool.js", () => ({
 import type { SDKMessage, SDKResultError, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import { updateSession, updatePrivateConversation } from "../sessions.js";
 import { askClaude, buildQuerySetup } from "./index.js";
+import { queryDataAccess } from "../agentSandbox/credentialGuard.js";
 import {
   prepareMcpSession,
   type McpServerManager,
@@ -817,6 +824,16 @@ describe("askClaude warm spares", () => {
     expect(info).toHaveBeenCalledWith(
       expect.stringContaining("Warm spare claimed for session sess-123"),
     );
+  });
+
+  it("gives the run the session's query data access", async () => {
+    const access = { readable: ["/r"], readableFiles: [], writable: [], confineWrites: false };
+    vi.mocked(queryDataAccess).mockReturnValue(access);
+
+    await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+    expect(queryDataAccess).toHaveBeenCalledWith("sess-123");
+    expect(lastClackSessionParams().dataAccess).toBe(access);
   });
 
   it("starts cold and seeds the pool when no spare is ready", async () => {

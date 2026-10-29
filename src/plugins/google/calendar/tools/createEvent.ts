@@ -1,15 +1,19 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { textResult, errorResult, type ClackSdk } from "../../../../plugins-sdk/sdk.js";
+import { errorResult, type ClackSdk } from "../../../../plugins-sdk/sdk.js";
 import { resolveAttendees } from "../attendees.js";
-import { insertEvent, type EventInput } from "../calendarApi.js";
+import { createEventSummary } from "../actionSummary.js";
+import { CREATE_EVENT_ACTION, stageCalendarAction, type CreateEventPayload } from "../actions.js";
+import type { EventInput } from "../calendarApi.js";
 import { sendUpdatesFor, toEventTimes } from "../eventInput.js";
-import { toEventView } from "../eventView.js";
 
-export function createCreateEventTool(sdk: Pick<ClackSdk, "connections" | "getSlackClient">) {
+export function createCreateEventTool(
+  sdk: Pick<ClackSdk, "connections" | "getSlackClient" | "t">,
+  workspaceDomain: string,
+) {
   return tool(
     "create_event",
-    "Create an event on the requester's Google Calendar (default primary). start and end are RFC 3339 date-times with an offset, or YYYY-MM-DD dates for an all-day event (end is the day after the last day). Attendees are emails or Slack users (<@U…> or user id). Google emails the attendees only when notify is true: set it only when the user asks to send the invitation; the result says whether guests were notified.",
+    "Propose an event for the requester's Google Calendar (default primary). Nothing is written on this call: the requester gets a Confirm/Cancel prompt and the event is created only when they confirm. start and end are RFC 3339 date-times with an offset, or YYYY-MM-DD dates for an all-day event (end is the day after the last day). Attendees are emails or Slack users (<@U…> or user id). Google emails the attendees only when notify is true: set it only when the user asks to send the invitation; the confirmation says whether guests were notified.",
     {
       title: z.string().min(1).max(1024).describe("Event title."),
       start: z
@@ -45,18 +49,22 @@ export function createCreateEventTool(sdk: Pick<ClackSdk, "connections" | "getSl
       if (args.description !== undefined) input.description = args.description;
       if (args.location !== undefined) input.location = args.location;
       if (emails.length > 0) input.attendees = emails.map((email) => ({ email }));
-      const created = await insertEvent(
+      const payload: CreateEventPayload = {
+        calendar: args.calendar ?? "primary",
+        input,
+        sendUpdates: sendUpdatesFor(args.notify),
+      };
+      const summary = createEventSummary(sdk.t, workspaceDomain, {
+        calendar: payload.calendar,
+        input,
+        notify: args.notify === true,
+      });
+      return stageCalendarAction(
         sdk,
         ctx,
-        args.calendar ?? "primary",
-        input,
-        sendUpdatesFor(args.notify),
+        { key: CREATE_EVENT_ACTION, payload, summary },
+        "created",
       );
-      if (!created.ok) return errorResult(created.error);
-      return textResult({
-        event: toEventView(created.value),
-        guestsNotified: args.notify === true && emails.length > 0,
-      });
     },
   );
 }

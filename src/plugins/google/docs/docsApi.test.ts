@@ -3,6 +3,7 @@ import type { ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DOCS_DOCUMENTS_URL } from "../constants.js";
 import { DOCS_API_DISABLED_MESSAGE, fetchDocumentTabs } from "./docsApi.js";
 import { googleStatusError, NO_ACCESS_MESSAGE, UNEXPECTED_RESPONSE } from "../googleApi.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1AbC-def/GHI";
@@ -18,7 +19,7 @@ describe("fetchDocumentTabs", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   it("fetches the document with tab content and returns its tabs", async () => {

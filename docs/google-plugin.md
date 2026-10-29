@@ -59,6 +59,7 @@ Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thre
   - `owner` (`me` or an email), `sharedWithMe`, `starred`, `folderId`.
 
   `orderBy` (`modified`, `viewed`, `created`, `name`) sorts a search without a query; a text search stays in relevance order. Each result says whether `read_doc` can read it (Google Docs only), and a shortcut is reported as its target.
+
 - `read_doc` reads a Doc by link or id as Markdown, tabs included.
   - A Doc that fits one page (50,000 characters) comes back whole, each tab under its own heading when there are several.
   - A longer Doc returns an outline (tabs, nested tabs as `Parent / Child`, and their headings with sizes) and the first page of its first tab.
@@ -79,6 +80,7 @@ With Google Calendar (read):
   - `orderBy`: `start` or `updated`.
 
   Dates take the same forms as `search_drive`. Results carry the user's time zone.
+
 - `get_event` reads one event.
 - `find_free_time` finds slots where the user and up to 20 people (emails or Slack users) are all free:
   - within 14 days;
@@ -87,8 +89,10 @@ With Google Calendar (read):
   People whose availability Google can't return are listed as unknown.
 
 With Google Calendar (edit), `create_event`, `update_event` and `delete_event` change the user's events:
+
+- **Confirmation:** the tools write nothing themselves. Each one stages the change and posts the requester a Confirm/Cancel prompt showing the calendar, the title and time (for a change, current → new), every guest email (each outside `workspaceDomain` marked), whether guests will be notified, and the description. Google is written only when the requester clicks Confirm; the prompt is then replaced with the outcome, including the event link.
 - **Attendees** are given as emails or Slack users, resolved by Slack profile email; anyone unresolved is refused, never guessed.
-- **Invitations:** Google emails attendees only when the call passes `notify: true`, which Claude sets only when the user asks to send invitations or updates. Every result says whether guests were notified.
+- **Invitations:** Google emails attendees only when the call passes `notify: true`, which Claude sets only when the user asks to send invitations or updates. The confirmed outcome says whether guests were notified.
 
 With Gmail (read):
 
@@ -101,6 +105,7 @@ With Gmail (read):
   - `includeSpamTrash`: Spam and Trash are left out unless asked.
 
   Each hit has its id, thread id, from, to, cc, subject, date, snippet, label names and whether it is unread.
+
 - `get_email` reads one message: headers, labels, its body as text (the text part, or the HTML part converted to text), and each attachment's name, type and size. Attachment content is never read. A long body comes in 50,000-character pages: pass the returned `nextOffset` as `offset`.
 - `get_email_thread` reads a conversation oldest first, each message under a header line, with quoted earlier messages removed from each reply; paged the same way.
 - `list_gmail_labels` lists the user's labels, each with its id, name and whether it is a system or user label.

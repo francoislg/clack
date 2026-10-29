@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createTestClackSdk } from "../../../plugins-sdk/testHelpers.js";
 import { en as casualTalkEn, fr as casualTalkFr } from "../i18n/strings.js";
 import { DEFAULT_CONFIG, loadConfig, saveConfig } from "../config.js";
-import { createSetConfigTool } from "./setConfig.js";
+import { createGetConfigTool, createSetConfigTool } from "./setConfig.js";
 import {
   createAddChannelTool,
   createRemoveChannelTool,
@@ -96,6 +96,24 @@ describe("casual-talk admin tools", () => {
 
   afterEach(async () => {
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  describe("get_casual_talk_config", () => {
+    it("returns the stored config", async () => {
+      const { sdk } = buildSdk(tempDir);
+      const stored = {
+        ...DEFAULT_CONFIG,
+        enabled: true,
+        channels: ["C123", { id: "C456", promptSuggestion: "memes only" }],
+        smallTalkTopics: ["food"],
+      };
+      await saveConfig(sdk, stored);
+
+      const { raw } = await invoke(createGetConfigTool(sdk), {});
+
+      assert.notEqual(raw.isError, true);
+      assert.deepEqual(JSON.parse(raw.content[0]?.text ?? "{}"), await loadConfig(sdk));
+    });
   });
 
   describe("set_casual_talk_config", () => {

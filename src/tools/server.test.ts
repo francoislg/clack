@@ -979,6 +979,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
         conversation: "dm",
         pluginName: "google",
         feature: "google:docs",
+        thread: { channelId: "C1", threadTs: "1" },
       });
       return { content: [{ type: "text" as const, text: "ok" }] };
     });
@@ -1185,7 +1186,13 @@ describe("buildClackTools — shareable connection tools", () => {
 
       expect(out.content).toEqual([{ type: "text", text: "doc text" }]);
       expect(seenContexts).toEqual([
-        { requesterId: "U1", conversation: "dm", pluginName: "google", feature: "google:docs" },
+        {
+          requesterId: "U1",
+          conversation: "dm",
+          pluginName: "google",
+          feature: "google:docs",
+          thread: { channelId: "C1", threadTs: "1" },
+        },
       ]);
       expect(recordSessionAccessGrant).toHaveBeenCalledWith(
         "sess-1",

@@ -1,5 +1,6 @@
 import type { ClackPlugin, ClackSdk, ToolGroupHandle } from "../../plugins-sdk/sdk.js";
 import { CONFIG_PATH, loadConfig, parseConfig, sameConfig, type GoogleConfig } from "./config.js";
+import { registerCalendarActions } from "./calendar/actions.js";
 import { createCreateEventTool } from "./calendar/tools/createEvent.js";
 import { createDeleteEventTool } from "./calendar/tools/deleteEvent.js";
 import { createFindFreeTimeTool } from "./calendar/tools/findFreeTime.js";
@@ -52,7 +53,7 @@ export const googlePlugin: ClackPlugin = async (sdk: ClackSdk) => {
   if (config.features.docs) registerDocs(sdk);
   const calendar = lazyToolGroup(sdk, "calendar", CALENDAR_GROUP_DESCRIPTION);
   if (config.features.calendar) registerCalendar(sdk, calendar);
-  if (config.features.calendarEdit) registerCalendarEdit(sdk, calendar);
+  if (config.features.calendarEdit) registerCalendarEdit(sdk, calendar, config.workspaceDomain);
   if (config.features.gmail)
     registerGmail(sdk, lazyToolGroup(sdk, "gmail", GMAIL_GROUP_DESCRIPTION));
 };
@@ -119,7 +120,11 @@ function registerCalendar(sdk: ClackSdk, toolGroup: () => ToolGroupHandle): void
   });
 }
 
-function registerCalendarEdit(sdk: ClackSdk, toolGroup: () => ToolGroupHandle): void {
+function registerCalendarEdit(
+  sdk: ClackSdk,
+  toolGroup: () => ToolGroupHandle,
+  workspaceDomain: string,
+): void {
   const feature = sdk.registerConnectionFeature(
     buildCalendarEditFeature(sdk.t("feature.calendar_edit")),
   );
@@ -127,19 +132,35 @@ function registerCalendarEdit(sdk: ClackSdk, toolGroup: () => ToolGroupHandle): 
     reportRefused(sdk, "what.calendar_edit_feature", feature.error);
     return;
   }
+  registerCalendarActions(sdk);
   const group = toolGroup();
   const requires = {
     connection: { provider: GOOGLE_PROVIDER_KEY, feature: CALENDAR_EDIT_FEATURE_KEY },
   };
-  group.registerTool("member", createCreateEventTool(sdk), sdk.t("label.create_event"), {
-    requires,
-  });
-  group.registerTool("member", createUpdateEventTool(sdk), sdk.t("label.update_event"), {
-    requires,
-  });
-  group.registerTool("member", createDeleteEventTool(sdk), sdk.t("label.delete_event"), {
-    requires,
-  });
+  group.registerTool(
+    "member",
+    createCreateEventTool(sdk, workspaceDomain),
+    sdk.t("label.create_event"),
+    {
+      requires,
+    },
+  );
+  group.registerTool(
+    "member",
+    createUpdateEventTool(sdk, workspaceDomain),
+    sdk.t("label.update_event"),
+    {
+      requires,
+    },
+  );
+  group.registerTool(
+    "member",
+    createDeleteEventTool(sdk, workspaceDomain),
+    sdk.t("label.delete_event"),
+    {
+      requires,
+    },
+  );
 }
 
 function registerGmail(sdk: ClackSdk, toolGroup: () => ToolGroupHandle): void {

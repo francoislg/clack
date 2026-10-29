@@ -1,42 +1,49 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClackSdk } from "../../../../plugins-sdk/sdk.js";
-import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
+import { createTestClackSdk, parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
+import { GOOGLE_DICTIONARY } from "../../i18n.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
+import type * as ActionSummaryModule from "../actionSummary.js";
 import type * as AttendeesModule from "../attendees.js";
 import type * as CalendarApiModule from "../calendarApi.js";
-import { EVENT_PERMISSION_MESSAGE } from "../calendarApi.js";
+import { NO_ACCESS_MESSAGE } from "../../googleApi.js";
 import type * as EventInputModule from "../eventInput.js";
-import type * as EventViewModule from "../eventView.js";
 import { createUpdateEventTool } from "./updateEvent.js";
 
 const mocks = vi.hoisted(() => ({
   resolveAttendees: vi.fn<typeof AttendeesModule.resolveAttendees>(),
+  getEvent: vi.fn<typeof CalendarApiModule.getEvent>(),
   patchEvent: vi.fn<typeof CalendarApiModule.patchEvent>(),
   toEventTimes: vi.fn<typeof EventInputModule.toEventTimes>(),
   sendUpdatesFor: vi.fn<typeof EventInputModule.sendUpdatesFor>(),
-  toEventView: vi.fn<typeof EventViewModule.toEventView>(),
+  updateEventSummary: vi.fn<typeof ActionSummaryModule.updateEventSummary>(),
 }));
 
 vi.mock("../attendees.js", () => ({ resolveAttendees: mocks.resolveAttendees }));
 vi.mock("../calendarApi.js", async (importOriginal) => ({
   ...(await importOriginal<typeof CalendarApiModule>()),
+  getEvent: mocks.getEvent,
   patchEvent: mocks.patchEvent,
 }));
 vi.mock("../eventInput.js", () => ({
   toEventTimes: mocks.toEventTimes,
   sendUpdatesFor: mocks.sendUpdatesFor,
 }));
-vi.mock("../eventView.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof EventViewModule>()),
-  toEventView: mocks.toEventView,
+vi.mock("../actionSummary.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ActionSummaryModule>()),
+  updateEventSummary: mocks.updateEventSummary,
 }));
 
 const CTX = { sentinel: "turn-context" };
+const DOMAIN = "x.com";
+const SUMMARY = "*Change this calendar event?*";
 const TIMES = {
   start: { dateTime: "2026-10-23T09:00:00-04:00" },
   end: { dateTime: "2026-10-23T10:00:00-04:00" },
 };
-const EVENT = { id: "evt1", summary: "Sync" };
-const VIEW = { id: "evt1", title: "Sync", allDay: false, attendees: [] };
+const CURRENT = { id: "evt1", summary: "Sync", attendees: [{ email: "old@x.com" }] };
+const PENDING_NOTE =
+  "Nothing has been written yet. The requester sees a Confirm/Cancel prompt with these details, and the event is changed only if they click Confirm. Tell them to confirm; do not say it is done.";
 
 type Tool = ReturnType<typeof createUpdateEventTool>;
 type Args = Parameters<Tool["handler"]>[0];
@@ -57,47 +64,56 @@ function args(overrides: Partial<Args> = {}): Args {
 }
 
 describe("update_event", () => {
-  let sdk: Pick<ClackSdk, "connections" | "getSlackClient">;
+  let sdk: {
+    connections: ReturnType<typeof createFakeConnections>;
+    getSlackClient: ClackSdk["getSlackClient"];
+    t: ClackSdk["t"];
+  };
   let tool: Tool;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    const clack = createTestClackSdk("google", "/tmp/google-update-event-test").sdk;
+    clack.registerDictionary(GOOGLE_DICTIONARY);
     sdk = {
-      connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() },
+      connections: createFakeConnections(),
       getSlackClient: vi.fn<ClackSdk["getSlackClient"]>(() => null),
+      t: clack.t,
     };
-    tool = createUpdateEventTool(sdk);
+    tool = createUpdateEventTool(sdk, DOMAIN);
     mocks.toEventTimes.mockReturnValue({ ok: true, value: TIMES });
     mocks.sendUpdatesFor.mockImplementation((notify) => (notify === true ? "all" : "none"));
     mocks.resolveAttendees.mockResolvedValue({ ok: true, emails: [] });
-    mocks.patchEvent.mockResolvedValue({ ok: true, value: EVENT });
-    mocks.toEventView.mockReturnValue(VIEW);
+    mocks.getEvent.mockResolvedValue({ ok: true, value: CURRENT });
+    mocks.updateEventSummary.mockReturnValue(SUMMARY);
+    sdk.connections.stageAction.mockResolvedValue({ ok: true });
   });
 
-  it("sends only the given fields to the primary calendar without notifying", async () => {
-    const result = await tool.handler(args({ title: "Sync" }), CTX);
+  it("reads the event and stages only the given fields without notifying", async () => {
+    const result = await tool.handler(args({ title: "Weekly sync" }), CTX);
+    expect(mocks.getEvent).toHaveBeenCalledWith(sdk, CTX, "primary", "evt1");
     expect(mocks.sendUpdatesFor).toHaveBeenCalledWith(undefined);
-    expect(mocks.patchEvent).toHaveBeenCalledWith(
-      sdk,
-      CTX,
-      "primary",
-      "evt1",
-      { summary: "Sync" },
-      "none",
-    );
     expect(mocks.toEventTimes).not.toHaveBeenCalled();
     expect(mocks.resolveAttendees).not.toHaveBeenCalled();
-    expect(mocks.toEventView).toHaveBeenCalledWith(EVENT);
-    expect(parseToolResult(result)).toEqual({ event: VIEW, guestsNotified: false });
+    const patch = { summary: "Weekly sync" };
+    expect(mocks.updateEventSummary).toHaveBeenCalledWith(sdk.t, DOMAIN, {
+      calendar: "primary",
+      current: CURRENT,
+      patch,
+      notify: false,
+    });
+    expect(sdk.connections.stageAction).toHaveBeenCalledWith(CTX, {
+      key: "calendar.update",
+      payload: { calendar: "primary", eventId: "evt1", patch, sendUpdates: "none" },
+      summary: SUMMARY,
+    });
+    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(parseToolResult(result)).toEqual({ pending: true, note: PENDING_NOTE });
   });
 
-  it("sends times, details and the replacing attendee list, notifying when asked", async () => {
-    mocks.resolveAttendees.mockResolvedValue({ ok: true, emails: ["a@x.com"] });
-    mocks.patchEvent.mockResolvedValue({
-      ok: true,
-      value: { ...EVENT, attendees: [{ email: "a@x.com" }] },
-    });
-    const result = await tool.handler(
+  it("stages times, details and the replacing attendee list, notifying when asked", async () => {
+    mocks.resolveAttendees.mockResolvedValue({ ok: true, emails: ["a@y.com"] });
+    await tool.handler(
       args({
         calendar: "team@x.com",
         start: "2026-10-23T09:00:00-04:00",
@@ -114,71 +130,66 @@ describe("update_event", () => {
       "2026-10-23T10:00:00-04:00",
     );
     expect(mocks.resolveAttendees).toHaveBeenCalledWith(sdk, ["<@U123>"]);
-    expect(mocks.patchEvent).toHaveBeenCalledWith(
-      sdk,
-      CTX,
-      "team@x.com",
-      "evt1",
-      {
-        ...TIMES,
-        description: "Agenda",
-        location: "Room 1",
-        attendees: [{ email: "a@x.com" }],
-      },
-      "all",
-    );
-    expect(parseToolResult(result)).toEqual({ event: VIEW, guestsNotified: true });
+    expect(mocks.getEvent).toHaveBeenCalledWith(sdk, CTX, "team@x.com", "evt1");
+    const patch = {
+      ...TIMES,
+      description: "Agenda",
+      location: "Room 1",
+      attendees: [{ email: "a@y.com" }],
+    };
+    expect(mocks.updateEventSummary).toHaveBeenCalledWith(sdk.t, DOMAIN, {
+      calendar: "team@x.com",
+      current: CURRENT,
+      patch,
+      notify: true,
+    });
+    expect(sdk.connections.stageAction).toHaveBeenCalledWith(CTX, {
+      key: "calendar.update",
+      payload: { calendar: "team@x.com", eventId: "evt1", patch, sendUpdates: "all" },
+      summary: SUMMARY,
+    });
+    expect(mocks.patchEvent).not.toHaveBeenCalled();
   });
 
-  it("reports no guests notified when the patched event has no attendees", async () => {
-    const result = await tool.handler(args({ title: "Sync", notify: true }), CTX);
-    expect(mocks.patchEvent).toHaveBeenCalledWith(
-      sdk,
-      CTX,
-      "primary",
-      "evt1",
-      { summary: "Sync" },
-      "all",
-    );
-    expect(parseToolResult(result)).toEqual({ event: VIEW, guestsNotified: false });
-  });
-
-  it("clears the attendee list when given an empty one", async () => {
+  it("stages an empty attendee list to clear it", async () => {
     await tool.handler(args({ attendees: [] }), CTX);
-    expect(mocks.patchEvent).toHaveBeenCalledWith(
-      sdk,
+    expect(sdk.connections.stageAction).toHaveBeenCalledWith(
       CTX,
-      "primary",
-      "evt1",
-      { attendees: [] },
-      "none",
+      expect.objectContaining({
+        payload: {
+          calendar: "primary",
+          eventId: "evt1",
+          patch: { attendees: [] },
+          sendUpdates: "none",
+        },
+      }),
     );
   });
 
   it("refuses start without end before any Google call", async () => {
     const result = await tool.handler(args({ start: "2026-10-23" }), CTX);
     expect(parseToolResult(result)).toEqual({ error: "Give start and end together." });
-    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(mocks.getEvent).not.toHaveBeenCalled();
   });
 
   it("refuses end without start before any Google call", async () => {
     const result = await tool.handler(args({ end: "2026-10-23" }), CTX);
     expect(parseToolResult(result)).toEqual({ error: "Give start and end together." });
-    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(mocks.getEvent).not.toHaveBeenCalled();
   });
 
   it("refuses a call that changes nothing before any Google call", async () => {
     const result = await tool.handler(args({ notify: true }), CTX);
     expect(result.isError).toBe(true);
     expect(parseToolResult(result)).toEqual({ error: "Nothing to change." });
-    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(mocks.getEvent).not.toHaveBeenCalled();
   });
 
   it("refuses invalid times before any Google call", async () => {
     mocks.toEventTimes.mockReturnValue({ ok: false, error: "end must be after start." });
     const result = await tool.handler(args({ start: "b", end: "a" }), CTX);
     expect(parseToolResult(result)).toEqual({ error: "end must be after start." });
-    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(mocks.getEvent).not.toHaveBeenCalled();
   });
 
   it("refuses unresolved attendees before any Google call", async () => {
@@ -187,13 +198,21 @@ describe("update_event", () => {
     expect(parseToolResult(result)).toEqual({
       error: "Couldn't find an email for: bob. Ask for their email address.",
     });
-    expect(mocks.patchEvent).not.toHaveBeenCalled();
+    expect(mocks.getEvent).not.toHaveBeenCalled();
   });
 
-  it("passes the permission error through", async () => {
-    mocks.patchEvent.mockResolvedValue({ ok: false, error: EVENT_PERMISSION_MESSAGE });
+  it("returns a failed read to Claude and stages nothing", async () => {
+    mocks.getEvent.mockResolvedValue({ ok: false, error: NO_ACCESS_MESSAGE });
     const result = await tool.handler(args({ title: "Sync" }), CTX);
     expect(result.isError).toBe(true);
-    expect(parseToolResult(result)).toEqual({ error: EVENT_PERMISSION_MESSAGE });
+    expect(parseToolResult(result)).toEqual({ error: NO_ACCESS_MESSAGE });
+    expect(sdk.connections.stageAction).not.toHaveBeenCalled();
+  });
+
+  it("returns a refused staging to Claude", async () => {
+    sdk.connections.stageAction.mockResolvedValue({ ok: false, error: "No requester." });
+    const result = await tool.handler(args({ title: "Sync" }), CTX);
+    expect(result.isError).toBe(true);
+    expect(parseToolResult(result)).toEqual({ error: "No requester." });
   });
 });

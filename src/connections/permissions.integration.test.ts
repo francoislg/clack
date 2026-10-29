@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStateDir, type McpServerRegistry } from "../config.js";
 import { defaultMcpDeps, getConnectionMcpServers, resetMcpCache } from "../mcp.js";
+import { checkRemoteServer, defaultMcpCredentialGuard } from "../mcpCredentialCheck.js";
 import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import type { ResilientStoreDeps } from "../state/resilientStore.js";
@@ -149,6 +150,14 @@ describe("connection permissions with the real store, gate and connection-bound 
       ...defaultMcpDeps,
       existsSync: () => existsSync(mcpPath),
       readFileSync: (_path, options) => readFileSync(mcpPath, options),
+      // The real remote-server check, against a credentials dir inside the temp directory.
+      credentialGuard: {
+        ...defaultMcpCredentialGuard,
+        checkRemote: (server) =>
+          checkRemoteServer(server, [
+            { label: "credentials directory", path: join(dir, "secure") },
+          ]),
+      },
     });
 
     store = createPermissionStore(storeDepsIn(dir));

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { reattachConnectionServers } from "./connectionServerTurn.js";
 import { McpServerManager } from "./mcpServerManager.js";
 import type { ConversationChoice } from "./privateConversations.js";
+import { isFeatureUsable } from "../connections/featureUsable.js";
 import {
   connectionServerConfig,
   resolveConnectionServer,
@@ -11,12 +12,16 @@ import {
 import { NO_CONNECTION_ACCESS, type TurnConnectionAccess } from "../tools/pluginConnectionGate.js";
 import { makeSession } from "../slack/requesterAccess.testHelpers.js";
 import { logger } from "../logger.js";
+import { onGrantChanged } from "../connections/store.js";
 import type { SessionContext } from "../sessions.js";
 
 vi.mock("../connections/mcpServers.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../connections/mcpServers.js")>()),
   resolveConnectionServer: vi.fn(),
   connectionServerConfig: vi.fn(),
+}));
+vi.mock("../connections/featureUsable.js", () => ({
+  isFeatureUsable: vi.fn(),
 }));
 
 const OWNER = "U_ALICE";
@@ -46,6 +51,10 @@ function access(requesterId: string, usable: string[] = [FEATURE]): TurnConnecti
   return { ...NO_CONNECTION_ACCESS, requesterId, usableFeatures: new Set(usable) };
 }
 
+function binding(userId: string = OWNER) {
+  return { userId, provider: "google", isUsable: expect.any(Function), subscribe: onGrantChanged };
+}
+
 const PRIVATE: ConversationChoice = {
   kind: "private",
   ownerId: OWNER,
@@ -73,10 +82,17 @@ describe("reattachConnectionServers", () => {
       manager,
     });
 
-    expect(manager.attachConnectionServer).toHaveBeenCalledWith("gmail", expect.any(Function));
-    const getConfig = manager.attachConnectionServer.mock.calls[0][1];
+    expect(manager.attachConnectionServer).toHaveBeenCalledWith(
+      "gmail",
+      expect.any(Function),
+      binding(),
+    );
+    const [, getConfig, passedBinding] = manager.attachConnectionServer.mock.calls[0];
     await expect(getConfig()).resolves.toBe(built);
     expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), OWNER);
+    vi.mocked(isFeatureUsable).mockResolvedValue(false);
+    await expect(passedBinding!.isUsable()).resolves.toBe(false);
+    expect(isFeatureUsable).toHaveBeenCalledWith(FEATURE, OWNER);
     expect(manager.recordTopicAttached).toHaveBeenCalledWith("gmail");
   });
 
@@ -135,7 +151,11 @@ describe("reattachConnectionServers", () => {
       access: access(OWNER),
       manager,
     });
-    expect(manager.attachConnectionServer).toHaveBeenCalledWith("gmail", expect.any(Function));
+    expect(manager.attachConnectionServer).toHaveBeenCalledWith(
+      "gmail",
+      expect.any(Function),
+      binding(),
+    );
     expect(manager.dropServers).not.toHaveBeenCalled();
   });
 
@@ -186,11 +206,44 @@ describe("reattachConnectionServers", () => {
       });
 
       expect(manager.attachConnectionServer).toHaveBeenCalledTimes(1);
-      expect(manager.attachConnectionServer).toHaveBeenCalledWith("gmail", expect.any(Function));
+      expect(manager.attachConnectionServer).toHaveBeenCalledWith(
+        "gmail",
+        expect.any(Function),
+        binding(userId),
+      );
       await manager.attachConnectionServer.mock.calls[0][1]();
       expect(connectionServerConfig).toHaveBeenCalledTimes(1);
       expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), userId);
     }
+  });
+
+  it("starts every server's attach without waiting for the previous one", async () => {
+    let releaseFirst!: (value: { ok: true; alreadyLive: false }) => void;
+    manager.attachConnectionServer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseFirst = resolve;
+      }),
+    );
+
+    const done = reattachConnectionServers({
+      session: sessionWith(["gmail", "calendar"]),
+      conversation: PRIVATE,
+      access: access(OWNER),
+      manager,
+    });
+
+    expect(manager.attachConnectionServer).toHaveBeenCalledTimes(2);
+    expect(manager.attachConnectionServer).toHaveBeenNthCalledWith(
+      2,
+      "calendar",
+      expect.any(Function),
+      binding(),
+    );
+    releaseFirst({ ok: true, alreadyLive: false });
+    await done;
+    expect(manager.recordTopicAttached).toHaveBeenCalledWith("gmail");
+    expect(manager.recordTopicAttached).toHaveBeenCalledWith("calendar");
+    expect(manager.dropServers).not.toHaveBeenCalled();
   });
 
   it("logs a failed attach and continues with the next server", async () => {
@@ -208,7 +261,11 @@ describe("reattachConnectionServers", () => {
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('"gmail"'));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("needs-auth"));
-    expect(manager.attachConnectionServer).toHaveBeenCalledWith("calendar", expect.any(Function));
+    expect(manager.attachConnectionServer).toHaveBeenCalledWith(
+      "calendar",
+      expect.any(Function),
+      binding(),
+    );
     expect(manager.recordTopicAttached).toHaveBeenCalledTimes(1);
     expect(manager.recordTopicAttached).toHaveBeenCalledWith("calendar");
     expect(manager.dropServers).toHaveBeenCalledTimes(1);

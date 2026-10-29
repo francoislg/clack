@@ -7,7 +7,7 @@
 
 import { join } from "node:path";
 import type { HookInput, HookJSONOutput, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
-import { getClaudeConfigDir } from "../config.js";
+import { getClaudeConfigDir, getDataDir } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger as defaultLogger } from "../logger.js";
 import { ensureSystemDownloadsDir } from "../managedFiles/files.js";
@@ -17,7 +17,7 @@ import { scrub } from "../secretRedaction.js";
 import { getAuthDirSync, getSecureDirSync } from "../secureDir.js";
 import { defaultOwnerNoticeDeps, type OwnerNoticeDeps } from "../slack/ownerDm.js";
 import { buildMcpServerEnv } from "./agentEnv.js";
-import { createCredentialGuard } from "./credentialGuard.js";
+import { createCredentialGuard, defaultDataAccess } from "./credentialGuard.js";
 
 export interface SandboxCheckLogger {
   info(message: string): void;
@@ -30,6 +30,7 @@ export interface SandboxCheckDeps extends OwnerNoticeDeps {
   getSecureDirSync: () => string;
   getAuthDirSync: () => string;
   getClaudeConfigDir: () => string;
+  getDataDir: () => string;
   loadMcpServers: () => Promise<Record<string, McpServerConfig> | undefined>;
   ensureSystemDownloadsDir: () => Promise<string>;
   buildMcpServerEnv: (declared?: Record<string, string | undefined>) => Record<string, string>;
@@ -45,6 +46,7 @@ export const defaultSandboxCheckDeps: SandboxCheckDeps = {
   getSecureDirSync,
   getAuthDirSync,
   getClaudeConfigDir: () => getClaudeConfigDir(),
+  getDataDir: () => getDataDir(),
   loadMcpServers: () => loadMcpServers(),
   ensureSystemDownloadsDir: () => ensureSystemDownloadsDir(),
   buildMcpServerEnv: (declared) => buildMcpServerEnv(declared),
@@ -72,6 +74,8 @@ export async function checkCredentialGuardDeniesEnv(
   const filePath = join(deps.getAuthDirSync(), ".env");
   const guard = deps.createCredentialGuard({
     protectedRoots: [deps.getSecureDirSync(), deps.getClaudeConfigDir()],
+    dataDir: deps.getDataDir(),
+    access: defaultDataAccess,
   });
   const input: HookInput = {
     hook_event_name: "PreToolUse",

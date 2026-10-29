@@ -10,6 +10,7 @@ import {
   readGoogleJson,
   UNEXPECTED_RESPONSE,
 } from "./googleApi.js";
+import { createFakeConnections } from "./testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const FILE_URL = "https://www.googleapis.com/drive/v3/files/abc";
@@ -24,7 +25,7 @@ describe("fetchGoogle", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   it("passes a refused fetch through", async () => {
@@ -129,7 +130,7 @@ describe("readGoogleJson", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   it("parses the body of a 200", async () => {

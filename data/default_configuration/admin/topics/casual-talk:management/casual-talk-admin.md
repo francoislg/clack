@@ -2,6 +2,7 @@
 
 ### Tools available after attach
 
+- `get_casual_talk_config()` — read the current config
 - `set_casual_talk_config` — replace the entire config in one call
 - `add_channel(id, promptSuggestion?)` — add a candidate channel (optionally with a per-channel character hint)
 - `remove_channel(id)` — remove a channel from the candidate list
@@ -29,8 +30,8 @@ When the roll hits, Claude reads recent messages from each candidate channel, pi
 - "Make it post more often" → `set_expected_rate({ rate: "hourly" })` or `{ rate: "2-per-day" }`
 - "Make it post less" → `set_expected_rate({ rate: "weekly" })` or a larger `die`
 - "Casual-talk is being annoying" → `disable()`
-- "What channels is casual-talk in?" → read `data/plugins/casual-talk/config.json` and report
+- "What channels is casual-talk in?" → `get_casual_talk_config()` and report
 
 ### Reading current state
 
-Read `data/plugins/casual-talk/config.json` directly to see the current configuration. The file is the source of truth; the tools mutate it and trigger a restart.
+Call `get_casual_talk_config()` to see the current configuration. The other tools change it and trigger a restart.

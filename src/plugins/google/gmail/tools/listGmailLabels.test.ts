@@ -4,6 +4,7 @@ import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
 import type * as GmailApiModule from "../gmailApi.js";
 import { CONTENT_GUIDANCE } from "../emailView.js";
 import { createListGmailLabelsTool } from "./listGmailLabels.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   listLabels: vi.fn<typeof GmailApiModule.listLabels>(),
@@ -22,7 +23,7 @@ describe("list_gmail_labels", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createListGmailLabelsTool(sdk);
   });
 

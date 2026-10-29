@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  checkRemoteServer,
+  checkRemoteServerSafely,
   checkStdioServer,
   checkStdioServerSafely,
   getProtectedRoots,
@@ -18,6 +20,11 @@ vi.mock(import("./config.js"), async (importOriginal) => ({
   ...(await importOriginal()),
   getRepositoriesDir: () => "/project/data/repositories",
   getClaudeConfigDir: () => "/home/u/.claude",
+  getSessionsDir: () => "/project/data/sessions",
+  getWorktreeSessionsDir: () => "/project/data/worktree-sessions",
+  getStateDir: () => "/project/data/state",
+  getBackupsDir: () => "/project/data/backups",
+  getDataDir: () => "/project/data",
 }));
 
 const DIRECTORIES = [
@@ -32,6 +39,8 @@ const DIRECTORIES = [
   "/project/secure/auth",
   "/project/data",
   "/project/data/repositories",
+  "/project/data/sessions",
+  "/project/data/downloads",
 ];
 const FILES = ["/project/secure/auth/sa.json", "/opt/mcp/index.js"];
 const SYMLINKS: Record<string, string> = { "/link": "/project" };
@@ -40,6 +49,11 @@ const ROOTS: ProtectedRoot[] = [
   { label: "credentials directory", path: "/project/secure" },
   { label: "Claude config directory", path: "/home/u/.claude" },
   { label: "repositories directory", path: "/project/data/repositories" },
+  { label: "sessions directory", path: "/project/data/sessions" },
+  { label: "worktree sessions directory", path: "/project/data/worktree-sessions" },
+  { label: "state directory", path: "/project/data/state" },
+  { label: "backups directory", path: "/project/data/backups" },
+  { label: "plugin data directory", path: "/project/data/plugins" },
 ];
 
 function missing(path: string): Error {
@@ -168,8 +182,104 @@ describe("checkStdioServer", () => {
   });
 });
 
+describe("checkStdioServer embedded paths", () => {
+  it("refuses inline code that reads a file inside the credentials directory", () => {
+    expect(
+      check({
+        command: "node",
+        args: ["-e", "require('fs').readFileSync('/project/secure/auth/.env')"],
+      }),
+    ).toEqual({
+      refused: true,
+      reason:
+        "arg \"require('fs').readFileSync('/project/secure/auth/.env')\" names /project/secure/auth/.env, which is inside the credentials directory (/project/secure)",
+    });
+  });
+
+  it("refuses a docker volume that mounts the credentials directory", () => {
+    expect(
+      check({ command: "docker", args: ["run", "-v", "/project/secure:/s", "image"] }),
+    ).toEqual({
+      refused: true,
+      reason:
+        'arg "/project/secure:/s" names /project/secure, which is the credentials directory (/project/secure)',
+    });
+  });
+
+  it("refuses a bind mount whose source is the sessions directory", () => {
+    expect(
+      check({
+        command: "docker",
+        args: ["run", "--mount", "type=bind,src=/project/data/sessions,dst=/x", "image"],
+      }),
+    ).toMatchObject({
+      refused: true,
+      reason: expect.stringContaining("which is the sessions directory"),
+    });
+  });
+
+  it("allows a relative fragment under a cwd that contains a protected root", () => {
+    expect(check({ command: "node", args: ["--eval=console.log(./x)"] })).toEqual({
+      refused: false,
+    });
+  });
+
+  it("allows an arg naming the downloads directory", () => {
+    expect(check({ command: "x", args: ["/project/data/downloads"] })).toEqual({ refused: false });
+  });
+
+  it("refuses an arg naming the sessions directory", () => {
+    expect(check({ command: "x", args: ["/project/data/sessions"] })).toEqual({
+      refused: true,
+      reason:
+        'arg "/project/data/sessions" (/project/data/sessions) is the sessions directory (/project/data/sessions)',
+    });
+  });
+});
+
+describe("checkRemoteServer", () => {
+  it("allows a header value that holds no path", () => {
+    expect(
+      checkRemoteServer(
+        { url: "https://example.com/mcp", headers: { Authorization: "Bearer abc/def==" } },
+        ROOTS,
+        deps,
+      ),
+    ).toEqual({ refused: false });
+  });
+
+  it("refuses a header value naming a file inside the credentials directory", () => {
+    expect(
+      checkRemoteServer(
+        {
+          url: "https://example.com/mcp",
+          headers: { "X-Key-File": "/project/secure/auth/sa.json" },
+        },
+        ROOTS,
+        deps,
+      ),
+    ).toEqual({
+      refused: true,
+      reason:
+        "header X-Key-File names /project/secure/auth/sa.json, which is inside the credentials directory (/project/secure)",
+    });
+  });
+
+  it("refuses the server, with the error as the reason, when listing the roots throws", () => {
+    expect(
+      checkRemoteServerSafely(
+        { url: "https://example.com/mcp" },
+        () => {
+          throw new Error("no credentials dir");
+        },
+        deps,
+      ),
+    ).toEqual({ refused: true, reason: "its paths could not be checked: no credentials dir" });
+  });
+});
+
 describe("getProtectedRoots", () => {
-  it("lists the credentials, Claude config and repositories directories", () => {
+  it("lists the credentials, Claude config, repositories and runtime data directories", () => {
     expect(getProtectedRoots()).toEqual(ROOTS);
   });
 });

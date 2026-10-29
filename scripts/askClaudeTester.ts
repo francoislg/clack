@@ -25,6 +25,7 @@
 
 import { statSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { testerDataAccess } from "../src/agentSandbox/credentialGuard.js";
 import { loadConfig } from "../src/config.js";
 import {
   runClaude,
@@ -162,6 +163,7 @@ Requires the sidecar: docker compose -f docker-compose.tester.yml up -d
     result = await runClaude({
       prompt: buildTesterUserPrompt(promptOpts),
       cwd,
+      dataAccess: testerDataAccess({ worktreePath: cwd, sessionId: "local-tester", recordingsDir }),
       systemPrompt: buildTesterSystemPrompt(promptOpts) + LOCAL_MODE_NOTE,
       tools: [...TESTER_BUILT_IN_TOOLS],
       allowedTools: [...TESTER_BUILT_IN_TOOLS],

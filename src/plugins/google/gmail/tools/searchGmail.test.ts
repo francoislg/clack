@@ -6,6 +6,7 @@ import type * as GmailQueryModule from "../gmailQuery.js";
 import { CONTENT_GUIDANCE, UNTRUSTED_CONTENT } from "../emailView.js";
 import type { GmailMessage } from "../gmailSchema.js";
 import { createSearchGmailTool } from "./searchGmail.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   listLabels: vi.fn<typeof GmailApiModule.listLabels>(),
@@ -74,7 +75,7 @@ describe("search_gmail", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createSearchGmailTool(sdk);
     params = new URLSearchParams({ q: "invoice", maxResults: "10" });
     mocks.buildGmailSearch.mockReturnValue({ ok: true, value: params });

@@ -56,7 +56,10 @@ import { createListRepositoriesTool } from "./query/listRepositories.js";
 import { createFindSessionsTool } from "./query/findSessions.js";
 import { createFindChangesTool } from "./query/findChanges.js";
 import { createFindPullRequestsTool } from "./query/findPullRequests.js";
-import { createResolveReviewThreadTool } from "./query/resolveReviewThread.js";
+import {
+  createResolveReviewThreadTool,
+  defaultResolveReviewThreadDeps,
+} from "./query/resolveReviewThread.js";
 import { createListConfigFilesTool } from "./query/listConfigFiles.js";
 import { createReadConfigFileTool } from "./query/readConfigFile.js";
 import { createGitLogTool } from "./query/gitLog.js";
@@ -294,6 +297,8 @@ export interface ShareableRoute {
    */
   mode: "full" | "shared";
   sessionId: string;
+  /** The turn's conversation, recorded on the call context. */
+  thread?: CallContextEntry["thread"];
 }
 
 /**
@@ -306,7 +311,7 @@ export async function routeShareableCall(
   run: (entry: CallContextEntry) => Promise<ToolCallResult>,
   route: ShareableRoute,
 ): Promise<ToolCallResult> {
-  const { access, pluginName, feature, share, mode, sessionId } = route;
+  const { access, pluginName, feature, share, mode, sessionId, thread } = route;
   const raw = args[share.resourceArg];
   const id = typeof raw === "string" ? share.resourceId(raw) : null;
   const sharedEntries = access.sharedResources.get(feature) ?? [];
@@ -316,6 +321,7 @@ export async function routeShareableCall(
     conversation: access.conversation,
     pluginName,
     feature,
+    ...(thread && { thread }),
   };
   if (shared) return run({ ...entry, grantUserId: shared.grantedBy });
   if (mode === "shared") {
@@ -364,10 +370,11 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
     pluginName: string;
     feature?: string;
     share?: Pick<ShareableRoute, "share" | "mode" | "sessionId">;
+    thread?: CallContextEntry["thread"];
   },
 ): SdkMcpToolDefinition<Schema> {
   const originalHandler = toolDef.handler;
-  const { share, feature } = scope;
+  const { share, feature, thread } = scope;
   if (share && feature !== undefined) {
     return {
       ...toolDef,
@@ -375,7 +382,13 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
         routeShareableCall(
           args,
           (entry) => withCallContext(entry, (turnCtx) => originalHandler(args, turnCtx)),
-          { access: scope.access, pluginName: scope.pluginName, feature, ...share },
+          {
+            access: scope.access,
+            pluginName: scope.pluginName,
+            feature,
+            ...share,
+            ...(thread && { thread }),
+          },
         ),
     };
   }
@@ -388,6 +401,7 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
           conversation: scope.access.conversation,
           pluginName: scope.pluginName,
           ...(feature !== undefined && { feature }),
+          ...(thread && { thread }),
         },
         (turnCtx) => originalHandler(args, turnCtx),
       ),
@@ -835,6 +849,12 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
       return { toolBucket, nameBucket };
     };
     const stubbedFeatures = new Set<string>();
+    const turnThread: CallContextEntry["thread"] = ctx.session.channelId
+      ? {
+          channelId: ctx.session.channelId,
+          ...(ctx.session.threadTs && { threadTs: ctx.session.threadTs }),
+        }
+      : undefined;
     /**
      * Push a registered tool's definitions onto its server bucket. `sharedIds` lists the resource
      * ids a shareable tool may read this turn when the requester's own grant doesn't apply.
@@ -869,6 +889,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
           pluginName: plugin.name,
           ...(requires && { feature: requires.feature }),
           ...(shareRoute && { share: shareRoute }),
+          ...(turnThread && { thread: turnThread }),
         });
         toolBucket.push(wrapToolForRecording(withContext, fullName, recorder, redaction));
       }
@@ -1340,7 +1361,7 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createEnsurePRTool(ctx));
   tools.push(createMergePRTool(ctx));
   tools.push(createClosePRTool(ctx));
-  tools.push(createResolveReviewThreadTool(ctx));
+  tools.push(createResolveReviewThreadTool(ctx, defaultResolveReviewThreadDeps, ctx.repoUrl));
   tools.push(createProposeSpinoffTool(ctx, intentStore));
   tools.push(createWorkerLoadSkillTool(ctx));
 

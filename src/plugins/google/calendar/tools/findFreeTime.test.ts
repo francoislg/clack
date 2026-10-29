@@ -6,6 +6,7 @@ import type * as CalendarApiModule from "../calendarApi.js";
 import type * as AttendeesModule from "../attendees.js";
 import type * as FreeTimeModule from "../freeTime.js";
 import { createFindFreeTimeTool } from "./findFreeTime.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   parseSearchDate: vi.fn<typeof SearchDatesModule.parseSearchDate>(),
@@ -67,7 +68,7 @@ describe("find_free_time", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     sdk = {
-      connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() },
+      connections: createFakeConnections(),
       getSlackClient: vi.fn<ClackSdk["getSlackClient"]>(),
     };
     tool = createFindFreeTimeTool(sdk);

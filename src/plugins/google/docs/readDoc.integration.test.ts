@@ -13,6 +13,7 @@ import type { DocsTab, StructuralElement } from "./docsSchema.js";
 import { PAGE_CHARS } from "../paging.js";
 import { createReadDocTool } from "./readDoc.js";
 import { readArgs } from "./testHelpers.readArgs.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1HandbookDocId_abc";
@@ -134,7 +135,7 @@ describe("read_doc (integration)", () => {
       if (url.startsWith(`${DOCS_DOCUMENTS_URL}/${DOC_ID}?`)) return docsResponse;
       return response("", 404);
     });
-    tool = createReadDocTool({ connections: { fetch } });
+    tool = createReadDocTool({ connections: createFakeConnections(fetch) });
   });
 
   it("returns the outline and the first tab's first page for a long Doc", async () => {

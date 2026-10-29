@@ -55,7 +55,7 @@ export async function fetchPRReviewContext(
       return { ok: false, error: `Invalid PR URL: ${prUrl}` };
     }
     const { owner, repo, pullNumber: pull_number } = parsed;
-    const octokit = await deps.getOctokit();
+    const octokit = await deps.getOctokit({ repoUrl: `${owner}/${repo}` });
 
     const [{ data: comments }, { data: reviews }] = await Promise.all([
       octokit.pulls.listReviewComments({ owner, repo, pull_number }),
@@ -167,7 +167,7 @@ export async function getPRChecks(
       return null;
     }
     const { owner, repo, pullNumber: pull_number } = parsed;
-    const octokit = await deps.getOctokit();
+    const octokit = await deps.getOctokit({ repoUrl: `${owner}/${repo}` });
 
     const { data: pr } = await octokit.pulls.get({ owner, repo, pull_number });
     const ref = pr.head.sha;
@@ -195,7 +195,7 @@ export async function getPRStatus(
       return null;
     }
     const { owner, repo, pullNumber: pull_number } = parsed;
-    const octokit = await deps.getOctokit();
+    const octokit = await deps.getOctokit({ repoUrl: `${owner}/${repo}` });
     const { data } = await octokit.pulls.get({ owner, repo, pull_number });
 
     if (data.merged) {

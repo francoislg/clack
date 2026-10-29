@@ -30,17 +30,19 @@ import {
   type SDKUserMessage,
   type SpareProcess,
 } from "@anthropic-ai/claude-agent-sdk";
-import { buildAgentEnv } from "../agentSandbox/agentEnv.js";
+import { buildAgentEnv, createBashEnvStripHook } from "../agentSandbox/agentEnv.js";
 import {
   createCredentialGuard,
   FILE_FREE_TOOLS,
+  defaultDataAccess,
   GUARDED_FILE_TOOLS,
+  type DataAccess,
 } from "../agentSandbox/credentialGuard.js";
 import { isWorkerBashGuard } from "../changes/workerBashGuard.js";
 import { logger } from "../logger.js";
 import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
 import { getSecureDirSync } from "../secureDir.js";
-import { getClaudeConfigDir } from "../config.js";
+import { getClaudeConfigDir, getDataDir } from "../config.js";
 import { isResumeMissingError } from "./messageParser.js";
 import { createPushableAsyncIterable, type PushableAsyncIterable } from "./pushableIterable.js";
 import { createRunHandle, type ClaudeRunDriver } from "./runHandle.js";
@@ -100,21 +102,30 @@ function assertSandboxedTools(options: Pick<SandboxedOptions, "tools" | "hooks">
 
 /**
  * The `hooks` and `env` every SDK run gets: the credential guard runs before any
- * caller-supplied `PreToolUse` matcher (other hook events pass through unchanged), and the
+ * caller-supplied `PreToolUse` matcher (other hook events pass through unchanged), a run with
+ * `Bash` gets the Bash env strip (`createBashEnvStripHook`) after the caller's matchers, and the
  * environment is the allowlisted agent env with the caller's `env` merged in as extras.
+ * The guard limits the file tools inside Clack's data directory to `access()`.
  * Validates the run's `tools` first (`assertSandboxedTools`).
  */
 function withAgentSandbox(
   options: Pick<SandboxedOptions, "tools" | "hooks" | "env">,
+  access: () => DataAccess,
 ): Required<Pick<Options, "hooks" | "env">> {
   assertSandboxedTools(options);
   const guard = createCredentialGuard({
     protectedRoots: [getSecureDirSync(), getClaudeConfigDir()],
+    dataDir: getDataDir(),
+    access,
   });
   return {
     hooks: {
       ...options.hooks,
-      PreToolUse: [guard, ...(options.hooks?.PreToolUse ?? [])],
+      PreToolUse: [
+        guard,
+        ...(options.hooks?.PreToolUse ?? []),
+        ...(options.tools.includes("Bash") ? [createBashEnvStripHook()] : []),
+      ],
     },
     env: buildAgentEnv(options.env),
   };
@@ -128,6 +139,8 @@ export interface WarmSpare {
   readonly abortController: AbortController;
   /** Points the spare's stderr at the claiming run's `stderr` callback. */
   routeStderr(sink: (data: string) => void): void;
+  /** Sets what the spare's file tools may open in Clack's data directory for the claiming run. */
+  setDataAccess(access: DataAccess): void;
 }
 
 /**
@@ -139,6 +152,7 @@ export function buildSpareOptions(
   options: SandboxedOptions,
   abortController: AbortController,
   stderr: (data: string) => void,
+  access: () => DataAccess,
 ): Options {
   const {
     cwd: _cwd,
@@ -153,7 +167,7 @@ export function buildSpareOptions(
   } = options;
   return {
     ...hostOptions,
-    ...withAgentSandbox(hostOptions),
+    ...withAgentSandbox(hostOptions, access),
     ...(options.permissionMode === "bypassPermissions" && {
       allowDangerouslySkipPermissions: true,
     }),
@@ -175,14 +189,23 @@ export async function prewarmSpare(
   assertSandboxedTools(options);
   const abortController = new AbortController();
   let sink: (data: string) => void = () => {};
+  let access = defaultDataAccess();
   const spareProcess = await prewarm({
-    options: buildSpareOptions(options, abortController, (data) => sink(data)),
+    options: buildSpareOptions(
+      options,
+      abortController,
+      (data) => sink(data),
+      () => access,
+    ),
   });
   return {
     process: spareProcess,
     abortController,
     routeStderr: (next) => {
       sink = next;
+    },
+    setDataAccess: (next) => {
+      access = next;
     },
   };
 }
@@ -276,15 +299,18 @@ export function clackQuery(
   params: {
     prompt: string;
     options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue">;
+    /** What the run's file tools may open in Clack's data directory; `defaultDataAccess()` when absent. */
+    dataAccess?: DataAccess;
   },
   deps: QueryDeps = defaultQueryDeps,
 ): AsyncIterable<SDKMessage> {
+  const dataAccess = params.dataAccess ?? defaultDataAccess();
   const stderrLog = createScrubbingLineLogger((line) => logger.warn(`[claude-stderr] ${line}`));
   const stream = deps.query({
     prompt: params.prompt,
     options: {
       ...params.options,
-      ...withAgentSandbox(params.options),
+      ...withAgentSandbox(params.options, () => dataAccess),
       title: params.options.title ?? DEFAULT_SESSION_TITLE,
       verbatimPrompts: true,
       persistSession: false,
@@ -349,6 +375,8 @@ export interface ClackSessionParams {
    * conversation: combined with `resumeSessionId` or `forkSession`, the call throws.
    */
   spare?: WarmSpare;
+  /** What the run's file tools may open in Clack's data directory; `defaultDataAccess()` when absent. */
+  dataAccess?: DataAccess;
 }
 
 /**
@@ -415,6 +443,7 @@ export function clackSession(
     fallbackPrompt,
     spare,
   } = params;
+  const dataAccess = params.dataAccess ?? defaultDataAccess();
   // Fail at the call, not on the first iteration of `messages`.
   assertSandboxedTools(options);
   if (spare && (resumeSessionId || forkSession))
@@ -516,7 +545,7 @@ export function clackSession(
       prompt: currentInputStream,
       options: {
         ...options,
-        ...withAgentSandbox(options),
+        ...withAgentSandbox(options, () => dataAccess),
         title: options.title ?? DEFAULT_SESSION_TITLE,
         verbatimPrompts: true,
         persistSession: true,
@@ -536,6 +565,7 @@ export function clackSession(
   async function claimSpare(warm: WarmSpare): Promise<Query | undefined> {
     spareTaken = true;
     warm.routeStderr(options.stderr ?? (() => {}));
+    warm.setDataAccess(dataAccess);
     try {
       let query: Query;
       try {

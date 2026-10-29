@@ -39,10 +39,12 @@ import {
   featureId,
   keyZod,
   refuse,
+  registerConnectionActionExecutor,
   registerConnectionFeature,
   registerConnectionProvider,
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
+import { stageConnectionAction } from "../../connections/pendingActions.js";
 import { registerConnectionPermission } from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "../toolResults.js";
@@ -368,6 +370,9 @@ export function createClackSdk(
 
     connections: {
       fetch: (ctx, provider, url, init) => connectionsFetch(pluginName, ctx, provider, url, init),
+      registerAction: (key, executor) =>
+        registerConnectionActionExecutor(pluginName, key, executor),
+      stageAction: (ctx, action) => stageConnectionAction(pluginName, ctx, action),
     },
 
     registerRefKind: (spec) =>

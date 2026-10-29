@@ -3,6 +3,7 @@ import type {
   HookInput,
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
@@ -11,6 +12,16 @@ import {
   isWithinOrEqual,
   type ContainmentDeps,
 } from "../pathContainment.js";
+import {
+  getCacheDir,
+  getConfigurationDir,
+  getDataDir,
+  getDefaultConfigurationDir,
+  getDownloadsDir,
+  getRepositoriesDir,
+} from "../config.js";
+import { errorMessage } from "../errors.js";
+import { logger } from "../logger.js";
 
 /** Built-in tools the credential guard inspects. */
 export const GUARDED_FILE_TOOLS = [
@@ -41,6 +52,9 @@ const SYSTEM_PROTECTED_ROOTS = ["/proc", "/dev/fd"];
 export const CREDENTIAL_DENY_REASON =
   "Access to credential locations is blocked: credentials are not readable by agents.";
 
+export const DATA_DENY_REASON =
+  "This path is in Clack's runtime data, which this run may not open. Work with the repositories, the worktree, or this session's own downloads folder.";
+
 const filePathInput = z.object({ file_path: z.string().min(1) });
 const notebookPathInput = z.object({ notebook_path: z.string().min(1) });
 const globInput = z.object({ pattern: z.string(), path: z.string().optional() });
@@ -50,6 +64,10 @@ const webFetchInput = z.object({ url: z.string() });
 export interface CredentialGuardOptions {
   /** Directories no agent file tool may touch (credentials dir, Claude config dir). */
   protectedRoots: string[];
+  /** Clack's data directory; file tools inside it are limited to the run's `access`. */
+  dataDir: string;
+  /** What this run may open inside `dataDir` (read on every tool call). */
+  access: () => DataAccess;
   deps?: ContainmentDeps;
 }
 
@@ -60,6 +78,7 @@ type Target = FileTarget | SearchTarget | { kind: "deny" } | { kind: "allow" };
 const GLOB_CHARS = /[*?[\]{}]/;
 const SDK_SESSION_ID = /^[A-Za-z0-9-]+$/;
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "NotebookRead"]);
+const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "NotebookEdit"]);
 
 /**
  * The folder where the CLI spills this run's oversized tool results: beside the run's own
@@ -147,14 +166,111 @@ function extractTarget(toolName: string, toolInput: unknown, cwd: string): Targe
   }
 }
 
-function deny(): HookJSONOutput {
+function deny(reason: string): HookJSONOutput {
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: CREDENTIAL_DENY_REASON,
+      permissionDecisionReason: reason,
     },
   };
+}
+
+/** Whether every candidate form of a path lies within one of `roots`. */
+function allWithin(candidates: string[], roots: string[]): boolean {
+  return candidates.every((c) => roots.some((root) => isWithinOrEqual(c, root)));
+}
+
+/** Whether any candidate form of a path lies within one of `roots`. */
+function anyWithin(candidates: string[], roots: string[]): boolean {
+  return candidates.some((c) => roots.some((root) => isWithinOrEqual(c, root)));
+}
+
+/**
+ * What an agent run may open inside Clack's data directory, consumed by the credential guard
+ * (`createCredentialGuard`) and, as one flat list, by the worker bash guard.
+ */
+export interface DataAccess {
+  /** Paths Read/Glob/Grep/NotebookRead may open and search. */
+  readable: string[];
+  /** Folders whose files Read may open by path, but that no Glob/Grep may search (the Slack file cache). */
+  readableFiles: string[];
+  /** Paths Write/Edit/NotebookEdit may change. */
+  writable: string[];
+  /** When true, writes outside `writable` are denied everywhere, not only inside the data dir. */
+  confineWrites: boolean;
+}
+
+/** A session's own downloads folder (`data/downloads/<sessionId>/`). */
+function sessionDownloadsDir(sessionId: string): string {
+  return join(getDownloadsDir(), sessionId);
+}
+
+/** What every run may read: the repositories, the shipped instructions, the skill plugins. */
+export function baseReadable(): string[] {
+  return [getRepositoriesDir(), getDefaultConfigurationDir(), join(getDataDir(), "skill-plugins")];
+}
+
+export function defaultDataAccess(): DataAccess {
+  return { readable: baseReadable(), readableFiles: [], writable: [], confineWrites: false };
+}
+
+/** A query-mode run: its own downloads folder to read and write, cached Slack files by path. */
+export function queryDataAccess(sessionId: string): DataAccess {
+  const downloads = sessionDownloadsDir(sessionId);
+  return {
+    readable: [...baseReadable(), downloads],
+    readableFiles: [getCacheDir()],
+    writable: [downloads],
+    confineWrites: false,
+  };
+}
+
+export interface WorkerDataAccessOptions {
+  worktreePath: string;
+  sessionId?: string;
+  extraReadable?: string[];
+}
+
+/** A worker-mode run: writes confined to its worktree, its downloads folder and the temp dir. */
+export function workerDataAccess(opts: WorkerDataAccessOptions): DataAccess {
+  const downloads = opts.sessionId === undefined ? [] : [sessionDownloadsDir(opts.sessionId)];
+  return {
+    readable: [...baseReadable(), opts.worktreePath, ...downloads, ...(opts.extraReadable ?? [])],
+    readableFiles: [],
+    writable: [opts.worktreePath, ...downloads, tmpdir()],
+    confineWrites: true,
+  };
+}
+
+export interface TesterDataAccessOptions {
+  worktreePath: string;
+  sessionId?: string;
+  recordingsDir?: string;
+}
+
+/** A tester run: a worker run that may also read the recordings folder. */
+export function testerDataAccess(opts: TesterDataAccessOptions): DataAccess {
+  const access = workerDataAccess({ worktreePath: opts.worktreePath, sessionId: opts.sessionId });
+  if (!opts.recordingsDir) return access;
+  return { ...access, readable: [...access.readable, resolve(opts.recordingsDir)] };
+}
+
+/** A migration run: reads and writes the instruction overrides and the migration's own files. */
+export function migrationDataAccess(files: string[]): DataAccess {
+  const absolute = files.map((file) => resolve(process.cwd(), file));
+  const configurationDir = getConfigurationDir();
+  return {
+    readable: [...baseReadable(), configurationDir, ...absolute],
+    readableFiles: [],
+    writable: [configurationDir, ...absolute],
+    confineWrites: true,
+  };
+}
+
+/** Every path a run's Bash commands may reference inside the data directory. */
+export function bashAllowedDataPaths(access: DataAccess): string[] {
+  return [...new Set([...access.readable, ...access.readableFiles, ...access.writable])];
 }
 
 /**
@@ -164,35 +280,39 @@ function deny(): HookJSONOutput {
  * search root contains a protected root, or when they target a `.git` directory. The read
  * tools may open the run's own spilled tool results (`ownToolResultsDir`), never another
  * session's.
+ *
+ * Inside Clack's data directory, every path is checked in both its resolved and canonical
+ * forms against the run's `access` (`DataAccess`):
+ * - Write/Edit/NotebookEdit never change `<data>/plugins` or `<data>/config.json` (the latter
+ *   unless `writable` names it exactly). Inside the data directory, and everywhere when
+ *   `confineWrites` is set, they change only paths within a `writable` entry.
+ * - Read/NotebookRead open a data path only within a `readable` or `writable` entry or a
+ *   `readableFiles` folder.
+ * - Glob/Grep search a root inside the data directory only within a `readable` or `writable`
+ *   entry, and never a root that contains the data directory.
  */
 export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbackMatcher {
   const deps = opts.deps ?? defaultContainmentDeps;
   const roots = [...opts.protectedRoots, ...SYSTEM_PROTECTED_ROOTS];
 
-  async function canonicalRoots(): Promise<string[]> {
-    const resolved = await Promise.all(
-      roots.map(async (root) => [resolve(root), await canonicalize(root, deps)]),
-    );
-    return resolved.flat();
+  async function forms(path: string): Promise<string[]> {
+    return [resolve(path), await canonicalize(path, deps)];
+  }
+
+  async function formsOf(paths: string[]): Promise<string[]> {
+    return (await Promise.all(paths.map(forms))).flat();
   }
 
   async function isOwnToolResult(canonical: string, ownDir: string): Promise<boolean> {
     return isWithinOrEqual(canonical, await canonicalize(ownDir, deps));
   }
 
-  async function isDenied(
+  async function isCredentialDenied(
     target: FileTarget | SearchTarget,
-    ownResultsDir: string | null,
+    candidates: string[],
   ): Promise<boolean> {
-    const raw = target.kind === "file" ? target.path : target.root;
-    const canonical = await canonicalize(raw, deps);
-    if (ownResultsDir && (await isOwnToolResult(canonical, ownResultsDir))) return false;
-    const protectedRoots = await canonicalRoots();
-    const candidates = [raw, canonical];
-
-    if (protectedRoots.some((root) => candidates.some((c) => isWithinOrEqual(c, root)))) {
-      return true;
-    }
+    const protectedRoots = await formsOf(roots);
+    if (anyWithin(candidates, protectedRoots)) return true;
     if (target.kind === "file") return candidates.some(isGitConfig);
 
     if (protectedRoots.some((root) => candidates.some((c) => isWithinOrEqual(root, c)))) {
@@ -202,6 +322,69 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
     return target.globs.some(hasGitSegment);
   }
 
+  async function isWriteDenied(
+    candidates: string[],
+    dataRoots: string[],
+    access: DataAccess,
+    inData: boolean,
+  ): Promise<boolean> {
+    const pluginRoots = dataRoots.map((root) => join(root, "plugins"));
+    if (anyWithin(candidates, pluginRoots)) return true;
+    const writableEntries = await Promise.all(access.writable.map(forms));
+    const configForms = dataRoots.map((root) => join(root, "config.json"));
+    if (candidates.some((c) => configForms.includes(c))) {
+      const listed = writableEntries.some((entry) => entry.some((f) => configForms.includes(f)));
+      if (!listed) return true;
+    }
+    if (!access.confineWrites && !inData) return false;
+    return !allWithin(candidates, writableEntries.flat());
+  }
+
+  async function isReadOrSearchDenied(
+    target: FileTarget | SearchTarget,
+    candidates: string[],
+    dataRoots: string[],
+    access: DataAccess,
+    inData: boolean,
+  ): Promise<boolean> {
+    const searchable = await formsOf([...access.readable, ...access.writable]);
+    if (target.kind === "file") {
+      if (!inData) return false;
+      return !allWithin(candidates, [...searchable, ...(await formsOf(access.readableFiles))]);
+    }
+    if (dataRoots.some((root) => candidates.some((c) => isWithinOrEqual(root, c)))) return true;
+    if (!inData) return false;
+    return !allWithin(candidates, searchable);
+  }
+
+  async function isDataDenied(
+    toolName: string,
+    target: FileTarget | SearchTarget,
+    candidates: string[],
+  ): Promise<boolean> {
+    const access = opts.access();
+    const dataRoots = await forms(opts.dataDir);
+    const inData = anyWithin(candidates, dataRoots);
+    return WRITE_TOOLS.has(toolName)
+      ? isWriteDenied(candidates, dataRoots, access, inData)
+      : isReadOrSearchDenied(target, candidates, dataRoots, access, inData);
+  }
+
+  /** The deny reason for `target`, or null when the tool call may run. */
+  async function denyReason(
+    toolName: string,
+    target: FileTarget | SearchTarget,
+    ownResultsDir: string | null,
+  ): Promise<string | null> {
+    const raw = target.kind === "file" ? target.path : target.root;
+    const canonical = await canonicalize(raw, deps);
+    if (ownResultsDir && (await isOwnToolResult(canonical, ownResultsDir))) return null;
+    const candidates = [raw, canonical];
+    if (await isCredentialDenied(target, candidates)) return CREDENTIAL_DENY_REASON;
+    if (await isDataDenied(toolName, target, candidates)) return DATA_DENY_REASON;
+    return null;
+  }
+
   return {
     matcher: GUARDED_FILE_TOOLS.join("|"),
     hooks: [
@@ -209,14 +392,18 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
         if (input.hook_event_name !== "PreToolUse") return { continue: true };
         const target = extractTarget(input.tool_name, input.tool_input, input.cwd);
         if (target.kind === "allow") return { continue: true };
-        if (target.kind === "deny") return deny();
+        if (target.kind === "deny") return deny(CREDENTIAL_DENY_REASON);
         const ownResultsDir = READ_ONLY_TOOLS.has(input.tool_name)
           ? ownToolResultsDir(input)
           : null;
         try {
-          return (await isDenied(target, ownResultsDir)) ? deny() : { continue: true };
-        } catch {
-          return deny();
+          const reason = await denyReason(input.tool_name, target, ownResultsDir);
+          return reason === null ? { continue: true } : deny(reason);
+        } catch (error) {
+          logger.warn(
+            `Credential guard denied ${input.tool_name}: the target could not be checked: ${errorMessage(error)}`,
+          );
+          return deny(CREDENTIAL_DENY_REASON);
         }
       },
     ],

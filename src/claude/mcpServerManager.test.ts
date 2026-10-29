@@ -13,6 +13,7 @@ import type { McpServerConfig, McpStdioServerConfig } from "@anthropic-ai/claude
 import {
   McpServerManager,
   prepareMcpSession,
+  type ConnectionServerBinding,
   completeSessionStart,
   type McpSessionSetupDeps,
 } from "./mcpServerManager.js";
@@ -1258,6 +1259,175 @@ describe("McpServerManager", () => {
 
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("boom"));
         assert.deepEqual(manager.attachedNames(), []);
+      });
+    });
+
+    describe("Disconnected mid-turn", () => {
+      const USER = "U_ALICE";
+      const DETACHED =
+        "Detached MCP server 'gmail': the requester's connection is no longer usable";
+      let listeners: ((userId: string, provider: string) => void)[];
+      let unsubscribes: Mock<() => void>[];
+      let subscribe: Mock<ConnectionServerBinding["subscribe"]>;
+
+      function fireGrantChanged(userId: string, provider: string): void {
+        for (const listener of listeners) listener(userId, provider);
+      }
+
+      beforeEach(() => {
+        listeners = [];
+        unsubscribes = [];
+        subscribe = vi.fn<ConnectionServerBinding["subscribe"]>((listener) => {
+          listeners.push(listener);
+          const unsubscribe = vi.fn<() => void>();
+          unsubscribes.push(unsubscribe);
+          return unsubscribe;
+        });
+      });
+
+      async function attachBound(isUsable: Mock<() => Promise<boolean>>) {
+        const setMcpServers = okSetMcpServers();
+        const status = vi.fn<McpServerStatusFn>();
+        status.mockResolvedValueOnce([]).mockResolvedValue([connected("gmail")]);
+        const getConfig = vi.fn<() => Promise<ConnectionServerConfig>>();
+        getConfig.mockResolvedValue({
+          ok: true,
+          config: tokenConfig(TOKEN),
+          expiresAt: NOW + EXPIRES_IN,
+        });
+        const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+        manager.bind(setMcpServers, status);
+        const binding: ConnectionServerBinding = {
+          userId: USER,
+          provider: "google",
+          isUsable,
+          subscribe,
+        };
+        const result = await manager.attachConnectionServer("gmail", getConfig, binding);
+        assert.deepEqual(result, { ok: true, alreadyLive: false });
+        return { manager, setMcpServers, getConfig };
+      }
+
+      it("subscribes once per server, replacing the earlier subscription", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => true);
+        const { manager, getConfig } = await attachBound(isUsable);
+        await manager.attachConnectionServer("gmail", getConfig, {
+          userId: USER,
+          provider: "google",
+          isUsable,
+          subscribe,
+        });
+
+        expect(subscribe).toHaveBeenCalledTimes(2);
+        expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
+        expect(unsubscribes[1]).not.toHaveBeenCalled();
+        manager.dispose();
+      });
+
+      it("drops the server and stops its refresh when the grant is no longer usable", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => false);
+        const { manager, setMcpServers, getConfig } = await attachBound(isUsable);
+        assert.equal(vi.getTimerCount(), 1);
+
+        fireGrantChanged(USER, "google");
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(isUsable).toHaveBeenCalledTimes(1);
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        assert.deepEqual(manager.attachedNames(), []);
+        assert.equal(vi.getTimerCount(), 0);
+        expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
+        expect(info).toHaveBeenCalledWith(DETACHED);
+        await vi.advanceTimersByTimeAsync(2 * EXPIRES_IN);
+        expect(getConfig).toHaveBeenCalledTimes(1);
+        manager.dispose();
+      });
+
+      it("treats a throwing usability check as unusable", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => {
+          throw new Error("store unreadable");
+        });
+        const { manager, setMcpServers } = await attachBound(isUsable);
+
+        fireGrantChanged(USER, "google");
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        assert.deepEqual(manager.attachedNames(), []);
+        expect(warn).toHaveBeenCalledWith(
+          "Connection check for MCP server 'gmail' failed; treating it as unusable: store unreadable",
+        );
+        manager.dispose();
+      });
+
+      it("keeps the server when the grant is still usable", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => true);
+        const { manager, setMcpServers } = await attachBound(isUsable);
+
+        fireGrantChanged(USER, "google");
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(isUsable).toHaveBeenCalledTimes(1);
+        expect(setMcpServers).toHaveBeenCalledTimes(1);
+        assert.deepEqual(manager.attachedNames(), ["gmail"]);
+        assert.equal(vi.getTimerCount(), 1);
+        manager.dispose();
+      });
+
+      it("ignores an event for another user or provider", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => false);
+        const { manager, setMcpServers } = await attachBound(isUsable);
+
+        fireGrantChanged("U_BOB", "google");
+        fireGrantChanged(USER, "github");
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(isUsable).not.toHaveBeenCalled();
+        expect(setMcpServers).toHaveBeenCalledTimes(1);
+        assert.deepEqual(manager.attachedNames(), ["gmail"]);
+        manager.dispose();
+      });
+
+      it("a due refresh drops the server instead of re-attaching when the grant is unusable", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => false);
+        const { manager, setMcpServers, getConfig } = await attachBound(isUsable);
+
+        await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+
+        expect(isUsable).toHaveBeenCalledTimes(1);
+        expect(getConfig).toHaveBeenCalledTimes(1);
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        assert.deepEqual(manager.attachedNames(), []);
+        assert.equal(vi.getTimerCount(), 0);
+        expect(info).toHaveBeenCalledWith(DETACHED);
+        manager.dispose();
+      });
+
+      it("a refresh whose config fails drops the server when the grant became unusable", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>();
+        isUsable.mockResolvedValueOnce(true).mockResolvedValue(false);
+        const { manager, setMcpServers, getConfig } = await attachBound(isUsable);
+        getConfig.mockResolvedValue({ ok: false, error: "expired" });
+
+        await vi.advanceTimersByTimeAsync(EXPIRES_IN);
+
+        expect(getConfig).toHaveBeenCalledTimes(2);
+        expect(isUsable).toHaveBeenCalledTimes(2);
+        expect(setMcpServers).toHaveBeenLastCalledWith({ clack: BASELINE_CLACK });
+        assert.deepEqual(manager.attachedNames(), []);
+        manager.dispose();
+      });
+
+      it("dispose unsubscribes every server", async () => {
+        const isUsable = vi.fn<() => Promise<boolean>>(async () => false);
+        const { manager, setMcpServers } = await attachBound(isUsable);
+
+        manager.dispose();
+        expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
+        fireGrantChanged(USER, "google");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(isUsable).not.toHaveBeenCalled();
+        expect(setMcpServers).toHaveBeenCalledTimes(1);
       });
     });
   });

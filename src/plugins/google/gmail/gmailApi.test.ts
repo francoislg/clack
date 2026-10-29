@@ -12,6 +12,7 @@ import {
   listLabels,
   listMessages,
 } from "./gmailApi.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const ODD_ID = "a/b c";
@@ -36,7 +37,7 @@ describe("gmailApi", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   describe("listLabels", () => {

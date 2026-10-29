@@ -10,11 +10,15 @@ import type {
   SpareProcess,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
-import { buildAgentEnv } from "../agentSandbox/agentEnv.js";
-import { createCredentialGuard } from "../agentSandbox/credentialGuard.js";
+import { buildAgentEnv, createBashEnvStripHook } from "../agentSandbox/agentEnv.js";
+import {
+  createCredentialGuard,
+  defaultDataAccess,
+  type DataAccess,
+} from "../agentSandbox/credentialGuard.js";
 import { buildWorkerBashGuardHook } from "../changes/workerBashGuard.js";
 import { getSecureDirSync } from "../secureDir.js";
-import { getClaudeConfigDir } from "../config.js";
+import { getClaudeConfigDir, getDataDir } from "../config.js";
 import {
   buildSpareOptions,
   CLAIM_TIMEOUT_MS,
@@ -32,12 +36,17 @@ vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn() }));
 vi.mock(import("../config.js"), async (importOriginal) => ({
   ...(await importOriginal()),
   getClaudeConfigDir: vi.fn(),
+  getDataDir: vi.fn(),
 }));
 vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>()),
   createCredentialGuard: vi.fn(),
+  defaultDataAccess: vi.fn(),
 }));
-vi.mock("../agentSandbox/agentEnv.js", () => ({ buildAgentEnv: vi.fn() }));
+vi.mock("../agentSandbox/agentEnv.js", () => ({
+  buildAgentEnv: vi.fn(),
+  createBashEnvStripHook: vi.fn(),
+}));
 vi.mock("../scrubbingLineLogger.js", () => ({ createScrubbingLineLogger: vi.fn() }));
 
 // ---------------------------------------------------------------------------
@@ -236,13 +245,34 @@ async function collectMessages(messages: AsyncIterable<SDKMessage>): Promise<SDK
 // ---------------------------------------------------------------------------
 
 const GUARD: HookCallbackMatcher = { matcher: "Read", hooks: [] };
+const ENV_STRIP: HookCallbackMatcher = { matcher: "Bash", hooks: [] };
 const BUILT_ENV = { PATH: "/bin", ENABLE_TOOL_SEARCH: "true" };
+const DEFAULT_ACCESS: DataAccess = {
+  readable: ["/data/repositories"],
+  readableFiles: [],
+  writable: [],
+  confineWrites: false,
+};
+const RUN_ACCESS: DataAccess = {
+  readable: ["/data/repositories", "/data/downloads/s"],
+  readableFiles: ["/data/cache/files"],
+  writable: ["/data/downloads/s"],
+  confineWrites: false,
+};
+
+/** The `access` the credential guard of the `n`-th `createCredentialGuard` call reads. */
+function guardAccess(n = 0): DataAccess | undefined {
+  return vi.mocked(createCredentialGuard).mock.calls[n]?.[0].access();
+}
 
 beforeEach(() => {
   vi.mocked(getSecureDirSync).mockReturnValue("/secure");
   vi.mocked(getClaudeConfigDir).mockReturnValue("/home/.claude");
-  vi.mocked(createCredentialGuard).mockReturnValue(GUARD);
+  vi.mocked(getDataDir).mockReturnValue("/data");
+  vi.mocked(defaultDataAccess).mockReturnValue(DEFAULT_ACCESS);
+  vi.mocked(createCredentialGuard).mockClear().mockReturnValue(GUARD);
   vi.mocked(buildAgentEnv).mockReturnValue(BUILT_ENV);
+  vi.mocked(createBashEnvStripHook).mockClear().mockReturnValue(ENV_STRIP);
   vi.mocked(createScrubbingLineLogger)
     .mockReset()
     .mockReturnValue({ write: vi.fn(), flush: vi.fn() });
@@ -259,11 +289,33 @@ describe("agent sandbox", () => {
 
     expect(createCredentialGuard).toHaveBeenCalledWith({
       protectedRoots: ["/secure", "/home/.claude"],
+      dataDir: "/data",
+      access: expect.any(Function),
     });
+    expect(guardAccess()).toBe(DEFAULT_ACCESS);
     expect(buildAgentEnv).toHaveBeenCalledWith(undefined);
     const options = mockQuery.mock.calls[0]?.[0].options;
     expect(options?.hooks).toEqual({ PreToolUse: [GUARD] });
     expect(options?.env).toBe(BUILT_ENV);
+  });
+
+  it("clackQuery gives the guard the run's data access", () => {
+    clackQuery({ options: { tools: [] }, prompt: "test", dataAccess: RUN_ACCESS }, makeDeps());
+
+    expect(guardAccess()).toBe(RUN_ACCESS);
+  });
+
+  it("clackSession gives the guard the run's data access, or the default", async () => {
+    await collectMessages(
+      clackSession({ options: { tools: [] }, prompt: "a", dataAccess: RUN_ACCESS }, makeDeps())
+        .messages,
+    );
+    await collectMessages(
+      clackSession({ options: { tools: [] }, prompt: "b" }, makeDeps()).messages,
+    );
+
+    expect(guardAccess(0)).toBe(RUN_ACCESS);
+    expect(guardAccess(1)).toBe(DEFAULT_ACCESS);
   });
 
   it("clackSession installs the credential guard and the built env when the caller passes neither", async () => {
@@ -318,19 +370,34 @@ describe("agent sandbox", () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  it("accepts Bash with the worker bash guard", () => {
+  it("accepts Bash with the worker bash guard and appends the env strip after the caller's matchers", () => {
     const bashGuard = buildWorkerBashGuardHook({
       credentialsDir: "/secure",
       claudeConfigDir: "/home/.claude",
+      dataDir: "/data",
+      allowedDataPaths: ["/data/repositories"],
     });
+    const callerMatcher: HookCallbackMatcher = { matcher: "Read", hooks: [] };
 
     clackQuery(
-      { prompt: "test", options: { tools: ["Bash", "Read"], hooks: { PreToolUse: [bashGuard] } } },
+      {
+        prompt: "test",
+        options: { tools: ["Bash", "Read"], hooks: { PreToolUse: [bashGuard, callerMatcher] } },
+      },
       makeDeps(),
     );
 
     expect(mockQuery.mock.calls[0]?.[0].options?.tools).toEqual(["Bash", "Read"]);
-    expect(mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse).toEqual([GUARD, bashGuard]);
+    const preToolUse = mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse;
+    expect(preToolUse).toEqual([GUARD, bashGuard, callerMatcher, ENV_STRIP]);
+    expect(preToolUse?.[3]).toBe(ENV_STRIP);
+  });
+
+  it("does not add the env strip to a run without Bash", () => {
+    clackQuery({ prompt: "test", options: { tools: ["Read"] } }, makeDeps());
+
+    expect(createBashEnvStripHook).not.toHaveBeenCalled();
+    expect(mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse).toEqual([GUARD]);
   });
 
   it("passes the caller env to buildAgentEnv as extras", async () => {
@@ -1456,6 +1523,28 @@ describe("clackSession on a warm spare", () => {
 
     expect(routeStderr).toHaveBeenCalledWith(stderr);
   });
+
+  it("sets the run's data access on the spare before claiming it, or the default", async () => {
+    const { claim } = makeClaimedQuery();
+    const spare = createWarmSpareMock({ claim });
+    spare.setDataAccess.mockImplementation(() => {
+      expect(claim).not.toHaveBeenCalled();
+    });
+
+    await collectMessages(
+      clackSession(
+        { prompt: "hello", options: { tools: [] }, spare, dataAccess: RUN_ACCESS },
+        makeDeps(),
+      ).messages,
+    );
+    expect(spare.setDataAccess).toHaveBeenCalledWith(RUN_ACCESS);
+
+    const other = createWarmSpareMock({ claim: makeClaimedQuery().claim });
+    await collectMessages(
+      clackSession({ prompt: "hello", options: { tools: [] }, spare: other }, makeDeps()).messages,
+    );
+    expect(other.setDataAccess).toHaveBeenCalledWith(DEFAULT_ACCESS);
+  });
 });
 
 describe("buildSpareOptions", () => {
@@ -1475,6 +1564,7 @@ describe("buildSpareOptions", () => {
       },
       abortController,
       stderr,
+      () => RUN_ACCESS,
     );
 
     for (const key of ["cwd", "model", "title", "mcpServers"] as const) {
@@ -1485,6 +1575,7 @@ describe("buildSpareOptions", () => {
     expect(result.tools).toEqual(["Read"]);
     expect(result.maxTurns).toBe(3);
     expect(result.hooks).toEqual({ PreToolUse: [GUARD] });
+    expect(guardAccess()).toBe(RUN_ACCESS);
     expect(result.env).toBe(BUILT_ENV);
     expect(result.verbatimPrompts).toBe(true);
     expect(result.persistSession).toBe(true);
@@ -1496,6 +1587,7 @@ describe("buildSpareOptions", () => {
       { tools: [], resume: "prev", forkSession: true, continue: true },
       new AbortController(),
       () => {},
+      () => DEFAULT_ACCESS,
     );
 
     for (const key of ["resume", "forkSession", "continue"] as const) {
@@ -1505,7 +1597,12 @@ describe("buildSpareOptions", () => {
 
   it("allows skipping permissions only for bypassPermissions", () => {
     const build = (permissionMode: "bypassPermissions" | "default") =>
-      buildSpareOptions({ tools: [], permissionMode }, new AbortController(), () => {});
+      buildSpareOptions(
+        { tools: [], permissionMode },
+        new AbortController(),
+        () => {},
+        () => DEFAULT_ACCESS,
+      );
 
     expect(build("bypassPermissions").allowDangerouslySkipPermissions).toBe(true);
     expect(build("default")).not.toHaveProperty("allowDangerouslySkipPermissions");
@@ -1554,6 +1651,14 @@ describe("prewarmSpare", () => {
 
     expect(sink).toHaveBeenCalledTimes(1);
     expect(sink).toHaveBeenCalledWith("after");
+  });
+
+  it("guards with the default data access until a claiming run sets its own", async () => {
+    const spare = await prewarmSpare({ tools: [] }, prewarm);
+
+    expect(guardAccess()).toBe(DEFAULT_ACCESS);
+    spare.setDataAccess(RUN_ACCESS);
+    expect(guardAccess()).toBe(RUN_ACCESS);
   });
 
   it("rejects options the sandbox does not cover before prewarming", async () => {

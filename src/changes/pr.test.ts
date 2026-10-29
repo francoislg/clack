@@ -4,6 +4,7 @@ import { stub, type StubShape } from "../testStubs.js";
 import {
   classifyCheckRuns,
   fetchPRReviewContext,
+  getPRChecks,
   getPRStatus,
   type CheckRunInput,
   type PrDeps,
@@ -278,6 +279,33 @@ describe("fetchPRReviewContext", () => {
     assert.ok(!result.context.includes("PR Reviews:"));
     assert.ok(result.context.includes("Inline Comments:"));
   });
+
+  it("authenticates with a token scoped to the PR's repository", async () => {
+    const getOctokit = vi.fn<PrDeps["getOctokit"]>(async () => makeOctokit());
+
+    await fetchPRReviewContext("https://github.com/myorg/myrepo/pull/1", makeDeps({ getOctokit }));
+
+    assert.deepEqual(getOctokit.mock.calls, [[{ repoUrl: "myorg/myrepo" }]]);
+  });
+});
+
+// ============================================================================
+// getPRChecks
+// ============================================================================
+
+describe("getPRChecks", () => {
+  it("authenticates with a token scoped to the PR's repository", async () => {
+    const getOctokit = vi.fn<PrDeps["getOctokit"]>(async () =>
+      makeOctokit({
+        pulls: { get: async () => ({ data: { head: { sha: "abc" } } }) },
+        checks: { listForRef: async () => ({ data: { check_runs: [] } }) },
+      }),
+    );
+
+    await getPRChecks("https://github.com/acme/widgets/pull/7", makeDeps({ getOctokit }));
+
+    assert.deepEqual(getOctokit.mock.calls, [[{ repoUrl: "acme/widgets" }]]);
+  });
 });
 
 // ============================================================================
@@ -362,6 +390,7 @@ describe("getPRStatus", () => {
 
     await getPRStatus("https://github.com/acme/widgets/pull/789", deps);
     assert.deepEqual(capturedArgs, { owner: "acme", repo: "widgets", pull_number: 789 });
+    assert.deepEqual(vi.mocked(deps.getOctokit).mock.calls, [[{ repoUrl: "acme/widgets" }]]);
   });
 
   it("returns null when GitHub API call fails", async () => {

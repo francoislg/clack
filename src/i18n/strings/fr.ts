@@ -547,9 +547,25 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.key_missing.dm_title":
     ":rotating_light: Les connexions utilisateur sont désactivées parce que la clé de chiffrement est absente ou invalide",
   "connections.key_missing.dm_entry":
-    "• `{variable}` n'est pas défini ou n'est pas une valeur base64 de 32 octets",
+    "• `{variable}` n'est pas défini, ou ne fournit pas une valeur base64 de 32 octets",
   "connections.key_missing.dm_footer":
-    "Définissez-la à 32 octets aléatoires en base64 (par exemple `openssl rand -base64 32`), puis redémarrez.",
+    "Placez 32 octets aléatoires en base64 (par exemple `openssl rand -base64 32`) dans `CLACK_SECRETS_KEY`, ou dans un fichier désigné par `CLACK_SECRETS_KEY_FILE`, puis redémarrez.",
+
+  // ─── Actions de connexion en attente ───────────────────────────────
+  "connections.action.prompt_footer":
+    "Seule la personne qui a fait la demande peut confirmer. Rien ne change d'ici là ; cette demande expire dans 24 heures.",
+  "connections.action.confirm": "Confirmer",
+  "connections.action.cancel": "Annuler",
+  "connections.action.expired":
+    "Cette demande a expiré ou a déjà été traitée. Redemandez si vous voulez toujours la modification.",
+  "connections.action.not_requester":
+    "Seule la personne qui a fait la demande peut la confirmer ou l'annuler.",
+  "connections.action.cancelled": "Annulé. Rien n'a été modifié.",
+  "connections.action.not_usable":
+    "Votre compte connecté ne peut plus servir pour cette action, donc rien n'a été modifié. Reconnectez-le depuis l'onglet Accueil et redemandez.",
+  "connections.action.unavailable":
+    "Cette action n'est plus disponible, donc rien n'a été modifié.",
+  "connections.action.failed": "La modification a échoué. Rien n'a été confirmé comme fait.",
 
   // ─── Onglet Accueil : comptes connectés ────────────────────────────
   "connections.home.title": "Comptes connectés",

@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { ChangeRequest, ChangePlan, ExecutionResult, ChangeStatus } from "./types.js";
 import type { ActiveChangeState } from "./activeState.js";
@@ -14,6 +14,12 @@ import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { AlreadyInFlight } from "../workers/errors.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
+import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
+
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
+  return { ...actual, workerDataAccess: vi.fn(actual.workerDataAccess) };
+});
 
 function buildMockPool(): WorkerPool {
   return {
@@ -1051,6 +1057,30 @@ describe("handleFollowUp", () => {
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
       const callArg = options as RunClaudeCallArg;
       assert.equal(callArg.systemPrompt, undefined);
+    });
+
+    it("runs Claude with the worker data access for the worktree and session", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      const access: DataAccess = {
+        readable: ["/sentinel/read"],
+        readableFiles: [],
+        writable: ["/sentinel/write"],
+        confineWrites: true,
+      };
+      vi.mocked(workerDataAccess).mockReturnValue(access);
+
+      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      expect(workerDataAccess).toHaveBeenCalledWith({
+        worktreePath: defaultWorktree.worktreePath,
+        sessionId: "session-123",
+      });
+      expect(mockRunClaudeInWorktree).toHaveBeenCalledWith(
+        "my-repo",
+        expect.objectContaining({ dataAccess: access }),
+      );
     });
   });
 

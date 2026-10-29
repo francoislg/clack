@@ -16,6 +16,8 @@ export interface CallContextEntry {
   feature?: string;
   /** Whose connection `connections.fetch` uses; defaults to `requesterId`. */
   grantUserId?: string;
+  /** The conversation the turn runs in, where a staged action's confirmation prompt goes. */
+  thread?: { channelId: string; threadTs?: string };
 }
 
 const turnContextZod = z.object({

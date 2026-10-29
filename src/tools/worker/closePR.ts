@@ -12,7 +12,7 @@ import { cleanupAfterPRAction } from "./prHelpers.js";
 
 export interface ClosePRDeps {
   getSession: (sessionId: string) => Promise<SessionContext | null>;
-  getOctokit: () => Promise<Octokit>;
+  getOctokit: (scope?: { repoUrl: string }) => Promise<Octokit>;
   parsePrUrl: (url: string) => ParsedPrUrl | null;
   appendExecutionLog: (branchName: string, message: string) => void;
   cleanupAfterPRAction: (ctx: WorkerToolContext, logPrefix: string) => Promise<void>;
@@ -52,7 +52,7 @@ export function createClosePRTool(ctx: WorkerToolContext, deps: ClosePRDeps = de
         }
 
         const { owner, repo, pullNumber } = parsed;
-        const octokit = await deps.getOctokit();
+        const octokit = await deps.getOctokit({ repoUrl: ctx.repoUrl });
 
         // Close the PR without merging
         await octokit.pulls.update({

@@ -5,6 +5,8 @@ import {
   getConfig,
   findRepoByName,
   getClaudeConfigDir,
+  getConfigurationDir,
+  getDataDir,
   getWorkerSettingsPath,
   type Config,
 } from "../config.js";
@@ -34,6 +36,13 @@ import {
   setupNotesLogLine,
 } from "../memory/setupMemory.js";
 import { buildWorkerBashGuardHook } from "./workerBashGuard.js";
+import {
+  bashAllowedDataPaths,
+  testerDataAccess,
+  workerDataAccess,
+  type DataAccess,
+} from "../agentSandbox/credentialGuard.js";
+import { join } from "node:path";
 import { getSecureDirSync } from "../secureDir.js";
 import { getActiveChange } from "./activeState.js";
 import {
@@ -99,6 +108,8 @@ export async function runClaude(options: {
   mcpServers?: Record<string, McpServerConfig>;
   /** Declared redactions of the run's clack tools, applied to streamed tool events. */
   toolRedactions: ReadonlyMap<string, ToolRedaction>;
+  /** What the run's file tools and Bash commands may reach in Clack's data directory. */
+  dataAccess: DataAccess;
   timeout?: number;
   branchName?: string;
   onProgress?: (message: string) => void;
@@ -186,6 +197,7 @@ export async function runClaude(options: {
     resumeSessionId: options.resumeSessionId,
     onSessionId: options.onSessionId,
     onResumeFallback: options.onResumeFallback,
+    dataAccess: options.dataAccess,
     options: {
       cwd: options.cwd,
       executable: detectRuntime(),
@@ -201,6 +213,8 @@ export async function runClaude(options: {
           buildWorkerBashGuardHook({
             credentialsDir: getSecureDirSync(),
             claudeConfigDir: getClaudeConfigDir(),
+            dataDir: getDataDir(),
+            allowedDataPaths: bashAllowedDataPaths(options.dataAccess),
           }),
         ],
       },
@@ -384,7 +398,7 @@ export async function runClaudeInWorktree(
   const config = getConfig();
   const repo = findRepoByName(repoName, config);
   if (repo) {
-    await setAuthenticatedRemote(options.cwd, repo.url);
+    await setAuthenticatedRemote(options.cwd, repo.url, { scoped: true });
   }
   return runClaude(options);
 }
@@ -431,11 +445,8 @@ Important:
 const REVIEWER_RESOLUTION_GUIDANCE = `
 
 PR REVIEWERS (enabled for this workspace):
-When you call ensure_pr, pass a \`reviewers\` array of GitHub logins chosen by your judgement. To resolve a reviewer whose GitHub login you don't already know:
-- Fetch the repository's collaborators via the GitHub MCP tools — everyone with access to THIS repo (org members with repo access AND outside collaborators), NOT the whole organization roster.
-- High-confidence path: if the candidate's Slack profile email is available, match it case-insensitively and exactly against a collaborator's email. On a match, persist it with the update_user tool (github.username) and use that login.
-- Fallback: if no email is available or there is no exact email match, leave the user unmapped — do NOT write a name-only guess via update_user and do NOT request them as a reviewer. (The Slack users:read.email scope is optional; matching simply degrades to "no reviewer" without it.)
-- The PR author is excluded automatically; don't add them.
+When you call ensure_pr, pass a \`reviewers\` array of GitHub logins chosen by your judgement, using only logins you were given (in this prompt, the request, or the conversation). Never guess a login from a person's name. A person whose login you don't know is left out.
+The PR author is excluded automatically; don't add them.
 If no reviewer can be resolved, still create the PR — ensure_pr surfaces a non-fatal warning and the PR is created regardless.`;
 
 /**
@@ -587,6 +598,7 @@ Follow the workflow steps in the system prompt. Report your final status using t
     branchName: plan.branchName,
     mcpServers: { clack: workerTools.mcpServer },
     toolRedactions: workerTools.toolRedactions,
+    dataAccess: workerDataAccess({ worktreePath: worktree.worktreePath, sessionId }),
     onEvent,
     abortController,
     ...(onHandle && { onHandle }),
@@ -714,6 +726,11 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
       branchName: plan.branchName,
       mcpServers,
       toolRedactions: testerTools.toolRedactions,
+      dataAccess: testerDataAccess({
+        worktreePath: worktree.worktreePath,
+        sessionId,
+        recordingsDir: config.tester?.recordingsDir,
+      }),
       onEvent: spyOnEvent,
       abortController,
       ...(onHandle && { onHandle }),
@@ -836,6 +853,11 @@ async function runCorrectiveResume(opts: CorrectiveResumeOptions): Promise<boole
     branchName: opts.plan.branchName,
     mcpServers: opts.mcpServers,
     toolRedactions: opts.toolRedactions,
+    dataAccess: testerDataAccess({
+      worktreePath: opts.worktree.worktreePath,
+      sessionId: opts.sessionId,
+      recordingsDir: opts.config.tester?.recordingsDir,
+    }),
     timeout: Math.min(
       CORRECTIVE_RESUME_TIMEOUT_MINUTES,
       opts.config.changesWorkflow?.timeoutMinutes ?? CORRECTIVE_RESUME_TIMEOUT_MINUTES,
@@ -939,6 +961,10 @@ export async function runWorktreeSetup(
 
   const result = await runClaudeInWorktree(repoName, {
     toolRedactions: new Map(),
+    dataAccess: workerDataAccess({
+      worktreePath,
+      extraReadable: [join(getConfigurationDir(), repoName)],
+    }),
     prompt: setupInstructions,
     cwd: worktreePath,
     systemPrompt: [
@@ -1004,6 +1030,7 @@ export async function runWorktreeInstall(
 
   const result = await runClaudeInWorktree(repoName, {
     toolRedactions: new Map(),
+    dataAccess: workerDataAccess({ worktreePath }),
     prompt: instructions,
     cwd: worktreePath,
     systemPrompt: [

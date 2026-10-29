@@ -1,18 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
 import {
+  clearPluginConnectionActionExecutors,
   clearPluginConnections,
   connectionFeatureSpecZod,
   featureId,
+  getConnectionActionExecutor,
   getFeature,
   getProvider,
   hasProviders,
   listFeatures,
   listProviders,
+  registerConnectionActionExecutor,
   registerConnectionFeature,
   registerConnectionProvider,
+  resetConnectionActionExecutorsForTesting,
   resetConnectionRegistryForTesting,
+  type ConnectionActionExecutor,
   type ConnectionProviderSpec,
 } from "./registry.js";
 
@@ -229,5 +234,44 @@ describe("connection registry", () => {
     registerConnectionFeature("google", { ...docsFeature, key: "sheets", label: "Sheets" });
 
     expect(listFeatures("google").map((feature) => feature.key)).toEqual(["sheets"]);
+  });
+});
+
+describe("connection action executors", () => {
+  let executor: ReturnType<typeof vi.fn<ConnectionActionExecutor>>;
+
+  beforeEach(() => {
+    executor = vi.fn<ConnectionActionExecutor>();
+  });
+
+  afterEach(() => {
+    resetConnectionActionExecutorsForTesting();
+  });
+
+  it("returns the executor registered under a plugin and key", () => {
+    registerConnectionActionExecutor("acme", "edit", executor);
+    expect(getConnectionActionExecutor("acme", "edit")).toBe(executor);
+    expect(getConnectionActionExecutor("acme", "other")).toBeUndefined();
+    expect(getConnectionActionExecutor("other", "edit")).toBeUndefined();
+  });
+
+  it("drops only that plugin's executors", () => {
+    registerConnectionActionExecutor("acme", "edit", executor);
+    registerConnectionActionExecutor("other", "edit", executor);
+    clearPluginConnectionActionExecutors("acme");
+    expect(getConnectionActionExecutor("acme", "edit")).toBeUndefined();
+    expect(getConnectionActionExecutor("other", "edit")).toBe(executor);
+  });
+
+  it("clearPluginConnections drops that plugin's executors", () => {
+    registerConnectionActionExecutor("acme", "edit", executor);
+    clearPluginConnections("acme");
+    expect(getConnectionActionExecutor("acme", "edit")).toBeUndefined();
+  });
+
+  it("clears every executor on reset", () => {
+    registerConnectionActionExecutor("acme", "edit", executor);
+    resetConnectionActionExecutorsForTesting();
+    expect(getConnectionActionExecutor("acme", "edit")).toBeUndefined();
   });
 });

@@ -36,6 +36,45 @@ describe("readSecretsKey", () => {
     const { connectionsEnabled } = await load();
     expect(connectionsEnabled({ CLACK_SECRETS_KEY: VALID })).toBe(true);
   });
+
+  it("reads the key from the file named by CLACK_SECRETS_KEY_FILE", async () => {
+    const { readSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>().mockReturnValue(VALID);
+    const key = readSecretsKey({ CLACK_SECRETS_KEY_FILE: "/run/secrets/key" }, readFile);
+    expect(readFile).toHaveBeenCalledWith("/run/secrets/key");
+    expect(key).toEqual(Buffer.from(VALID, "base64"));
+  });
+
+  it("accepts a key file with a trailing newline", async () => {
+    const { readSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>().mockReturnValue(`${VALID}\n`);
+    const key = readSecretsKey({ CLACK_SECRETS_KEY_FILE: "/run/secrets/key" }, readFile);
+    expect(key).toEqual(Buffer.from(VALID, "base64"));
+  });
+
+  it("returns null when the key file can't be read, even with a valid CLACK_SECRETS_KEY", async () => {
+    const { readSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>().mockImplementation(() => {
+      throw new Error("ENOENT");
+    });
+    const env = { CLACK_SECRETS_KEY_FILE: "/run/secrets/key", CLACK_SECRETS_KEY: VALID };
+    expect(readSecretsKey(env, readFile)).toBeNull();
+  });
+
+  it("returns null when the key file holds an invalid key", async () => {
+    const { readSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>().mockReturnValue("not a key!!");
+    expect(readSecretsKey({ CLACK_SECRETS_KEY_FILE: "/run/secrets/key" }, readFile)).toBeNull();
+  });
+
+  it("does not read a file when CLACK_SECRETS_KEY_FILE is unset", async () => {
+    const { readSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>();
+    expect(readSecretsKey({ CLACK_SECRETS_KEY: VALID }, readFile)).toEqual(
+      Buffer.from(VALID, "base64"),
+    );
+    expect(readFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("reportMissingSecretsKey", () => {
@@ -65,6 +104,28 @@ describe("reportMissingSecretsKey", () => {
       "CLACK_SECRETS_KEY",
     );
     expect(flushOwnerNotices).toHaveBeenCalledTimes(1);
+  });
+
+  it("names CLACK_SECRETS_KEY_FILE when the file variable is set", async () => {
+    const { reportMissingSecretsKey } = await load();
+    const readFile = vi.fn<(path: string) => string>().mockImplementation(() => {
+      throw new Error("ENOENT");
+    });
+    const reported = reportMissingSecretsKey({
+      hasProviders: () => true,
+      env: { CLACK_SECRETS_KEY_FILE: "/nonexistent/clack-key" },
+      readFile,
+      queueOwnerNotice,
+      flushOwnerNotices,
+    });
+
+    expect(reported).toBe(true);
+    expect(readFile).toHaveBeenCalledWith("/nonexistent/clack-key");
+    expect(queueOwnerNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ entryKey: "connections.key_missing.dm_entry" }),
+      { variable: "CLACK_SECRETS_KEY_FILE" },
+      "CLACK_SECRETS_KEY",
+    );
   });
 
   it("stays silent when no provider is registered", async () => {

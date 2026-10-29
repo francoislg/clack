@@ -14,6 +14,7 @@ import {
   queryFreeBusy,
   searchEvents,
 } from "./calendarApi.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const CAL_ID = "team/cal@group.calendar.google.com";
@@ -36,7 +37,7 @@ describe("calendarApi", () => {
 
   beforeEach(() => {
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    sdk = { connections: { fetch } };
+    sdk = { connections: createFakeConnections(fetch) };
   });
 
   describe("listCalendars", () => {

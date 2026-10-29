@@ -3,6 +3,7 @@ import type { ClackSdk } from "../../../../plugins-sdk/sdk.js";
 import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
 import type * as CalendarApiModule from "../calendarApi.js";
 import { createListCalendarsTool } from "./listCalendars.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   listCalendars: vi.fn<typeof CalendarApiModule.listCalendars>(),
@@ -21,7 +22,7 @@ describe("list_calendars", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createListCalendarsTool(sdk);
   });
 

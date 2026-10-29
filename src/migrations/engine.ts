@@ -2,6 +2,7 @@ import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { clackQuery } from "../claude/query.js";
+import { migrationDataAccess } from "../agentSandbox/credentialGuard.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
 import { detectRuntime } from "../claude/utilities.js";
@@ -118,6 +119,7 @@ Rules:
     const turn = await collectTurn(
       clackQuery({
         prompt: migration.prompt!,
+        dataAccess: migrationDataAccess(migration.files),
         options: {
           cwd: process.cwd(),
           executable: detectRuntime(),

@@ -23,7 +23,9 @@ import {
   isConnectionServer as defaultIsConnectionServer,
   resolveConnectionServer as defaultResolveConnectionServer,
 } from "../../connections/mcpServers.js";
+import { isFeatureUsable as defaultIsFeatureUsable } from "../../connections/featureUsable.js";
 import { getProvider as defaultGetProvider } from "../../connections/registry.js";
+import { onGrantChanged as defaultOnGrantChanged } from "../../connections/store.js";
 import { getLoadedPlugins as defaultGetLoadedPlugins } from "../../plugins-core/state.js";
 import { withPluginTopics } from "../../claude/pluginTopics.js";
 
@@ -53,8 +55,10 @@ export interface AttachIntegrationDeps {
   isConnectionServer: typeof defaultIsConnectionServer;
   resolveConnectionServer: typeof defaultResolveConnectionServer;
   connectionServerConfig: typeof defaultConnectionServerConfig;
+  isFeatureUsable: typeof defaultIsFeatureUsable;
   addPrivateAttachedServer: typeof defaultAddPrivateAttachedServer;
   getProvider: typeof defaultGetProvider;
+  onGrantChanged: typeof defaultOnGrantChanged;
   getLoadedPlugins: typeof defaultGetLoadedPlugins;
 }
 
@@ -66,8 +70,10 @@ export const defaultAttachIntegrationDeps: AttachIntegrationDeps = {
   isConnectionServer: defaultIsConnectionServer,
   resolveConnectionServer: defaultResolveConnectionServer,
   connectionServerConfig: defaultConnectionServerConfig,
+  isFeatureUsable: defaultIsFeatureUsable,
   addPrivateAttachedServer: defaultAddPrivateAttachedServer,
   getProvider: defaultGetProvider,
+  onGrantChanged: defaultOnGrantChanged,
   getLoadedPlugins: defaultGetLoadedPlugins,
 };
 
@@ -345,8 +351,15 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
     );
   }
 
-  const result = await manager.attachConnectionServer(name, () =>
-    deps.connectionServerConfig(server, requesterId),
+  const result = await manager.attachConnectionServer(
+    name,
+    () => deps.connectionServerConfig(server, requesterId),
+    {
+      userId: requesterId,
+      provider: server.provider,
+      isUsable: () => deps.isFeatureUsable(server.feature, requesterId),
+      subscribe: deps.onGrantChanged,
+    },
   );
   if (!result.ok) return run.reportAttachFailure(result.error, result.retryable);
   if (result.alreadyLive) {

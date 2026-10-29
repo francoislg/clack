@@ -5,6 +5,7 @@ import type * as CalendarApiModule from "../calendarApi.js";
 import type * as CalendarQueryModule from "../calendarQuery.js";
 import type * as EventViewModule from "../eventView.js";
 import { createSearchCalendarTool } from "./searchCalendar.js";
+import { createFakeConnections } from "../../testHelpers.connections.js";
 
 const mocks = vi.hoisted(() => ({
   searchEvents: vi.fn<typeof CalendarApiModule.searchEvents>(),
@@ -56,7 +57,7 @@ describe("search_calendar", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    sdk = { connections: { fetch: vi.fn<ClackSdk["connections"]["fetch"]>() } };
+    sdk = { connections: createFakeConnections() };
     tool = createSearchCalendarTool(sdk);
     params = new URLSearchParams({ q: "standup" });
     mocks.buildCalendarSearch.mockReturnValue({ ok: true, value: { params, notes: [] } });

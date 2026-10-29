@@ -14,7 +14,7 @@ function makeCtx(overrides?: Partial<WorkerToolContext>): WorkerToolContext {
 }
 
 function makeDeps() {
-  const mockGetOctokit = vi.fn<() => Promise<unknown>>(async () => ({
+  const mockGetOctokit = vi.fn<(scope?: { repoUrl: string }) => Promise<unknown>>(async () => ({
     pulls: { list: vi.fn(async () => ({ data: [] })), create: vi.fn() },
   }));
   const mockParseRepoUrl = vi.fn<(url: string) => { owner: string; repo: string }>(() => ({
@@ -139,6 +139,7 @@ describe("ensurePR tool", () => {
     assert.equal(createArgs[0].body, "Changes");
     assert.equal(createArgs[0].head, ctx.branchName);
     assert.equal(createArgs[0].base, "main");
+    assert.deepEqual(mockGetOctokit.mock.calls, [[{ repoUrl: ctx.repoUrl }]]);
   });
 
   it("handles 422 race condition by re-listing PRs", async () => {

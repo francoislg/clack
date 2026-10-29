@@ -24,8 +24,50 @@ interface CachedToken {
   expiresAt: Date;
 }
 
+/**
+ * GitHub App permissions a change (worker, tester, PR monitor) needs, from the calls it makes:
+ * contents:write — git fetch/push, pulls.merge, git.deleteRef (merge_pr, close_pr, git_push);
+ * pull_requests:write — pulls.list/get/create/update/requestReviewers, listReviews,
+ *   listReviewComments, the resolveReviewThread mutation (ensure_pr, close_pr, review follow-ups, monitor);
+ * checks:read — checks.listForRef (await_ci);
+ * workflows:write — a push that changes `.github/workflows/*`;
+ * metadata:read — every call.
+ */
+export const WORKER_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  checks: "read",
+  workflows: "write",
+  metadata: "read",
+} as const;
+
+const PERMISSION_RANK: Record<string, number> = { read: 0, write: 1, admin: 2 };
+
+/**
+ * For each requested permission the installation was granted, the lower of the two levels.
+ * Keys the installation lacks are dropped: requesting them makes GitHub refuse the token.
+ */
+export function scopePermissions(
+  requested: Readonly<Record<string, string>>,
+  granted: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const scoped: Record<string, string> = {};
+  for (const [key, level] of Object.entries(requested)) {
+    const grantedLevel = granted[key];
+    if (grantedLevel === undefined) continue;
+    const requestedRank = PERMISSION_RANK[level] ?? 0;
+    const grantedRank = PERMISSION_RANK[grantedLevel] ?? 0;
+    scoped[key] = requestedRank <= grantedRank ? level : grantedLevel;
+  }
+  return scoped;
+}
+
+const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
+
 let credentials: GitHubAppCredentials | null = null;
 let cachedToken: CachedToken | null = null;
+const scopedTokens = new Map<string, CachedToken>();
+const scopedTokenRequests = new Map<string, Promise<CachedToken>>();
 let octokitInstance: Octokit | null = null;
 
 /**
@@ -103,24 +145,30 @@ function getPrivateKey(): string {
   return readFileSync(creds.privateKeyPath, "utf-8");
 }
 
+function createInstallationAuth(): ReturnType<typeof createAppAuth> {
+  const creds = getCredentials();
+  const privateKey = getPrivateKey();
+  return createAppAuth({
+    appId: creds.appId,
+    privateKey,
+    installationId: Number(creds.installationId),
+  });
+}
+
+function isFresh(token: CachedToken): boolean {
+  return token.expiresAt.getTime() - Date.now() > TOKEN_REFRESH_BUFFER_MS;
+}
+
 export async function getInstallationToken(): Promise<InstallationTokenResult> {
   // Return cached token if still valid (with 5-minute buffer)
   if (cachedToken) {
-    const bufferMs = 5 * 60 * 1000;
-    if (cachedToken.expiresAt.getTime() - Date.now() > bufferMs) {
+    if (isFresh(cachedToken)) {
       return cachedToken;
     }
     logger.debug("GitHub App installation token approaching expiry, refreshing...");
   }
 
-  const creds = getCredentials();
-  const privateKey = getPrivateKey();
-
-  const auth = createAppAuth({
-    appId: creds.appId,
-    privateKey,
-    installationId: Number(creds.installationId),
-  });
+  const auth = createInstallationAuth();
 
   const result = await auth({ type: "installation" });
   const permissions =
@@ -137,12 +185,59 @@ export async function getInstallationToken(): Promise<InstallationTokenResult> {
   return cachedToken;
 }
 
-export function clearGitHubTokenCache(): void {
-  cachedToken = null;
+/**
+ * An installation token limited to one repository and to `WORKER_PERMISSIONS`
+ * (lowered to what the installation was granted), cached per `owner/repo`.
+ */
+export async function getRepoScopedToken(repoUrl: string): Promise<InstallationTokenResult> {
+  const { owner, repo } = parseRepoUrl(repoUrl);
+  const key = `${owner}/${repo}`;
+  const cached = scopedTokens.get(key);
+  if (cached && isFresh(cached)) {
+    return cached;
+  }
+
+  const pending = scopedTokenRequests.get(key);
+  if (pending) {
+    return pending;
+  }
+
+  const request = (async (): Promise<CachedToken> => {
+    const granted = (await getInstallationToken()).permissions;
+    const auth = createInstallationAuth();
+    const result = await auth({
+      type: "installation",
+      repositoryNames: [repo],
+      permissions: scopePermissions(WORKER_PERMISSIONS, granted),
+    });
+
+    const entry: CachedToken = {
+      token: result.token,
+      permissions: result.permissions ?? {},
+      expiresAt: new Date(result.expiresAt),
+    };
+    scopedTokens.set(key, entry);
+    registerSecret(result.token);
+
+    logger.debug(`Generated a GitHub token scoped to ${key}`);
+    return entry;
+  })();
+  scopedTokenRequests.set(key, request);
+  try {
+    return await request;
+  } finally {
+    scopedTokenRequests.delete(key);
+  }
 }
 
-export async function getOctokit(): Promise<Octokit> {
-  const { token } = await getInstallationToken();
+export function clearGitHubTokenCache(): void {
+  cachedToken = null;
+  scopedTokens.clear();
+  scopedTokenRequests.clear();
+}
+
+export async function getOctokit(scope?: { repoUrl: string }): Promise<Octokit> {
+  const { token } = scope ? await getRepoScopedToken(scope.repoUrl) : await getInstallationToken();
 
   // Recreate Octokit with fresh token each time to avoid stale auth
   octokitInstance = new Octokit({ auth: token });
@@ -173,11 +268,15 @@ export function parseRepoUrl(url: string): { owner: string; repo: string } {
 }
 
 /**
- * Construct an authenticated HTTPS clone URL using a fresh installation token.
+ * Construct an authenticated HTTPS clone URL using a fresh installation token
+ * (with `scoped: true`, a token scoped to this repository).
  */
-export async function getAuthenticatedCloneUrl(repoUrl: string): Promise<string> {
+export async function getAuthenticatedCloneUrl(
+  repoUrl: string,
+  opts: { scoped?: boolean } = {},
+): Promise<string> {
   const { owner, repo } = parseRepoUrl(repoUrl);
-  const { token } = await getInstallationToken();
+  const { token } = opts.scoped ? await getRepoScopedToken(repoUrl) : await getInstallationToken();
   return `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
 }
 

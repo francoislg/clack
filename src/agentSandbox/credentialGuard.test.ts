@@ -1,15 +1,25 @@
 import type { HookCallback, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../logger.js";
 import type { ContainmentDeps } from "../pathContainment.js";
 import {
   CREDENTIAL_DENY_REASON,
+  DATA_DENY_REASON,
   GUARDED_FILE_TOOLS,
   createCredentialGuard,
+  type DataAccess,
 } from "./credentialGuard.js";
 
 const SECURE = "/srv/secure";
 const CLAUDE_DIR = "/home/clack/.claude";
-const REPOS = "/srv/data/repositories";
+const DATA = "/srv/data";
+const REPOS = `${DATA}/repositories`;
+const DEFAULTS = `${DATA}/default_configuration`;
+const CONFIGURATION = `${DATA}/configuration`;
+const OWN_DOWNLOADS = `${DATA}/downloads/sess-1`;
+const OTHER_DOWNLOADS = `${DATA}/downloads/sess-2`;
+const CACHE = `${DATA}/cache/files`;
+const WORKTREE = `${DATA}/worktrees/repo/worker-1`;
 const CWD = REPOS;
 const SDK_SESSION = "0b1c2d3e-0000-4000-8000-000000000001";
 const OTHER_SESSION = "0b1c2d3e-0000-4000-8000-000000000002";
@@ -25,6 +35,7 @@ function enoent(): Error {
 let realpath: ReturnType<typeof vi.fn<ContainmentDeps["realpath"]>>;
 let hook: HookCallback;
 let matcher: string | undefined;
+let access: DataAccess;
 
 function inputFor(toolName: string, toolInput: unknown, cwd = CWD): PreToolUseHookInput {
   return {
@@ -49,12 +60,20 @@ const DENIED = {
     permissionDecisionReason: CREDENTIAL_DENY_REASON,
   },
 };
+const DATA_DENIED = {
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason: DATA_DENY_REASON,
+  },
+};
 const ALLOWED = { continue: true };
 
 beforeEach(() => {
   const symlinks = new Map([
     [`${REPOS}/my-repo/link`, `${SECURE}/auth`],
     [`${OWN_RESULTS}/escape.txt`, `${CLAUDE_DIR}/.credentials.json`],
+    [`${WORKTREE}/link-state`, `${DATA}/state`],
   ]);
   const missing = new Set([`${SECURE}/auth/newfile`]);
   realpath = vi.fn<ContainmentDeps["realpath"]>(async (p) => {
@@ -64,7 +83,13 @@ beforeEach(() => {
     }
     return p;
   });
-  const guard = createCredentialGuard({ protectedRoots: [SECURE, CLAUDE_DIR], deps: { realpath } });
+  access = { readable: [REPOS, DEFAULTS], readableFiles: [], writable: [], confineWrites: false };
+  const guard = createCredentialGuard({
+    protectedRoots: [SECURE, CLAUDE_DIR],
+    dataDir: DATA,
+    access: () => access,
+    deps: { realpath },
+  });
   hook = guard.hooks[0];
   matcher = guard.matcher;
 });
@@ -165,7 +190,7 @@ describe("createCredentialGuard", () => {
   });
 
   it("allows a relative Glob climbing into a sibling repository", async () => {
-    expect(await run("Glob", { pattern: "../other-repo/**" })).toEqual(ALLOWED);
+    expect(await run("Glob", { pattern: "../other-repo/**" }, `${REPOS}/my-repo`)).toEqual(ALLOWED);
   });
 
   it("allows Grep from a repository root, defaulting to cwd", async () => {
@@ -195,6 +220,23 @@ describe("createCredentialGuard", () => {
   it("denies when path resolution fails unexpectedly", async () => {
     realpath.mockRejectedValue(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     expect(await run("Read", { file_path: "my-repo/src/index.ts" })).toEqual(DENIED);
+  });
+
+  it("logs the tool and the error when the access callback throws, and denies", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const throwing = createCredentialGuard({
+      protectedRoots: [SECURE, CLAUDE_DIR],
+      dataDir: DATA,
+      access: () => {
+        throw new Error("access table unavailable");
+      },
+      deps: { realpath },
+    }).hooks[0];
+    const input = inputFor("Read", { file_path: `${DATA}/state/roles.json` });
+    expect(await throwing(input, "u", { signal: new AbortController().signal })).toEqual(DENIED);
+    expect(warn).toHaveBeenCalledWith(
+      "Credential guard denied Read: the target could not be checked: access table unavailable",
+    );
   });
 
   it("never echoes the path in the reason", async () => {
@@ -272,5 +314,144 @@ describe("createCredentialGuard: the run's own spilled tool results", () => {
     expect(
       await runAs("Read", { file_path: `${PROJECT_DIR}/tool-results/a.txt` }, traversal),
     ).toEqual(DENIED);
+  });
+});
+
+describe("createCredentialGuard: Clack's data directory", () => {
+  const queryAccess = (): DataAccess => ({
+    readable: [REPOS, DEFAULTS, OWN_DOWNLOADS],
+    readableFiles: [CACHE],
+    writable: [OWN_DOWNLOADS],
+    confineWrites: false,
+  });
+  const workerAccess = (): DataAccess => ({
+    readable: [REPOS, DEFAULTS, WORKTREE, OWN_DOWNLOADS],
+    readableFiles: [],
+    writable: [WORKTREE, OWN_DOWNLOADS, "/tmp"],
+    confineWrites: true,
+  });
+  const migrationAccess = (): DataAccess => ({
+    readable: [REPOS, DEFAULTS, CONFIGURATION],
+    readableFiles: [],
+    writable: [CONFIGURATION, `${DATA}/config.json`],
+    confineWrites: true,
+  });
+
+  it("denies a query run reading another session's context from its repositories cwd", async () => {
+    access = queryAccess();
+    expect(await run("Read", { file_path: "../sessions/abc/context.json" })).toEqual(DATA_DENIED);
+  });
+
+  it("denies Grep over data/state", async () => {
+    access = queryAccess();
+    expect(await run("Grep", { pattern: "x", path: `${DATA}/state` })).toEqual(DATA_DENIED);
+  });
+
+  it("allows reading the session's own downloads and denies another session's", async () => {
+    access = queryAccess();
+    expect(await run("Read", { file_path: `${OWN_DOWNLOADS}/report.csv` })).toEqual(ALLOWED);
+    expect(await run("Read", { file_path: `${OTHER_DOWNLOADS}/report.csv` })).toEqual(DATA_DENIED);
+  });
+
+  it("denies a Glob whose root contains the data directory", async () => {
+    access = queryAccess();
+    expect(await run("Glob", { pattern: `${DATA}/**/*.json` })).toEqual(DATA_DENIED);
+    expect(await run("Grep", { pattern: "x", path: DATA })).toEqual(DATA_DENIED);
+    const nested = createCredentialGuard({
+      protectedRoots: [SECURE, CLAUDE_DIR],
+      dataDir: "/opt/clack/data",
+      access: queryAccess,
+      deps: { realpath },
+    }).hooks[0];
+    const input = inputFor("Glob", { pattern: "**/*.json", path: "/opt/clack" }, "/opt/clack");
+    expect(await nested(input, "u", { signal: new AbortController().signal })).toEqual(DATA_DENIED);
+  });
+
+  it("allows reading a cached Slack file by path but not searching the cache", async () => {
+    access = queryAccess();
+    expect(await run("Read", { file_path: `${CACHE}/F123.png` })).toEqual(ALLOWED);
+    expect(await run("Grep", { pattern: "x", path: CACHE })).toEqual(DATA_DENIED);
+    expect(await run("Glob", { pattern: `${CACHE}/*` })).toEqual(DATA_DENIED);
+  });
+
+  it("lets a query run write its own downloads, anything outside data, and nothing else in data", async () => {
+    access = queryAccess();
+    expect(await run("Write", { file_path: `${OWN_DOWNLOADS}/a.txt`, content: "x" })).toEqual(
+      ALLOWED,
+    );
+    expect(await run("Write", { file_path: "/elsewhere/a.txt", content: "x" })).toEqual(ALLOWED);
+    expect(await run("Write", { file_path: `${REPOS}/r/a.txt`, content: "x" })).toEqual(
+      DATA_DENIED,
+    );
+  });
+
+  it("lets a migration run edit an allowed file and denies a file outside", async () => {
+    access = migrationAccess();
+    const edit = { old_string: "a", new_string: "b" };
+    expect(await run("Edit", { file_path: `${CONFIGURATION}/user/x.md`, ...edit })).toEqual(
+      ALLOWED,
+    );
+    expect(await run("Edit", { file_path: `${DATA}/state/roles.json`, ...edit })).toEqual(
+      DATA_DENIED,
+    );
+    expect(await run("Edit", { file_path: "/elsewhere/x.md", ...edit })).toEqual(DATA_DENIED);
+  });
+
+  it("lets a worker edit a file in its worktree", async () => {
+    access = workerAccess();
+    const edit = { file_path: "src/app.ts", old_string: "a", new_string: "b" };
+    expect(await run("Edit", edit, WORKTREE)).toEqual(ALLOWED);
+  });
+
+  it("denies a worker writing data/mcp.json from its worktree", async () => {
+    access = workerAccess();
+    expect(await run("Write", { file_path: "../../../mcp.json", content: "{}" }, WORKTREE)).toEqual(
+      DATA_DENIED,
+    );
+  });
+
+  it("confines worker writes outside the data directory", async () => {
+    access = workerAccess();
+    expect(await run("Write", { file_path: "/etc/x", content: "x" }, WORKTREE)).toEqual(
+      DATA_DENIED,
+    );
+    expect(await run("Write", { file_path: "/tmp/scratch.txt", content: "x" }, WORKTREE)).toEqual(
+      ALLOWED,
+    );
+  });
+
+  it("denies a symlink whose target canonicalizes into data/state", async () => {
+    access = workerAccess();
+    expect(
+      await run("Write", { file_path: "link-state/roles.json", content: "x" }, WORKTREE),
+    ).toEqual(DATA_DENIED);
+    expect(await run("Read", { file_path: "link-state/roles.json" }, WORKTREE)).toEqual(
+      DATA_DENIED,
+    );
+  });
+
+  it("denies writing under data/plugins even when it is writable", async () => {
+    access = { ...workerAccess(), writable: [`${DATA}/plugins`, DATA] };
+    expect(await run("Write", { file_path: `${DATA}/plugins/x/index.js`, content: "x" })).toEqual(
+      DATA_DENIED,
+    );
+  });
+
+  it("denies writing data/config.json unless writable names it exactly", async () => {
+    access = { ...workerAccess(), writable: [DATA] };
+    expect(await run("Write", { file_path: `${DATA}/config.json`, content: "{}" })).toEqual(
+      DATA_DENIED,
+    );
+    access = migrationAccess();
+    expect(await run("Write", { file_path: `${DATA}/config.json`, content: "{}" })).toEqual(
+      ALLOWED,
+    );
+  });
+
+  it("keeps the credential reason for credential paths", async () => {
+    access = workerAccess();
+    expect(await run("Write", { file_path: `${SECURE}/auth/x`, content: "x" }, WORKTREE)).toEqual(
+      DENIED,
+    );
   });
 });

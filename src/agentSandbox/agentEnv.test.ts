@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { AGENT_ENV_ALLOWLIST, buildAgentEnv, buildMcpServerEnv } from "./agentEnv.js";
+import { describe, expect, it, vi } from "vitest";
+import type { HookInput, HookJSONOutput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import { logger } from "../logger.js";
+import {
+  AGENT_ENV_ALLOWLIST,
+  CLI_CREDENTIAL_ENV_NAMES,
+  buildAgentEnv,
+  buildMcpServerEnv,
+  createBashEnvStripHook,
+} from "./agentEnv.js";
 
 describe("buildAgentEnv", () => {
   it("copies only allowlisted keys defined in source", () => {
@@ -105,5 +113,110 @@ describe("buildMcpServerEnv", () => {
       { PATH: "/bin" },
     );
     expect(env).toEqual({ SERVER_KEY: "declared", PATH: "/override" });
+  });
+});
+
+const signal = new AbortController().signal;
+const PREFIX = `unset ${CLI_CREDENTIAL_ENV_NAMES.join(" ")};\n`;
+
+function syncOut(out: HookJSONOutput): SyncHookJSONOutput {
+  if ("async" in out) throw new Error("expected a synchronous hook output");
+  return out;
+}
+
+function preToolUse(toolName: string, toolInput: unknown): HookInput {
+  return {
+    hook_event_name: "PreToolUse",
+    tool_name: toolName,
+    tool_input: toolInput,
+    tool_use_id: "x",
+    session_id: "s",
+    transcript_path: "/tmp/t",
+    cwd: "/repo",
+  } satisfies HookInput;
+}
+
+async function run(input: HookInput): Promise<SyncHookJSONOutput> {
+  const matcher = createBashEnvStripHook();
+  const hook = matcher.hooks[0];
+  if (!hook) throw new Error("expected one hook");
+  return syncOut(await hook(input, "id", { signal }));
+}
+
+describe("createBashEnvStripHook", () => {
+  it("matches Bash", () => {
+    expect(createBashEnvStripHook().matcher).toBe("Bash");
+  });
+
+  it("prefixes the command with an unset of the CLI credential variables", async () => {
+    const out = await run(preToolUse("Bash", { command: "echo hi" }));
+
+    expect(out).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        updatedInput: { command: `${PREFIX}echo hi` },
+      },
+    });
+  });
+
+  it("names every CLI credential variable in the unset", async () => {
+    const out = await run(preToolUse("Bash", { command: "true" }));
+    const hso = out.hookSpecificOutput;
+    if (hso?.hookEventName !== "PreToolUse") throw new Error("expected a PreToolUse output");
+
+    expect(hso.updatedInput?.command).toBe(
+      "unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY;\ntrue",
+    );
+  });
+
+  it("keeps the other input fields", async () => {
+    const out = await run(
+      preToolUse("Bash", { command: "ls", description: "List files", timeout: 5000 }),
+    );
+
+    expect(out.hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      updatedInput: { command: `${PREFIX}ls`, description: "List files", timeout: 5000 },
+    });
+  });
+
+  it("sets no permission decision", async () => {
+    const out = await run(preToolUse("Bash", { command: "ls" }));
+
+    expect(out.hookSpecificOutput).not.toHaveProperty("permissionDecision");
+  });
+
+  it("ignores non-Bash tools", async () => {
+    expect(await run(preToolUse("Read", { command: "ls" }))).toEqual({ continue: true });
+  });
+
+  it("ignores malformed Bash input", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    expect(await run(preToolUse("Bash", { command: 42 }))).toEqual({ continue: true });
+    expect(await run(preToolUse("Bash", null))).toEqual({ continue: true });
+    expect(await run(preToolUse("Bash", {}))).toEqual({ continue: true });
+  });
+
+  it("warns when it skips Bash input without a command string", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await run(preToolUse("Bash", { command: 42 }));
+
+    expect(warn).toHaveBeenCalledWith("Bash env strip skipped: tool input has no command string");
+  });
+
+  it("ignores other hook events", async () => {
+    const input = {
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+      tool_use_id: "x",
+      tool_response: {},
+      session_id: "s",
+      transcript_path: "/tmp/t",
+      cwd: "/repo",
+    } satisfies HookInput;
+
+    expect(await run(input)).toEqual({ continue: true });
   });
 });

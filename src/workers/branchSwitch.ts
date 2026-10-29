@@ -37,7 +37,7 @@ export async function switchBranch(
     throw new DirtyWorkerQuarantined(worker.id, dirtyFiles);
   }
 
-  await setAuthenticatedRemote(worker.worktreePath, repo.url);
+  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
   const git = getGitInstance(worker.worktreePath);
   const defaultBranch = repo.branch || "main";
 
@@ -118,7 +118,7 @@ export async function forceResetBranch(
   repo: RepositoryConfig,
   branch: string,
 ): Promise<void> {
-  await setAuthenticatedRemote(worker.worktreePath, repo.url);
+  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
   const git = getGitInstance(worker.worktreePath);
   const defaultBranch = repo.branch || "main";
 
@@ -149,7 +149,7 @@ export async function switchToDefault(worker: Worker, repo: RepositoryConfig): P
     throw new DirtyWorkerQuarantined(worker.id, dirtyFiles);
   }
 
-  await setAuthenticatedRemote(worker.worktreePath, repo.url);
+  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
   const git = getGitInstance(worker.worktreePath);
 
   try {

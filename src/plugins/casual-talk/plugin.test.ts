@@ -145,7 +145,7 @@ describe("casual-talk plugin load", () => {
     );
   });
 
-  it("registers all 11 management tools, each scoped to the management server", async () => {
+  it("registers all 12 management tools, each scoped to the management server", async () => {
     const store = makeFakeStore();
     const { sdk, harvest } = buildSdk(store);
 
@@ -153,6 +153,7 @@ describe("casual-talk plugin load", () => {
     const result = harvest();
 
     const expected = [
+      "get_casual_talk_config",
       "set_casual_talk_config",
       "add_channel",
       "remove_channel",

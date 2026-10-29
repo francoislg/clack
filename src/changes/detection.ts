@@ -1,6 +1,7 @@
 import type { Config, RepositoryConfig } from "../config.js";
 import type { TriggerType, FollowUpInfo, FollowUpCommand } from "./types.js";
 import { runClaudeInWorktree } from "./execution.js";
+import { workerDataAccess } from "../agentSandbox/credentialGuard.js";
 import { getWritableRepos } from "../repoAccess.js";
 import type { UserRole } from "../roles.js";
 import { isChannellessChannelId } from "../channelless.js";
@@ -128,6 +129,7 @@ export async function detectFollowUpCommand(
 ): Promise<{ isCommand: boolean; info?: FollowUpInfo }> {
   const result = await runClaudeInWorktree(repoName, {
     toolRedactions: new Map(),
+    dataAccess: workerDataAccess({ worktreePath }),
     prompt: `Analyze this message in a change thread and determine the user's intent:\n\n"${message}"`,
     cwd: worktreePath,
     systemPrompt: FOLLOW_UP_DETECTION_PROMPT,

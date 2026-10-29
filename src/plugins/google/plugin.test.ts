@@ -305,8 +305,15 @@ describe("google plugin load", () => {
       );
     });
 
-    it("registers the calendar edit feature and its tools", async () => {
+    it("registers the calendar edit feature, its tools and its confirmed-action executors", async () => {
+      const registerAction = vi.spyOn(ctx.sdk.connections, "registerAction").mockReturnValue();
       await googlePlugin(ctx.sdk);
+
+      expect(registerAction.mock.calls.map(([key]) => key)).toEqual([
+        "calendar.create",
+        "calendar.update",
+        "calendar.delete",
+      ]);
 
       expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(1);
       expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(

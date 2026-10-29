@@ -30,6 +30,7 @@ export interface WarmSpareMock extends WarmSpare {
     close: Mock<SpareProcess["close"]>;
   };
   routeStderr: Mock<WarmSpare["routeStderr"]>;
+  setDataAccess: Mock<WarmSpare["setDataAccess"]>;
 }
 
 export interface WarmSpareMockOverrides {
@@ -50,5 +51,6 @@ export function createWarmSpareMock(overrides: WarmSpareMockOverrides = {}): War
     },
     abortController: overrides.abortController ?? new AbortController(),
     routeStderr: vi.fn<WarmSpare["routeStderr"]>(),
+    setDataAccess: vi.fn<WarmSpare["setDataAccess"]>(),
   };
 }

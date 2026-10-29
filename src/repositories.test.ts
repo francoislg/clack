@@ -50,7 +50,7 @@ const mockGetConfig = vi.fn<
 const mockGetRepositoriesDir = vi.fn<() => string>();
 
 // Mock github module
-const mockGetAuthenticatedCloneUrl = vi.fn<(url: string) => Promise<string>>();
+const mockGetAuthenticatedCloneUrl = vi.fn<RepositoriesDeps["getAuthenticatedCloneUrl"]>();
 
 const mockSimpleGit = vi.fn<(opts?: SimpleGitOptions) => typeof mockGitInstance>(
   () => mockGitInstance,
@@ -178,6 +178,26 @@ describe("setAuthenticatedRemote", () => {
       "set-url",
       "origin",
       "https://x-access-token:FRESH@github.com/org/repo.git",
+    ]);
+  });
+
+  it("passes the scoped option to getAuthenticatedCloneUrl", async () => {
+    mockGetAuthenticatedCloneUrl.mockImplementation(
+      async () => "https://x-access-token:SCOPED@github.com/org/repo.git",
+    );
+    setRepositoriesDeps(makeDeps());
+
+    await setAuthenticatedRemote("/repo/path", "https://github.com/org/repo.git", {
+      scoped: true,
+    });
+
+    assert.deepEqual(mockGetAuthenticatedCloneUrl.mock.calls, [
+      ["https://github.com/org/repo.git", { scoped: true }],
+    ]);
+    assert.deepEqual(mockGitRemote.mock.calls[0][0], [
+      "set-url",
+      "origin",
+      "https://x-access-token:SCOPED@github.com/org/repo.git",
     ]);
   });
 

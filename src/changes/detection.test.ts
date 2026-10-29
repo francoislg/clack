@@ -1,12 +1,24 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   isChangesEnabledForTrigger,
   findChangeEnabledRepo,
   getChangeEnabledRepos,
+  detectFollowUpCommand,
 } from "./detection.js";
+import { runClaudeInWorktree } from "./execution.js";
+import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { findRepoByName } from "../config.js";
 import type { Config, RepositoryConfig } from "../config.js";
+
+vi.mock("./execution.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./execution.js")>()),
+  runClaudeInWorktree: vi.fn(),
+}));
+vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
+  return { ...actual, workerDataAccess: vi.fn(actual.workerDataAccess) };
+});
 
 function makeConfig(overrides: Partial<Config> = {}): Config {
   return {
@@ -179,5 +191,29 @@ describe("findRepoByName", () => {
 
   it("returns undefined for non-existent repo", () => {
     assert.equal(findRepoByName("no-such-repo", config), undefined);
+  });
+});
+
+describe("detectFollowUpCommand", () => {
+  it("runs Claude with the worker data access for the worktree", async () => {
+    const access: DataAccess = {
+      readable: ["/sentinel/read"],
+      readableFiles: [],
+      writable: ["/sentinel/write"],
+      confineWrites: true,
+    };
+    vi.mocked(workerDataAccess).mockReturnValue(access);
+    vi.mocked(runClaudeInWorktree).mockResolvedValue({
+      success: true,
+      text: "<question>true</question>",
+    });
+
+    await detectFollowUpCommand("merge it", "/data/worktrees/repo/w1", "repo");
+
+    expect(workerDataAccess).toHaveBeenCalledWith({ worktreePath: "/data/worktrees/repo/w1" });
+    expect(runClaudeInWorktree).toHaveBeenCalledWith(
+      "repo",
+      expect.objectContaining({ dataAccess: access }),
+    );
   });
 });

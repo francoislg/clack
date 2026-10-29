@@ -1,0 +1,209 @@
+/**
+ * Writes a connection-gated plugin tool stages for the requester's confirmation. The plugin
+ * registers an executor per action key; a tool call stages an action, core posts a Confirm/Cancel
+ * prompt to the requester, and the executor runs only on their Confirm. Held in memory only.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { App } from "@slack/bolt";
+import type { KnownBlock } from "@slack/types";
+import { getSlackClient } from "../slack/slackClient.js";
+import { t } from "../i18n/t.js";
+import { scrub } from "../secretRedaction.js";
+import { errorMessage } from "../errors.js";
+import { logger } from "../logger.js";
+import { lookupCallContext } from "./callContext.js";
+import type { ConversationKind } from "./gate.js";
+import {
+  getConnectionActionExecutor,
+  resetConnectionActionExecutorsForTesting,
+} from "./registry.js";
+
+export const PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
+export const MAX_ACTION_SUMMARY_CHARS = 2_900;
+export const CONFIRM_ACTION_ID = "connection_action_confirm";
+export const CANCEL_ACTION_ID = "connection_action_cancel";
+
+export interface PendingActionInput {
+  pluginName: string;
+  /** Registered feature id (`<plugin>:<key>`) whose grant the executor uses. */
+  feature: string;
+  key: string;
+  payload: unknown;
+  summary: string;
+  requesterId: string;
+  conversation: ConversationKind;
+  channelId: string;
+  threadTs?: string;
+}
+
+export interface PendingAction extends PendingActionInput {
+  id: string;
+  createdAt: number;
+}
+
+const pending = new Map<string, PendingAction>();
+
+function isExpired(action: PendingAction): boolean {
+  return Date.now() - action.createdAt >= PENDING_ACTION_TTL_MS;
+}
+
+function pruneExpired(): void {
+  for (const [id, action] of pending) {
+    if (isExpired(action)) pending.delete(id);
+  }
+}
+
+export function stagePendingAction(entry: PendingActionInput): string {
+  pruneExpired();
+  const id = randomUUID();
+  pending.set(id, { ...entry, id, createdAt: Date.now() });
+  return id;
+}
+
+/** The pending action, or undefined when unknown or expired. */
+export function getPendingAction(id: string): PendingAction | undefined {
+  const action = pending.get(id);
+  if (!action) return undefined;
+  if (isExpired(action)) {
+    pending.delete(id);
+    return undefined;
+  }
+  return action;
+}
+
+/** Remove and return the pending action; only the first claim of an id gets it. */
+export function claimPendingAction(id: string): PendingAction | null {
+  const action = getPendingAction(id);
+  if (!action) return null;
+  pending.delete(id);
+  return action;
+}
+
+export function removePendingAction(id: string): void {
+  pending.delete(id);
+}
+
+export function resetPendingActionsForTesting(): void {
+  pending.clear();
+  resetConnectionActionExecutorsForTesting();
+}
+
+type SlackClient = App["client"];
+
+export interface StageConnectionActionDeps {
+  getClient: () => SlackClient | null;
+}
+
+const defaultStageDeps: StageConnectionActionDeps = { getClient: getSlackClient };
+
+export type StageConnectionActionResult = { ok: true } | { ok: false; error: string };
+
+function promptBlocks(summary: string, id: string): KnownBlock[] {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: summary } },
+    {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: t("connections.action.prompt_footer") }],
+    },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: CONFIRM_ACTION_ID,
+          style: "primary",
+          text: { type: "plain_text", text: t("connections.action.confirm") },
+          value: id,
+        },
+        {
+          type: "button",
+          action_id: CANCEL_ACTION_ID,
+          text: { type: "plain_text", text: t("connections.action.cancel") },
+          value: id,
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * Stage a write from inside a connection-gated tool call and post the requester a Confirm/Cancel
+ * prompt in the turn's thread. Errors are worded for Claude.
+ */
+export async function stageConnectionAction(
+  callerPlugin: string,
+  ctx: unknown,
+  action: { key: string; payload: unknown; summary: string },
+  deps: StageConnectionActionDeps = defaultStageDeps,
+): Promise<StageConnectionActionResult> {
+  const entry = lookupCallContext(ctx);
+  if (!entry || entry.pluginName !== callerPlugin) {
+    return {
+      ok: false,
+      error: "stageAction needs the TurnContext of the tool call that is running.",
+    };
+  }
+  if (entry.feature === undefined) {
+    return {
+      ok: false,
+      error: "stageAction is available only from a tool that requires a connection.",
+    };
+  }
+  if (entry.requesterId === null) {
+    return { ok: false, error: "This turn has no requester to confirm the change." };
+  }
+  if (!entry.thread) {
+    return { ok: false, error: "This turn has no conversation to ask for confirmation in." };
+  }
+  if (!getConnectionActionExecutor(callerPlugin, action.key)) {
+    return { ok: false, error: `No action is registered under the key "${action.key}".` };
+  }
+  if (action.summary.trim() === "") {
+    return { ok: false, error: "The action summary is empty." };
+  }
+  if (action.summary.length > MAX_ACTION_SUMMARY_CHARS) {
+    return {
+      ok: false,
+      error: `The action summary is longer than ${MAX_ACTION_SUMMARY_CHARS} characters.`,
+    };
+  }
+  const { channelId, threadTs } = entry.thread;
+  const id = stagePendingAction({
+    pluginName: callerPlugin,
+    feature: entry.feature,
+    key: action.key,
+    payload: action.payload,
+    summary: action.summary,
+    requesterId: entry.requesterId,
+    conversation: entry.conversation,
+    channelId,
+    ...(threadTs !== undefined && { threadTs }),
+  });
+  try {
+    const client = deps.getClient();
+    if (!client) throw new Error("Slack is not connected");
+    const message = {
+      channel: channelId,
+      ...(threadTs !== undefined && { thread_ts: threadTs }),
+      text: action.summary,
+      blocks: promptBlocks(action.summary, id),
+    };
+    if (entry.conversation === "dm") {
+      await client.chat.postMessage(message);
+    } else {
+      await client.chat.postEphemeral({ ...message, user: entry.requesterId });
+    }
+  } catch (err) {
+    removePendingAction(id);
+    const reason = scrub(errorMessage(err));
+    logger.warn(
+      `[connections] Could not post the confirmation prompt for ${callerPlugin}:${action.key}: ${reason}`,
+    );
+    return { ok: false, error: `The confirmation prompt could not be posted: ${reason}` };
+  }
+  logger.info(
+    `[connections] Staged action ${callerPlugin}:${action.key} (${id}) for ${entry.requesterId}`,
+  );
+  return { ok: true };
+}

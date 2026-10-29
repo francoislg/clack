@@ -215,6 +215,16 @@ function readStaticMcpConfig(deps: McpDeps): Record<string, McpServerConfig> | u
   for (const [name, server] of Object.entries(config.mcpServers)) {
     if (isRemoteEntry(server)) {
       const resolved = resolveRemoteMcpEntry(name, server);
+      const remoteConfig = resolved.kind === "direct" ? resolved.config : resolved.server.config;
+      const remoteVerdict = guard.checkRemote({
+        url: remoteConfig.url,
+        headers: remoteConfig.headers,
+      });
+      if (remoteVerdict.refused) {
+        refusedServers.add(name);
+        guard.report(name, remoteVerdict.reason);
+        continue;
+      }
       if (resolved.kind === "direct") result[name] = resolved.config;
       else connectionServers[name] = resolved.server;
       continue;

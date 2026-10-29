@@ -3,7 +3,9 @@
  * private conversation.
  */
 
+import { isFeatureUsable } from "../connections/featureUsable.js";
 import { connectionServerConfig, resolveConnectionServer } from "../connections/mcpServers.js";
+import { onGrantChanged } from "../connections/store.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { scrub } from "../secretRedaction.js";
@@ -28,31 +30,39 @@ export async function reattachConnectionServers(input: {
   const requesterId = access.requesterId;
   if (requesterId === null || requesterId !== conversation.ownerId) return;
   const entry = session.privateConversations?.find((c) => c.userId === requesterId);
-  const notReattached: string[] = [];
-  for (const name of entry?.attachedServers ?? []) {
-    try {
-      const server = resolveConnectionServer(name);
-      if (!server || !access.usableFeatures.has(server.feature)) {
-        notReattached.push(name);
-        continue;
-      }
-      const result = await manager.attachConnectionServer(name, () =>
-        connectionServerConfig(server, requesterId),
-      );
-      if (result.ok) {
-        manager.recordTopicAttached(name);
-      } else {
-        notReattached.push(name);
+  const results = await Promise.all(
+    (entry?.attachedServers ?? []).map(async (name) => {
+      try {
+        const server = resolveConnectionServer(name);
+        if (!server || !access.usableFeatures.has(server.feature)) {
+          return { name, ok: false };
+        }
+        const result = await manager.attachConnectionServer(
+          name,
+          () => connectionServerConfig(server, requesterId),
+          {
+            userId: requesterId,
+            provider: server.provider,
+            isUsable: () => isFeatureUsable(server.feature, requesterId),
+            subscribe: onGrantChanged,
+          },
+        );
+        if (result.ok) {
+          manager.recordTopicAttached(name);
+          return { name, ok: true };
+        }
         logger.warn(
           `[connections] Could not re-attach MCP server "${name}" for ${requesterId}: ${scrub(result.error)}`,
         );
+        return { name, ok: false };
+      } catch (error) {
+        logger.warn(
+          `[connections] Could not re-attach MCP server "${name}" for ${requesterId}: ${scrub(errorMessage(error))}`,
+        );
+        return { name, ok: false };
       }
-    } catch (error) {
-      notReattached.push(name);
-      logger.warn(
-        `[connections] Could not re-attach MCP server "${name}" for ${requesterId}: ${scrub(errorMessage(error))}`,
-      );
-    }
-  }
+    }),
+  );
+  const notReattached = results.filter((r) => !r.ok).map((r) => r.name);
   if (notReattached.length > 0) await manager.dropServers(notReattached);
 }

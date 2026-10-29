@@ -21,6 +21,7 @@ import { registerFollowupHandler } from "./handlers/followup.js";
 import { registerChangeActionHandler } from "./handlers/changeAction.js";
 import { registerConfigUpdateActionHandler } from "./handlers/configUpdateAction.js";
 import { registerListItemsDeleteActionHandler } from "./handlers/listItemsDeleteAction.js";
+import { registerConnectionActionButtonHandlers } from "./handlers/connectionActionButtons.js";
 import { registerSkillActionHandler } from "./handlers/skillAction.js";
 import { registerUserSkillsHomeActions } from "./handlers/userSkillsHomeActions.js";
 import { registerWorkersHomeActions } from "./handlers/workersHomeActions.js";
@@ -55,6 +56,7 @@ export interface AppDeps {
   registerChangeActionHandler: typeof registerChangeActionHandler;
   registerConfigUpdateActionHandler: typeof registerConfigUpdateActionHandler;
   registerListItemsDeleteActionHandler: typeof registerListItemsDeleteActionHandler;
+  registerConnectionActionButtonHandlers: typeof registerConnectionActionButtonHandlers;
   registerSkillActionHandler: typeof registerSkillActionHandler;
   registerUserSkillsHomeActions: typeof registerUserSkillsHomeActions;
   registerWorkersHomeActions: typeof registerWorkersHomeActions;
@@ -85,6 +87,7 @@ export const defaultAppDeps: AppDeps = {
   registerChangeActionHandler,
   registerConfigUpdateActionHandler,
   registerListItemsDeleteActionHandler,
+  registerConnectionActionButtonHandlers,
   registerSkillActionHandler,
   registerUserSkillsHomeActions,
   registerWorkersHomeActions,
@@ -134,6 +137,7 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerChangeActionHandler(app);
   deps.registerConfigUpdateActionHandler(app);
   deps.registerListItemsDeleteActionHandler(app);
+  deps.registerConnectionActionButtonHandlers(app);
   deps.registerSkillActionHandler(app);
   deps.registerUserSkillsHomeActions(app);
   deps.registerWorkersHomeActions(app);

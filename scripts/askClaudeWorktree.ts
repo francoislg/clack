@@ -18,6 +18,8 @@
  *   npx tsx scripts/askClaudeWorktree.ts --cwd ./data/worktrees/my-repo/my-branch --branch my-branch
  */
 
+import { resolve } from "node:path";
+import { workerDataAccess } from "../src/agentSandbox/credentialGuard.js";
 import { loadConfig } from "../src/config.js";
 import { runClaude, WORKER_BUILT_IN_TOOLS } from "../src/changes/execution.js";
 import { truncate } from "../src/text.js";
@@ -93,6 +95,7 @@ Options:
   const result = await runClaude({
     prompt,
     cwd,
+    dataAccess: workerDataAccess({ worktreePath: resolve(cwd) }),
     systemPrompt,
     tools: [...WORKER_BUILT_IN_TOOLS],
     toolRedactions: new Map(),

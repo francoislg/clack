@@ -10,6 +10,7 @@ import { PAGE_CHARS, pageOf } from "../paging.js";
 import { NO_ACCESS_MESSAGE } from "../googleApi.js";
 import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./readDoc.js";
 import { readArgs } from "./testHelpers.readArgs.js";
+import { createFakeConnections } from "../testHelpers.connections.js";
 
 vi.mock("./docsApi.js");
 vi.mock("./docsMarkdown.js");
@@ -95,12 +96,14 @@ const TABS = [OVERVIEW, GUIDE];
 
 describe("read_doc", () => {
   let fetch: ReturnType<typeof vi.fn<ClackSdk["connections"]["fetch"]>>;
+  let sdk: { connections: ReturnType<typeof createFakeConnections> };
   let tool: ReturnType<typeof createReadDocTool>;
 
   beforeEach(() => {
     vi.resetAllMocks();
     fetch = vi.fn<ClackSdk["connections"]["fetch"]>();
-    tool = createReadDocTool({ connections: { fetch } });
+    sdk = { connections: createFakeConnections(fetch) };
+    tool = createReadDocTool(sdk);
     fetch.mockResolvedValue(jsonResponse(DOC_META));
     vi.mocked(fetchDocumentTabs).mockResolvedValue({ ok: true, value: RAW_TABS });
     vi.mocked(renderTabs).mockReturnValue(TABS);
@@ -157,7 +160,7 @@ describe("read_doc", () => {
     vi.mocked(renderWholeDoc).mockReturnValueOnce("# Whole doc");
     const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
     expect(fetch).toHaveBeenCalledWith(CTX, "google", META_URL);
-    expect(fetchDocumentTabs).toHaveBeenCalledWith({ connections: { fetch } }, CTX, TARGET_ID);
+    expect(fetchDocumentTabs).toHaveBeenCalledWith(sdk, CTX, TARGET_ID);
     expect(result.isError).toBeFalsy();
     expect(parseToolResult(result)).toEqual({
       id: DOC_ID,
@@ -218,7 +221,7 @@ describe("read_doc", () => {
     vi.mocked(renderWholeDoc).mockReturnValueOnce("# Whole doc");
     const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
     expect(fetch).toHaveBeenCalledWith(CTX, "google", META_URL);
-    expect(fetchDocumentTabs).toHaveBeenCalledWith({ connections: { fetch } }, CTX, DOC_ID);
+    expect(fetchDocumentTabs).toHaveBeenCalledWith(sdk, CTX, DOC_ID);
     expect(renderTabs).toHaveBeenCalledWith(RAW_TABS);
     expect(renderWholeDoc).toHaveBeenCalledWith(TABS);
     expect(result.isError).toBeFalsy();

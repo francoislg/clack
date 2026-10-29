@@ -528,9 +528,24 @@ export const en = {
     "A refused plugin is not loaded. Rename its folder to letters, digits, `_` and `-` only, then restart.",
   "connections.key_missing.dm_title":
     ":rotating_light: User connections are disabled because the secrets key is missing or invalid",
-  "connections.key_missing.dm_entry": "• `{variable}` is unset or is not base64 of 32 bytes",
+  "connections.key_missing.dm_entry":
+    "• `{variable}` is unset, or does not give base64 of 32 bytes",
   "connections.key_missing.dm_footer":
-    "Set it to 32 random bytes in base64 (for example `openssl rand -base64 32`), then restart.",
+    "Put 32 random bytes in base64 (for example `openssl rand -base64 32`) in `CLACK_SECRETS_KEY`, or in a file named by `CLACK_SECRETS_KEY_FILE`, then restart.",
+
+  // ─── Pending connection actions ───────────────────────────────────
+  "connections.action.prompt_footer":
+    "Only the person who asked can confirm. Nothing changes until then; this expires in 24 hours.",
+  "connections.action.confirm": "Confirm",
+  "connections.action.cancel": "Cancel",
+  "connections.action.expired":
+    "This request expired or was already handled. Ask again if you still want the change.",
+  "connections.action.not_requester": "Only the person who asked can confirm or cancel this.",
+  "connections.action.cancelled": "Cancelled. Nothing was changed.",
+  "connections.action.not_usable":
+    "Your connected account can't be used for this anymore, so nothing was changed. Reconnect it from the Home Tab and ask again.",
+  "connections.action.unavailable": "This action is no longer available, so nothing was changed.",
+  "connections.action.failed": "The change failed. Nothing was confirmed as done.",
 
   // ─── Home Tab: connected accounts ──────────────────────────────────
   "connections.home.title": "Connected accounts",

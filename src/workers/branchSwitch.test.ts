@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type { RepositoryConfig } from "../config.js";
 import type { Worker } from "./types.js";
 import { RemoteBranchNotFound, RemoteBranchUnreachable } from "./errors.js";
-import { switchBranch } from "./branchSwitch.js";
+import { forceResetBranch, switchBranch, switchToDefault } from "./branchSwitch.js";
+import { setAuthenticatedRemote } from "../repositories.js";
 
 // Per-test knobs for the fake git boundary: which remote branches exist, the captured
 // `checkout -B <branch> <base>` base, and an optional error the targeted fetch throws.
@@ -37,7 +38,7 @@ vi.mock("../repositories.js", () => {
   });
   return {
     getGitInstance: () => makeFakeGit(),
-    setAuthenticatedRemote: async () => {},
+    setAuthenticatedRemote: vi.fn(async () => {}),
   };
 });
 
@@ -114,5 +115,28 @@ describe("switchBranch resume-from-remote-branch", () => {
       RemoteBranchUnreachable,
     );
     assert.equal(gitState.checkoutBase, "");
+  });
+});
+
+describe("branch switches authenticate with a repo-scoped token", () => {
+  const scopedCall = [["/tmp/worker-1", "https://github.com/org/test-repo.git", { scoped: true }]];
+
+  beforeEach(() => {
+    vi.mocked(setAuthenticatedRemote).mockClear();
+  });
+
+  it("switchBranch", async () => {
+    await switchBranch(makeWorker(), repo, "clack/feat/new");
+    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
+  });
+
+  it("forceResetBranch", async () => {
+    await forceResetBranch(makeWorker(), repo, "clack/feat/new");
+    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
+  });
+
+  it("switchToDefault", async () => {
+    await switchToDefault({ ...makeWorker(), currentBranch: "clack/feat/new" }, repo);
+    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
   });
 });

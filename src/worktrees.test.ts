@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync, realpathSync, utimesSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,9 +7,28 @@ import {
   getExistingWorktree,
   cleanupStaleWorktrees,
   createWorktree,
+  deleteBranch,
   type WorktreeInfo,
 } from "./worktrees.js";
 import type { RepositoryConfig } from "./config.js";
+import { getGitInstance, setAuthenticatedRemote } from "./repositories.js";
+import { stub } from "./testStubs.js";
+
+vi.mock("./repositories.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./repositories.js")>()),
+  getGitInstance: vi.fn(),
+  setAuthenticatedRemote: vi.fn(async () => {}),
+}));
+
+type GitInstance = ReturnType<typeof getGitInstance>;
+
+function makeGit() {
+  return {
+    fetch: vi.fn(async () => ({})),
+    branchLocal: vi.fn(async () => ({ all: [] })),
+    raw: vi.fn(async () => ""),
+  };
+}
 
 // Mock only `getConfig` so `cleanupStaleWorktrees` can be steered between
 // reusable and disposable modes. The cwd-based dir helpers (getWorktreesDir,
@@ -252,6 +271,50 @@ describe("createWorktree branch invariant", () => {
       process.chdir(originalCwd);
       rmSync(tmpBase, { recursive: true, force: true });
     }
+  });
+});
+
+describe("scoped authenticated remote", () => {
+  const originalCwd = process.cwd();
+  const mainRepoPath = join(tmpDataDir, "repositories", "test-repo");
+
+  beforeEach(() => {
+    rmSync(tmpBase, { recursive: true, force: true });
+    mkdirSync(tmpWorktreesDir, { recursive: true });
+    mkdirSync(mainRepoPath, { recursive: true });
+    process.chdir(tmpBase);
+    vi.mocked(getGitInstance).mockReturnValue(stub<GitInstance>(makeGit()));
+    vi.mocked(setAuthenticatedRemote).mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    rmSync(tmpBase, { recursive: true, force: true });
+  });
+
+  it("createWorktree sets a scoped remote on the main clone and on the new worktree", async () => {
+    const repo = makeRepo();
+
+    const info = await createWorktree(repo, "clack/feat/x");
+
+    expect(setAuthenticatedRemote).toHaveBeenCalledTimes(2);
+    expect(setAuthenticatedRemote).toHaveBeenNthCalledWith(1, mainRepoPath, repo.url, {
+      scoped: true,
+    });
+    expect(setAuthenticatedRemote).toHaveBeenNthCalledWith(2, info.worktreePath, repo.url, {
+      scoped: true,
+    });
+  });
+
+  it("deleteBranch sets a scoped remote on the main clone before deleting the remote branch", async () => {
+    const repo = makeRepo();
+    mockGetConfig.mockReturnValue({ repositories: [repo] });
+
+    await deleteBranch(repo.name, "clack/feat/x", true);
+
+    expect(setAuthenticatedRemote).toHaveBeenCalledExactlyOnceWith(mainRepoPath, repo.url, {
+      scoped: true,
+    });
   });
 });
 
