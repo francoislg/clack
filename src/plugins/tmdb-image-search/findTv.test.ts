@@ -28,9 +28,9 @@ function isTextBlock(block: { type: string }): block is TextBlock {
   return block.type === "text";
 }
 
-async function run(deps: FindTvDeps, query: string) {
+async function run(deps: FindTvDeps, title: string) {
   const r = await createFindTvTool(deps).handler(
-    { query, year: undefined, type: "still", index: 1 },
+    { title, year: undefined, type: "still", index: 1 },
     {},
   );
   const textBlock = r.content.find(isTextBlock);

@@ -6,13 +6,13 @@ import { createFindPersonTool, defaultFindPersonDeps } from "./findPerson.js";
 export const tmdbImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary({
     en: {
-      "label.find_movie": "Searching TMDB movies — {query}",
-      "label.find_tv": "Searching TMDB TV series — {query}",
+      "label.find_movie": "Searching TMDB movies — {title}",
+      "label.find_tv": "Searching TMDB TV series — {title}",
       "label.find_person": "Searching TMDB people — {query}",
     },
     fr: {
-      "label.find_movie": "Recherche de films TMDB — {query}",
-      "label.find_tv": "Recherche de séries TMDB — {query}",
+      "label.find_movie": "Recherche de films TMDB — {title}",
+      "label.find_tv": "Recherche de séries TMDB — {title}",
       "label.find_person": "Recherche de personnes TMDB — {query}",
     },
   });

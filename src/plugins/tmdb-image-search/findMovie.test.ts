@@ -33,8 +33,8 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 
 type MovieArgs = Parameters<ReturnType<typeof createFindMovieTool>["handler"]>[0];
 
-async function run(deps: FindMovieDeps, query: string, options: Partial<MovieArgs> = {}) {
-  const args: MovieArgs = { query, year: undefined, type: "still", index: 1, ...options };
+async function run(deps: FindMovieDeps, title: string, options: Partial<MovieArgs> = {}) {
+  const args: MovieArgs = { title, year: undefined, type: "still", index: 1, ...options };
   const r = await createFindMovieTool(deps).handler(args, {});
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
@@ -202,16 +202,17 @@ describe("find_movie tool", () => {
     assert.equal(searched, false);
   });
 
-  it("rejects an empty and a whitespace-only query", async () => {
+  it("rejects an empty and a whitespace-only title", async () => {
     const empty = await run(makeDeps(), "");
     assert.equal(empty.result.isError, true);
     assert.equal(empty.parsed.kind, "notFound");
+    assert.equal(empty.parsed.message, "title is empty");
     const blank = await run(makeDeps(), "   ");
     assert.equal(blank.result.isError, true);
     assert.equal(blank.parsed.kind, "notFound");
   });
 
-  it("rejects an oversized query", async () => {
+  it("rejects an oversized title", async () => {
     const { result: r, parsed } = await run(makeDeps(), "a".repeat(201));
     assert.equal(r.isError, true);
     assert.equal(parsed.kind, "notFound");

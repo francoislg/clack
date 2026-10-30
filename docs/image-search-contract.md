@@ -64,7 +64,7 @@ Each image-search tool SHALL accept at minimum either:
 
 - `query: string` (non-empty, ≤ 200 characters) — the subject hint; or
 - structured subject arguments its description documents (e.g. `find_album`'s `artist` + `album`,
-  with `query` as the fallback), each validated the same way (non-empty, ≤ 200 characters).
+  with `vague_query` for an unknown title), each validated the same way (non-empty, ≤ 200 characters).
 
 Reject empty/oversized subject arguments with a structured error (below).
 

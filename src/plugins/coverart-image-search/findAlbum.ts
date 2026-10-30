@@ -21,11 +21,12 @@ const CAA_FETCH_BUDGET = 3;
 
 const DESCRIPTION =
   "Album cover art via MusicBrainz + Cover Art Archive (keyless). Best for 'what album is this " +
-  "cover?'. Returns the canonical front cover inline plus artist/album metadata. Pass `artist` " +
-  "and `album` separately (e.g. artist 'Nirvana', album 'Nevermind') — a fielded search that " +
-  "matches the original album and ranks studio albums before compilations and live albums; use " +
-  "`query` only when the exact album title isn't known. Check the returned `title`. Note: some " +
-  "covers print the title — prefer iconic textless covers for guessing.";
+  "cover?'. Returns the canonical front cover inline plus artist/album metadata. Whenever you " +
+  "know the album, pass `album` (and `artist`) — e.g. artist 'Nirvana', album 'Nevermind'. " +
+  "That fielded search matches the original album; free text matches tribute and cover albums " +
+  "first. `vague_query` is only for when you don't know the album title (e.g. 'dark side " +
+  "moon'). Check the returned `title`. Note: some covers print the title — prefer iconic " +
+  "textless covers for guessing.";
 
 export interface FindAlbumDeps {
   searchReleaseGroups: typeof searchReleaseGroups;
@@ -51,13 +52,13 @@ function isPresent(value: string | undefined): value is string {
 }
 
 /**
- * Turn the tool args into a search: fielded when `album` is set, free text from `query`
+ * Turn the tool args into a search: fielded when `album` is set, free text from `vague_query`
  * otherwise. `subject` names the lookup in the not-found message.
  */
 function resolveSearch(args: {
   artist?: string;
   album?: string;
-  query?: string;
+  vague_query?: string;
 }): { ok: true; search: AlbumSearch; subject: string } | { ok: false; error: ImageSourceError } {
   if (isPresent(args.album)) {
     const album = validateQuery(args.album, MAX_QUERY_LENGTH, "album");
@@ -73,14 +74,17 @@ function resolveSearch(args: {
       subject: `${artist.query} ${album.query}`,
     };
   }
-  if (args.query !== undefined) {
-    const query = validateQuery(args.query);
+  if (args.vague_query !== undefined) {
+    const query = validateQuery(args.vague_query, MAX_QUERY_LENGTH, "vague_query");
     if (!query.ok) return query;
     return { ok: true, search: { query: query.query }, subject: query.query };
   }
   return {
     ok: false,
-    error: { kind: "notFound", message: "pass album (with artist when known) or query" },
+    error: {
+      kind: "notFound",
+      message: "pass album (with artist when known), or vague_query when the title is unknown",
+    },
   };
 }
 
@@ -94,12 +98,12 @@ export function createFindAlbumTool(deps: FindAlbumDeps = defaultFindAlbumDeps) 
         .optional()
         .describe("The album's artist, e.g. 'Nirvana'. Pass with `album`."),
       album: z.string().optional().describe("The album title alone, e.g. 'Nevermind'."),
-      query: z
+      vague_query: z
         .string()
         .optional()
         .describe(
-          "Free-text fallback when the album title isn't known exactly, e.g. 'Nirvana Nevermind'. " +
-            "Ignored when `album` is set.",
+          "Only when you don't know the album title: a few words you do know, e.g. 'dark side " +
+            "moon'. Never use it for a known artist and album. Ignored when `album` is set.",
         ),
     },
     async (args) => {

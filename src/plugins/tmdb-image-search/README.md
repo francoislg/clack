@@ -4,9 +4,9 @@ Movie / TV / actor image source for visual trivia, backed by **TMDB** (The Movie
 Exposes three MCP tools in the on-demand `tmdb-image-search:search` group (pre-attached by
 trivia's question and prep runs), discovered by trivia by DESCRIPTION (not name):
 
-- `find_movie(query, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_movie`) —
+- `find_movie(title, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_movie`) —
   Movies category. Returns a **textless backdrop** (scene still) by default.
-- `find_tv(query, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series
+- `find_tv(title, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series
   category, incl. animated series (anime/cartoons are TV on TMDB). Same options as `find_movie`.
 - `find_person(query, knownFor?)` (`mcp__tmdb-image-search_search__find_person`) — Actors
   category (also actresses, filmmakers, crew). Returns a **profile headshot**.
@@ -14,9 +14,9 @@ trivia's question and prep runs), discovered by trivia by DESCRIPTION (not name)
 Options:
 
 - `year` — release year for a movie, first-air year for a series, sent to TMDB as
-  `primary_release_year` / `first_air_date_year`. TMDB matches `query` against titles only, so
-  "Dune 2021" as a query finds nothing: a trailing year ("Dune 2021", "Dune (2021)") is moved
-  into `year`, and when that search is empty the whole query is retried ("Blade Runner 2049").
+  `primary_release_year` / `first_air_date_year`. TMDB matches its search against titles only, so
+  "Dune 2021" as a `title` finds nothing: a trailing year ("Dune 2021", "Dune (2021)") is moved
+  into `year`, and when that search is empty the whole title is retried ("Blade Runner 2049").
 - `type` — `still` (default), `poster` or `logo`. Posters and logos show the title.
 - `index` — 1–5, the n-th best-voted image of the title, for a different image of the same
   title. Asking past the number of images returns `notFound` naming how many there are.

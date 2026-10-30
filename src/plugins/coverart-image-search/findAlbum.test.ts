@@ -30,9 +30,12 @@ function isTextBlock(block: { type: string }): block is TextBlock {
   return block.type === "text";
 }
 
-async function run(deps: FindAlbumDeps, args: { artist?: string; album?: string; query?: string }) {
-  const { artist, album, query } = args;
-  const result = await createFindAlbumTool(deps).handler({ artist, album, query }, {});
+async function run(
+  deps: FindAlbumDeps,
+  args: { artist?: string; album?: string; vague_query?: string },
+) {
+  const { artist, album, vague_query } = args;
+  const result = await createFindAlbumTool(deps).handler({ artist, album, vague_query }, {});
   const textBlock = result.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result, parsed };
@@ -66,7 +69,7 @@ describe("find_album tool", () => {
       fetchFrontCover: async (mbid) =>
         mbid === "a" ? noCover : { ok: true, coverUrl: frontCoverUrl(mbid) },
     });
-    const { parsed } = await run(deps, { query: "X" });
+    const { parsed } = await run(deps, { vague_query: "X" });
     assert.equal(parsed.subjectId, "coverart:rg-b");
     assert.equal(parsed.title, "Band – Second");
   });
@@ -79,7 +82,7 @@ describe("find_album tool", () => {
         searchOk([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]),
       fetchFrontCover,
     });
-    const { result, parsed } = await run(deps, { query: "X" });
+    const { result, parsed } = await run(deps, { vague_query: "X" });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "notFound");
     assert.equal(fetchFrontCover.mock.calls.length, 3);
@@ -88,7 +91,7 @@ describe("find_album tool", () => {
   it("returns notFound when MusicBrainz has zero results", async () => {
     const { result, parsed } = await run(
       makeDeps({ searchReleaseGroups: async () => searchOk([]) }),
-      { query: "X" },
+      { vague_query: "X" },
     );
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "notFound");
@@ -98,7 +101,7 @@ describe("find_album tool", () => {
     const deps = makeDeps({
       searchReleaseGroups: async () => searchOk([{ id: "a", title: "Untitled" }]),
     });
-    const { parsed } = await run(deps, { query: "Untitled" });
+    const { parsed } = await run(deps, { vague_query: "Untitled" });
     assert.equal(parsed.title, "Untitled");
   });
 
@@ -113,20 +116,20 @@ describe("find_album tool", () => {
           },
         ]),
     });
-    const { parsed } = await run(deps, { query: "Under Pressure" });
+    const { parsed } = await run(deps, { vague_query: "Under Pressure" });
     assert.equal(parsed.title, "Queen – Under Pressure");
   });
 
   it("rejects an empty query without hitting the network", async () => {
     const searchReleaseGroups = vi.fn(async () => searchOk([DARK_SIDE]));
-    const { result, parsed } = await run(makeDeps({ searchReleaseGroups }), { query: "   " });
+    const { result, parsed } = await run(makeDeps({ searchReleaseGroups }), { vague_query: "   " });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "notFound");
     assert.equal(searchReleaseGroups.mock.calls.length, 0);
   });
 
   it("rejects an oversized query", async () => {
-    const { result, parsed } = await run(makeDeps(), { query: "a".repeat(201) });
+    const { result, parsed } = await run(makeDeps(), { vague_query: "a".repeat(201) });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "notFound");
   });
@@ -134,7 +137,7 @@ describe("find_album tool", () => {
   it("passes through a search error", async () => {
     const err: SourceError = { kind: "rateLimit", message: "429" };
     const { result, parsed } = await run(makeDeps({ searchReleaseGroups: async () => err }), {
-      query: "X",
+      vague_query: "X",
     });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "rateLimit");
@@ -147,7 +150,7 @@ describe("find_album tool", () => {
       searchReleaseGroups: async () => searchOk([{ id: "a" }, { id: "b" }]),
       fetchFrontCover,
     });
-    const { result, parsed } = await run(deps, { query: "X" });
+    const { result, parsed } = await run(deps, { vague_query: "X" });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "network");
     assert.equal(fetchFrontCover.mock.calls.length, 1);
@@ -156,7 +159,7 @@ describe("find_album tool", () => {
   it("passes through a byte-download error", async () => {
     const err: SourceError = { kind: "unsupportedFormat", message: "too big" };
     const { result, parsed } = await run(makeDeps({ fetchImageBytes: async () => err }), {
-      query: "X",
+      vague_query: "X",
     });
     assert.equal(result.isError, true);
     assert.equal(parsed.kind, "unsupportedFormat");
@@ -174,8 +177,8 @@ describe("find_album tool", () => {
       mimeType: "image/jpeg",
     }));
     const deps = makeDeps({ searchReleaseGroups, fetchFrontCover, fetchImageBytes });
-    await run(deps, { query: "Pink Floyd" });
-    await run(deps, { query: "Pink Floyd" });
+    await run(deps, { vague_query: "Pink Floyd" });
+    await run(deps, { vague_query: "Pink Floyd" });
     assert.equal(searchReleaseGroups.mock.calls.length, 2);
     assert.equal(fetchFrontCover.mock.calls.length, 2);
     assert.equal(fetchImageBytes.mock.calls.length, 2);
@@ -201,22 +204,30 @@ describe("find_album tool", () => {
       assert.deepEqual(searchReleaseGroups.mock.calls[0][0], { album: "Nevermind" });
     });
 
-    it("prefers album over query when both are set", async () => {
+    it("prefers album over vague_query when both are set", async () => {
       const searchReleaseGroups = searchSpy();
       await run(makeDeps({ searchReleaseGroups }), {
         album: "Nevermind",
-        query: "Nirvana Nevermind",
+        vague_query: "Nirvana Nevermind",
       });
       assert.deepEqual(searchReleaseGroups.mock.calls[0][0], { album: "Nevermind" });
     });
 
-    it("falls through to query when album is blank", async () => {
+    it("falls through to vague_query when album is blank", async () => {
       const searchReleaseGroups = searchSpy();
-      await run(makeDeps({ searchReleaseGroups }), { album: "   ", query: "Nirvana Nevermind" });
+      await run(makeDeps({ searchReleaseGroups }), {
+        album: "   ",
+        vague_query: "Nirvana Nevermind",
+      });
       assert.deepEqual(searchReleaseGroups.mock.calls[0][0], { query: "Nirvana Nevermind" });
     });
 
-    it("returns notFound without searching when neither album nor query is set", async () => {
+    it("names vague_query in its validation error", async () => {
+      const { parsed } = await run(makeDeps(), { vague_query: "  " });
+      assert.equal(parsed.message, "vague_query is empty");
+    });
+
+    it("returns notFound without searching when neither album nor vague_query is set", async () => {
       const searchReleaseGroups = searchSpy();
       const { result, parsed } = await run(makeDeps({ searchReleaseGroups }), {
         artist: "Nirvana",
@@ -237,11 +248,11 @@ describe("find_album tool", () => {
       assert.equal(searchReleaseGroups.mock.calls.length, 0);
     });
 
-    it("does not fall back to query when album fails validation", async () => {
+    it("does not fall back to vague_query when album fails validation", async () => {
       const searchReleaseGroups = searchSpy();
       const { result, parsed } = await run(makeDeps({ searchReleaseGroups }), {
         album: "a".repeat(201),
-        query: "Pink Floyd Dark Side of the Moon",
+        vague_query: "Pink Floyd Dark Side of the Moon",
       });
       assert.equal(result.isError, true);
       assert.equal(parsed.kind, "notFound");

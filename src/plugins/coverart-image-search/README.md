@@ -1,7 +1,7 @@
 # coverart-image-search
 
 Album-cover image source for visual trivia, backed by **MusicBrainz** (release-group search) +
-the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(artist, album, query)`, in the
+the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(artist, album, vague_query)`, in the
 on-demand `coverart-image-search:search` group (`mcp__coverart-image-search_search__find_album`),
 pre-attached by trivia's question and prep runs. Trivia discovers it
 by DESCRIPTION — a keyless album-cover source, good for "what album is this cover?".
@@ -20,7 +20,8 @@ by DESCRIPTION — a keyless album-cover source, good for "what album is this co
 
 1. Search MusicBrainz release-groups (album-as-work granularity). When `album` is given, the
    search is fielded (`releasegroup:"…" AND primarytype:album AND artist:"…"`, Lucene special
-   characters escaped); otherwise it is free text from `query`. Results with no secondary type
+   characters escaped); otherwise it is free text from `vague_query`, meant only for an
+   unknown title (free text ranks tribute albums first). Results with no secondary type
    (studio albums) are ranked ahead of compilations and live albums.
 2. For each of the top candidates (budget: 3), probe the CAA front-500 cover; a 404 (no cover
    art) advances to the next candidate.

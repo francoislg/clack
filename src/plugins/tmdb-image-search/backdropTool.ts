@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { imageAndTextResult, sourceErrorResult, validateQuery } from "../../plugins-sdk/sdk.js";
+import {
+  imageAndTextResult,
+  MAX_QUERY_LENGTH,
+  sourceErrorResult,
+  validateQuery,
+} from "../../plugins-sdk/sdk.js";
 import {
   fetchImages,
   fetchImageBytes,
@@ -64,7 +69,7 @@ export interface BackdropToolDeps<T extends BackdropCandidate> {
 export interface BackdropToolConfig<T extends BackdropCandidate> {
   toolName: string;
   description: string;
-  querySchemaDescription: string;
+  titleSchemaDescription: string;
   yearSchemaDescription: string;
   kind: "movie" | "tv";
   subjectIdPrefix: "tmdb:m-" | "tmdb:tv-";
@@ -104,7 +109,7 @@ export function createBackdropTool<T extends BackdropCandidate>(
     config.toolName,
     config.description,
     {
-      query: z.string().describe(config.querySchemaDescription),
+      title: z.string().describe(config.titleSchemaDescription),
       year: z
         .number()
         .int()
@@ -137,15 +142,15 @@ export function createBackdropTool<T extends BackdropCandidate>(
         return sourceErrorResult({ kind: "keyMissing", message: KEY_MISSING_MESSAGE });
       }
 
-      const validated = validateQuery(args.query);
+      const validated = validateQuery(args.title, MAX_QUERY_LENGTH, "title");
       if (!validated.ok) return sourceErrorResult(validated.error);
 
-      const split = splitTrailingYear(args.query, args.year);
+      const split = splitTrailingYear(args.title, args.year);
       let query = split.query;
       let searchResult = await deps.search(query, token, deps.tmdbDeps, split.filters);
       // A title can end in a number ("Blade Runner 2049"): retry it whole when the split finds nothing.
-      if (query !== args.query && "ok" in searchResult && searchResult.results.length === 0) {
-        query = args.query;
+      if (query !== args.title && "ok" in searchResult && searchResult.results.length === 0) {
+        query = args.title;
         searchResult = await deps.search(query, token, deps.tmdbDeps, {});
       }
       if (!("ok" in searchResult)) return sourceErrorResult(searchResult);

@@ -35,8 +35,8 @@ describe("tmdb-image-search plugin load", () => {
     assert.equal(result.tools.filter((registered) => registered.serverKey === undefined).length, 0);
     assert.equal(result.instructions.length, 0);
 
-    assert.equal(result.toolMappings.get("find_movie"), "Searching TMDB movies — {query}");
-    assert.equal(result.toolMappings.get("find_tv"), "Searching TMDB TV series — {query}");
+    assert.equal(result.toolMappings.get("find_movie"), "Searching TMDB movies — {title}");
+    assert.equal(result.toolMappings.get("find_tv"), "Searching TMDB TV series — {title}");
     assert.equal(result.toolMappings.get("find_person"), "Searching TMDB people — {query}");
   });
 
