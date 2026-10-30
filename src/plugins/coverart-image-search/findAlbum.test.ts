@@ -1,7 +1,12 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createFindAlbumTool, type FindAlbumDeps } from "./findAlbum.js";
-import { frontCoverUrl, type ReleaseGroup, type SourceError } from "./musicbrainz.js";
+import {
+  frontCoverUrl,
+  type CoverWidth,
+  type ReleaseGroup,
+  type SourceError,
+} from "./musicbrainz.js";
 
 function searchOk(releaseGroups: ReleaseGroup[]): { ok: true; releaseGroups: ReleaseGroup[] } {
   return { ok: true, releaseGroups };
@@ -16,7 +21,7 @@ const DARK_SIDE: ReleaseGroup = {
 function makeDeps(overrides: Partial<FindAlbumDeps> = {}): FindAlbumDeps {
   return {
     searchReleaseGroups: async () => searchOk([DARK_SIDE]),
-    fetchFrontCover: async (mbid) => ({ ok: true, coverUrl: frontCoverUrl(mbid) }),
+    fetchFrontCover: async (mbid, width) => ({ ok: true, coverUrl: frontCoverUrl(mbid, width) }),
     fetchImageBytes: async () => ({ ok: true, data: "QUJD", mimeType: "image/jpeg" }),
     ...overrides,
   };
@@ -32,10 +37,10 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 
 async function run(
   deps: FindAlbumDeps,
-  args: { artist?: string; album?: string; vague_query?: string },
+  args: { artist?: string; album?: string; vague_query?: string; width?: CoverWidth },
 ) {
-  const { artist, album, vague_query } = args;
-  const result = await createFindAlbumTool(deps).handler({ artist, album, vague_query }, {});
+  const { artist, album, vague_query, width } = args;
+  const result = await createFindAlbumTool(deps).handler({ artist, album, vague_query, width }, {});
   const textBlock = result.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result, parsed };
@@ -182,6 +187,55 @@ describe("find_album tool", () => {
     assert.equal(searchReleaseGroups.mock.calls.length, 2);
     assert.equal(fetchFrontCover.mock.calls.length, 2);
     assert.equal(fetchImageBytes.mock.calls.length, 2);
+  });
+
+  describe("width", () => {
+    const FRONT_250 = "https://coverartarchive.org/release-group/abc/front-250";
+
+    function coverSpy(coverUrl: string) {
+      return vi.fn<FindAlbumDeps["fetchFrontCover"]>(async () => ({ ok: true, coverUrl }));
+    }
+
+    it("passes the requested width to fetchFrontCover and returns its URL", async () => {
+      const fetchFrontCover = coverSpy(FRONT_250);
+      const musicBrainzDeps = {};
+      const { parsed } = await run(makeDeps({ fetchFrontCover, musicBrainzDeps }), {
+        album: "The Dark Side of the Moon",
+        width: 250,
+      });
+      expect(fetchFrontCover).toHaveBeenCalledWith("abc", 250, musicBrainzDeps);
+      assert.equal(parsed.imageUrl, FRONT_250);
+    });
+
+    it("passes an undefined width when none is given", async () => {
+      const fetchFrontCover = coverSpy(frontCoverUrl("abc"));
+      await run(makeDeps({ fetchFrontCover }), { album: "The Dark Side of the Moon" });
+      expect(fetchFrontCover).toHaveBeenCalledWith("abc", undefined, undefined);
+    });
+
+    it("passes the width to every candidate it tries", async () => {
+      const noCover: SourceError = { kind: "notFound", message: "404" };
+      const fetchFrontCover = vi.fn<FindAlbumDeps["fetchFrontCover"]>(async () => noCover);
+      const deps = makeDeps({
+        searchReleaseGroups: async () => searchOk([{ id: "a" }, { id: "b" }, { id: "c" }]),
+        fetchFrontCover,
+      });
+      await run(deps, { vague_query: "X", width: 250 });
+      expect(fetchFrontCover.mock.calls.map(([mbid, width]) => [mbid, width])).toEqual([
+        ["a", 250],
+        ["b", 250],
+        ["c", 250],
+      ]);
+    });
+
+    it("keeps the same subjectId whatever the width", async () => {
+      const withWidth = await run(makeDeps({ fetchFrontCover: coverSpy(FRONT_250) }), {
+        album: "The Dark Side of the Moon",
+        width: 250,
+      });
+      const withoutWidth = await run(makeDeps(), { album: "The Dark Side of the Moon" });
+      assert.equal(withWidth.parsed.subjectId, withoutWidth.parsed.subjectId);
+    });
   });
 
   describe("subject arguments", () => {

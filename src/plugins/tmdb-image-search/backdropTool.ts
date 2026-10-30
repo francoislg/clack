@@ -11,7 +11,8 @@ import {
   fetchImageBytes,
   rankImages,
   cdnUrl,
-  imageSize,
+  resolveImageSize,
+  TMDB_WIDTHS,
   type SourceError,
   type TmdbDeps,
   type TmdbImageType,
@@ -135,6 +136,14 @@ export function createBackdropTool<T extends BackdropCandidate>(
           `Which image, best-voted first (1–${MAX_IMAGE_INDEX}). Ask for 2, 3, … to get a different ` +
             "image of the same title.",
         ),
+      width: z
+        .literal(TMDB_WIDTHS)
+        .optional()
+        .describe(
+          "Image width in pixels; omit for the type's default (still w780, poster w780, logo " +
+            "w500). Allowed widths per type: still 300, 780, 1280; poster 92, 154, 185, 342, 500, " +
+            "780; logo 92, 154, 185, 300, 500. Any other width is refused.",
+        ),
     },
     async (args) => {
       const token = deps.loadToken();
@@ -144,6 +153,9 @@ export function createBackdropTool<T extends BackdropCandidate>(
 
       const validated = validateQuery(args.title, MAX_QUERY_LENGTH, "title");
       if (!validated.ok) return sourceErrorResult(validated.error);
+
+      const size = resolveImageSize(args.type, args.width);
+      if (!("ok" in size)) return sourceErrorResult(size);
 
       const split = splitTrailingYear(args.title, args.year);
       let query = split.query;
@@ -198,7 +210,7 @@ export function createBackdropTool<T extends BackdropCandidate>(
         });
       }
 
-      const imageUrl = cdnUrl(imageSize(args.type), chosen.filePath);
+      const imageUrl = cdnUrl(size.size, chosen.filePath);
       const bytesResult = await deps.fetchImageBytes(imageUrl, token, deps.tmdbDeps);
       if (!("ok" in bytesResult)) return sourceErrorResult(bytesResult);
 

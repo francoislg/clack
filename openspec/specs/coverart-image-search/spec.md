@@ -35,8 +35,8 @@ The plugin SHALL expose one MCP tool, `find_album`, on its on-demand group `cove
 #### Scenario: Request URLs
 
 - **WHEN** `find_album` resolves a query
-- **THEN** the search request is `https://musicbrainz.org/ws/2/release-group/?query=<enc>&fmt=json&limit=10`
-- **AND** each candidate's cover fetch is `https://coverartarchive.org/release-group/<mbid>/front-500`
+- **THEN** the search request is `https://musicbrainz.org/ws/2/release-group/?query=<enc>&fmt=json&limit=25`
+- **AND** each candidate's cover fetch is `https://coverartarchive.org/release-group/<mbid>/front-<size>`, where `<size>` is the requested `width`, or `500` when none is given
 
 #### Scenario: Top release-group has a cover
 
@@ -62,7 +62,7 @@ The plugin SHALL expose one MCP tool, `find_album`, on its on-demand group `cove
 
 ### Requirement: Multimodal data-mode return per the visual-questions contract
 
-On success, `find_album` SHALL return a multimodal MCP tool result containing an **image content block** in data mode and a **text content block** with JSON metadata. `imageUrl` SHALL be the canonical CAA cover URL (`https://coverartarchive.org/release-group/<mbid>/front-500` — NOT the post-redirect target) whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks.
+On success, `find_album` SHALL return a multimodal MCP tool result containing an **image content block** in data mode and a **text content block** with JSON metadata. `imageUrl` SHALL be the canonical CAA cover URL (`https://coverartarchive.org/release-group/<mbid>/front-<size>` — NOT the post-redirect target) whose bytes are in the data block. The plugin SHALL NOT use URL-mode image content blocks.
 
 #### Scenario: Content block shapes
 
@@ -73,7 +73,7 @@ On success, `find_album` SHALL return a multimodal MCP tool result containing an
 #### Scenario: Same album yields the same imageUrl
 
 - **GIVEN** the CAA cover URL redirects to another location
-- **WHEN** `find_album` resolves the same album twice
+- **WHEN** `find_album` resolves the same album twice with the same `width`
 - **THEN** both results carry the same canonical `imageUrl`, not the post-redirect target
 
 #### Scenario: Successful album lookup is multimodal
@@ -181,3 +181,22 @@ The plugin SHALL NOT cache responses, in memory or on disk. Each `find_album` ca
 - **GIVEN** the same query is sent to `find_album` twice within one trivia run
 - **WHEN** the plugin processes each call
 - **THEN** both perform full HTTP round-trips; no plugin-side cache
+
+### Requirement: Optional width chooses a Cover Art Archive thumbnail size
+
+`find_album` SHALL accept an optional `width` from the enum 250, 500, 1200, the only thumbnail sizes the Cover Art Archive serves. The cover fetch, download and `imageUrl` SHALL use `front-<width>`. The plugin SHALL never build any other size suffix, because the archive answers an unknown suffix with the full-size original.
+
+#### Scenario: Small cover
+
+- **WHEN** `find_album` is called with `artist: "Nirvana"`, `album: "Nevermind"` and `width: 250`
+- **THEN** the cover is downloaded from `https://coverartarchive.org/release-group/<mbid>/front-250` and `imageUrl` is that URL
+
+#### Scenario: Width outside the enum
+
+- **WHEN** `find_album` is called with `width: 256`
+- **THEN** the call is refused by argument validation and no MusicBrainz or Cover Art Archive request is made
+
+#### Scenario: Width does not change the subject
+
+- **WHEN** the same album is found with `width: 250` and with no `width`
+- **THEN** both results carry the same `subjectId`

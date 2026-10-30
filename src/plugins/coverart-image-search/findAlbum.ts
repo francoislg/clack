@@ -8,6 +8,7 @@ import {
   type ImageSourceError,
 } from "../../plugins-sdk/sdk.js";
 import {
+  COVER_WIDTHS,
   searchReleaseGroups,
   fetchFrontCover,
   fetchImageBytes,
@@ -105,6 +106,12 @@ export function createFindAlbumTool(deps: FindAlbumDeps = defaultFindAlbumDeps) 
           "Only when you don't know the album title: a few words you do know, e.g. 'dark side " +
             "moon'. Never use it for a known artist and album. Ignored when `album` is set.",
         ),
+      width: z
+        .literal(COVER_WIDTHS)
+        .optional()
+        .describe(
+          "Cover width in pixels: 250, 500 (default) or 1200 — the only sizes the Cover Art Archive serves.",
+        ),
     },
     async (args) => {
       const resolved = resolveSearch(args);
@@ -124,7 +131,11 @@ export function createFindAlbumTool(deps: FindAlbumDeps = defaultFindAlbumDeps) 
       // next MusicBrainz result; any other CAA failure aborts the lookup.
       let selected: { releaseGroup: ReleaseGroup; coverUrl: string } | undefined;
       for (const releaseGroup of searchResult.releaseGroups.slice(0, CAA_FETCH_BUDGET)) {
-        const coverResult = await deps.fetchFrontCover(releaseGroup.id, deps.musicBrainzDeps);
+        const coverResult = await deps.fetchFrontCover(
+          releaseGroup.id,
+          args.width,
+          deps.musicBrainzDeps,
+        );
         if ("ok" in coverResult) {
           selected = { releaseGroup, coverUrl: coverResult.coverUrl };
           break;

@@ -34,7 +34,14 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 type MovieArgs = Parameters<ReturnType<typeof createFindMovieTool>["handler"]>[0];
 
 async function run(deps: FindMovieDeps, title: string, options: Partial<MovieArgs> = {}) {
-  const args: MovieArgs = { title, year: undefined, type: "still", index: 1, ...options };
+  const args: MovieArgs = {
+    title,
+    year: undefined,
+    type: "still",
+    index: 1,
+    width: undefined,
+    ...options,
+  };
   const r = await createFindMovieTool(deps).handler(args, {});
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;

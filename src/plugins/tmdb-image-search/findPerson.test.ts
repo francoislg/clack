@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createFindPersonTool, type FindPersonDeps } from "./findPerson.js";
 import type { TmdbPersonResult } from "./tmdb.js";
@@ -26,8 +26,13 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 
 type PersonArgs = Parameters<ReturnType<typeof createFindPersonTool>["handler"]>[0];
 
-async function run(deps: FindPersonDeps, query: string, knownFor?: PersonArgs["knownFor"]) {
-  const r = await createFindPersonTool(deps).handler({ query, knownFor }, {});
+async function run(
+  deps: FindPersonDeps,
+  query: string,
+  knownFor?: PersonArgs["knownFor"],
+  width?: PersonArgs["width"],
+) {
+  const r = await createFindPersonTool(deps).handler({ query, knownFor, width }, {});
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result: r, parsed };
@@ -125,5 +130,27 @@ describe("find_person tool", () => {
       "q",
     );
     assert.equal(cdnErr.parsed.kind, "network");
+  });
+
+  it("downloads the headshot at an allowed width", async () => {
+    const fetchImageBytes = vi
+      .fn<FindPersonDeps["fetchImageBytes"]>()
+      .mockResolvedValue({ ok: true, data: "QUJD", mimeType: "image/jpeg" });
+    const { parsed } = await run(makeDeps({ fetchImageBytes }), "Brad Pitt", undefined, 185);
+    expect(fetchImageBytes).toHaveBeenCalledWith(
+      "https://image.tmdb.org/t/p/w185/xyz.jpg",
+      "tok",
+      undefined,
+    );
+    assert.equal(parsed.imageUrl, "https://image.tmdb.org/t/p/w185/xyz.jpg");
+  });
+
+  it("refuses a width a headshot does not accept without searching", async () => {
+    const search = vi.fn<FindPersonDeps["search"]>();
+    const { result: r, parsed } = await run(makeDeps({ search }), "Brad Pitt", undefined, 300);
+    assert.equal(r.isError, true);
+    assert.equal(parsed.kind, "notFound");
+    assert.match(parsed.message, /allowed widths: 185/);
+    expect(search).not.toHaveBeenCalled();
   });
 });

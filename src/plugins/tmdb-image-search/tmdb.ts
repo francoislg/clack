@@ -9,9 +9,6 @@ const USER_AGENT = "Clack-Trivia-Image-Search/1.0";
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
 const TMDB_CDN_BASE = "https://image.tmdb.org/t/p";
 
-// Fixed CDN sizes (design Decision 7): `original` is multi-MB and risks the byte cap.
-export const PROFILE_SIZE = "h632";
-
 /**
  * What a movie or TV image shows. `still` is a textless scene still (backdrop with no language
  * tag) that never names the title; `poster` and `logo` carry the title by design.
@@ -22,16 +19,45 @@ const IMAGE_TYPES: {
   [type in TmdbImageType]: {
     field: "backdrops" | "posters" | "logos";
     language: string;
-    size: string;
   };
 } = {
-  still: { field: "backdrops", language: "null", size: "w780" },
-  poster: { field: "posters", language: "en,null", size: "w780" },
-  logo: { field: "logos", language: "en,null", size: "w500" },
+  still: { field: "backdrops", language: "null" },
+  poster: { field: "posters", language: "en,null" },
+  logo: { field: "logos", language: "en,null" },
 };
 
-export function imageSize(type: TmdbImageType): string {
-  return IMAGE_TYPES[type].size;
+/** Widths the TMDB CDN serves (`w<width>`); each image type accepts only its documented subset. */
+export const TMDB_WIDTHS = [92, 154, 185, 300, 342, 500, 780, 1280] as const;
+export type TmdbWidth = (typeof TMDB_WIDTHS)[number];
+/** An image type plus `profile` (a person's headshot). */
+export type TmdbSizedImageType = TmdbImageType | "profile";
+
+// CDN sizes per type (design Decision 7): `original` is never used — it is multi-MB and risks
+// the byte cap.
+const IMAGE_SIZES: {
+  [type in TmdbSizedImageType]: { defaultSize: string; widths: readonly TmdbWidth[] };
+} = {
+  still: { defaultSize: "w780", widths: [300, 780, 1280] },
+  poster: { defaultSize: "w780", widths: [92, 154, 185, 342, 500, 780] },
+  logo: { defaultSize: "w500", widths: [92, 154, 185, 300, 500] },
+  profile: { defaultSize: "h632", widths: [185] },
+};
+
+/**
+ * The CDN size segment for an image type: its default with no width, `w<width>` for a width the
+ * type accepts, `notFound` naming the allowed widths otherwise.
+ */
+export function resolveImageSize(
+  type: TmdbSizedImageType,
+  width: TmdbWidth | undefined,
+): { ok: true; size: string } | SourceError {
+  const { defaultSize, widths } = IMAGE_SIZES[type];
+  if (width === undefined) return { ok: true, size: defaultSize };
+  if (widths.includes(width)) return { ok: true, size: `w${width}` };
+  return {
+    kind: "notFound",
+    message: `width ${width} is not available for a ${type}; allowed widths: ${widths.join(", ")}`,
+  };
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;

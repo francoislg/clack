@@ -30,7 +30,7 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 
 async function run(deps: FindTvDeps, title: string) {
   const r = await createFindTvTool(deps).handler(
-    { title, year: undefined, type: "still", index: 1 },
+    { title, year: undefined, type: "still", index: 1, width: undefined },
     {},
   );
   const textBlock = r.content.find(isTextBlock);

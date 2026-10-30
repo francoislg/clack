@@ -3,8 +3,8 @@ import { createFindSubjectTool } from "./findSubject.js";
 
 export const commonsImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary({
-    en: { "label.find_subject": "Searching Wikimedia — {query}" },
-    fr: { "label.find_subject": "Recherche Wikimédia — {query}" },
+    en: { "label.find_subject": "Searching Wikimedia — {wikipedia_title}" },
+    fr: { "label.find_subject": "Recherche Wikimédia — {wikipedia_title}" },
   });
 
   // Registered on the on-demand `commons-image-search:search` group, so the tool resolves to

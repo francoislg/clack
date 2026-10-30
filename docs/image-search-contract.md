@@ -71,6 +71,15 @@ Reject empty/oversized subject arguments with a structured error (below).
 Tools MAY accept additional optional args (e.g. `category`, `imageKind`). Trivia's prompt is agnostic
 — it reads the tool's description to decide how to invoke it.
 
+A tool MAY accept an optional `width` argument: an enum, declared in its input schema, of the image
+sizes its source actually serves. A size the source cannot serve fails the call (argument validation,
+or a structured `notFound` naming the allowed sizes), never a success at another size. Omitting `width`
+means the plugin's default size. Slack has no field to shrink an image block — a small image renders at
+its natural size and a large one is capped — so asking the source for a smaller rendition is the only
+way to get a smaller image. Shipped examples: `find_movie` / `find_tv` / `find_person` (TMDB sizes,
+per image type), `find_album` (250, 500, 1200) and `find_subject` (Wikimedia thumbnail steps 120, 250,
+330, 500, 960, 1280).
+
 ## Return contract — multimodal data-mode result
 
 On success, return a multimodal MCP tool result with **both** content blocks:
@@ -103,9 +112,9 @@ On success, return a multimodal MCP tool result with **both** content blocks:
    }
    ```
 
-   `imageUrl` MUST always be populated — trivia's `post_questions` re-fetches it to re-host the image
-   on Slack with a neutral filename (the inline bytes are for Claude's inspection only). `format` is
-   always `"data"`.
+   `imageUrl` MUST always be populated — trivia saves it as the question's `media.url` and puts it
+   straight into the posted message's Slack `image` block as `image_url` (the inline bytes are for
+   Claude's inspection only). `format` is always `"data"`.
 
 ### Source-namespaced `subjectId`
 

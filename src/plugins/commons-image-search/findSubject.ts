@@ -1,11 +1,18 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { imageAndTextResult, sourceErrorResult, validateQuery } from "../../plugins-sdk/sdk.js";
+import {
+  imageAndTextResult,
+  MAX_QUERY_LENGTH,
+  sourceErrorResult,
+  validateQuery,
+} from "../../plugins-sdk/sdk.js";
 import {
   fetchPageSummary,
   fetchImageInfo,
   fetchImageBytes,
   sourceFilenameFromThumbUrl,
+  THUMB_STEPS,
+  withThumbStep,
   type WikimediaDeps,
 } from "./wikimedia.js";
 
@@ -13,7 +20,9 @@ const DESCRIPTION =
   "Wikipedia/Wikimedia Commons image search. Best for: flags, country symbols, world leaders, " +
   "historical figures, landmarks, paintings, sculptures, currencies, animals (when the species " +
   "has a Wikipedia article). Returns the article's canonical thumbnail image (inline, for you to " +
-  "inspect) plus license/attribution metadata. Pass the subject's English Wikipedia title as `query`.";
+  "inspect) plus license/attribution metadata. Pass the subject's exact English Wikipedia " +
+  "article title as `wikipedia_title` (e.g. 'Eiffel Tower', not 'Eiffel Tower Paris'): it opens " +
+  "that one article, it does not search.";
 
 export interface FindSubjectDeps {
   fetchPageSummary: typeof fetchPageSummary;
@@ -36,12 +45,22 @@ export function createFindSubjectTool(deps: FindSubjectDeps = defaultFindSubject
   return tool(
     "find_subject",
     DESCRIPTION,
-    { query: z.string().describe("English Wikipedia title of the subject, e.g. 'Eiffel Tower'.") },
+    {
+      wikipedia_title: z
+        .string()
+        .describe("Exact English Wikipedia article title of the subject, e.g. 'Eiffel Tower'."),
+      width: z
+        .literal(THUMB_STEPS)
+        .optional()
+        .describe(
+          "Thumbnail width in pixels: 120, 250, 330, 500, 960 or 1280 (Wikimedia's thumbnail steps). Omit for the article's default thumbnail (usually 330).",
+        ),
+    },
     async (args) => {
-      const validated = validateQuery(args.query);
+      const validated = validateQuery(args.wikipedia_title, MAX_QUERY_LENGTH, "wikipedia_title");
       if (!validated.ok) return sourceErrorResult(validated.error);
 
-      const summaryResult = await deps.fetchPageSummary(args.query, deps.wikimediaDeps);
+      const summaryResult = await deps.fetchPageSummary(args.wikipedia_title, deps.wikimediaDeps);
       if (!("ok" in summaryResult)) return sourceErrorResult(summaryResult);
       const summary = summaryResult.summary;
 
@@ -59,15 +78,28 @@ export function createFindSubjectTool(deps: FindSubjectDeps = defaultFindSubject
         });
       }
 
+      let imageUrl = thumbnailUrl;
+      if (args.width !== undefined) {
+        const resized = withThumbStep(thumbnailUrl, args.width);
+        if (resized === null) {
+          return sourceErrorResult({
+            kind: "notFound",
+            message:
+              "this image has no thumbnail width step, so it cannot be resized; retry without width",
+          });
+        }
+        imageUrl = resized;
+      }
+
       // Download the thumbnail bytes — required, since the image block is data-mode.
-      const bytesResult = await deps.fetchImageBytes(thumbnailUrl, deps.wikimediaDeps);
+      const bytesResult = await deps.fetchImageBytes(imageUrl, deps.wikimediaDeps);
       if (!("ok" in bytesResult)) return sourceErrorResult(bytesResult);
 
       // License/attribution is best-effort: an imageinfo failure degrades to defaults rather than
       // failing the whole lookup (design.md Decision 4).
       let license = "unknown";
       let attribution = "via Wikimedia Commons";
-      const filename = sourceFilenameFromThumbUrl(thumbnailUrl);
+      const filename = sourceFilenameFromThumbUrl(imageUrl);
       const infoResult = await deps.fetchImageInfo(filename, deps.wikimediaDeps);
       if ("ok" in infoResult) {
         license = infoResult.license;
@@ -76,13 +108,13 @@ export function createFindSubjectTool(deps: FindSubjectDeps = defaultFindSubject
 
       const subjectId = summary.wikibase_item
         ? `wikidata:${summary.wikibase_item}`
-        : `wikipedia:${slugFromTitle(summary.title ?? args.query)}`;
+        : `wikipedia:${slugFromTitle(summary.title ?? args.wikipedia_title)}`;
 
       return imageAndTextResult(bytesResult.data, bytesResult.mimeType, {
         source: "commons",
         subjectId,
-        title: summary.title ?? args.query,
-        imageUrl: thumbnailUrl,
+        title: summary.title ?? args.wikipedia_title,
+        imageUrl,
         license,
         attribution,
         format: "data",

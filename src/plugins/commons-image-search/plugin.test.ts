@@ -26,6 +26,6 @@ describe("commons-image-search plugin load", () => {
     assert.equal(result.instructions.length, 0);
 
     const mapping = result.toolMappings.get("find_subject");
-    assert.equal(mapping, "Searching Wikimedia — {query}");
+    assert.equal(mapping, "Searching Wikimedia — {wikipedia_title}");
   });
 });

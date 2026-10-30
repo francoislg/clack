@@ -231,11 +231,33 @@ describe("escapeLucene", () => {
   });
 });
 
+describe("frontCoverUrl", () => {
+  it.each([250, 500, 1200] as const)("builds the front-%i URL", (width) => {
+    assert.equal(
+      frontCoverUrl("abc", width),
+      `https://coverartarchive.org/release-group/abc/front-${width}`,
+    );
+  });
+
+  it("defaults to the 500px variant", () => {
+    assert.equal(frontCoverUrl("abc"), "https://coverartarchive.org/release-group/abc/front-500");
+  });
+});
+
 describe("fetchFrontCover", () => {
+  it("probes and returns the front-<width> URL for the requested width", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch([{ bytes: new Uint8Array([1]) }], captured);
+    const result = await fetchFrontCover("abc", 1200, fastDeps(fetchImpl));
+    assert.ok("ok" in result);
+    assert.equal(result.coverUrl, "https://coverartarchive.org/release-group/abc/front-1200");
+    assert.equal(captured[0].url, result.coverUrl);
+  });
+
   it("returns the canonical front-500 URL on a 200", async () => {
     const captured: CapturedRequest[] = [];
     const fetchImpl = buildFetch([{ bytes: new Uint8Array([1]) }], captured);
-    const result = await fetchFrontCover("abc", fastDeps(fetchImpl));
+    const result = await fetchFrontCover("abc", undefined, fastDeps(fetchImpl));
     assert.ok("ok" in result);
     assert.equal(result.coverUrl, "https://coverartarchive.org/release-group/abc/front-500");
     assert.equal(result.coverUrl, frontCoverUrl("abc"));
@@ -244,19 +266,19 @@ describe("fetchFrontCover", () => {
 
   it("maps a 404 (no cover art) to notFound", async () => {
     const fetchImpl = buildFetch([{ status: 404 }]);
-    const result = await fetchFrontCover("abc", fastDeps(fetchImpl));
+    const result = await fetchFrontCover("abc", undefined, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "notFound");
   });
 
   it("retries a 503 then succeeds", async () => {
     const fetchImpl = buildFetch([{ status: 503 }, { bytes: new Uint8Array([1]) }]);
-    const result = await fetchFrontCover("abc", fastDeps(fetchImpl));
+    const result = await fetchFrontCover("abc", undefined, fastDeps(fetchImpl));
     assert.ok("ok" in result);
   });
 
   it("retries a 500 once then returns network", async () => {
     const fetchImpl = buildFetch([{ status: 500 }, { status: 500 }]);
-    const result = await fetchFrontCover("abc", fastDeps(fetchImpl));
+    const result = await fetchFrontCover("abc", undefined, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "network");
   });
 });

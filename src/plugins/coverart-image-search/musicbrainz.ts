@@ -208,23 +208,29 @@ export async function searchReleaseGroups(
   };
 }
 
-/** The canonical CAA front-cover URL for a release-group MBID (500px variant). */
-export function frontCoverUrl(mbid: string): string {
-  return `${COVERART_BASE}${encodeURIComponent(mbid)}/front-500`;
+/** The only thumbnail sizes the Cover Art Archive serves; any other suffix redirects to the full-size original. */
+export const COVER_WIDTHS = [250, 500, 1200] as const;
+export type CoverWidth = (typeof COVER_WIDTHS)[number];
+export const DEFAULT_COVER_WIDTH: CoverWidth = 500;
+
+/** The canonical CAA front-cover URL for a release-group MBID at the given thumbnail width. */
+export function frontCoverUrl(mbid: string, width: CoverWidth = DEFAULT_COVER_WIDTH): string {
+  return `${COVERART_BASE}${encodeURIComponent(mbid)}/front-${width}`;
 }
 
 /**
  * Probe the Cover Art Archive for a release-group's front cover. CAA 404 means the
  * release-group has no cover art — the caller advances to its next candidate. On
- * success returns the CANONICAL front-500 URL (not the post-redirect target), so the
- * same album always yields the same `imageUrl`; `fetchImageBytes` downloads it
- * separately (fetch follows the 307 itself).
+ * success returns the CANONICAL front-<width> URL (not the post-redirect target), so the
+ * same album at the same width always yields the same `imageUrl`; `fetchImageBytes`
+ * downloads it separately (fetch follows the 307 itself).
  */
 export async function fetchFrontCover(
   mbid: string,
+  width: CoverWidth = DEFAULT_COVER_WIDTH,
   deps: MusicBrainzDeps = {},
 ): Promise<{ ok: true; coverUrl: string } | SourceError> {
-  const url = frontCoverUrl(mbid);
+  const url = frontCoverUrl(mbid, width);
   const raw = await requestRaw(url, deps);
   if (isError(raw)) return raw;
   return { ok: true, coverUrl: url };

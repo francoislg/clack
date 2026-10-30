@@ -12,7 +12,8 @@ import {
   searchPerson,
   fetchImageBytes,
   cdnUrl,
-  PROFILE_SIZE,
+  resolveImageSize,
+  TMDB_WIDTHS,
   type TmdbDeps,
 } from "./tmdb.js";
 
@@ -66,6 +67,13 @@ export function createFindPersonTool(deps: FindPersonDeps) {
         .enum(DEPARTMENTS)
         .optional()
         .describe("Keep only people TMDB lists as mainly known for this department."),
+      width: z
+        .literal(TMDB_WIDTHS)
+        .optional()
+        .describe(
+          "Headshot width in pixels. A headshot accepts only 185; omit for the default (h632, " +
+            "632 pixels tall).",
+        ),
     },
     async (args) => {
       const token = deps.loadToken();
@@ -75,6 +83,9 @@ export function createFindPersonTool(deps: FindPersonDeps) {
 
       const validated = validateQuery(args.query);
       if (!validated.ok) return sourceErrorResult(validated.error);
+
+      const size = resolveImageSize("profile", args.width);
+      if (!("ok" in size)) return sourceErrorResult(size);
 
       const searchResult = await deps.search(args.query, token, deps.tmdbDeps);
       if (!("ok" in searchResult)) return sourceErrorResult(searchResult);
@@ -93,7 +104,7 @@ export function createFindPersonTool(deps: FindPersonDeps) {
         });
       }
 
-      const imageUrl = cdnUrl(PROFILE_SIZE, matched.profile_path);
+      const imageUrl = cdnUrl(size.size, matched.profile_path);
       const bytesResult = await deps.fetchImageBytes(imageUrl, token, deps.tmdbDeps);
       if (!("ok" in bytesResult)) return sourceErrorResult(bytesResult);
 

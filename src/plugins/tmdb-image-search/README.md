@@ -4,11 +4,11 @@ Movie / TV / actor image source for visual trivia, backed by **TMDB** (The Movie
 Exposes three MCP tools in the on-demand `tmdb-image-search:search` group (pre-attached by
 trivia's question and prep runs), discovered by trivia by DESCRIPTION (not name):
 
-- `find_movie(title, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_movie`) —
+- `find_movie(title, year?, type?, index?, width?)` (`mcp__tmdb-image-search_search__find_movie`) —
   Movies category. Returns a **textless backdrop** (scene still) by default.
-- `find_tv(title, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series
+- `find_tv(title, year?, type?, index?, width?)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series
   category, incl. animated series (anime/cartoons are TV on TMDB). Same options as `find_movie`.
-- `find_person(query, knownFor?)` (`mcp__tmdb-image-search_search__find_person`) — Actors
+- `find_person(query, knownFor?, width?)` (`mcp__tmdb-image-search_search__find_person`) — Actors
   category (also actresses, filmmakers, crew). Returns a **profile headshot**.
 
 Options:
@@ -22,6 +22,19 @@ Options:
   title. Asking past the number of images returns `notFound` naming how many there are.
 - `knownFor` — keeps only people whose TMDB `known_for_department` matches (`Acting`,
   `Directing`, `Writing`, …), so a namesake from another field is skipped.
+- `width` — image width in pixels, fetched as the CDN's `w<width>` size. Omitted, each type
+  uses its default. A width the type doesn't allow is refused with `notFound` naming the allowed
+  widths (before any search):
+
+  | Type                    | Default | Allowed widths              |
+  | ----------------------- | ------- | --------------------------- |
+  | `still`                 | `w780`  | 300, 780, 1280              |
+  | `poster`                | `w780`  | 92, 154, 185, 342, 500, 780 |
+  | `logo`                  | `w500`  | 92, 154, 185, 300, 500      |
+  | profile (`find_person`) | `h632`  | 185                         |
+
+  Slack caps the displayed height of tall images (a `w780` poster shows at about 266×400), so a
+  smaller width mostly saves download size for posters; stills show the difference.
 
 ## Setup (free API token)
 
@@ -51,8 +64,8 @@ acceptable secondary candidate. Nothing of the requested type within the candida
 are exempt (a headshot reveals nothing), so `find_person` uses the search result's
 `profile_path` directly.
 
-Image sizes are fixed: `w780` for stills and posters, `w500` for logos, `h632` for profiles —
-good Slack rendering while staying far under the 5 MB image cap.
+Image sizes come from the per-type table under `width`; `original` is never used, since it is
+multi-MB and risks the 5 MB image cap.
 
 ## Attribution & licensing posture
 

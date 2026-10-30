@@ -9,6 +9,8 @@ import {
   rankImages,
   cdnUrl,
   fetchImageBytes,
+  resolveImageSize,
+  TMDB_WIDTHS,
   type TmdbDeps,
 } from "./tmdb.js";
 import type { ClackSdkSecrets } from "../../plugins-sdk/sdk.js";
@@ -232,6 +234,47 @@ describe("rankImages", () => {
 describe("cdnUrl", () => {
   it("joins base, size and path", () => {
     assert.equal(cdnUrl("w780", "/b.jpg"), "https://image.tmdb.org/t/p/w780/b.jpg");
+  });
+});
+
+describe("resolveImageSize", () => {
+  it("uses each type's default size without a width", () => {
+    expect(resolveImageSize("still", undefined)).toEqual({ ok: true, size: "w780" });
+    expect(resolveImageSize("poster", undefined)).toEqual({ ok: true, size: "w780" });
+    expect(resolveImageSize("logo", undefined)).toEqual({ ok: true, size: "w500" });
+    expect(resolveImageSize("profile", undefined)).toEqual({ ok: true, size: "h632" });
+  });
+
+  it.each([
+    ["still", 300],
+    ["still", 780],
+    ["still", 1280],
+    ["poster", 92],
+    ["poster", 154],
+    ["poster", 185],
+    ["poster", 342],
+    ["poster", 500],
+    ["poster", 780],
+    ["logo", 92],
+    ["logo", 154],
+    ["logo", 185],
+    ["logo", 300],
+    ["logo", 500],
+    ["profile", 185],
+  ] as const)("maps an allowed %s width %i to w<width>", (type, width) => {
+    expect(resolveImageSize(type, width)).toEqual({ ok: true, size: `w${width}` });
+  });
+
+  it("refuses a width the type does not accept, naming the allowed widths", () => {
+    expect(resolveImageSize("still", 342)).toEqual({
+      kind: "notFound",
+      message: "width 342 is not available for a still; allowed widths: 300, 780, 1280",
+    });
+  });
+
+  it.each(TMDB_WIDTHS)("accepts schema width %i for at least one image type", (width) => {
+    const types = ["still", "poster", "logo", "profile"] as const;
+    expect(types.some((type) => "ok" in resolveImageSize(type, width))).toBe(true);
   });
 });
 

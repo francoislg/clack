@@ -5,6 +5,7 @@ import {
   fetchImageInfo,
   fetchImageBytes,
   sourceFilenameFromThumbUrl,
+  withThumbStep,
   type WikimediaDeps,
 } from "./wikimedia.js";
 
@@ -191,5 +192,40 @@ describe("sourceFilenameFromThumbUrl", () => {
   it("falls back to the last segment for non-thumb URLs", () => {
     const url = "https://upload.wikimedia.org/wikipedia/commons/a/a1/Foo.png";
     assert.equal(sourceFilenameFromThumbUrl(url), "Foo.png");
+  });
+});
+
+describe("withThumbStep", () => {
+  it("rewrites the step, keeping the host and query string", () => {
+    const url =
+      "https://thumb.example.org/wikipedia/commons/thumb/8/85/Tower.jpg/330px-Tower.jpg?utm_source=x";
+    const resized = withThumbStep(url, 250);
+    assert.equal(
+      resized,
+      "https://thumb.example.org/wikipedia/commons/thumb/8/85/Tower.jpg/250px-Tower.jpg?utm_source=x",
+    );
+    assert.equal(sourceFilenameFromThumbUrl(resized ?? ""), sourceFilenameFromThumbUrl(url));
+  });
+
+  it("rewrites the step of a rasterized SVG thumbnail", () => {
+    const url =
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Flag_of_X.svg/330px-Flag_of_X.svg.png";
+    const resized = withThumbStep(url, 120);
+    assert.equal(
+      resized,
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Flag_of_X.svg/120px-Flag_of_X.svg.png",
+    );
+    assert.equal(sourceFilenameFromThumbUrl(resized ?? ""), sourceFilenameFromThumbUrl(url));
+  });
+
+  it("returns null for a direct file URL with no step", () => {
+    assert.equal(
+      withThumbStep("https://upload.wikimedia.org/wikipedia/commons/8/85/Tower.jpg", 250),
+      null,
+    );
+  });
+
+  it("returns null for a URL it cannot parse", () => {
+    assert.equal(withThumbStep("330px-Tower.jpg", 250), null);
   });
 });

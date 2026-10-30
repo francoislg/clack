@@ -260,6 +260,29 @@ export async function fetchImageBytes(
   return { ok: true, data: Buffer.from(buffer).toString("base64"), mimeType };
 }
 
+/** Standard Wikimedia thumbnail steps; other widths are refused by the thumbnailer. */
+export const THUMB_STEPS = [120, 250, 330, 500, 960, 1280] as const;
+export type ThumbStep = (typeof THUMB_STEPS)[number];
+
+/**
+ * Rewrite the `<n>px-` step of a thumbnail URL to `step`, keeping the host and query string.
+ * Returns `null` when the URL has no step (a direct file), so it can't be resized.
+ */
+export function withThumbStep(thumbUrl: string, step: ThumbStep): string | null {
+  let url: URL;
+  try {
+    url = new URL(thumbUrl);
+  } catch {
+    return null;
+  }
+  const slash = url.pathname.lastIndexOf("/");
+  const lastSegment = url.pathname.slice(slash + 1);
+  const match = /^\d+px-/.exec(lastSegment);
+  if (!match) return null;
+  url.pathname = `${url.pathname.slice(0, slash + 1)}${step}px-${lastSegment.slice(match[0].length)}`;
+  return url.toString();
+}
+
 /**
  * Resolve the Commons SOURCE filename from a `thumbnail.source` URL.
  * Thumbnail URLs follow `/thumb/<a>/<ab>/<SourceFile>/<size>px-<SourceFile>.<ext>`,
