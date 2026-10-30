@@ -5,8 +5,8 @@ import {
   searchMovies,
   searchTv,
   searchPerson,
-  fetchTextlessBackdrops,
-  pickBestBackdrop,
+  fetchImages,
+  rankImages,
   cdnUrl,
   fetchImageBytes,
   type TmdbDeps,
@@ -89,6 +89,17 @@ describe("searchMovies / searchTv / searchPerson", () => {
     assert.doesNotMatch(captured[0].url, /api_key=/);
   });
 
+  it("sends a year filter as primary_release_year for movies and first_air_date_year for TV", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch([{ json: { results: [] } }], captured);
+    await searchMovies("Dune", "tok", fastDeps(fetchImpl), { year: 2021 });
+    await searchTv("Dune", "tok", fastDeps(fetchImpl), { year: 2024 });
+    await searchMovies("Dune", "tok", fastDeps(fetchImpl));
+    assert.equal(new URL(captured[0].url).searchParams.get("primary_release_year"), "2021");
+    assert.equal(new URL(captured[1].url).searchParams.get("first_air_date_year"), "2024");
+    assert.equal(new URL(captured[2].url).searchParams.has("primary_release_year"), false);
+  });
+
   it("hits the tv and person endpoints", async () => {
     const captured: CapturedRequest[] = [];
     const fetchImpl = buildFetch([{ json: { results: [] } }], captured);
@@ -148,69 +159,73 @@ describe("searchMovies / searchTv / searchPerson", () => {
   });
 });
 
-describe("fetchTextlessBackdrops", () => {
-  it("requests include_image_language=null with Bearer auth and returns backdrops", async () => {
+describe("fetchImages", () => {
+  it("requests textless stills with include_image_language=null and Bearer auth", async () => {
     const captured: CapturedRequest[] = [];
     const fetchImpl = buildFetch(
       [{ json: { backdrops: [{ file_path: "/a.jpg", vote_average: 5 }] } }],
       captured,
     );
-    const r = await fetchTextlessBackdrops("movie", 550, "tok", fastDeps(fetchImpl));
+    const r = await fetchImages("movie", 550, "still", "tok", fastDeps(fetchImpl));
     assert.ok("ok" in r);
-    assert.equal(r.backdrops[0].file_path, "/a.jpg");
-    assert.match(captured[0].url, /\/movie\/550\/images\?include_image_language=null/);
+    assert.equal(r.images[0].file_path, "/a.jpg");
+    assert.match(captured[0].url, /\/movie\/550\/images\?include_image_language=null$/);
     assert.equal(captured[0].headers.Authorization, "Bearer tok");
   });
 
-  it("uses the tv path for tv lookups", async () => {
+  it("reads posters and logos in English or no language, on the tv path for tv", async () => {
     const captured: CapturedRequest[] = [];
-    const fetchImpl = buildFetch([{ json: { backdrops: [] } }], captured);
-    await fetchTextlessBackdrops("tv", 1399, "tok", fastDeps(fetchImpl));
-    assert.match(captured[0].url, /\/tv\/1399\/images\?include_image_language=null/);
+    const fetchImpl = buildFetch(
+      [
+        { json: { posters: [{ file_path: "/p.jpg" }] } },
+        { json: { logos: [{ file_path: "/l.png" }] } },
+      ],
+      captured,
+    );
+    const posters = await fetchImages("tv", 1399, "poster", "tok", fastDeps(fetchImpl));
+    const logos = await fetchImages("movie", 550, "logo", "tok", fastDeps(fetchImpl));
+    assert.ok("ok" in posters && "ok" in logos);
+    assert.equal(posters.images[0].file_path, "/p.jpg");
+    assert.equal(logos.images[0].file_path, "/l.png");
+    assert.match(captured[0].url, /\/tv\/1399\/images\?include_image_language=en,null$/);
+    assert.match(captured[1].url, /\/movie\/550\/images\?include_image_language=en,null$/);
   });
 
-  it("maps a missing backdrops field to unknown", async () => {
+  it("maps a missing images field to unknown", async () => {
     const fetchImpl = buildFetch([{ json: {} }]);
-    const r = await fetchTextlessBackdrops("movie", 550, "tok", fastDeps(fetchImpl));
+    const r = await fetchImages("movie", 550, "still", "tok", fastDeps(fetchImpl));
     assert.equal("ok" in r ? "ok" : r.kind, "unknown");
   });
 
   it("retries a 500 once then returns network", async () => {
     const fetchImpl = buildFetch([{ status: 500 }, { status: 500 }]);
-    const r = await fetchTextlessBackdrops("movie", 550, "tok", fastDeps(fetchImpl));
+    const r = await fetchImages("movie", 550, "still", "tok", fastDeps(fetchImpl));
     assert.equal("ok" in r ? "ok" : r.kind, "network");
   });
 });
 
-describe("pickBestBackdrop", () => {
-  it("picks the highest vote_average", () => {
-    const picked = pickBestBackdrop(
-      [
-        { file_path: "/a.jpg", vote_average: 5.2 },
-        { file_path: "/b.jpg", vote_average: 7.8 },
-      ],
-      null,
+describe("rankImages", () => {
+  it("orders by vote_average, ties keeping array order", () => {
+    const ranked = rankImages([
+      { file_path: "/a.jpg", vote_average: 7 },
+      { file_path: "/b.jpg", vote_average: 7.8 },
+      { file_path: "/c.jpg", vote_average: 7 },
+    ]);
+    assert.deepEqual(
+      ranked.map((image) => image.file_path),
+      ["/b.jpg", "/a.jpg", "/c.jpg"],
     );
-    assert.equal(picked, "/b.jpg");
   });
 
-  it("breaks ties by array order", () => {
-    const picked = pickBestBackdrop(
-      [
-        { file_path: "/a.jpg", vote_average: 7 },
-        { file_path: "/b.jpg", vote_average: 7 },
-      ],
-      null,
+  it("drops SVG files", () => {
+    const ranked = rankImages([
+      { file_path: "/logo.svg", vote_average: 9 },
+      { file_path: "/logo.png", vote_average: 5 },
+    ]);
+    assert.deepEqual(
+      ranked.map((image) => image.file_path),
+      ["/logo.png"],
     );
-    assert.equal(picked, "/a.jpg");
-  });
-
-  it("falls back to the search backdrop_path when backdrops is empty", () => {
-    assert.equal(pickBestBackdrop([], "/c.jpg"), "/c.jpg");
-  });
-
-  it("returns null when backdrops is empty and no search fallback exists", () => {
-    assert.equal(pickBestBackdrop([], null), null);
   });
 });
 

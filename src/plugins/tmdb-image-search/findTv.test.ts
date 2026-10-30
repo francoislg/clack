@@ -11,9 +11,9 @@ function makeDeps(overrides: Partial<FindTvDeps> = {}): FindTvDeps {
   return {
     loadToken: () => "tok",
     search: async () => ({ ok: true, results: [tv(1399, "Game of Thrones")] }),
-    fetchTextlessBackdrops: async () => ({
+    fetchImages: async () => ({
       ok: true,
-      backdrops: [{ file_path: "/got.jpg", vote_average: 8 }],
+      images: [{ file_path: "/got.jpg", vote_average: 8 }],
     }),
     fetchImageBytes: async () => ({ ok: true, data: "QUJD", mimeType: "image/jpeg" }),
     ...overrides,
@@ -29,7 +29,10 @@ function isTextBlock(block: { type: string }): block is TextBlock {
 }
 
 async function run(deps: FindTvDeps, query: string) {
-  const r = await createFindTvTool(deps).handler({ query }, {});
+  const r = await createFindTvTool(deps).handler(
+    { query, year: undefined, type: "still", index: 1 },
+    {},
+  );
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result: r, parsed };
@@ -51,9 +54,9 @@ describe("find_tv tool", () => {
   it("queries the tv kind on the /images hop", async () => {
     const kinds: string[] = [];
     const deps = makeDeps({
-      fetchTextlessBackdrops: async (kind) => {
+      fetchImages: async (kind) => {
         kinds.push(kind);
-        return { ok: true, backdrops: [{ file_path: "/x.jpg", vote_average: 1 }] };
+        return { ok: true, images: [{ file_path: "/x.jpg", vote_average: 1 }] };
       },
     });
     await run(deps, "q");
@@ -69,7 +72,7 @@ describe("find_tv tool", () => {
 
   it("returns notFound (never a poster) when no textless backdrop exists", async () => {
     const deps = makeDeps({
-      fetchTextlessBackdrops: async () => ({ ok: true, backdrops: [] }),
+      fetchImages: async () => ({ ok: true, images: [] }),
     });
     const { result: r, parsed } = await run(deps, "q");
     assert.equal(r.isError, true);

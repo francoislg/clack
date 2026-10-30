@@ -4,12 +4,24 @@ Movie / TV / actor image source for visual trivia, backed by **TMDB** (The Movie
 Exposes three MCP tools in the on-demand `tmdb-image-search:search` group (pre-attached by
 trivia's question and prep runs), discovered by trivia by DESCRIPTION (not name):
 
-- `find_movie(query)` (`mcp__tmdb-image-search_search__find_movie`) — Movies category. Returns a
-  **textless backdrop** (scene still).
-- `find_tv(query)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series category, incl. animated
-  series (anime/cartoons are TV on TMDB). Returns a **textless backdrop**.
-- `find_person(query)` (`mcp__tmdb-image-search_search__find_person`) — Actors category (also
-  actresses, filmmakers, crew). Returns a **profile headshot**.
+- `find_movie(query, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_movie`) —
+  Movies category. Returns a **textless backdrop** (scene still) by default.
+- `find_tv(query, year?, type?, index?)` (`mcp__tmdb-image-search_search__find_tv`) — TV Series
+  category, incl. animated series (anime/cartoons are TV on TMDB). Same options as `find_movie`.
+- `find_person(query, knownFor?)` (`mcp__tmdb-image-search_search__find_person`) — Actors
+  category (also actresses, filmmakers, crew). Returns a **profile headshot**.
+
+Options:
+
+- `year` — release year for a movie, first-air year for a series, sent to TMDB as
+  `primary_release_year` / `first_air_date_year`. TMDB matches `query` against titles only, so
+  "Dune 2021" as a query finds nothing: a trailing year ("Dune 2021", "Dune (2021)") is moved
+  into `year`, and when that search is empty the whole query is retried ("Blade Runner 2049").
+- `type` — `still` (default), `poster` or `logo`. Posters and logos show the title.
+- `index` — 1–5, the n-th best-voted image of the title, for a different image of the same
+  title. Asking past the number of images returns `notFound` naming how many there are.
+- `knownFor` — keeps only people whose TMDB `known_for_department` matches (`Acting`,
+  `Directing`, `Writing`, …), so a namesake from another field is skipped.
 
 ## Setup (free API token)
 
@@ -25,20 +37,22 @@ error and trivia's visual subflow silently falls through to another source or to
 The token is sent as `Authorization: Bearer <token>` on every request (search, `/images`, and
 CDN download) — it never appears in URLs or logs.
 
-## No posters — textless backdrops only
+## Stills never fall back to a poster
 
 Trivia's movie/TV questions are "guess the title/series". A **poster prints the title** — it
-would hand the player the answer — so the tools never return one, not even as a fallback.
-Instead they resolve `/{movie|tv}/{id}/images?include_image_language=null`, which yields only
-backdrops with **no language tag**: textless scene stills. Selection is highest community
-`vote_average` (ties → array order); when `/images` is empty, the search result's own
-language-agnostic `backdrop_path` is an acceptable secondary candidate. No textless backdrop
-within the candidate budget (top 3 results) → a structured `notFound` and trivia re-rolls —
-better to skip than to spoil. People are exempt (a headshot reveals nothing), so `find_person`
-uses the search result's `profile_path` directly.
+would hand the player the answer — so a `still` request never returns one, not even as a
+fallback. It resolves `/{movie|tv}/{id}/images?include_image_language=null`, which yields only
+backdrops with **no language tag**: textless scene stills. Posters and logos are read with
+`include_image_language=en,null`. Images are ranked by community `vote_average` (ties → array
+order), SVG files dropped (the CDN serves them as SVG at every size). For the best still only,
+when `/images` lists none, the search result's own language-agnostic `backdrop_path` is an
+acceptable secondary candidate. Nothing of the requested type within the candidate budget (top
+3 results) → a structured `notFound` and trivia re-rolls — better to skip than to spoil. People
+are exempt (a headshot reveals nothing), so `find_person` uses the search result's
+`profile_path` directly.
 
-Image sizes are fixed: `w780` for backdrops, `h632` for profiles — good Slack rendering while
-staying far under the 5 MB image cap.
+Image sizes are fixed: `w780` for stills and posters, `w500` for logos, `h632` for profiles —
+good Slack rendering while staying far under the 5 MB image cap.
 
 ## Attribution & licensing posture
 

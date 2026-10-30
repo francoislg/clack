@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createFindMovieTool, type FindMovieDeps } from "./findMovie.js";
 import type { SourceError, TmdbMovieResult } from "./tmdb.js";
@@ -11,9 +11,9 @@ function makeDeps(overrides: Partial<FindMovieDeps> = {}): FindMovieDeps {
   return {
     loadToken: () => "tok",
     search: async () => ({ ok: true, results: [movie(550, "Fight Club")] }),
-    fetchTextlessBackdrops: async () => ({
+    fetchImages: async () => ({
       ok: true,
-      backdrops: [
+      images: [
         { file_path: "/a.jpg", vote_average: 5.2 },
         { file_path: "/b.jpg", vote_average: 7.8 },
       ],
@@ -31,8 +31,11 @@ function isTextBlock(block: { type: string }): block is TextBlock {
   return block.type === "text";
 }
 
-async function run(deps: FindMovieDeps, query: string) {
-  const r = await createFindMovieTool(deps).handler({ query }, {});
+type MovieArgs = Parameters<ReturnType<typeof createFindMovieTool>["handler"]>[0];
+
+async function run(deps: FindMovieDeps, query: string, options: Partial<MovieArgs> = {}) {
+  const args: MovieArgs = { query, year: undefined, type: "still", index: 1, ...options };
+  const r = await createFindMovieTool(deps).handler(args, {});
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result: r, parsed };
@@ -51,6 +54,70 @@ describe("find_movie tool", () => {
     assert.equal(parsed.format, "data");
   });
 
+  it("searches with the year filter, split off the query or given explicitly", async () => {
+    const search = vi.fn<FindMovieDeps["search"]>().mockResolvedValue({
+      ok: true,
+      results: [movie(438631, "Dune")],
+    });
+    await run(makeDeps({ search }), "Dune 2021");
+    await run(makeDeps({ search }), "Dune", { year: 1984 });
+    expect(search).toHaveBeenNthCalledWith(1, "Dune", "tok", undefined, { year: 2021 });
+    expect(search).toHaveBeenNthCalledWith(2, "Dune", "tok", undefined, { year: 1984 });
+  });
+
+  it("retries the whole query when the split-off year finds nothing", async () => {
+    const search = vi
+      .fn<FindMovieDeps["search"]>()
+      .mockResolvedValueOnce({ ok: true, results: [] })
+      .mockResolvedValueOnce({ ok: true, results: [movie(335984, "Blade Runner 2049")] });
+    const { parsed } = await run(makeDeps({ search }), "Blade Runner 2049");
+    expect(search).toHaveBeenNthCalledWith(1, "Blade Runner", "tok", undefined, { year: 2049 });
+    expect(search).toHaveBeenNthCalledWith(2, "Blade Runner 2049", "tok", undefined, {});
+    expect(parsed.subjectId).toBe("tmdb:m-335984");
+  });
+
+  it("returns the index-th best poster at w780 when asked for type poster", async () => {
+    const fetchImages = vi.fn<FindMovieDeps["fetchImages"]>().mockResolvedValue({
+      ok: true,
+      images: [
+        { file_path: "/p1.jpg", vote_average: 9 },
+        { file_path: "/p2.jpg", vote_average: 8 },
+      ],
+    });
+    const { parsed } = await run(makeDeps({ fetchImages }), "Fight Club", {
+      type: "poster",
+      index: 2,
+    });
+    expect(fetchImages).toHaveBeenCalledWith("movie", 550, "poster", "tok", undefined);
+    expect(parsed.imageUrl).toBe("https://image.tmdb.org/t/p/w780/p2.jpg");
+  });
+
+  it("returns a logo at w500", async () => {
+    const deps = makeDeps({
+      fetchImages: async () => ({ ok: true, images: [{ file_path: "/l.png", vote_average: 5 }] }),
+    });
+    const { parsed } = await run(deps, "Fight Club", { type: "logo" });
+    expect(parsed.imageUrl).toBe("https://image.tmdb.org/t/p/w500/l.png");
+  });
+
+  it("says how many images a title has when the index is past them", async () => {
+    const { result: r, parsed } = await run(makeDeps(), "Fight Club", { index: 3 });
+    expect(r.isError).toBe(true);
+    expect(parsed.kind).toBe("notFound");
+    expect(parsed.message).toContain("has only 2 still image(s)");
+  });
+
+  it("never uses the search backdrop_path for a poster or a later index", async () => {
+    const deps = makeDeps({
+      search: async () => ({ ok: true, results: [movie(3, "Fallback", "/c.jpg")] }),
+      fetchImages: async () => ({ ok: true, images: [] }),
+    });
+    const poster = await run(deps, "q", { type: "poster" });
+    const second = await run(deps, "q", { index: 2 });
+    expect(poster.parsed.kind).toBe("notFound");
+    expect(second.parsed.kind).toBe("notFound");
+  });
+
   it("selects the highest-vote backdrop", async () => {
     const { parsed } = await run(makeDeps(), "Fight Club");
     assert.equal(parsed.imageUrl, "https://image.tmdb.org/t/p/w780/b.jpg");
@@ -60,11 +127,11 @@ describe("find_movie tool", () => {
     const calls: number[] = [];
     const deps = makeDeps({
       search: async () => ({ ok: true, results: [movie(1, "Dry"), movie(2, "Wet")] }),
-      fetchTextlessBackdrops: async (_kind, id) => {
+      fetchImages: async (_kind, id) => {
         calls.push(id);
         return id === 2
-          ? { ok: true, backdrops: [{ file_path: "/w.jpg", vote_average: 1 }] }
-          : { ok: true, backdrops: [] };
+          ? { ok: true, images: [{ file_path: "/w.jpg", vote_average: 1 }] }
+          : { ok: true, images: [] };
       },
     });
     const { parsed } = await run(deps, "q");
@@ -76,7 +143,7 @@ describe("find_movie tool", () => {
   it("uses the search backdrop_path when /images is empty", async () => {
     const deps = makeDeps({
       search: async () => ({ ok: true, results: [movie(3, "Fallback", "/c.jpg")] }),
-      fetchTextlessBackdrops: async () => ({ ok: true, backdrops: [] }),
+      fetchImages: async () => ({ ok: true, images: [] }),
     });
     const { parsed } = await run(deps, "q");
     assert.equal(parsed.imageUrl, "https://image.tmdb.org/t/p/w780/c.jpg");
@@ -88,7 +155,7 @@ describe("find_movie tool", () => {
         ok: true,
         results: [movie(1, "PosterOnly"), movie(2, "PosterOnly2")],
       }),
-      fetchTextlessBackdrops: async () => ({ ok: true, backdrops: [] }),
+      fetchImages: async () => ({ ok: true, images: [] }),
     });
     const { result: r, parsed } = await run(deps, "q");
     assert.equal(r.isError, true);
@@ -102,9 +169,9 @@ describe("find_movie tool", () => {
         ok: true,
         results: [movie(1), movie(2), movie(3), movie(4, "HasArt")],
       }),
-      fetchTextlessBackdrops: async (_kind, id) => {
+      fetchImages: async (_kind, id) => {
         calls.push(id);
-        return { ok: true, backdrops: [] };
+        return { ok: true, images: [] };
       },
     });
     const { parsed } = await run(deps, "q");
@@ -158,7 +225,7 @@ describe("find_movie tool", () => {
 
   it("passes through an /images error", async () => {
     const deps = makeDeps({
-      fetchTextlessBackdrops: async () => ({ kind: "network", message: "500" }),
+      fetchImages: async () => ({ kind: "network", message: "500" }),
     });
     const { result: r, parsed } = await run(deps, "q");
     assert.equal(r.isError, true);

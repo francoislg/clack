@@ -19,10 +19,27 @@ import {
 /** Results considered before giving up — past the top 10 the match is too weak. */
 const MAX_RESULTS_CONSIDERED = 10;
 
+/** TMDB's `known_for_department` values. */
+const DEPARTMENTS = [
+  "Acting",
+  "Directing",
+  "Writing",
+  "Production",
+  "Camera",
+  "Editing",
+  "Sound",
+  "Art",
+  "Visual Effects",
+  "Costume & Make-Up",
+  "Lighting",
+  "Crew",
+] as const;
+
 const DESCRIPTION =
   "TMDB person image search. Best for the Actors category (also actresses, filmmakers, crew). " +
   "Returns a profile headshot inline for you to inspect, plus name/license/attribution " +
-  "metadata. Pass the person's full name as `query`.";
+  "metadata. Pass the person's full name as `query`, and `knownFor` (e.g. 'Directing') to skip " +
+  "namesakes who work in another field.";
 
 export interface FindPersonDeps {
   loadToken: () => string | null;
@@ -43,7 +60,13 @@ export function createFindPersonTool(deps: FindPersonDeps) {
   return tool(
     "find_person",
     DESCRIPTION,
-    { query: z.string().describe("The person's full name, e.g. 'Brad Pitt'.") },
+    {
+      query: z.string().describe("The person's full name, e.g. 'Brad Pitt'."),
+      knownFor: z
+        .enum(DEPARTMENTS)
+        .optional()
+        .describe("Keep only people TMDB lists as mainly known for this department."),
+    },
     async (args) => {
       const token = deps.loadToken();
       if (!token) {
@@ -60,11 +83,13 @@ export function createFindPersonTool(deps: FindPersonDeps) {
       // profile_path is already the canonical image. Skip results without one.
       const matched = searchResult.results
         .slice(0, MAX_RESULTS_CONSIDERED)
+        .filter((result) => !args.knownFor || result.known_for_department === args.knownFor)
         .find((result) => result.profile_path);
       if (!matched?.profile_path) {
+        const field = args.knownFor ? ` known for ${args.knownFor}` : "";
         return sourceErrorResult({
           kind: "notFound",
-          message: `no result with a profile image in the top ${MAX_RESULTS_CONSIDERED}`,
+          message: `no result${field} with a profile image in the top ${MAX_RESULTS_CONSIDERED}`,
         });
       }
 

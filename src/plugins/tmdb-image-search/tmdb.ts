@@ -10,8 +10,29 @@ const TMDB_API_BASE = "https://api.themoviedb.org/3";
 const TMDB_CDN_BASE = "https://image.tmdb.org/t/p";
 
 // Fixed CDN sizes (design Decision 7): `original` is multi-MB and risks the byte cap.
-export const BACKDROP_SIZE = "w780";
 export const PROFILE_SIZE = "h632";
+
+/**
+ * What a movie or TV image shows. `still` is a textless scene still (backdrop with no language
+ * tag) that never names the title; `poster` and `logo` carry the title by design.
+ */
+export type TmdbImageType = "still" | "poster" | "logo";
+
+const IMAGE_TYPES: {
+  [type in TmdbImageType]: {
+    field: "backdrops" | "posters" | "logos";
+    language: string;
+    size: string;
+  };
+} = {
+  still: { field: "backdrops", language: "null", size: "w780" },
+  poster: { field: "posters", language: "en,null", size: "w780" },
+  logo: { field: "logos", language: "en,null", size: "w500" },
+};
+
+export function imageSize(type: TmdbImageType): string {
+  return IMAGE_TYPES[type].size;
+}
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const RATE_LIMIT_BACKOFF_MS = 1000;
@@ -51,10 +72,11 @@ export interface TmdbPersonResult {
   id: number;
   name?: string;
   profile_path?: string | null;
+  known_for_department?: string;
 }
 
-/** Language-null backdrop entry from `/{movie|tv}/{id}/images`. */
-export interface TmdbBackdrop {
+/** One image entry from `/{movie|tv}/{id}/images`. */
+export interface TmdbImage {
   file_path: string;
   vote_average?: number;
 }
@@ -63,9 +85,7 @@ interface TmdbSearchBody<T> {
   results?: T[];
 }
 
-interface TmdbImagesBody {
-  backdrops?: TmdbBackdrop[];
-}
+type TmdbImagesBody = { [field in "backdrops" | "posters" | "logos"]?: TmdbImage[] };
 
 /** Success shape of a raw TMDB JSON GET; callers validate the fields they read. */
 interface TmdbJsonSuccess {
@@ -180,16 +200,23 @@ async function tmdbGetJson(
   }
 }
 
+/** Optional search filters. TMDB matches `query` against titles only, so a year must go here. */
+export interface TmdbSearchFilters {
+  year?: number;
+}
+
 async function tmdbSearch<T>(
   endpoint: "movie" | "tv" | "person",
   query: string,
   token: string,
   deps: TmdbDeps,
+  extraParams: { [name: string]: string } = {},
 ): Promise<{ ok: true; results: T[] } | SourceError> {
   const params = new URLSearchParams({
     query,
     language: "en-US",
     include_adult: "false",
+    ...extraParams,
   });
   const url = `${TMDB_API_BASE}/search/${endpoint}?${params.toString()}`;
   const res = await tmdbGetJson(url, token, deps);
@@ -202,22 +229,40 @@ async function tmdbSearch<T>(
   return { ok: true, results };
 }
 
+function yearParam(name: string, filters: TmdbSearchFilters): { [name: string]: string } {
+  return filters.year === undefined ? {} : { [name]: String(filters.year) };
+}
+
 /** Search movies. An empty `results` array is returned as-is — zero-result handling is the tool's. */
 export function searchMovies(
   query: string,
   token: string,
   deps: TmdbDeps = {},
+  filters: TmdbSearchFilters = {},
 ): Promise<{ ok: true; results: TmdbMovieResult[] } | SourceError> {
-  return tmdbSearch<TmdbMovieResult>("movie", query, token, deps);
+  return tmdbSearch<TmdbMovieResult>(
+    "movie",
+    query,
+    token,
+    deps,
+    yearParam("primary_release_year", filters),
+  );
 }
 
-/** Search TV series. */
+/** Search TV series. `year` matches the first air date. */
 export function searchTv(
   query: string,
   token: string,
   deps: TmdbDeps = {},
+  filters: TmdbSearchFilters = {},
 ): Promise<{ ok: true; results: TmdbTvResult[] } | SourceError> {
-  return tmdbSearch<TmdbTvResult>("tv", query, token, deps);
+  return tmdbSearch<TmdbTvResult>(
+    "tv",
+    query,
+    token,
+    deps,
+    yearParam("first_air_date_year", filters),
+  );
 }
 
 /** Search people (actors / crew). */
@@ -230,42 +275,38 @@ export function searchPerson(
 }
 
 /**
- * Fetch the language-null (textless) backdrops for a movie or TV series.
- * `include_image_language=null` filters to backdrops with no language tag — scene stills
- * without overlaid titles/logos, the only spoiler-safe imagery for "guess the title" questions.
+ * Fetch one type of image for a movie or TV series. Stills ask for
+ * `include_image_language=null`: backdrops with no language tag are scene stills without
+ * overlaid titles or logos, the only spoiler-safe imagery for "guess the title" questions.
  */
-export async function fetchTextlessBackdrops(
+export async function fetchImages(
   kind: "movie" | "tv",
   id: number,
+  type: TmdbImageType,
   token: string,
   deps: TmdbDeps = {},
-): Promise<{ ok: true; backdrops: TmdbBackdrop[] } | SourceError> {
-  const url = `${TMDB_API_BASE}/${kind}/${id}/images?include_image_language=null`;
+): Promise<{ ok: true; images: TmdbImage[] } | SourceError> {
+  const { field, language } = IMAGE_TYPES[type];
+  const url = `${TMDB_API_BASE}/${kind}/${id}/images?include_image_language=${language}`;
   const res = await tmdbGetJson(url, token, deps);
   if (!("ok" in res)) return res;
-  const body = res.json as TmdbImagesBody;
-  const backdrops = body?.backdrops;
-  if (!Array.isArray(backdrops)) {
-    return { kind: "unknown", message: "response is missing a backdrops array" };
+  const images = (res.json as TmdbImagesBody)?.[field];
+  if (!Array.isArray(images)) {
+    return { kind: "unknown", message: `response is missing a ${field} array` };
   }
-  return { ok: true, backdrops };
+  return { ok: true, images };
 }
 
 /**
- * Pick the backdrop `file_path` with the highest `vote_average` (ties → array order).
- * When `backdrops` is empty, fall back to the search result's own `backdrop_path` (it is
- * language-agnostic in the search payload — acceptable secondary candidate), else `null`.
+ * Order images best first by `vote_average` (ties keep TMDB's order), dropping SVG files,
+ * which the CDN serves as SVG at every size.
  */
-export function pickBestBackdrop(
-  backdrops: TmdbBackdrop[],
-  searchBackdropPath: string | null,
-): string | null {
-  if (backdrops.length === 0) return searchBackdropPath;
-  let best = backdrops[0];
-  for (const candidate of backdrops.slice(1)) {
-    if ((candidate.vote_average ?? 0) > (best.vote_average ?? 0)) best = candidate;
-  }
-  return best.file_path;
+export function rankImages(images: TmdbImage[]): TmdbImage[] {
+  return images
+    .filter((image) => !image.file_path.toLowerCase().endsWith(".svg"))
+    .map((image, order) => ({ image, order }))
+    .sort((a, b) => (b.image.vote_average ?? 0) - (a.image.vote_average ?? 0) || a.order - b.order)
+    .map(({ image }) => image);
 }
 
 /** Build the CDN URL for a TMDB image path (paths from the API start with `/`). */

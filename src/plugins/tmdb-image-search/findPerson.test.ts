@@ -24,8 +24,10 @@ function isTextBlock(block: { type: string }): block is TextBlock {
   return block.type === "text";
 }
 
-async function run(deps: FindPersonDeps, query: string) {
-  const r = await createFindPersonTool(deps).handler({ query }, {});
+type PersonArgs = Parameters<ReturnType<typeof createFindPersonTool>["handler"]>[0];
+
+async function run(deps: FindPersonDeps, query: string, knownFor?: PersonArgs["knownFor"]) {
+  const r = await createFindPersonTool(deps).handler({ query, knownFor }, {});
   const textBlock = r.content.find(isTextBlock);
   const parsed = textBlock ? JSON.parse(textBlock.text) : undefined;
   return { result: r, parsed };
@@ -54,6 +56,23 @@ describe("find_person tool", () => {
     const { parsed } = await run(deps, "q");
     assert.equal(parsed.subjectId, "tmdb:p-2");
     assert.equal(parsed.imageUrl, "https://image.tmdb.org/t/p/h632/p.jpg");
+  });
+
+  it("keeps only people known for the asked department", async () => {
+    const deps = makeDeps({
+      search: async () => ({
+        ok: true,
+        results: [
+          { ...person(1, "Villeneuve", "/actor.jpg"), known_for_department: "Acting" },
+          { ...person(2, "Denis Villeneuve", "/director.jpg"), known_for_department: "Directing" },
+        ],
+      }),
+    });
+    const { parsed } = await run(deps, "Villeneuve", "Directing");
+    assert.equal(parsed.subjectId, "tmdb:p-2");
+    const { parsed: none } = await run(deps, "Villeneuve", "Writing");
+    assert.equal(none.kind, "notFound");
+    assert.match(none.message, /known for Writing/);
   });
 
   it("returns notFound when no top-10 result has a profile", async () => {
