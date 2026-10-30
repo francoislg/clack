@@ -18,12 +18,23 @@ import {
   ZERO_USAGE,
   type SessionUsage,
 } from "../../claude/usage.js";
+import {
+  aggregateContextUsage,
+  contextUsageRecords,
+  type ContextAggregate,
+  type TurnContextUsage,
+} from "../../claude/contextUsage.js";
 import { parseToolResult } from "../testHelpers.js";
 
 vi.mock("../../claude/usage.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../claude/usage.js")>()),
   totalTokens: vi.fn(),
   formatUsageSummary: vi.fn(),
+}));
+
+vi.mock("../../claude/contextUsage.js", () => ({
+  contextUsageRecords: vi.fn(),
+  aggregateContextUsage: vi.fn(),
 }));
 
 const MOCK_TOTAL_TOKENS = 123;
@@ -72,6 +83,7 @@ interface SessionFileFields {
   refinements?: string[];
   lastAnswer?: string;
   usage?: SessionUsage;
+  messages?: { role: string; text: string; ts: string }[];
 }
 
 function makeSessionFile(overrides: SessionFileFields = {}): string {
@@ -161,7 +173,7 @@ async function searchFull(
   deps: FindRecentInteractionsDeps,
   ctx: QueryToolContext,
   args: SearchArgs = {},
-): Promise<Required<SearchResult>> {
+): Promise<Required<Pick<SearchResult, "entries" | "totalUsage">>> {
   const result = await searchRecentInteractions(
     ctx,
     { include: ["entries", "usage"], ...args },
@@ -949,6 +961,104 @@ describe("searchRecentInteractions", () => {
       const { totalUsage } = await searchFull(deps, makeCtx(), { since: 3000 });
       assert.equal(totalUsage.inputTokens, 7);
     });
+  });
+});
+
+describe("searchRecentInteractions — context usage via include", () => {
+  const MOCK_CONTEXT: ContextAggregate = {
+    sessions: 2,
+    peakTokens: 900,
+    averagePeakTokens: 600,
+    heaviestTools: [{ name: "Read", tokens: 400 }],
+    summary: "CONTEXT SUMMARY",
+  };
+
+  /** A distinct record list per session, keyed by its messages' first text. */
+  function recordsFor(messages: readonly { role: string }[] | undefined): TurnContextUsage[] {
+    const first = messages?.[0];
+    const text = first && "text" in first ? String(first.text) : "";
+    return [{ totalTokens: text.length, maxTokens: 1000, categories: [], toolCalls: [] }];
+  }
+
+  const messagesA = [{ role: "user", text: "question a", ts: "1.0" }];
+  const messagesB = [{ role: "user", text: "question bb", ts: "2.0" }];
+  const messagesOld = [{ role: "user", text: "old question", ts: "0.5" }];
+
+  beforeEach(() => {
+    vi.mocked(contextUsageRecords).mockClear();
+    vi.mocked(aggregateContextUsage).mockClear();
+    vi.mocked(contextUsageRecords).mockImplementation(recordsFor);
+    vi.mocked(aggregateContextUsage).mockReturnValue(MOCK_CONTEXT);
+  });
+
+  it('returns only contextUsage for include: ["context"], with no entries or totalUsage', async () => {
+    const deps = makeDeps({
+      a: makeSessionFile({ sessionId: "a", createdAt: 1000, messages: messagesA }),
+    });
+    const result = await searchRecentInteractions(makeCtx(), { include: ["context"] }, deps);
+    assert.deepEqual(result, { contextUsage: MOCK_CONTEXT });
+    expect(result).not.toHaveProperty("entries");
+    expect(result).not.toHaveProperty("totalUsage");
+  });
+
+  it("passes each matched session's records to aggregateContextUsage", async () => {
+    const deps = makeDeps({
+      a: makeSessionFile({ sessionId: "a", createdAt: 1000, messages: messagesA }),
+      b: makeSessionFile({ sessionId: "b", createdAt: 2000, messages: messagesB }),
+    });
+    const result = await searchRecentInteractions(makeCtx(), { include: ["context"] }, deps);
+    expect(contextUsageRecords).toHaveBeenCalledTimes(2);
+    expect(contextUsageRecords).toHaveBeenCalledWith(messagesA);
+    expect(contextUsageRecords).toHaveBeenCalledWith(messagesB);
+    expect(aggregateContextUsage).toHaveBeenCalledTimes(1);
+    const sessions = vi.mocked(aggregateContextUsage).mock.calls[0]?.[0];
+    assert.equal(sessions?.length, 2);
+    // Newest first, matching the search's createdAt ordering.
+    assert.deepEqual(sessions, [recordsFor(messagesB), recordsFor(messagesA)]);
+    assert.equal(result.contextUsage, MOCK_CONTEXT);
+  });
+
+  it("applies the since filter and returns both usage and context sections", async () => {
+    const deps = makeDeps({
+      old: makeSessionFile({ sessionId: "old", createdAt: 1000, messages: messagesOld }),
+      a: makeSessionFile({ sessionId: "a", createdAt: 5000, messages: messagesA }),
+    });
+    const result = await searchRecentInteractions(
+      makeCtx(),
+      { include: ["usage", "context"], since: 3000 },
+      deps,
+    );
+    expect(contextUsageRecords).toHaveBeenCalledTimes(1);
+    expect(contextUsageRecords).toHaveBeenCalledWith(messagesA);
+    expect(contextUsageRecords).not.toHaveBeenCalledWith(messagesOld);
+    expect(aggregateContextUsage).toHaveBeenCalledWith([recordsFor(messagesA)]);
+    assert.deepEqual(result, { totalUsage: aggregateOf(ZERO_USAGE), contextUsage: MOCK_CONTEXT });
+  });
+
+  it("returns aggregateContextUsage([]) when the sessions dir is missing", async () => {
+    const deps: FindRecentInteractionsDeps = {
+      getSessionsDir: () => "/fake/sessions",
+      fileExists: async () => false,
+      readdir: async () => [],
+      readFile: async () => {
+        throw new Error("should not be called");
+      },
+      statMtimeMs: async () => 0,
+      getChannelPrivacy: async () => undefined,
+    };
+    const result = await searchRecentInteractions(makeCtx(), { include: ["context"] }, deps);
+    expect(aggregateContextUsage).toHaveBeenCalledWith([]);
+    expect(contextUsageRecords).not.toHaveBeenCalled();
+    assert.deepEqual(result, { contextUsage: MOCK_CONTEXT });
+  });
+
+  it("does not compute context usage unless requested", async () => {
+    const deps = makeDeps({
+      a: makeSessionFile({ sessionId: "a", createdAt: 1000, messages: messagesA }),
+    });
+    const result = await searchRecentInteractions(makeCtx(), { include: ["entries"] }, deps);
+    expect(aggregateContextUsage).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty("contextUsage");
   });
 });
 

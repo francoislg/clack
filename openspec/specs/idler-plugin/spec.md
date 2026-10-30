@@ -690,7 +690,7 @@ The plugin SHALL append every autonomous action (PR opened, comments addressed, 
 
 ### Requirement: Summary digest reports spend
 
-The summary digest SHALL report the approximate dollar cost and total tokens consumed over the reporting window by calling `find_recent_interactions` scoped to the idler's system actor (`plugin: "idler"`) with `trigger_type: "scheduled"`, `include: ["usage"]`, and a lower bound matching the activity log's window, rendering the returned `totalUsage` as a spend line `🧮 Spend: <totalUsage.summary>`.
+The summary digest SHALL report the approximate dollar cost and total tokens consumed over the reporting window by calling `find_recent_interactions` scoped to the idler's system actor (`plugin: "idler"`) with `trigger_type: "scheduled"`, `include: ["usage", "context"]`, and a lower bound matching the activity log's window, rendering the returned `totalUsage` as a spend line `🧮 Spend: <totalUsage.summary>`.
 
 #### Scenario: Claude copies the server summary
 
@@ -700,7 +700,7 @@ The summary digest SHALL report the approximate dollar cost and total tokens con
 
 #### Scenario: Usage-only request stays bounded
 
-- **WHEN** the summary requests the usage section alone (no entries)
+- **WHEN** the summary requests the usage and context sections (no entries)
 - **THEN** the tool result stays bounded, so the aggregate is always readable regardless of how many fires ran in the window
 
 #### Scenario: Usage line is omitted only on a failed call
@@ -1058,3 +1058,17 @@ A work fire that posts an `@claude review this` trigger SHALL record it via `rec
 - **GIVEN** the window logged 15 expiries: 12 with "no human activity" and 3 with "never triaged"
 - **WHEN** the summary fires
 - **THEN** the digest reports the expiries as counts per reason (12 and 3) instead of listing all 15
+
+### Requirement: Summary digest reports context usage
+
+The summary digest's spend call SHALL request `include: ["usage", "context"]`, and the digest SHALL render the returned `contextUsage` as a line `🧱 Context: <contextUsage.summary>` placed just before the spend line, copied verbatim.
+
+#### Scenario: Claude copies the server summary
+
+- **WHEN** the digest renders the context line
+- **THEN** it copies `contextUsage.summary` verbatim and computes no figure itself
+
+#### Scenario: Line omitted without data
+
+- **WHEN** `contextUsage.sessions` is `0`, or the `find_recent_interactions` call failed
+- **THEN** the digest omits the context line and still posts

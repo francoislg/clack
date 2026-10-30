@@ -9,6 +9,7 @@ import {
 } from "./toolMappingLoader.js";
 import { getTaskCardMaxDetails } from "../config.js";
 import { t } from "../i18n/t.js";
+import { parseMcpToolName } from "../tools/mcpToolName.js";
 
 /**
  * Group info for collapsing consecutive tool calls of the same type
@@ -33,15 +34,12 @@ export interface ToolGroupInfo {
 
 // Lazy first capture so on-demand server names (e.g. `trivia_management`, where `:` from the
 // `<plugin>:<key>` full name is substituted to `_` on the wire) still resolve correctly.
-const MCP_PREFIX_RE = /^mcp__(.+?)__(.+)$/;
-
 /** Parse a tool name into server name and raw tool name. */
 function parseToolName(toolName: string): { serverName: string; rawToolName: string } {
-  const match = toolName.match(MCP_PREFIX_RE);
-  if (match) {
-    return { serverName: match[1], rawToolName: match[2] };
-  }
-  return { serverName: "_builtins", rawToolName: toolName };
+  const parsed = parseMcpToolName(toolName);
+  return parsed
+    ? { serverName: parsed.server, rawToolName: parsed.tool }
+    : { serverName: "_builtins", rawToolName: toolName };
 }
 
 /** Resolve the mapping for a tool (server + name + override) without touching args. */

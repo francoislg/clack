@@ -18,6 +18,7 @@ import { getActiveChange, clearActiveChange } from "./changes/activeState.js";
 import { z } from "zod";
 import type { FollowedThread } from "./investigations/types.js";
 import type { TurnConnectionRecord } from "./tools/pluginConnectionGate.js";
+import type { TurnContextUsage } from "./claude/contextUsage.js";
 import {
   addAccessGrant,
   moveLegacyAccessGranted,
@@ -247,6 +248,8 @@ export interface SessionAssistantMessage {
   requesterId?: string;
   /** The turn's connection decisions, for debugging access after the fact. Holds no token or resource content. */
   connections?: TurnConnectionRecord;
+  /** The CLI's context usage report at the end of this turn (per conversation, not per turn). Holds no content. */
+  contextUsage?: TurnContextUsage;
 }
 
 export type SessionMessage = SessionUserMessage | SessionAssistantMessage;

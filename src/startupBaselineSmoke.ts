@@ -1,8 +1,9 @@
 /**
  * Startup baseline token smoke test.
  *
- * Launches a minimal Claude query per role tier at bot boot and logs the initial
- * `cache_creation_input_tokens` for each. Gives continuous visibility into the
+ * Launches a minimal Claude query per role tier (user, dev, admin, owner) at bot boot and logs
+ * the initial input tokens for each, plus the CLI's per-category context usage report for each
+ * role (`baseline.context …`). Gives continuous visibility into the
  * system-prompt baseline — a regression tripwire for changes that silently
  * re-inflate it (e.g. a new always-on MCP, a large topical file accidentally
  * moved back into the baseline cascade).
@@ -18,10 +19,14 @@
  * `agentSandbox/sandboxChecks.ts`). Their failures never block startup.
  */
 
-import type { McpServerConfig, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { McpServerConfig, Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runSandboxChecks } from "./agentSandbox/sandboxChecks.js";
 import { errorMessage } from "./errors.js";
 import { clackQuery as defaultClackQuery } from "./claude/query.js";
+import {
+  captureContextUsage as defaultCaptureContextUsage,
+  formatBaselineContextLine as defaultFormatBaselineContextLine,
+} from "./claude/contextUsage.js";
 import {
   buildSystemPrompt as defaultBuildSystemPrompt,
   buildPrompt as defaultBuildPrompt,
@@ -63,6 +68,7 @@ const ROLE_TIERS: readonly RoleTier[] = [
   { label: "user", role: "member" },
   { label: "dev", role: "dev" },
   { label: "admin", role: "admin" },
+  { label: "owner", role: "owner" },
 ] as const;
 
 /** Default wall-clock ceiling per-role, in ms. Prevents a stuck MCP spawn from stalling boot. */
@@ -88,6 +94,8 @@ export interface BaselineSmokeDeps {
   discoverUserSkills: typeof defaultDiscoverUserSkills;
   ensureSystemDownloadsDir: () => Promise<string>;
   runSandboxChecks: () => Promise<void>;
+  captureContextUsage: typeof defaultCaptureContextUsage;
+  formatBaselineContextLine: typeof defaultFormatBaselineContextLine;
   logger: BaselineSmokeLogger;
 }
 
@@ -105,6 +113,8 @@ export const defaultBaselineSmokeDeps: BaselineSmokeDeps = {
   discoverUserSkills: defaultDiscoverUserSkills,
   ensureSystemDownloadsDir: () => ensureSystemDownloadsDir(),
   runSandboxChecks: () => runSandboxChecks(),
+  captureContextUsage: defaultCaptureContextUsage,
+  formatBaselineContextLine: defaultFormatBaselineContextLine,
   logger: defaultLogger,
 };
 
@@ -116,7 +126,7 @@ export interface RunBaselineSmokeOptions {
  * Run the baseline smoke test. Safe to await or fire-and-forget — never throws.
  *
  * Waits for all role tiers to complete, then emits a single summary line:
- *   `Current tokens usage per role: user: N, dev: N, admin: N`
+ *   `Current tokens usage per role: user: N, dev: N, admin: N, owner: N`
  *
  * Per-role failures log a `baseline.tokens.failed` warning and show up as `error`
  * in the summary line so the output shape is stable for grepping.
@@ -256,10 +266,14 @@ async function measureRoleBaseline(
 
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), options.timeoutMs);
+  let query: Query | undefined;
 
   try {
     const stream = deps.clackQuery({
       prompt: userPrompt,
+      onQuery: (q) => {
+        query = q;
+      },
       options: {
         cwd: process.cwd(),
         executable: detectRuntime(),
@@ -278,6 +292,7 @@ async function measureRoleBaseline(
     for await (const message of stream) {
       const tokens = extractTotalInputTokens(message);
       if (tokens !== undefined) {
+        await logContextReport(tier, query, deps);
         abortController.abort();
         return tokens;
       }
@@ -285,6 +300,24 @@ async function measureRoleBaseline(
     throw new Error("stream ended before any assistant turn reported a usage object");
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Log the CLI's context usage report for `tier`; an unavailable report is warned about by the capture. Never throws. */
+async function logContextReport(
+  tier: RoleTier,
+  query: Query | undefined,
+  deps: BaselineSmokeDeps,
+): Promise<void> {
+  if (query === undefined) {
+    deps.logger.warn(`baseline.context.failed role=${tier.label} error=no query`);
+    return;
+  }
+  try {
+    const report = await deps.captureContextUsage(query, `role=${tier.label}`);
+    if (report) deps.logger.info(deps.formatBaselineContextLine(tier.label, report));
+  } catch (error) {
+    deps.logger.warn(`baseline.context.failed role=${tier.label} error=${errorMessage(error)}`);
   }
 }
 

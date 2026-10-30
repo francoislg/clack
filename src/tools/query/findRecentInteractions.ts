@@ -17,6 +17,11 @@ import {
   ZERO_USAGE,
   type SessionUsage,
 } from "../../claude/usage.js";
+import {
+  aggregateContextUsage,
+  contextUsageRecords,
+  type ContextAggregate,
+} from "../../claude/contextUsage.js";
 import type { TriggerType } from "../../changes/types.js";
 
 /** Cap on how many session directories are loaded per query.
@@ -239,7 +244,7 @@ async function loadSession(
   }
 }
 
-export const INCLUDE_SECTION_ENUM = z.enum(["entries", "usage"]);
+export const INCLUDE_SECTION_ENUM = z.enum(["entries", "usage", "context"]);
 export type IncludeSection = z.infer<typeof INCLUDE_SECTION_ENUM>;
 
 export interface SearchArgs {
@@ -274,10 +279,13 @@ export type UsageAggregate = SessionUsage & { totalTokens: number; summary: stri
 /** A search result, projected to the requested `include` sections.
  *  `entries` is the paginated per-session summaries; `totalUsage` is the usage aggregate over the
  *  FULL matched set (pre-pagination), carrying the computed `totalTokens` and `summary` fields
- *  beside the summed components. Each key is present only when its section was requested. */
+ *  beside the summed components; `contextUsage` is the context usage aggregate over the same FULL
+ *  matched set. Each key is present only when its section was requested. */
 export interface SearchResult {
   entries?: InteractionResult[];
   totalUsage?: UsageAggregate;
+  /** Context usage aggregate over the full matched set, when "context" was requested. */
+  contextUsage?: ContextAggregate;
 }
 
 function toAggregate(usage: SessionUsage): UsageAggregate {
@@ -288,9 +296,14 @@ function toAggregate(usage: SessionUsage): UsageAggregate {
 function resolveSections(include: IncludeSection[] | undefined): {
   wantEntries: boolean;
   wantUsage: boolean;
+  wantContext: boolean;
 } {
   const sections: IncludeSection[] = include && include.length > 0 ? include : ["entries"];
-  return { wantEntries: sections.includes("entries"), wantUsage: sections.includes("usage") };
+  return {
+    wantEntries: sections.includes("entries"),
+    wantUsage: sections.includes("usage"),
+    wantContext: sections.includes("context"),
+  };
 }
 
 export async function searchRecentInteractions(
@@ -299,12 +312,13 @@ export async function searchRecentInteractions(
   deps: FindRecentInteractionsDeps,
 ): Promise<SearchResult> {
   const sessionsDir = deps.getSessionsDir();
-  const { wantEntries, wantUsage } = resolveSections(args.include);
+  const { wantEntries, wantUsage, wantContext } = resolveSections(args.include);
 
   if (!(await deps.fileExists(sessionsDir))) {
     return {
       ...(wantEntries ? { entries: [] } : {}),
       ...(wantUsage ? { totalUsage: toAggregate({ ...ZERO_USAGE }) } : {}),
+      ...(wantContext ? { contextUsage: aggregateContextUsage([]) } : {}),
     };
   }
 
@@ -386,6 +400,13 @@ export async function searchRecentInteractions(
     // the window's true total regardless of limit/offset.
     result.totalUsage = toAggregate(
       filtered.reduce<SessionUsage>((acc, s) => addUsage(acc, s.usage), { ...ZERO_USAGE }),
+    );
+  }
+
+  if (wantContext) {
+    // Like usage, aggregate over the FULL matched set, before pagination.
+    result.contextUsage = aggregateContextUsage(
+      filtered.map((s) => contextUsageRecords(s.messages)),
     );
   }
 
@@ -511,7 +532,7 @@ export function createFindRecentInteractionsTool(
         .array(INCLUDE_SECTION_ENUM)
         .optional()
         .describe(
-          'Which sections to return, as a projected object. "entries" (default) → the paginated per-session summaries; "usage" → a `totalUsage` object with the five usage components summed across ALL matched sessions (the full set, independent of limit/offset), plus `totalTokens` (all four token components summed) and `summary` (a ready-to-print line like "~$2.93 · 5.53M tokens (5.09M cached)" — print it verbatim rather than computing from the components). Request `["usage"]` alone to tally spend over a window without pulling back entries — a bounded result that will not hit the tool-result size cap. An empty array is treated as `["entries"]`.',
+          'Which sections to return, as a projected object. "entries" (default) → the paginated per-session summaries; "usage" → a `totalUsage` object with the five usage components summed across ALL matched sessions (the full set, independent of limit/offset), plus `totalTokens` (all four token components summed) and `summary` (a ready-to-print line like "~$2.93 · 5.53M tokens (5.09M cached)" — print it verbatim rather than computing from the components). Request `["usage"]` alone to tally spend over a window without pulling back entries — a bounded result that will not hit the tool-result size cap. "context" → a `contextUsage` object aggregating the CLI\'s per-turn context usage records across ALL matched sessions: `sessions` (count with data), `peakTokens`, `averagePeakTokens`, `heaviestTools`, and `summary` (a ready-to-print line — print it verbatim). An empty array is treated as `["entries"]`.',
         ),
     },
     async ({ include_auto_respond, trigger_type, since_hours, include, ...rest }) => {

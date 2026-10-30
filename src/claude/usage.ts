@@ -81,7 +81,7 @@ export function totalTokens(usage: SessionUsage): number {
  * Abbreviate a token count: plain integer below 1000, otherwise three significant digits with a
  * `K` / `M` suffix. A `K` value that rounds up to 1000 is promoted to `M`.
  */
-function formatTokenCount(count: number): string {
+export function formatTokenCount(count: number): string {
   if (count < 1000) return String(Math.round(count));
   const thousands = count / 1000;
   if (Number(thousands.toPrecision(3)) < 1000) return `${thousands.toPrecision(3)}K`;

@@ -513,6 +513,32 @@ describe("clackQuery", () => {
 
     assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "S123");
   });
+
+  it("hands onQuery the exact Query deps.query returned, before any message is yielded", async () => {
+    const created = makeMockQuery([makeResultMessage("done")]);
+    const next = vi.spyOn(created, "next");
+    mockQuery.mockReturnValue(created);
+    const onQuery = vi.fn<(query: Query) => void>();
+
+    const stream = clackQuery({ options: { tools: [] }, prompt: "test", onQuery }, makeDeps());
+
+    expect(onQuery).toHaveBeenCalledTimes(1);
+    expect(onQuery).toHaveBeenCalledWith(created);
+    expect(onQuery.mock.calls[0]?.[0]).toBe(created);
+    expect(next).not.toHaveBeenCalled();
+    const messages = await collectMessages(stream);
+    expect(messages).toEqual([makeResultMessage("done")]);
+  });
+
+  it("yields the same messages when onQuery is omitted", async () => {
+    mockQuery.mockImplementation(() => makeMockQuery([makeResultMessage("done")]));
+
+    const messages = await collectMessages(
+      clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps()),
+    );
+
+    expect(messages).toEqual([makeResultMessage("done")]);
+  });
 });
 
 // ---------------------------------------------------------------------------

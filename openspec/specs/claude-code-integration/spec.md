@@ -2,7 +2,9 @@
 
 ## Purpose
 Covers how Clack runs Claude Code: subprocess invocation and filesystem permissions, response style, multi-repository awareness, session continuation, output capture, autonomous change execution with MCP servers and PR templates, utility queries through `clackQuery`, skill-plugin filtering, and the startup baseline token smoke test.
+
 ## Requirements
+
 ### Requirement: Claude Code Subprocess Invocation
 The system SHALL use the Claude Agent SDK for answer generation requests via the `clackSession` wrapper function. The `askClaude()` function now supports session resumption across turns and an `onEvent` callback for real-time streaming of tool call progress.
 
@@ -164,7 +166,6 @@ The system SHALL capture Claude's `submit_response` tool output and format it fo
 - **WHEN** a section body exceeds Slack's 3000-character section block limit
 - **THEN** the system splits the text at paragraph boundaries
 - **AND** creates multiple section blocks
-
 
 ### Requirement: Autonomous Change Execution
 
@@ -349,18 +350,26 @@ The session orchestrator SHALL filter the list of skill plugins passed to the Cl
 
 ### Requirement: Startup Baseline Token Smoke Test
 
-The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, and log each query's initial `cache_creation_input_tokens`.
+The system SHALL, at bot startup, launch a small asynchronous Claude query per role tier (`user`, `dev`, `admin`, `owner`) with the same MCP set, skill-plugin set, cascade, and user-prompt catalog blocks that tier would normally receive, log each query's initial input tokens, and log the CLI's per-category context usage report for that query.
 
 #### Scenario: Startup logs baseline token count per role
 
 - **WHEN** the bot starts up (after config is loaded and before Slack event handlers are registered)
-- **THEN** an asynchronous task kicks off a minimal query (a single-turn prompt like `"ping"` that returns immediately) for each role tier: `user`, `dev`, `admin`
+- **THEN** an asynchronous task kicks off a minimal query (a single-turn prompt like `"ping"` that returns immediately) for each role tier: `user`, `dev`, `admin`, `owner`
 - **AND** each query uses the same always-on MCP subset, cascade resolver output, integrations catalog, skill-packs catalog, and filtered skill-plugin set (`discoverEagerSkillPlugins`) that a real query for that role would receive
 - **AND** the SkillsManager and McpServerManager are wired into the tool context so `list_skill_pack_skills`, `load_skill`, and `attach_integration` register into baseline exactly as they would for a real session
 - **AND** each query is capped at `maxTurns: 1` and a short wall-clock timeout (e.g., 60s) so a slow MCP spawn never blocks the main event loop
-- **AND** the `cache_creation_input_tokens` from the first assistant turn is logged at `info` level along with the role, in a single structured line (e.g. `baseline.tokens role=user tokens=18452`)
+- **AND** the first assistant turn's total input tokens (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) are logged at `info` level per role in one summary line
 - **AND** the smoke test runs fire-and-forget — failures log a warning but never block startup
 - **AND** the logged counts provide continuous, in-production visibility into the baseline prompt size — a regression tripwire for changes that silently re-inflate the baseline (e.g., a new always-on MCP, a new eager skill plugin, a large topical file accidentally moved back to the baseline cascade)
+
+#### Scenario: Startup logs the context usage report per role
+
+- **WHEN** a role's smoke query yields its first assistant message
+- **THEN** before stopping the query the system calls `getContextUsage({ detail: "summary" })` on it, through the `onQuery` callback `clackQuery` accepts
+- **AND** logs one `info` line for that role (`baseline.context role=<tier> …`) with the report total, each non-zero `used` or `deferred` category, the ten largest MCP tools (deferred ones marked), the MCP instructions per server, and the attachments by type
+- **AND** a failed or timed-out report logs a warning for that role and leaves the token summary line unchanged
+- **AND** nothing is sent to Slack
 
 #### Scenario: Lazy-tagged skill pack excluded from baseline
 

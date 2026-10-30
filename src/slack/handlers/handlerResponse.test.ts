@@ -17,6 +17,7 @@ import {
 import { stub } from "../../testStubs.js";
 import { scrub } from "../../secretRedaction.js";
 import type { TurnConnectionRecord } from "../../tools/pluginConnectionGate.js";
+import type { TurnContextUsage } from "../../claude/contextUsage.js";
 import type { DmType } from "../../config.js";
 import { addDeliveryReactions } from "../messageReactions.js";
 
@@ -1855,7 +1856,7 @@ describe("silentThinking mode", () => {
       // unified-conversation-log: both the appended skipped+disengaged message AND
       // attentionLevel: "off" are persisted in the same updateSession call.
       assert.equal(mockUpdateSession.mock.calls.length, 1);
-      const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+      const updates = mockUpdateSession.mock.calls[0][1];
       assert.equal(updates.attentionLevel, "off");
       assert.ok(Array.isArray(updates.messages));
       const last = updates.messages![updates.messages!.length - 1];
@@ -1889,7 +1890,7 @@ describe("silentThinking mode", () => {
       assert.equal(response.deliveryMode, "invisible");
       // Both the appended skipped message AND the deliveryMode switch ride the same write.
       assert.equal(mockUpdateSession.mock.calls.length, 1);
-      const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+      const updates = mockUpdateSession.mock.calls[0][1];
       assert.equal(updates.deliveryMode, "invisible");
       assert.ok(Array.isArray(updates.messages));
     });
@@ -1916,7 +1917,7 @@ describe("silentThinking mode", () => {
       assert.equal(mockSetAttentionLevel.mock.calls.length, 0);
       // Single updateSession for the skipped-turn append; attentionLevel not touched.
       assert.equal(mockUpdateSession.mock.calls.length, 1);
-      const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+      const updates = mockUpdateSession.mock.calls[0][1];
       assert.equal(updates.attentionLevel, undefined);
       const last = updates.messages![updates.messages!.length - 1];
       const lastAssistant = last as { skipped?: true; disengaged?: true };
@@ -2979,7 +2980,7 @@ describe("executeAndDeliver — requesterId on the turn's assistant message", ()
       deps,
     });
 
-    const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+    const updates = mockUpdateSession.mock.calls[0][1];
     const last = updates.messages![updates.messages!.length - 1];
     assert.equal(last.role === "assistant" && last.requesterId, "U001");
   });
@@ -3053,7 +3054,7 @@ describe("executeAndDeliver — connection record on the turn's assistant messag
       deps,
     });
 
-    const updates = mockUpdateSession.mock.calls[0][1] as Partial<SessionContext>;
+    const updates = mockUpdateSession.mock.calls[0][1];
     const last = updates.messages![updates.messages!.length - 1];
     assert.deepEqual(last.role === "assistant" && last.connections, RECORD);
   });
@@ -3076,6 +3077,86 @@ describe("executeAndDeliver — connection record on the turn's assistant messag
     });
 
     assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].connections, RECORD);
+  });
+});
+
+describe("executeAndDeliver — context usage on the turn's assistant message", () => {
+  const USAGE: TurnContextUsage = {
+    totalTokens: 12_000,
+    maxTokens: 200_000,
+    categories: [{ name: "System prompt", tokens: 3_000 }],
+    toolCalls: [{ name: "Read", callTokens: 40, resultTokens: 900 }],
+  };
+
+  it("stamps the report on an answered turn", async () => {
+    mockAskClaude.mockImplementation(async () => ({
+      success: true,
+      answer: "test answer",
+      contextUsage: USAGE,
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].contextUsage, USAGE);
+  });
+
+  it("omits the report when the response has none", async () => {
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.equal("contextUsage" in mockAppendAssistantMessage.mock.calls[0][1], false);
+  });
+
+  it("stamps the report on a skipped turn", async () => {
+    mockAskClaude.mockImplementationOnce(async () => ({
+      success: true,
+      skipped: true,
+      answer: "",
+      contextUsage: USAGE,
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    const updates = mockUpdateSession.mock.calls[0][1];
+    const last = updates.messages![updates.messages!.length - 1];
+    assert.deepEqual(last.role === "assistant" && last.contextUsage, USAGE);
+  });
+
+  it("stamps the report on a failed turn", async () => {
+    mockAskClaude.mockImplementation(async () => ({
+      success: false,
+      answer: "",
+      error: "boom",
+      conversationTrace: [],
+      contextUsage: USAGE,
+    }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo(),
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    assert.deepEqual(mockAppendAssistantMessage.mock.calls[0][1].contextUsage, USAGE);
   });
 });
 

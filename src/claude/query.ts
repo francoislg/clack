@@ -42,6 +42,7 @@ import { isWorkerBashGuard } from "../changes/workerBashGuard.js";
 import { logger } from "../logger.js";
 import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
 import { getSecureDirSync } from "../secureDir.js";
+import { withTimeout } from "../errors.js";
 import { getClaudeConfigDir, getDataDir } from "../config.js";
 import { isResumeMissingError } from "./messageParser.js";
 import { createPushableAsyncIterable, type PushableAsyncIterable } from "./pushableIterable.js";
@@ -264,18 +265,11 @@ async function attachMcpServers(
 
 /** Rejects with a "claim refused" error when `work` takes longer than `CLAIM_TIMEOUT_MS`. */
 async function withinClaimTimeout<T>(work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`claim refused: not settled within ${CLAIM_TIMEOUT_MS} ms`)),
-      CLAIM_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withTimeout(
+    work,
+    CLAIM_TIMEOUT_MS,
+    `claim refused: not settled within ${CLAIM_TIMEOUT_MS} ms`,
+  );
 }
 
 /** The per-session half of a run's options, given when a spare is claimed. */
@@ -301,6 +295,8 @@ export function clackQuery(
     options: Omit<SandboxedOptions, "persistSession" | "resume" | "continue">;
     /** What the run's file tools may open in Clack's data directory; `defaultDataAccess()` when absent. */
     dataAccess?: DataAccess;
+    /** Called with the SDK `Query` right after it is created, before any message is yielded. */
+    onQuery?: (query: Query) => void;
   },
   deps: QueryDeps = defaultQueryDeps,
 ): AsyncIterable<SDKMessage> {
@@ -317,6 +313,7 @@ export function clackQuery(
       stderr: (data) => stderrLog.write(data),
     },
   });
+  params.onQuery?.(stream);
   return flushAfter(stream, stderrLog.flush);
 }
 

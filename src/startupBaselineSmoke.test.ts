@@ -1,12 +1,18 @@
 import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  Query,
+  SDKControlGetContextUsageResponse,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import {
   runBaselineSmoke,
   defaultBaselineSmokeDeps,
   type BaselineSmokeDeps,
 } from "./startupBaselineSmoke.js";
 import type { clackQuery } from "./claude/query.js";
+import type { captureContextUsage, formatBaselineContextLine } from "./claude/contextUsage.js";
+import { stub } from "./testStubs.js";
 import type { Config } from "./config.js";
 
 // ---------------------------------------------------------------------------
@@ -26,6 +32,20 @@ function asyncIterableOf(items: object[]): AsyncIterable<SDKMessage> {
     },
   };
 }
+
+type ClackQueryParams = Parameters<typeof clackQuery>[0];
+
+/** The fake `clackQuery` reply: hands `query` to `onQuery`, then streams `items`. */
+function answer(
+  params: ClackQueryParams,
+  items: object[],
+  query: Query = stub<Query>({}),
+): AsyncIterable<SDKMessage> {
+  params.onQuery?.(query);
+  return asyncIterableOf(items);
+}
+
+const REPORT = stub<SDKControlGetContextUsageResponse>({ totalTokens: 1234 });
 
 interface LogCall {
   level: "info" | "warn";
@@ -87,6 +107,10 @@ function makeDeps(
     prepareSkillsSession: defaultBaselineSmokeDeps.prepareSkillsSession,
     ensureSystemDownloadsDir: vi.fn(async () => "/downloads/_system"),
     runSandboxChecks: vi.fn<BaselineSmokeDeps["runSandboxChecks"]>(async () => undefined),
+    captureContextUsage: vi.fn<typeof captureContextUsage>(async () => REPORT),
+    formatBaselineContextLine: vi.fn<typeof formatBaselineContextLine>(
+      (tier) => `baseline.context role=${tier}`,
+    ),
     logger: makeLogger(calls),
   };
 }
@@ -151,46 +175,46 @@ describe("runBaselineSmoke", () => {
   });
 
   it("logs a single summary line with all roles when queries succeed", async () => {
-    const tokensPerCall = [12000, 24000, 36000];
+    const tokensPerCall = [12000, 24000, 36000, 48000];
     let callIdx = 0;
-    mockQuery.mockImplementation(() => {
+    mockQuery.mockImplementation((params) => {
       const t = tokensPerCall[callIdx++];
-      return asyncIterableOf([fakeAssistantMessage(t)]);
+      return answer(params, [fakeAssistantMessage(t)]);
     });
 
     const calls: LogCall[] = [];
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, makeDeps(mockQuery, calls));
 
-    assert.equal(mockQuery.mock.calls.length, 3);
-    const infos = calls.filter((c) => c.level === "info");
-    assert.equal(infos.length, 1);
-    assert.match(
-      infos[0].message,
-      /Current tokens usage per role: user: 12000, dev: 24000, admin: 36000/,
+    assert.equal(mockQuery.mock.calls.length, 4);
+    const summaries = calls.filter((c) => c.message.startsWith("Current tokens usage per role"));
+    assert.equal(summaries.length, 1);
+    assert.equal(
+      summaries[0].message,
+      "Current tokens usage per role: user: 12000, dev: 24000, admin: 36000, owner: 48000",
     );
     assert.equal(calls.filter((c) => c.level === "warn").length, 0);
   });
 
   it("marks a role as error in the summary and warns when its stream yields nothing", async () => {
     let callIdx = 0;
-    mockQuery.mockImplementation(() => {
+    mockQuery.mockImplementation((params) => {
       callIdx++;
       if (callIdx === 2) {
-        return asyncIterableOf([]);
+        return answer(params, []);
       }
-      return asyncIterableOf([fakeAssistantMessage(10000 * callIdx)]);
+      return answer(params, [fakeAssistantMessage(10000 * callIdx)]);
     });
 
     const calls: LogCall[] = [];
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, makeDeps(mockQuery, calls));
 
-    assert.equal(mockQuery.mock.calls.length, 3);
-    const infos = calls.filter((c) => c.level === "info");
+    assert.equal(mockQuery.mock.calls.length, 4);
+    const summaries = calls.filter((c) => c.message.startsWith("Current tokens usage per role"));
     const warns = calls.filter((c) => c.level === "warn");
-    assert.equal(infos.length, 1);
-    assert.match(
-      infos[0].message,
-      /Current tokens usage per role: user: 10000, dev: error, admin: 30000/,
+    assert.equal(summaries.length, 1);
+    assert.equal(
+      summaries[0].message,
+      "Current tokens usage per role: user: 10000, dev: error, admin: 30000, owner: 40000",
     );
     assert.equal(warns.length, 1);
     assert.match(warns[0].message, /baseline\.tokens\.failed role=dev/);
@@ -213,7 +237,7 @@ describe("runBaselineSmoke", () => {
   });
 
   it("resolves the session-less downloads placeholder before handing servers onward", async () => {
-    mockQuery.mockImplementation(() => asyncIterableOf([fakeAssistantMessage(1000)]));
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
     const ensureSystemDownloadsDir = vi.fn<BaselineSmokeDeps["ensureSystemDownloadsDir"]>(
       async () => "/downloads/_system",
     );
@@ -233,7 +257,7 @@ describe("runBaselineSmoke", () => {
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
 
     assert.equal(ensureSystemDownloadsDir.mock.calls.length, 1);
-    assert.equal(mockQuery.mock.calls.length, 3);
+    assert.equal(mockQuery.mock.calls.length, 4);
     const github = mockQuery.mock.calls[0]![0].options?.mcpServers?.github;
     assert.ok(github && "command" in github);
     assert.equal(github.env?.OUT, "/downloads/_system");
@@ -244,17 +268,15 @@ describe("runBaselineSmoke", () => {
     mockQuery.mockImplementation((params) => {
       const sp = params.options?.systemPrompt;
       prompts.push(typeof sp === "string" ? sp : "");
-      return asyncIterableOf([fakeAssistantMessage(1000)]);
+      return answer(params, [fakeAssistantMessage(1000)]);
     });
 
     const calls: LogCall[] = [];
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, makeDeps(mockQuery, calls));
 
-    assert.equal(prompts.length, 3);
-    // Three role chains → three different cascade outputs.
-    assert.notEqual(prompts[0], prompts[1]);
-    assert.notEqual(prompts[1], prompts[2]);
-    assert.notEqual(prompts[0], prompts[2]);
+    assert.equal(prompts.length, 4);
+    // Four role chains → four different cascade outputs.
+    assert.equal(new Set(prompts).size, 4);
   });
 
   it("aborts and logs when a role's stream hangs past the timeout", async () => {
@@ -284,11 +306,12 @@ describe("runBaselineSmoke", () => {
     await vi.advanceTimersByTimeAsync(30);
     await vi.advanceTimersByTimeAsync(30);
     await vi.advanceTimersByTimeAsync(30);
+    await vi.advanceTimersByTimeAsync(30);
     await smoke;
 
-    assert.equal(mockQuery.mock.calls.length, 3);
+    assert.equal(mockQuery.mock.calls.length, 4);
     const warns = calls.filter((c) => c.level === "warn");
-    assert.equal(warns.length, 3);
+    assert.equal(warns.length, 4);
     for (const w of warns) {
       assert.match(w.message, /baseline\.tokens\.failed/);
     }
@@ -296,12 +319,12 @@ describe("runBaselineSmoke", () => {
     assert.equal(infos.length, 1);
     assert.match(
       infos[0].message,
-      /Current tokens usage per role: user: error, dev: error, admin: error/,
+      /Current tokens usage per role: user: error, dev: error, admin: error, owner: error/,
     );
   });
 
   it("runs the sandbox checks before measuring", async () => {
-    mockQuery.mockImplementation(() => asyncIterableOf([fakeAssistantMessage(1000)]));
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
     const calls: LogCall[] = [];
     const deps = makeDeps(mockQuery, calls);
     const runChecks = vi.mocked(deps.runSandboxChecks);
@@ -315,17 +338,86 @@ describe("runBaselineSmoke", () => {
   });
 
   it("still measures when the sandbox checks reject", async () => {
-    mockQuery.mockImplementation(() => asyncIterableOf([fakeAssistantMessage(1000)]));
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
     const calls: LogCall[] = [];
     const deps = makeDeps(mockQuery, calls);
     vi.mocked(deps.runSandboxChecks).mockRejectedValue(new Error("boom"));
 
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
 
-    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(mockQuery).toHaveBeenCalledTimes(4);
     expect(calls).toContainEqual({
       level: "warn",
       message: "sandbox.check.failed stage=unexpected error=boom",
     });
+  });
+
+  it("requests each role's context report with the Query handed to onQuery, before the abort", async () => {
+    const queries = [stub<Query>({}), stub<Query>({}), stub<Query>({}), stub<Query>({})];
+    const abortedAtCapture: boolean[] = [];
+    let callIdx = 0;
+    mockQuery.mockImplementation((params) =>
+      answer(params, [fakeAssistantMessage(1000)], queries[callIdx++]),
+    );
+    const calls: LogCall[] = [];
+    const deps = makeDeps(mockQuery, calls);
+    const capture = vi.mocked(deps.captureContextUsage);
+    capture.mockImplementation(async () => {
+      const signal = mockQuery.mock.lastCall?.[0].options.abortController?.signal;
+      abortedAtCapture.push(signal?.aborted ?? true);
+      return REPORT;
+    });
+
+    await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
+
+    expect(capture.mock.calls.map(([query]) => query)).toEqual(queries);
+    capture.mock.calls.forEach(([query], i) => expect(query).toBe(queries[i]));
+    expect(capture.mock.calls.map(([, label]) => label)).toEqual([
+      "role=user",
+      "role=dev",
+      "role=admin",
+      "role=owner",
+    ]);
+    expect(abortedAtCapture).toEqual([false, false, false, false]);
+  });
+
+  it("logs formatBaselineContextLine's line for each role", async () => {
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
+    const calls: LogCall[] = [];
+    const deps = makeDeps(mockQuery, calls);
+
+    await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
+
+    expect(vi.mocked(deps.formatBaselineContextLine).mock.calls).toEqual([
+      ["user", REPORT],
+      ["dev", REPORT],
+      ["admin", REPORT],
+      ["owner", REPORT],
+    ]);
+    expect(calls.filter((c) => c.level === "info").map((c) => c.message)).toEqual([
+      "baseline.context role=user",
+      "baseline.context role=dev",
+      "baseline.context role=admin",
+      "baseline.context role=owner",
+      "Current tokens usage per role: user: 1000, dev: 1000, admin: 1000, owner: 1000",
+    ]);
+    expect(calls.filter((c) => c.level === "warn")).toEqual([]);
+  });
+
+  it("logs nothing more when a role's report is unavailable and keeps the token summary", async () => {
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
+    const calls: LogCall[] = [];
+    const deps = makeDeps(mockQuery, calls);
+    vi.mocked(deps.captureContextUsage).mockResolvedValueOnce(undefined);
+
+    await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
+
+    expect(calls.filter((c) => c.message.startsWith("baseline.context.failed"))).toEqual([]);
+    expect(calls.filter((c) => c.level === "warn")).toEqual([]);
+    expect(calls).toContainEqual({
+      level: "info",
+      message: "Current tokens usage per role: user: 1000, dev: 1000, admin: 1000, owner: 1000",
+    });
+    expect(deps.formatBaselineContextLine).toHaveBeenCalledTimes(3);
   });
 });

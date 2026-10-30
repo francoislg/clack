@@ -1,5 +1,6 @@
-import { type McpServerConfig, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { type McpServerConfig, type Query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { clackSession, type SandboxedOptions, type WarmSpare } from "./query.js";
+import { captureContextUsage, projectContextUsage, type TurnContextUsage } from "./contextUsage.js";
 import { queryDataAccess } from "../agentSandbox/credentialGuard.js";
 import { spareKey, warmPool } from "./warmPool.js";
 import { isInteractiveTrigger } from "./builtinTopics.js";
@@ -112,6 +113,8 @@ export interface ClaudeResponse {
   stagedIntents?: Record<string, StagedIntent>;
   /** Tool call history from this query */
   toolCallHistory?: ToolCallRecord[];
+  /** The CLI's context usage report captured at the turn's successful result. */
+  contextUsage?: TurnContextUsage;
 }
 
 export interface AskClaudeOptions {
@@ -715,6 +718,7 @@ export async function askClaude(
   };
   const spare = claimWarmSpare(session, conversation, runOptions, options?.noRequester);
 
+  let liveQuery: Query | undefined;
   const run = clackSession({
     prompt: userPrompt,
     ...(fallbackPrompt !== undefined && { fallbackPrompt }),
@@ -739,6 +743,7 @@ export async function askClaude(
       }
     },
     onQuery: (query) => {
+      liveQuery = query;
       // Bind the Query's setMcpServers so the manager (and by extension
       // `attach_integration`) can call it mid-session for NEW attachments.
       // Resume-time re-attach is handled at session-start — persisted
@@ -826,6 +831,7 @@ export async function askClaude(
     );
     try {
       let answer = "";
+      let contextUsage: TurnContextUsage | undefined;
 
       for await (const message of run.messages) {
         const parsed = await parser.process(message);
@@ -853,6 +859,11 @@ export async function askClaude(
                 logger.warn(`Failed to persist session usage: ${errorMessage(err)}`),
               );
             }
+            // Read the report before the break, which closes the Query.
+            const report = liveQuery
+              ? await captureContextUsage(liveQuery, `session ${session.sessionId}`)
+              : undefined;
+            if (report) contextUsage = projectContextUsage(report);
             break;
           }
           // Defensive: if a "No conversation found" error ever reaches here, the
@@ -896,6 +907,7 @@ export async function askClaude(
           error: limitError,
           platformLimit,
           conversationTrace,
+          ...(contextUsage && { contextUsage }),
           toolCallHistory: optionalHistory(streamToolHistory),
         });
         return;
@@ -915,7 +927,7 @@ export async function askClaude(
         streamToolHistory,
       );
       await awaitPrivateSessionIdSave();
-      run.settle(successResponse);
+      run.settle({ ...successResponse, ...(contextUsage && { contextUsage }) });
     } catch (error) {
       const stderrOutput = stderrLines.join("");
       const response = handleQueryError(

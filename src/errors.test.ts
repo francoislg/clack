@@ -1,6 +1,37 @@
-import { describe, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
-import { errorMessage } from "./errors.js";
+import { errorMessage, withTimeout } from "./errors.js";
+
+describe("withTimeout", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("resolves with the work's value and clears the timer", async () => {
+    await expect(withTimeout(Promise.resolve(42), 1000, "too slow")).resolves.toBe(42);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rejects with the message once the timeout passes", async () => {
+    const settled = withTimeout(new Promise<number>(() => undefined), 1000, "too slow").catch(
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(settled).resolves.toEqual(new Error("too slow"));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("propagates the work's own rejection", async () => {
+    await expect(withTimeout(Promise.reject(new Error("boom")), 1000, "too slow")).rejects.toThrow(
+      "boom",
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe("errorMessage", () => {
   it("returns message from Error objects", () => {

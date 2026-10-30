@@ -16,9 +16,10 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("Never compute or adjust a timestamp yourself");
   });
 
-  it("instructs a scoped usage-only query via find_recent_interactions", () => {
+  it("instructs a scoped usage + context query via find_recent_interactions", () => {
     expect(prompt).toContain("find_recent_interactions");
-    expect(prompt).toContain('include: ["usage"]');
+    expect(prompt).toContain('include: ["usage", "context"]');
+    expect(prompt).toContain("Read `totalUsage` and `contextUsage` from the result");
     expect(prompt).toContain('trigger_type: "scheduled"');
     // Explains WHY usage-only is safe (bounded result) so the instruction isn't lost on reword.
     expect(prompt).toContain("keeps the result small");
@@ -47,6 +48,23 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("📒 Ledger:");
     expect(prompt.indexOf("📒 Ledger:")).toBeLessThan(prompt.indexOf("🧮 Spend:"));
     expect(prompt).toContain("read_activity's `ledger` object");
+  });
+
+  it("adds a verbatim context line, omitted when there is no context data or the call failed", () => {
+    expect(prompt).toContain("🧱 Context: <contextUsage.summary>");
+    expect(prompt).toContain("copy `contextUsage.summary` verbatim");
+    expect(prompt).toContain(
+      "Omit this line when `contextUsage.sessions` is 0 or the find_recent_interactions call failed.",
+    );
+  });
+
+  it("orders the closing lines ledger → context → spend", () => {
+    const ledger = prompt.indexOf("📒 Ledger:");
+    const context = prompt.indexOf("🧱 Context:");
+    const spend = prompt.indexOf("🧮 Spend:");
+    expect(ledger).toBeGreaterThan(-1);
+    expect(ledger).toBeLessThan(context);
+    expect(context).toBeLessThan(spend);
   });
 
   it("lists expired units, collapsing them by reason past 10, and never lists closed ones", () => {

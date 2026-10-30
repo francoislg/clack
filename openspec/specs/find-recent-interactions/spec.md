@@ -131,7 +131,7 @@ The system SHALL accept an optional `since` parameter on `find_recent_interactio
 
 ### Requirement: Result projection via include sections
 
-The system SHALL accept an optional `include` parameter on `find_recent_interactions` — an array whose values are drawn from `"entries"` and `"usage"`, defaulting to `["entries"]`. An empty or absent `include` SHALL be treated as `["entries"]` so the tool never returns a contentless object. The tool SHALL return a single object containing exactly the requested sections and no others.
+The system SHALL accept an optional `include` parameter on `find_recent_interactions` — an array whose values are drawn from `"entries"`, `"usage"` and `"context"`, defaulting to `["entries"]`. An empty or absent `include` SHALL be treated as `["entries"]` so the tool never returns a contentless object. The tool SHALL return a single object containing exactly the requested sections and no others.
 
 #### Scenario: Entries section is paginated and filtered
 
@@ -219,3 +219,17 @@ When `"usage"` is in `include`, the tool SHALL return a `totalUsage` object summ
 
 - **WHEN** `cacheReadTokens` is `0`
 - **THEN** `summary` omits the `(<cacheReadTokens> cached)` part
+
+### Requirement: Context aggregate section
+
+When `"context"` is in `include`, the tool SHALL return a `contextUsage` object: the session context aggregate (see `session-context-usage`) over every session that matches ALL active filters, independent of `limit`/`offset`. It SHALL be present even when no session matched, with `sessions: 0`. Building it SHALL NOT load or return entry payloads.
+
+#### Scenario: Context-only projection
+
+- **WHEN** Claude calls `find_recent_interactions` with `include: ["context"]`
+- **THEN** the result is an object containing `contextUsage` and no `entries` or `totalUsage`
+
+#### Scenario: Window-scoped context aggregate
+
+- **WHEN** Claude calls `find_recent_interactions` with `since` and `include: ["usage", "context"]`
+- **THEN** both `totalUsage` and `contextUsage` cover only the in-window sessions

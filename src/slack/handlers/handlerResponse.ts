@@ -582,6 +582,18 @@ async function handleCancellation(ctx: DeliveryContext, handle: ClaudeRunHandle)
   await retractQueuedAcks(ctx, handle);
 }
 
+/** Copy the turn's pre-analysis, requester, connection decisions and context usage onto `message`. */
+function applyTurnMetadata(
+  message: SessionAssistantMessage,
+  ctx: DeliveryContext,
+  response: ClaudeResponse,
+): void {
+  if (ctx.preAnalysis) message.preAnalysis = ctx.preAnalysis;
+  if (ctx.requesterId) message.requesterId = ctx.requesterId;
+  if (ctx.connections) message.connections = ctx.connections;
+  if (response.contextUsage) message.contextUsage = response.contextUsage;
+}
+
 /**
  * Handle a skipped response: remove the streamer message so no trace remains, and retract the
  * queued-followup acks added for messages queued onto this run. Skips session persistence and
@@ -610,9 +622,7 @@ async function handleSkip(
     if (response.toolCallHistory && response.toolCallHistory.length > 0) {
       skippedMessage.toolCalls = response.toolCallHistory;
     }
-    if (ctx.preAnalysis) skippedMessage.preAnalysis = ctx.preAnalysis;
-    if (ctx.requesterId) skippedMessage.requesterId = ctx.requesterId;
-    if (ctx.connections) skippedMessage.connections = ctx.connections;
+    applyTurnMetadata(skippedMessage, ctx, response);
     const existing = ctx.session.messages ?? [];
     const updates: Partial<SessionContext> = {
       messages: [...existing, skippedMessage],
@@ -748,9 +758,7 @@ async function handleError(ctx: DeliveryContext, response: ClaudeResponse): Prom
     if (response.toolCallHistory && response.toolCallHistory.length > 0) {
       errorAssistantMessage.toolCalls = response.toolCallHistory;
     }
-    if (ctx.preAnalysis) errorAssistantMessage.preAnalysis = ctx.preAnalysis;
-    if (ctx.requesterId) errorAssistantMessage.requesterId = ctx.requesterId;
-    if (ctx.connections) errorAssistantMessage.connections = ctx.connections;
+    applyTurnMetadata(errorAssistantMessage, ctx, response);
     await append(ctx.session.sessionId, errorAssistantMessage);
   } catch (err) {
     logger.error("Failed to append error turn to conversation log:", err);
@@ -927,9 +935,7 @@ async function persistResponseState(
     assistantMessage.toolCalls = response.toolCallHistory;
   }
   if (response.postedTopLevel) assistantMessage.postedTopLevel = true;
-  if (ctx.preAnalysis) assistantMessage.preAnalysis = ctx.preAnalysis;
-  if (ctx.requesterId) assistantMessage.requesterId = ctx.requesterId;
-  if (ctx.connections) assistantMessage.connections = ctx.connections;
+  applyTurnMetadata(assistantMessage, ctx, response);
   const append = ctx.deps.appendAssistantMessage ?? appendAssistantMessage;
   await append(session.sessionId, assistantMessage);
 
