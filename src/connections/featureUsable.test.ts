@@ -18,7 +18,8 @@ function makeFeature(): RegisteredFeature {
     key: "workspace",
     label: "Acme workspace",
     scopes: ["read"],
-    defaultWhere: "anywhere",
+    defaultWhere: ["dm", "group", "channel"],
+    defaultMinRole: "member",
   };
 }
 

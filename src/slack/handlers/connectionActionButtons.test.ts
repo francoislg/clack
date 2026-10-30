@@ -107,6 +107,46 @@ describe("connection action buttons", () => {
     expect(args.respond).not.toHaveBeenCalled();
   });
 
+  describe("an action staged by a scheduled run", () => {
+    const SCHEDULED: PendingAction = {
+      ...ACTION,
+      requesterId: "U_CREATOR",
+      conversation: "dm",
+      channelId: "D_CREATOR",
+      threadTs: undefined,
+    };
+
+    beforeEach(() => {
+      deps.getPendingAction.mockReturnValue(SCHEDULED);
+      deps.claimPendingAction.mockReturnValue(SCHEDULED);
+    });
+
+    it("runs as the creator's DM turn when the creator confirms", async () => {
+      await click("connection_action_confirm", "U_CREATOR");
+
+      expect(deps.isFeatureUsable).toHaveBeenCalledWith("acme:docs", "U_CREATOR");
+      expect(deps.withCallContext).toHaveBeenCalledWith(
+        {
+          requesterId: "U_CREATOR",
+          conversation: "dm",
+          pluginName: "acme",
+          feature: "acme:docs",
+          thread: { channelId: "D_CREATOR" },
+        },
+        expect.any(Function),
+      );
+      expect(executor).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays pending when someone else clicks", async () => {
+      await click("connection_action_confirm", "U2");
+
+      expect(executor).not.toHaveBeenCalled();
+      expect(deps.claimPendingAction).not.toHaveBeenCalled();
+      expect(deps.removePendingAction).not.toHaveBeenCalled();
+    });
+  });
+
   it("runs nothing when the grant is no longer usable", async () => {
     deps.isFeatureUsable.mockResolvedValue(false);
     const args = await click("connection_action_confirm");

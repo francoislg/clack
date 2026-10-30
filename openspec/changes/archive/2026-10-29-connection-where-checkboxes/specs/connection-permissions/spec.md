@@ -1,0 +1,115 @@
+## MODIFIED Requirements
+
+### Requirement: Built-in Where permission
+Every registered connection feature SHALL have a Where permission whose value is a set of places drawn from `dm` (DMs with Clack), `group` (group DMs), `channel` (channels and their threads) and `scheduled` (scheduled jobs). `dm` SHALL always be in the set. Its default SHALL be the feature's declared default Where list, or `dm`, `group` and `channel`. A turn SHALL be allowed when its conversation kind is in the set; a turn of kind `none` is not, except a scheduled run.
+
+#### Scenario: Scheduled run
+- **WHEN** a scheduled run uses a feature
+- **THEN** it is evaluated against the `scheduled` place instead of its conversation kind (see "Scheduled runs use the creator's grant")
+
+#### Scenario: Feature without a declared default
+- **WHEN** a plugin registers a feature without a default Where list and no admin has set its Where value
+- **THEN** the feature's Where permission allows DMs, group DMs and channels, and not scheduled jobs
+
+#### Scenario: Plugin default
+- **WHEN** a plugin registers `calendar-edit` with default Where `["dm"]` and no admin has set its Where value
+- **THEN** the feature's Where permission allows only DMs with Clack
+
+#### Scenario: Channels without group DMs
+- **WHEN** a feature's Where value is `dm` and `channel`
+- **THEN** a user mentioning Clack in a channel thread can use the feature, and a user addressing Clack in a group DM cannot
+
+#### Scenario: DMs cannot be removed
+- **WHEN** a stored or declared Where value omits `dm`
+- **THEN** `dm` is still allowed
+
+#### Scenario: Old string value
+- **WHEN** the stored Where value is a single string such as `"private"`
+- **THEN** it does not fit the type, a warning is logged, and the feature's default applies
+
+### Requirement: Effective permission values
+A permission's effective value SHALL be the value an admin stored for it, or its default when none is stored. A stored value that does not fit the permission's type SHALL be ignored with a logged warning, and the default SHALL apply, without deleting the stored entry.
+
+#### Scenario: No stored value
+- **WHEN** no admin ever set a permission
+- **THEN** its default applies, and a later change of the plugin's default takes effect
+
+#### Scenario: Stored value no longer valid
+- **WHEN** a stored Minimum role value names a role that does not exist
+- **THEN** the default applies and a warning is logged
+
+### Requirement: Admin Manage permissions modal
+In the Home Tab's Connected accounts section, an admin or owner SHALL see a Manage permissions button for each provider that has features. Its modal SHALL list each feature with its Where permission (DMs shown as always allowed, and checkboxes for Group DMs, Channels and Scheduled jobs) and its Minimum role, each preset to its stored value, or to "use default" naming the default.
+
+#### Scenario: Member views the Home Tab
+- **WHEN** a member or dev opens the Home Tab
+- **THEN** no Manage permissions button is shown
+
+#### Scenario: Admin opens the modal
+- **WHEN** an admin clicks Manage permissions for Google
+- **THEN** the modal lists every registered Google feature (Docs, Calendar, Calendar edit, Gmail), each with its Where checkboxes and its Minimum role
+
+#### Scenario: Custom Where with no box ticked
+- **WHEN** an admin chooses a custom Where value for a feature and ticks none of its checkboxes
+- **THEN** the stored value is DMs only
+
+### Requirement: Saving permission values
+Submitting the modal SHALL re-check that the submitter is admin or owner, validate each value against its permission's type, store chosen values with the submitter and time, and remove the stored value of every permission set to "use default". A saved value SHALL apply from the next turn, with no restart.
+
+#### Scenario: Non-admin submission
+- **WHEN** a submission arrives from a user who is no longer an admin
+- **THEN** nothing is stored and the modal shows an error
+
+#### Scenario: Invalid value submitted
+- **WHEN** a submission carries a Minimum role that is not a Clack role
+- **THEN** the modal shows an error on that permission and nothing from the submission is stored
+
+#### Scenario: Value takes effect
+- **WHEN** an admin sets Calendar edit's Where to DMs only and a user then mentions Clack in a channel
+- **THEN** that turn cannot use Calendar edit
+
+#### Scenario: Back to the default
+- **WHEN** an admin sets a permission to "use default"
+- **THEN** its stored value is removed and the plugin's default applies
+
+## ADDED Requirements
+
+### Requirement: Core permission catalog
+Connection permissions SHALL be a fixed core catalog applied to every registered feature: Where (see "Built-in Where permission") and Minimum role. Plugins SHALL NOT register permissions of their own; they set only each feature's defaults. A feature's turn SHALL be allowed only when every catalog permission allows it.
+
+#### Scenario: Every feature has both permissions
+- **WHEN** a plugin registers a feature with no defaults
+- **THEN** the feature has a Where permission and a Minimum role permission, with their built-in defaults
+
+#### Scenario: No plugin permission API
+- **WHEN** a plugin looks for a member that registers its own permission
+- **THEN** the SDK has none
+
+### Requirement: Minimum role permission
+Every registered feature SHALL have a Minimum role permission whose value is a Clack role (`member`, `dev`, `admin`, `owner`). It SHALL allow a turn only when the role of the user whose grant the turn would use meets it: the requester in a conversational turn, the job's creator in a scheduled run. Its default SHALL be the feature's declared default minimum role, or `member`.
+
+#### Scenario: Role below the minimum
+- **WHEN** a feature's Minimum role is `dev` and a member with a usable grant addresses Clack
+- **THEN** the feature is not usable for the turn, and its stub says it needs a higher role
+
+#### Scenario: Scheduled run of a member's job
+- **WHEN** a feature's Minimum role is `dev`, its Where includes Scheduled jobs, and a job created by a member fires
+- **THEN** the run cannot use the feature
+
+#### Scenario: Default minimum role
+- **WHEN** a plugin registers a feature without a default minimum role and no admin has set one
+- **THEN** every role can use the feature, subject to the other permission
+
+## REMOVED Requirements
+
+### Requirement: Plugin-declared permissions
+**Reason**: Plugins share one core catalog (Where, Minimum role) instead of declaring overlapping permissions of their own.
+**Migration**: Drop `sdk.registerConnectionPermission` calls; set `defaultWhere` and `defaultMinRole` on `registerConnectionFeature` instead. Stored values of removed permissions are ignored.
+
+### Requirement: Core-evaluated permission types
+**Reason**: The `conversation`, `role` and `channels` types existed only for plugin-declared permissions. Where and Minimum role are the catalog's only permissions, specified in their own requirements.
+**Migration**: A role restriction moves to the feature's Minimum role. A per-channel restriction has no replacement.
+
+### Requirement: Plugin-evaluated permission types
+**Reason**: `boolean` and `select` permissions with plugin evaluators are removed with plugin-declared permissions.
+**Migration**: A plugin that needs its own condition checks it inside its tool handler and returns an error result.

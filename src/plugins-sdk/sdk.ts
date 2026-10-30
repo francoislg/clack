@@ -63,20 +63,8 @@ import type { clackQuery as defaultClackQuery } from "../claude/query.js";
 import type { createFile, reservePath } from "../managedFiles/files.js";
 import type { readPluginSecret } from "../pluginSecrets.js";
 import type { ToolRedaction } from "../tools/types.js";
-import type { ConversationKind, WhereValue } from "../connections/gate.js";
-import type {
-  ConnectionPermissionSpec,
-  PermissionFacts,
-  PermissionVerdict,
-  PermissionEvaluator,
-} from "../connections/permissions.js";
-export type {
-  ConnectionPermissionSpec,
-  PermissionFacts,
-  PermissionVerdict,
-  PermissionEvaluator,
-  WhereValue,
-};
+import type { AssignableRole, ConversationKind, WherePlace } from "../connections/gate.js";
+export type { AssignableRole, WherePlace };
 import type {
   ConnectionActionResult,
   ConnectionFeatureSpec,
@@ -656,17 +644,12 @@ export interface ClackSdk {
   registerConnectionProvider(spec: ConnectionProviderSpec): RegistrationResult;
   /**
    * Declare a feature of a provider this plugin registered: a label and the scopes it needs.
-   * An optional `defaultWhere` (`dm`, `private`, `anywhere`) sets the default of the feature's
-   * built-in Where permission.
+   * An optional `defaultWhere`, a list of places (`dm`, `group`, `channel`, `scheduled`; `dm` is
+   * added when missing), sets the default of the feature's Where permission, and an optional
+   * `defaultMinRole` (`member`, `dev`, `admin`, `owner`) the default of its Minimum role
+   * permission. Admins set both from the Home Tab. An invalid value refuses the registration.
    */
   registerConnectionFeature(spec: ConnectionFeatureSpec): RegistrationResult;
-  /**
-   * Declare a permission on one or more of this plugin's connection features (stored as
-   * `<plugin>:<key>`). Admins set its value from the Home Tab; until then `default` applies.
-   * `conversation`, `role` and `channels` are evaluated by core; `boolean` and `select` by the
-   * plugin's synchronous `evaluate(value, facts)`, where a throw denies.
-   */
-  registerConnectionPermission(spec: ConnectionPermissionSpec): RegistrationResult;
   /**
    * Task-card labels for every `data/mcp.json` server whose `connection` is `<plugin>:<featureKey>`,
    * keyed under that server's name. Uses the tool-mapping file format with a required `default`;

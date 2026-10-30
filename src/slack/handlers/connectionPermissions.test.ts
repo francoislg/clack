@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { SectionBlock } from "@slack/types";
+import type { AnyBlock, InputBlock, SectionBlock } from "@slack/types";
 import type { RegisteredFeature, RegisteredProvider } from "../../connections/registry.js";
 import type { RegisteredPermission } from "../../connections/permissions.js";
 import type { getProvider, listFeatures } from "../../connections/registry.js";
@@ -18,7 +18,11 @@ import {
   type MockSlackApp,
 } from "../testBoltApp.js";
 import { ACTION_CONNECTIONS_PERMISSIONS } from "../homeTab.js";
-import { CALLBACK_CONNECTION_PERMISSIONS, USE_DEFAULT } from "../connectionPermissionsModal.js";
+import {
+  CALLBACK_CONNECTION_PERMISSIONS,
+  CUSTOM,
+  USE_DEFAULT,
+} from "../connectionPermissionsModal.js";
 import {
   registerConnectionPermissionHandlers,
   type ConnectionPermissionsDeps,
@@ -47,7 +51,8 @@ const features: RegisteredFeature[] = [
     key: "calendar",
     label: "Calendar",
     scopes: ["c"],
-    defaultWhere: "anywhere",
+    defaultWhere: ["dm", "group", "channel"],
+    defaultMinRole: "member",
   },
   {
     id: "google:calendar-edit",
@@ -56,31 +61,28 @@ const features: RegisteredFeature[] = [
     key: "calendar-edit",
     label: "Calendar edit",
     scopes: ["ce"],
-    defaultWhere: "private",
+    defaultWhere: ["dm"],
+    defaultMinRole: "dev",
   },
 ];
 
 function wherePermission(feature: RegisteredFeature): RegisteredPermission {
   return {
     id: `${feature.id}/where`,
-    builtIn: true,
-    ownerPlugin: "google",
     label: "Where it can be used",
-    featureIds: [feature.id],
     type: "conversation",
     defaultValue: feature.defaultWhere,
   };
 }
 
-const sharedRole: RegisteredPermission = {
-  id: "google:min-role",
-  builtIn: false,
-  ownerPlugin: "google",
-  label: "Minimum role",
-  featureIds: ["google:calendar", "google:calendar-edit"],
-  type: "role",
-  defaultValue: "member",
-};
+function minRolePermission(feature: RegisteredFeature): RegisteredPermission {
+  return {
+    id: `${feature.id}/minRole`,
+    label: "Minimum role",
+    type: "role",
+    defaultValue: feature.defaultMinRole,
+  };
+}
 
 let app: MockSlackApp;
 let deps: {
@@ -109,7 +111,7 @@ const OPENED_EMPTY = JSON.stringify({ provider: "google", opened: {} });
 
 const SUBMITTED_BLOCKS = [
   "perm:google:calendar/where",
-  "perm:google:min-role",
+  "perm:google:calendar/minRole",
   "perm:google:calendar-edit/where",
 ].map((blockId) => ({
   type: "input",
@@ -118,22 +120,50 @@ const SUBMITTED_BLOCKS = [
   element: { type: "static_select", action_id: "value" },
 }));
 
-function submitArgs(whereValue: string, blocks: typeof SUBMITTED_BLOCKS = SUBMITTED_BLOCKS) {
+function isInputBlock(block: AnyBlock): block is InputBlock {
+  return block.type === "input";
+}
+
+function plainOption(value: string) {
+  return { value, text: { type: "plain_text" as const, text: value } };
+}
+
+interface Submission {
+  where?: string;
+  ticked?: string[];
+  role?: string;
+  blocks?: typeof SUBMITTED_BLOCKS;
+}
+
+function submitArgs({ where, ticked = [], role, blocks = SUBMITTED_BLOCKS }: Submission) {
   return createViewSubmitArgs({
     callbackId: CALLBACK_CONNECTION_PERMISSIONS,
     privateMetadata: OPENED_EMPTY,
     userId: "U_ADMIN",
     blocks,
     values: {
-      "perm:google:calendar-edit/where": {
-        value: {
-          type: "static_select",
-          selected_option: { value: whereValue, text: { type: "plain_text", text: whereValue } },
-        },
-      },
+      ...(where === undefined
+        ? {}
+        : {
+            "perm:google:calendar-edit/where": {
+              value: { type: "radio_buttons", selected_option: plainOption(where) },
+            },
+            "permplaces:google:calendar-edit/where": {
+              value: { type: "checkboxes", selected_options: ticked.map(plainOption) },
+            },
+          }),
+      ...(role === undefined
+        ? {}
+        : {
+            "perm:google:calendar-edit/minRole": {
+              value: { type: "static_select", selected_option: plainOption(role) },
+            },
+          }),
     },
   });
 }
+
+const CUSTOM_DM_ONLY: Submission = { where: CUSTOM };
 
 beforeEach(() => {
   app = createSlackAppMock();
@@ -143,7 +173,7 @@ beforeEach(() => {
     listFeatures: vi.fn<typeof listFeatures>().mockReturnValue(features),
     permissionsForFeature: vi.fn<typeof permissionsForFeature>().mockImplementation((id) => {
       const feature = features.find((entry) => entry.id === id);
-      return feature ? [wherePermission(feature), sharedRole] : [];
+      return feature ? [wherePermission(feature), minRolePermission(feature)] : [];
     }),
     loadPermissionValues: vi.fn<typeof loadPermissionValues>().mockResolvedValue({}),
     savePermissionChanges: vi.fn<typeof savePermissionChanges>().mockResolvedValue(true),
@@ -188,8 +218,11 @@ describe("Manage permissions button", () => {
     );
     expect(blockIds).toEqual([
       "perm:google:calendar/where",
-      "perm:google:min-role",
+      "permplaces:google:calendar/where",
+      "perm:google:calendar/minRole",
       "perm:google:calendar-edit/where",
+      "permplaces:google:calendar-edit/where",
+      "perm:google:calendar-edit/minRole",
     ]);
     const sectionTexts = view.blocks
       .filter((block): block is SectionBlock => block.type === "section")
@@ -197,12 +230,54 @@ describe("Manage permissions button", () => {
     expect(sectionTexts).toContain("*Calendar*");
     expect(sectionTexts).toContain("*Calendar edit*");
   });
+
+  it("presets each permission from its stored value, or Use default from its default", async () => {
+    deps.loadPermissionValues.mockResolvedValue({
+      "google:calendar/where": { value: ["dm", "scheduled"] },
+      "google:calendar-edit/minRole": { value: "admin" },
+    });
+    const args = createBlockActionArgs({ value: "google" });
+
+    await actionHandler()(args);
+
+    const view = args.client.views.open.mock.calls[0]?.[0]?.view;
+    if (view?.type !== "modal") throw new Error("no modal opened");
+    const presets = Object.fromEntries(
+      view.blocks.flatMap((block: AnyBlock): [string, string | string[] | undefined][] => {
+        if (!isInputBlock(block)) return [];
+        const { element } = block;
+        const blockId = block.block_id ?? "";
+        if (element.type === "radio_buttons" || element.type === "static_select") {
+          return [[blockId, element.initial_option?.value]];
+        }
+        if (element.type === "checkboxes") {
+          return [[blockId, (element.initial_options ?? []).map((entry) => entry.value ?? "")]];
+        }
+        return [];
+      }),
+    );
+    expect(presets).toEqual({
+      "perm:google:calendar/where": CUSTOM,
+      "permplaces:google:calendar/where": ["scheduled"],
+      "perm:google:calendar/minRole": USE_DEFAULT,
+      "perm:google:calendar-edit/where": USE_DEFAULT,
+      "permplaces:google:calendar-edit/where": [],
+      "perm:google:calendar-edit/minRole": "admin",
+    });
+    expect(JSON.parse(view.private_metadata ?? "")).toEqual({
+      provider: "google",
+      opened: {
+        "google:calendar/where": ["dm", "scheduled"],
+        "google:calendar-edit/minRole": "admin",
+      },
+    });
+  });
 });
 
 describe("permissions modal submission", () => {
   it("refuses a non-admin and stores nothing", async () => {
     deps.isAdmin.mockResolvedValue(false);
-    const args = submitArgs("dm");
+    const args = submitArgs(CUSTOM_DM_ONLY);
 
     await viewHandler()(args);
 
@@ -213,20 +288,58 @@ describe("permissions modal submission", () => {
     expect(deps.savePermissionChanges).not.toHaveBeenCalled();
   });
 
-  it("reports an invalid value and stores nothing", async () => {
-    const args = submitArgs("nowhere");
+  it("refuses an invalid Minimum role and stores nothing from the submission", async () => {
+    const args = submitArgs({ where: CUSTOM, ticked: ["channel"], role: "system" });
 
     await viewHandler()(args);
 
     expect(args.ack).toHaveBeenCalledWith({
       response_action: "errors",
-      errors: { "perm:google:calendar-edit/where": t("connections.permissions.invalid_value") },
+      errors: { "perm:google:calendar-edit/minRole": t("connections.permissions.invalid_value") },
     });
     expect(deps.savePermissionChanges).not.toHaveBeenCalled();
   });
 
+  it("stores DMs only for Custom with no box ticked", async () => {
+    const args = submitArgs(CUSTOM_DM_ONLY);
+
+    await viewHandler()(args);
+
+    expect(deps.savePermissionChanges).toHaveBeenCalledWith(
+      [{ id: "google:calendar-edit/where", value: ["dm"] }],
+      "U_ADMIN",
+    );
+  });
+
+  it("removes the stored entry when set back to Use default", async () => {
+    const args = createViewSubmitArgs({
+      callbackId: CALLBACK_CONNECTION_PERMISSIONS,
+      privateMetadata: JSON.stringify({
+        provider: "google",
+        opened: { "google:calendar-edit/where": ["dm", "group"] },
+      }),
+      userId: "U_ADMIN",
+      blocks: SUBMITTED_BLOCKS,
+      values: {
+        "perm:google:calendar-edit/where": {
+          value: { type: "radio_buttons", selected_option: plainOption(USE_DEFAULT) },
+        },
+        "permplaces:google:calendar-edit/where": {
+          value: { type: "checkboxes", selected_options: [plainOption("group")] },
+        },
+      },
+    });
+
+    await viewHandler()(args);
+
+    expect(deps.savePermissionChanges).toHaveBeenCalledWith(
+      [{ id: "google:calendar-edit/where", value: undefined }],
+      "U_ADMIN",
+    );
+  });
+
   it("acks without saving when nothing changed", async () => {
-    const args = submitArgs(USE_DEFAULT);
+    const args = submitArgs({ where: USE_DEFAULT, role: USE_DEFAULT });
 
     await viewHandler()(args);
 
@@ -235,12 +348,15 @@ describe("permissions modal submission", () => {
   });
 
   it("saves a changed value and refreshes the Home view", async () => {
-    const args = submitArgs("dm");
+    const args = submitArgs({ where: CUSTOM, ticked: ["scheduled", "group"], role: "admin" });
 
     await viewHandler()(args);
 
     expect(deps.savePermissionChanges).toHaveBeenCalledWith(
-      [{ id: "google:calendar-edit/where", value: "dm" }],
+      [
+        { id: "google:calendar-edit/where", value: ["dm", "group", "scheduled"] },
+        { id: "google:calendar-edit/minRole", value: "admin" },
+      ],
       "U_ADMIN",
     );
     expect(args.ack).toHaveBeenCalledWith();
@@ -249,7 +365,7 @@ describe("permissions modal submission", () => {
 
   it("reports a failed save", async () => {
     deps.savePermissionChanges.mockResolvedValue(false);
-    const args = submitArgs("dm");
+    const args = submitArgs(CUSTOM_DM_ONLY);
 
     await viewHandler()(args);
 
@@ -263,7 +379,7 @@ describe("permissions modal submission", () => {
   it("reports a save that throws and logs the error", async () => {
     const error = vi.spyOn(logger, "error").mockImplementation(() => {});
     deps.savePermissionChanges.mockRejectedValue(new Error("disk gone"));
-    const args = submitArgs("dm");
+    const args = submitArgs(CUSTOM_DM_ONLY);
 
     await viewHandler()(args);
 
@@ -279,7 +395,7 @@ describe("permissions modal submission", () => {
   it("reports a failed read of the stored values and saves nothing", async () => {
     const error = vi.spyOn(logger, "error").mockImplementation(() => {});
     deps.loadPermissionValues.mockRejectedValue(new Error("unreadable"));
-    const args = submitArgs("dm");
+    const args = submitArgs(CUSTOM_DM_ONLY);
 
     await viewHandler()(args);
 
@@ -295,7 +411,7 @@ describe("permissions modal submission", () => {
   it("attaches a failure to the submitted view's first input, whatever the registry now holds", async () => {
     deps.listFeatures.mockReturnValue([]);
     deps.isAdmin.mockResolvedValue(false);
-    const args = submitArgs("dm");
+    const args = submitArgs(CUSTOM_DM_ONLY);
 
     await viewHandler()(args);
 
@@ -307,7 +423,7 @@ describe("permissions modal submission", () => {
 
   it("acks plainly when the submitted view has no input to attach a failure to", async () => {
     deps.isAdmin.mockResolvedValue(false);
-    const args = submitArgs("dm", []);
+    const args = submitArgs({ ...CUSTOM_DM_ONLY, blocks: [] });
 
     await viewHandler()(args);
 
@@ -323,7 +439,8 @@ describe("permissions modal submission", () => {
       key: "docs",
       label: "Docs",
       scopes: ["d"],
-      defaultWhere: "private",
+      defaultWhere: ["dm"],
+      defaultMinRole: "member",
     };
     const withDocs = [docs, ...features];
     deps.listFeatures.mockReturnValue(withDocs);
@@ -332,23 +449,22 @@ describe("permissions modal submission", () => {
       return feature ? [wherePermission(feature)] : [];
     });
     // Another admin stored a Docs value after this modal opened with it unset.
-    deps.loadPermissionValues.mockResolvedValue({ "google:docs/where": { value: "anywhere" } });
+    deps.loadPermissionValues.mockResolvedValue({
+      "google:docs/where": { value: ["dm", "group", "channel"] },
+    });
     const args = createViewSubmitArgs({
       callbackId: CALLBACK_CONNECTION_PERMISSIONS,
       privateMetadata: OPENED_EMPTY,
       userId: "U_ADMIN",
       values: {
         "perm:google:docs/where": {
-          value: {
-            type: "static_select",
-            selected_option: { value: USE_DEFAULT, text: { type: "plain_text", text: "Default" } },
-          },
+          value: { type: "radio_buttons", selected_option: plainOption(USE_DEFAULT) },
         },
         "perm:google:calendar/where": {
-          value: {
-            type: "static_select",
-            selected_option: { value: "dm", text: { type: "plain_text", text: "dm" } },
-          },
+          value: { type: "radio_buttons", selected_option: plainOption(CUSTOM) },
+        },
+        "permplaces:google:calendar/where": {
+          value: { type: "checkboxes", selected_options: [] },
         },
       },
     });
@@ -356,7 +472,7 @@ describe("permissions modal submission", () => {
     await viewHandler()(args);
 
     expect(deps.savePermissionChanges).toHaveBeenCalledWith(
-      [{ id: "google:calendar/where", value: "dm" }],
+      [{ id: "google:calendar/where", value: ["dm"] }],
       "U_ADMIN",
     );
     expect(args.ack).toHaveBeenCalledWith();

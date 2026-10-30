@@ -845,6 +845,8 @@ describe("buildClackTools — connection-gated plugin tools", () => {
   const DOCS = { provider: "google", feature: "google:docs" };
   const DM_ACCESS: TurnConnectionAccess = {
     requesterId: "U1",
+    connectionUserId: "U1",
+    scheduled: false,
     conversation: "dm",
     addressed: true,
     usableFeatures: new Set(["google:docs"]),
@@ -996,6 +998,35 @@ describe("buildClackTools — connection-gated plugin tools", () => {
     expect(lookupCallContext(seen[0])).toBeUndefined();
   });
 
+  it("names a scheduled run's creator, with conversation none, in its tool context", async () => {
+    vi.mocked(pluginToolTurnVerdict).mockReturnValue({ kind: "register" });
+    const entries: unknown[] = [];
+    const searchDrive = tool("search_drive", "search", { q: z.string() }, async (_args, extra) => {
+      entries.push(lookupCallContext(extra));
+      return { content: [{ type: "text" as const, text: "ok" }] };
+    });
+    const plugin = stubPlugin("google", [searchDrive]);
+    plugin.tools = plugin.tools.map((t) => ({ ...t, requiresConnection: DOCS }));
+    setLoadedPlugins({ results: [plugin] });
+    const scheduledAccess: TurnConnectionAccess = {
+      ...DM_ACCESS,
+      requesterId: "U2",
+      connectionUserId: "UCREATOR",
+      conversation: "none",
+      addressed: false,
+      scheduled: true,
+    };
+
+    buildClackTools(makeQueryCtx({ connectionAccess: scheduledAccess }));
+    const wrapped = defaultServerTools("google").find((t) => t.name === "search_drive");
+    assert.ok(wrapped);
+    await wrapped.handler({ q: "x" }, {});
+
+    expect(entries).toEqual([
+      expect.objectContaining({ requesterId: "UCREATOR", conversation: "none", scheduled: true }),
+    ]);
+  });
+
   it("gives a turn without connection access no requester and no conversation", async () => {
     const seen: unknown[] = [];
     const ping = tool("ping", "ping", { q: z.string() }, async (_args, extra) => {
@@ -1026,7 +1057,8 @@ describe("buildClackTools — connection-gated plugin tools", () => {
       key: "gmail",
       label: "Gmail",
       scopes: ["gmail.readonly"],
-      defaultWhere: "anywhere",
+      defaultWhere: ["dm", "group", "channel"],
+      defaultMinRole: "member",
     };
 
     beforeEach(() => {
@@ -1115,6 +1147,8 @@ describe("buildClackTools — shareable connection tools", () => {
   function accessWith(overrides: Partial<TurnConnectionAccess>): TurnConnectionAccess {
     return {
       requesterId: "U1",
+      connectionUserId: "U1",
+      scheduled: false,
       conversation: "dm",
       addressed: true,
       usableFeatures: new Set(),
@@ -1216,6 +1250,32 @@ describe("buildClackTools — shareable connection tools", () => {
           grantedAt: "t",
         }),
       ).toBe(true);
+    });
+
+    it("records a scheduled run's resource with the job's creator as grantor", async () => {
+      buildClackTools(
+        makeQueryCtx({
+          connectionAccess: accessWith({
+            requesterId: "U2",
+            connectionUserId: "UCREATOR",
+            conversation: "none",
+            addressed: false,
+            scheduled: true,
+            usableFeatures: new Set(["google:docs"]),
+          }),
+        }),
+      );
+
+      await serverTool("read_doc").handler({ doc: "doc1" }, {});
+
+      expect(seenContexts).toEqual([
+        expect.objectContaining({ requesterId: "UCREATOR", conversation: "none", scheduled: true }),
+      ]);
+      expect(recordSessionAccessGrant).toHaveBeenCalledWith(
+        "sess-1",
+        expect.objectContaining({ id: "doc1", grantedBy: "UCREATOR" }),
+        { replaceGrantor: expect.any(Function) },
+      );
     });
 
     it("records nothing for an error result", async () => {
@@ -1409,7 +1469,11 @@ describe("buildClackTools — shareable connection tools", () => {
 
       const result = buildClackTools(
         makeQueryCtx({
-          connectionAccess: accessWith({ requesterId: null, sharedResources: SHARED }),
+          connectionAccess: accessWith({
+            requesterId: null,
+            connectionUserId: null,
+            sharedResources: SHARED,
+          }),
         }),
       );
 
@@ -2049,7 +2113,7 @@ describe("buildClackTools — core tool groups", () => {
       deliveryControl,
       mcpManager: manager,
       skillsManager: new SkillsManager(new Map(), {}),
-      connectionAccess: { ...NO_CONNECTION_ACCESS, requesterId: "U1" },
+      connectionAccess: { ...NO_CONNECTION_ACCESS, requesterId: "U1", connectionUserId: "U1" },
       session: {
         sessionId: "sess-1",
         channelId: "C1",

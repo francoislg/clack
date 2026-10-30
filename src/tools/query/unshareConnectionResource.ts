@@ -32,7 +32,7 @@ function describeGrants(grants: readonly ConnectionGrant[]): string {
 
 /** Whether the turn's requester granted at least one connection resource in this session. */
 export function shouldRegisterUnshareTool(ctx: QueryToolContext): boolean {
-  const requesterId = ctx.connectionAccess?.requesterId ?? null;
+  const requesterId = ctx.connectionAccess?.connectionUserId ?? null;
   if (requesterId === null) return false;
   return connectionGrants(ctx).some((grant) => grant.grantedBy === requesterId);
 }
@@ -99,7 +99,7 @@ export function createUnshareConnectionResourceTool(
   deps: UnshareConnectionResourceDeps = defaultDeps,
 ) {
   const requesterGrants = connectionGrants(ctx).filter(
-    (grant) => grant.grantedBy === ctx.connectionAccess?.requesterId,
+    (grant) => grant.grantedBy === ctx.connectionAccess?.connectionUserId,
   );
   return tool(
     "unshare_connection_resource",
@@ -110,7 +110,7 @@ export function createUnshareConnectionResourceTool(
         .describe("The resource to stop sharing: its link or id, as you gave it when it was read"),
     },
     async (args) => {
-      const requesterId = ctx.connectionAccess?.requesterId ?? null;
+      const requesterId = ctx.connectionAccess?.connectionUserId ?? null;
       if (requesterId === null) {
         return errorResult("This turn has no requesting user, so nothing can be unshared.");
       }

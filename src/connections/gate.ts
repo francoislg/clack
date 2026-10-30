@@ -4,12 +4,27 @@ import type { ConnectionGrant } from "./store.js";
 export type ConversationKind = "dm" | "group" | "channel" | "none";
 
 /**
- * Where a connection feature can be used: `dm` = DMs with Clack only, `private` = DMs and
- * group DMs, `anywhere` = DMs, group DMs and channels.
+ * The places a connection feature can be used: `dm` = DMs with Clack, `group` = group DMs,
+ * `channel` = channels and their threads, `scheduled` = scheduled jobs.
  */
-export const WHERE_VALUES = ["dm", "private", "anywhere"] as const;
-export const whereValueZod = z.enum(WHERE_VALUES);
-export type WhereValue = z.infer<typeof whereValueZod>;
+export const WHERE_VALUES = ["dm", "group", "channel", "scheduled"] as const;
+export type WherePlace = (typeof WHERE_VALUES)[number];
+
+/**
+ * A Where value: a list of places. `dm` is always in it; the parsed list is deduped and in
+ * `WHERE_VALUES` order.
+ */
+export const whereValueZod = z
+  .array(z.enum(WHERE_VALUES))
+  .transform((places): WherePlace[] =>
+    WHERE_VALUES.filter((place) => place === "dm" || places.includes(place)),
+  );
+export type WhereValue = z.output<typeof whereValueZod>;
+
+/** The Clack roles a Minimum role permission can name. */
+export const ASSIGNABLE_ROLES = ["member", "dev", "admin", "owner"] as const;
+export const assignableRoleZod = z.enum(ASSIGNABLE_ROLES);
+export type AssignableRole = z.infer<typeof assignableRoleZod>;
 
 /**
  * Why a feature is or isn't usable for a turn. `not_permitted` when a permission on the feature

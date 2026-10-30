@@ -321,9 +321,9 @@ export async function buildQuerySetup(
   ]);
   const conversation = selectConversation(
     session,
-    connectionAccess.requesterId,
+    connectionAccess.connectionUserId,
     connectionAccess.usableFeatures.size > 0,
-    connectionAccess.addressed,
+    connectionAccess.addressed || connectionAccess.scheduled,
   );
 
   const skillsManager = prepareSkillsSession(

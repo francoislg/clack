@@ -64,6 +64,26 @@ export function canToggleShared(job: CronJob, viewer: Viewer): boolean {
   return false;
 }
 
+/**
+ * True when the viewer may run the job now: they can edit it, and the job is not restricted to
+ * its creator (`creatorOnlyRun`) unless they are that creator. Admins get no exception.
+ */
+export function canRunNow(job: CronJob, viewer: Viewer): boolean {
+  if (!canEdit(job, viewer)) return false;
+  if (job.creatorOnlyRun === true && job.createdBy !== null && job.createdBy !== viewer.userId) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True when the viewer may set or clear the job's creatorOnlyRun flag: only the job's creator.
+ * A job without a creator (plugin-managed or system) never carries the flag.
+ */
+export function canToggleCreatorOnly(job: CronJob, viewer: Viewer): boolean {
+  return job.createdBy !== null && job.createdBy === viewer.userId;
+}
+
 export interface ScheduleRebind {
   /** True when the edit makes the viewer the job's owner. */
   rebind: boolean;

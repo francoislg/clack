@@ -56,6 +56,7 @@ function callHandler(
     attached_topics?: string[];
     enabled?: boolean;
     editable_by_anyone?: boolean;
+    creator_only_run?: boolean;
     channel?: string;
   },
 ) {
@@ -75,6 +76,7 @@ function callHandler(
       attached_topics: args.attached_topics,
       enabled: args.enabled,
       editable_by_anyone: args.editable_by_anyone,
+      creator_only_run: args.creator_only_run,
     },
     { sessionId: "test" },
   );
@@ -657,6 +659,96 @@ describe("update_scheduled_message tool — skipConditions", () => {
     const unchanged = await getJob(job.id);
     assert.equal(unchanged?.prompt, "Summarize PRs");
   });
+  describe("creator_only_run", () => {
+    async function seedCreatorJob(overrides: Partial<Parameters<typeof createJob>[0]> = {}) {
+      return createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C456",
+        prompt: "Summarize PRs",
+        createdBy: "U123",
+        timezone: "UTC",
+        ...overrides,
+      });
+    }
+
+    it("lets the creator turn the switch on and off", async () => {
+      const job = await seedCreatorJob();
+      const tool = createUpdateScheduledMessageTool(buildCtx({ role: "member" }));
+
+      const on = await callHandler(tool, { id: job.id, creator_only_run: true });
+      expect(parseToolResult(on).creatorOnlyRun).toBe(true);
+      expect((await getJob(job.id))?.creatorOnlyRun).toBe(true);
+
+      const off = await callHandler(tool, { id: job.id, creator_only_run: false });
+      expect(parseToolResult(off).creatorOnlyRun).toBe(false);
+      expect((await getJob(job.id))?.creatorOnlyRun).toBeUndefined();
+    });
+
+    it("refuses an admin who is not the creator", async () => {
+      const job = await seedCreatorJob();
+      const tool = createUpdateScheduledMessageTool(buildCtx({ userId: "U_ADMIN", role: "admin" }));
+
+      const result = await callHandler(tool, { id: job.id, creator_only_run: true });
+
+      expect(result.isError).toBe(true);
+      expect(parseToolResult(result).error).toBe(
+        "Only the creator (<@U123>) can change who may run this schedule now.",
+      );
+      expect((await getJob(job.id))?.creatorOnlyRun).toBeUndefined();
+    });
+
+    it("refuses a shared-job editor, changing nothing else", async () => {
+      const job = await seedCreatorJob({ editableByAnyone: true, creatorOnlyRun: true });
+      const tool = createUpdateScheduledMessageTool(
+        buildCtx({ userId: "U_STRANGER", role: "member" }),
+      );
+
+      const result = await callHandler(tool, {
+        id: job.id,
+        creator_only_run: false,
+        name: "Renamed",
+      });
+
+      expect(result.isError).toBe(true);
+      const unchanged = await getJob(job.id);
+      expect([unchanged?.creatorOnlyRun, unchanged?.name]).toEqual([true, undefined]);
+    });
+
+    it("refuses the switch on a job without a creator", async () => {
+      const job = await createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C456",
+        prompt: "Trivia",
+        createdBy: null,
+        systemActor: "plugin:trivia",
+        pluginManaged: true,
+        specKey: "daily:question",
+        plugin: "trivia",
+        timezone: "UTC",
+      });
+      const tool = createUpdateScheduledMessageTool(buildCtx({ userId: "U_ADMIN", role: "admin" }));
+
+      const result = await callHandler(tool, { id: job.id, creator_only_run: true });
+
+      expect(result.isError).toBe(true);
+      expect(parseToolResult(result).error).toMatch(/only to schedules with a creator/);
+      expect((await getJob(job.id))?.creatorOnlyRun).toBeUndefined();
+    });
+
+    it("keeps the switch on when an edit makes someone else the creator", async () => {
+      const job = await seedCreatorJob({ editableByAnyone: true, creatorOnlyRun: true });
+      const tool = createUpdateScheduledMessageTool(
+        buildCtx({ userId: "U_STRANGER", role: "member", slackClient: createSlackClientMock() }),
+      );
+
+      const result = await callHandler(tool, { id: job.id, prompt: "New prompt" });
+
+      expect(parseToolResult(result).ownershipTransferredFrom).toBe("U123");
+      const updated = await getJob(job.id);
+      expect([updated?.createdBy, updated?.creatorOnlyRun]).toEqual(["U_STRANGER", true]);
+    });
+  });
+
   describe("ownership re-bind on content edits", () => {
     async function seedOwnedJob(overrides: Partial<Parameters<typeof createJob>[0]> = {}) {
       return createJob({

@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1494,6 +1494,74 @@ describe("cronJobs", () => {
       const loaded = await getJob("ownerrole01");
       assert.ok(loaded);
       assert.equal(loaded.role, undefined);
+    });
+  });
+
+  describe("creatorOnlyRun", () => {
+    const base = {
+      name: "Job",
+      cronExpression: "0 9 * * *",
+      channel: "C123",
+      prompt: "p",
+      createdBy: "U456",
+      timezone: "UTC",
+    };
+
+    async function persistedJob(): Promise<Record<string, unknown>> {
+      const raw = await readFile(resolve(tempDir, "data", "state", "cron-jobs.json"), "utf-8");
+      const parsed: PersistedCronJobsFile = JSON.parse(raw);
+      return parsed.jobs[0];
+    }
+
+    it("persists creatorOnlyRun when created with true", async () => {
+      const job = await createJob({ ...base, creatorOnlyRun: true });
+      clearCronJobsCache();
+      expect((await getJob(job.id))?.creatorOnlyRun).toBe(true);
+    });
+
+    it("omits creatorOnlyRun from JSON when created with false or without it", async () => {
+      await createJob({ ...base, creatorOnlyRun: false });
+      expect("creatorOnlyRun" in (await persistedJob())).toBe(false);
+    });
+
+    it("updateJob sets and clears the flag", async () => {
+      const job = await createJob(base);
+      expect((await updateJob(job.id, { creatorOnlyRun: true }))?.creatorOnlyRun).toBe(true);
+      expect((await updateJob(job.id, { creatorOnlyRun: false }))?.creatorOnlyRun).toBeUndefined();
+      expect("creatorOnlyRun" in (await persistedJob())).toBe(false);
+    });
+
+    it("updateJob without the flag keeps it", async () => {
+      const job = await createJob({ ...base, creatorOnlyRun: true });
+      expect((await updateJob(job.id, { createdBy: "U789" }))?.creatorOnlyRun).toBe(true);
+    });
+
+    it("loads an on-disk job with a false or non-boolean value as absent", async () => {
+      const job = {
+        cronExpression: "0 9 * * *",
+        channel: "C1",
+        prompt: "p",
+        createdBy: "U1",
+        createdAt: new Date().toISOString(),
+        enabled: true,
+        timezone: "UTC",
+      };
+      const onDisk = {
+        jobs: [
+          { ...job, id: "creatoronly1", creatorOnlyRun: false },
+          { ...job, id: "creatoronly2", creatorOnlyRun: "yes" },
+          { ...job, id: "creatoronly3" },
+        ],
+      };
+      await writeFile(
+        join(tempDir, "data", "state", "cron-jobs.json"),
+        JSON.stringify(onDisk, null, 2),
+      );
+      clearCronJobsCache();
+      const loaded = await Promise.all(
+        ["creatoronly1", "creatoronly2", "creatoronly3"].map(getJob),
+      );
+      expect(loaded.map((j) => j?.creatorOnlyRun)).toEqual([undefined, undefined, undefined]);
     });
   });
 

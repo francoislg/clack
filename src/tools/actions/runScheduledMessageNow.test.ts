@@ -352,6 +352,81 @@ describe("runScheduledMessageNow tool", () => {
     assert.equal(deps.runJobNow.mock.calls.length, 1);
   });
 
+  describe("creatorOnlyRun", () => {
+    async function creatorOnlyJob(extra: { editableByAnyone?: boolean } = {}) {
+      return createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C1",
+        prompt: "Summarize PRs",
+        createdBy: "UOTHER",
+        timezone: "UTC",
+        creatorOnlyRun: true,
+        ...extra,
+      });
+    }
+
+    it("refuses an admin, naming only the creator, and fires nothing", async () => {
+      const job = await creatorOnlyJob();
+      const { deps } = makeDeps();
+      const tool = createRunScheduledMessageNowTool(buildCtx({ role: "admin" }), deps);
+      const result = await call(tool, { id: job.id, asOf: undefined, replaceResponseTs: "1.1" });
+
+      expect(result.isError).toBe(true);
+      expect(parseToolResult(result).error).toBe("Only <@UOTHER> can run this scheduled message.");
+      expect(deps.runJobNow).not.toHaveBeenCalled();
+      expect(deps.resolveRunNowGrant).not.toHaveBeenCalled();
+      expect(deps.chatDelete).not.toHaveBeenCalled();
+    });
+
+    it("refuses a shared-job editor", async () => {
+      const job = await creatorOnlyJob({ editableByAnyone: true });
+      const { deps } = makeDeps();
+      const tool = createRunScheduledMessageNowTool(
+        buildCtx({ userId: "USTRANGER", role: "member" }),
+        deps,
+      );
+      const result = await call(tool, {
+        id: job.id,
+        asOf: undefined,
+        replaceResponseTs: undefined,
+      });
+
+      expect(parseToolResult(result).error).toBe("Only <@UOTHER> can run this scheduled message.");
+      expect(deps.runJobNow).not.toHaveBeenCalled();
+    });
+
+    it("keeps the editor message for someone who can't edit the job", async () => {
+      const job = await creatorOnlyJob();
+      const { deps } = makeDeps();
+      const tool = createRunScheduledMessageNowTool(buildCtx({ role: "dev" }), deps);
+      const result = await call(tool, {
+        id: job.id,
+        asOf: undefined,
+        replaceResponseTs: undefined,
+      });
+
+      expect(textAt(result, 0)).toMatch(/Only the job's.*can run it/);
+      expect(deps.runJobNow).not.toHaveBeenCalled();
+    });
+
+    it("lets the creator run it", async () => {
+      const job = await creatorOnlyJob();
+      const { deps } = makeDeps();
+      const tool = createRunScheduledMessageNowTool(
+        buildCtx({ userId: "UOTHER", role: "member" }),
+        deps,
+      );
+      const result = await call(tool, {
+        id: job.id,
+        asOf: undefined,
+        replaceResponseTs: undefined,
+      });
+
+      expect(parseToolResult(result).ok).toBe(true);
+      expect(deps.runJobNow).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("returns error for non-existent job", async () => {
     const { deps } = makeDeps();
     const tool = createRunScheduledMessageNowTool(buildCtx(), deps);

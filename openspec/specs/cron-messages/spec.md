@@ -291,8 +291,16 @@ The system SHALL provide a `run_scheduled_message_now` tool that fires an existi
 
 - **GIVEN** a dynamic cron job `J` created by some user `Other`
 - **WHEN** an admin user `A` invokes `run_scheduled_message_now` with `{ id: J.id }`
+- **AND** `J` does not have `creatorOnlyRun: true`
 - **THEN** the tool SHALL accept the call
 - **AND** the run executes as `A`, subject to `A`'s access to the job's channel
+
+#### Scenario: Permission — creator-only job
+
+- **GIVEN** a dynamic cron job `J` created by user `Other` with `creatorOnlyRun: true`
+- **WHEN** any user other than `Other`, an admin included, invokes `run_scheduled_message_now` with `{ id: J.id }`
+- **THEN** the tool SHALL return an error saying only `Other` can run it
+- **AND** no run SHALL be fired
 
 #### Scenario: Permission — non-admin non-creator is rejected
 
@@ -1148,7 +1156,7 @@ When anyone other than a job's `createdBy` changes its prompt or target channel 
 
 ### Requirement: Home Tab job actions check permissions
 
-Every Home Tab job action SHALL apply its MCP twin's check server-side before acting: opening the edit modal `canViewFull`; the edit-modal submission, the enable/disable toggle and run-now `canViewFull` and `canEdit`; delete `canDelete`. A refused action changes nothing and tells the user.
+Every Home Tab job action SHALL apply its MCP twin's check server-side before acting: opening the edit modal `canViewFull`; the edit-modal submission and the enable/disable toggle `canViewFull` and `canEdit`; run-now `canViewFull` and `canRunNow` (`canEdit`, refused to anyone but the creator when `creatorOnlyRun` is on); delete `canDelete`. A refused action changes nothing and tells the user.
 
 #### Scenario: Shared-job editor tries to delete
 
@@ -1170,7 +1178,62 @@ Every Home Tab job action SHALL apply its MCP twin's check server-side before ac
 - **WHEN** a non-admin who is not the creator of a non-shared job submits the Home Tab run-now action for it
 - **THEN** no run is fired and the user gets an ephemeral refusal
 
+#### Scenario: Run-now click on a creator-only job
+
+- **WHEN** anyone other than the creator, an admin included, submits the Home Tab run-now action for a job with `creatorOnlyRun: true`
+- **THEN** no run is fired and the user gets an ephemeral refusal
+
 #### Scenario: Stale edit submission by an unauthorized user
 
 - **WHEN** a non-admin who is not the creator of a non-shared job submits its edit modal
 - **THEN** the job is unchanged and the modal shows an error
+
+### Requirement: Creator-only run switch
+A job with a creator MAY carry `creatorOnlyRun: true` (absent means `false`, serialized only when `true`, loaded with or without it). While it is `true`, run-now by anyone other than `createdBy` SHALL be refused, admins included, through `run_scheduled_message_now` and the Home Tab alike. Scheduled fires, edits, enabling and disabling SHALL be unaffected. The switch SHALL be set or cleared only by the job's creator.
+
+#### Scenario: Creator turns the switch on
+- **WHEN** user A creates a job with `creator_only_run: true`, or later passes it to `update_scheduled_message` on A's own job
+- **THEN** the persisted job carries `creatorOnlyRun: true`
+
+#### Scenario: Another user runs the job now
+- **WHEN** user B, an admin or anyone on a shared job, invokes run-now on A's job whose switch is on
+- **THEN** the tool returns an error saying only A can run it, and no run is fired
+
+#### Scenario: Home Tab run-now by another user
+- **WHEN** user B clicks Run now on A's job whose switch is on
+- **THEN** no run is fired and B gets an ephemeral refusal
+
+#### Scenario: Shared job with the switch on
+- **WHEN** A's job has `editableByAnyone: true` and its switch on, and user B invokes run-now
+- **THEN** the run is refused, while B can still edit the job
+
+#### Scenario: Creator runs the job now
+- **WHEN** A invokes run-now on A's job whose switch is on
+- **THEN** the run fires
+
+#### Scenario: Scheduled fire
+- **WHEN** A's job whose switch is on reaches its schedule
+- **THEN** it fires as usual
+
+#### Scenario: Someone else changes the switch
+- **WHEN** an admin or a shared-job editor other than A passes `creator_only_run` to `update_scheduled_message`, or submits the edit modal with it changed
+- **THEN** the change is refused (tool: an error naming the creator requirement; modal: the checkbox is not shown to them and a stale submission leaves it unchanged)
+
+#### Scenario: Edit that changes the creator
+- **WHEN** user B rewrites the prompt of A's shared job whose switch is on, and becomes its creator
+- **THEN** the switch stays on and now restricts run-now to B
+
+#### Scenario: Job without a creator
+- **WHEN** `creator_only_run` is passed for a plugin-managed or system job
+- **THEN** the tool returns an error
+
+#### Scenario: Edit modal checkbox
+- **WHEN** the job's creator opens its Home Tab edit modal
+- **THEN** an "Only I can run it" checkbox reflects and updates `creatorOnlyRun` on save, with its label through `t()` in English and French
+
+### Requirement: Run-now uses the creator's connections
+A run-now of a job with a creator SHALL use connection features with the creator's grant, under the same rules as a scheduled fire, whoever runs it. The run's actor, role and Slack access grants SHALL follow the existing run-now rules.
+
+#### Scenario: Another user runs a job that uses a connection
+- **WHEN** user B runs user A's job now, and the job's feature allows Scheduled jobs
+- **THEN** the run's actor and Slack access are B's, and its connection tools and connection-bound servers act with A's grant

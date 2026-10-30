@@ -23,10 +23,14 @@ function docGrant(id: string, grantedBy: string): AccessGrant {
   };
 }
 
-function makeCtx(requesterId: string | null, accessGrants: AccessGrant[]): QueryToolContext {
+function makeCtx(
+  connectionUserId: string | null,
+  accessGrants: AccessGrant[],
+  requesterId: string | null = connectionUserId,
+): QueryToolContext {
   return stub<QueryToolContext>({
     session: { sessionId: "sess-1", accessGrants },
-    connectionAccess: stub<TurnConnectionAccess>({ requesterId }),
+    connectionAccess: stub<TurnConnectionAccess>({ requesterId, connectionUserId }),
   });
 }
 
@@ -129,6 +133,24 @@ describe("unshare_connection_resource", () => {
     );
   });
 
+  it("acts as the connection user, not the acting requester, on a scheduled run", async () => {
+    deps.removeSessionConnectionGrant.mockResolvedValue("removed");
+    const ctx = makeCtx("UGRANT", [docGrant("DOC1", "UGRANT")], "UCLICKER");
+
+    const result = await createUnshareConnectionResourceTool(ctx, deps).handler(
+      { resource: DOC_URL },
+      {},
+    );
+
+    expect(deps.removeSessionConnectionGrant).toHaveBeenCalledWith(
+      "sess-1",
+      "google:docs",
+      "DOC1",
+      "UGRANT",
+    );
+    expect(result.isError).toBeFalsy();
+  });
+
   it("errors when the turn has no requester", async () => {
     const ctx = makeCtx(null, [docGrant("DOC1", "UGRANT")]);
 
@@ -147,6 +169,15 @@ describe("unshare_connection_resource", () => {
 describe("shouldRegisterUnshareTool", () => {
   it("is true for the grantor of a connection resource", () => {
     expect(shouldRegisterUnshareTool(makeCtx("UGRANT", [docGrant("DOC1", "UGRANT")]))).toBe(true);
+  });
+
+  it("follows the connection user, not the acting requester", () => {
+    expect(
+      shouldRegisterUnshareTool(makeCtx("UGRANT", [docGrant("DOC1", "UGRANT")], "UCLICKER")),
+    ).toBe(true);
+    expect(
+      shouldRegisterUnshareTool(makeCtx("UCLICKER", [docGrant("DOC1", "UGRANT")], "UGRANT")),
+    ).toBe(false);
   });
 
   it("is false when the requester granted nothing", () => {

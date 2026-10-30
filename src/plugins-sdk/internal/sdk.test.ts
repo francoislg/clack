@@ -22,14 +22,11 @@ import {
   registerConnectionFeature,
   registerConnectionProvider,
   type ConnectionActionExecutor,
+  type ConnectionFeatureSpec,
   type ConnectionProviderSpec,
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
 import { stageConnectionAction } from "../../connections/pendingActions.js";
-import {
-  registerConnectionPermission,
-  type ConnectionPermissionSpec,
-} from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { logger } from "../../logger.js";
 
@@ -43,10 +40,6 @@ vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
 vi.mock("../../connections/pendingActions.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/pendingActions.js")>()),
   stageConnectionAction: vi.fn(),
-}));
-vi.mock("../../connections/permissions.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../connections/permissions.js")>()),
-  registerConnectionPermission: vi.fn(),
 }));
 vi.mock("../../slack/pluginRefKinds.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../slack/pluginRefKinds.js")>()),
@@ -426,26 +419,25 @@ describe("ClackSdk", () => {
       expect(featureResult).toEqual({ ok: false, error: "nope" });
     });
 
-    it("registers permissions under the plugin's own name", () => {
-      const spec: ConnectionPermissionSpec = {
-        key: "own-org",
-        label: "Own organization only",
-        features: ["docs"],
-        type: "boolean",
-        default: true,
-        evaluate: () => ({ allowed: true }),
-      };
-      vi.mocked(registerConnectionPermission).mockReturnValueOnce({ ok: true });
-      vi.mocked(registerConnectionPermission).mockReturnValueOnce({ ok: false, error: "nope" });
+    it("passes a feature's Where and Minimum role defaults through", () => {
+      vi.mocked(registerConnectionFeature).mockReturnValue({ ok: true });
       const { sdk } = makeSdk("google");
+      const feature: ConnectionFeatureSpec = {
+        provider: "google",
+        key: "calendar-edit",
+        label: "Calendar editing",
+        scopes: ["s"],
+        defaultWhere: ["dm", "scheduled"],
+        defaultMinRole: "dev",
+      };
 
-      const accepted = sdk.registerConnectionPermission(spec);
-      const refused = sdk.registerConnectionPermission(spec);
+      expect(sdk.registerConnectionFeature(feature)).toEqual({ ok: true });
+      expect(registerConnectionFeature).toHaveBeenCalledWith("google", feature);
+    });
 
-      expect(registerConnectionPermission).toHaveBeenNthCalledWith(1, "google", spec);
-      expect(registerConnectionPermission).toHaveBeenNthCalledWith(2, "google", spec);
-      expect(accepted).toEqual({ ok: true });
-      expect(refused).toEqual({ ok: false, error: "nope" });
+    it("has no member that registers a plugin's own permission", () => {
+      const { sdk } = makeSdk("google");
+      expect(Object.keys(sdk).filter((key) => /permission/i.test(key))).toEqual([]);
     });
 
     describe("registerConnectionToolMappings", () => {

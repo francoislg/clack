@@ -203,6 +203,12 @@ export interface CronJob {
    */
   editableByAnyone?: boolean;
   /**
+   * When true, only `createdBy` may run the job now (admins included in the refusal). Scheduled
+   * fires, edits, enabling and disabling are unaffected. Absence means false; set or cleared only
+   * by the creator.
+   */
+  creatorOnlyRun?: boolean;
+  /**
    * Recent execution history (most recent last). Capped by
    * `config.cron.maxRunHistory` (default 50); older entries are
    * dropped from the front when {@link updateJobRunStatus} records a new run.
@@ -325,6 +331,12 @@ const cronJobObjectZod = z.object({
   role: z.enum(PLUGIN_JOB_ROLES).optional().catch(undefined),
   jitterMinutes: z.number().optional(),
   editableByAnyone: z.boolean().optional(),
+  // Only `true` is meaningful; any other persisted value reads as absent.
+  creatorOnlyRun: z
+    .boolean()
+    .optional()
+    .catch(undefined)
+    .transform((value) => (value === true ? true : undefined)),
   runs: z.array(cronRunZod).optional(),
 });
 
@@ -560,6 +572,8 @@ export interface CreateCronJobParams {
   jitterMinutes?: number;
   /** When true, any user may edit/disable/run the job. See `CronJob.editableByAnyone`. */
   editableByAnyone?: boolean;
+  /** When true, only the creator may run the job now. See `CronJob.creatorOnlyRun`. */
+  creatorOnlyRun?: boolean;
 }
 
 /** Upper bound on `jitterMinutes`; a coarse safety cap (plugins must keep jitter below their cron gap). */
@@ -633,6 +647,7 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
       ? { jitterMinutes: params.jitterMinutes }
       : {}),
     ...(params.editableByAnyone ? { editableByAnyone: true } : {}),
+    ...(params.creatorOnlyRun ? { creatorOnlyRun: true } : {}),
   };
   jobs.push(job);
   await saveState({ jobs });
@@ -708,6 +723,8 @@ export interface UpdateCronJobParams {
   jitterMinutes?: number | null;
   /** Pass `true` to set; `false` or `null` to clear; undefined leaves the field unchanged. */
   editableByAnyone?: boolean | null;
+  /** Pass `true` to set; `false` or `null` to clear; undefined leaves the field unchanged. */
+  creatorOnlyRun?: boolean | null;
   /** Pass `true` to resume; `false` to pause; undefined leaves the field unchanged. */
   enabled?: boolean;
 }
@@ -775,6 +792,9 @@ export async function updateJob(
   }
   if (params.editableByAnyone !== undefined) {
     job.editableByAnyone = params.editableByAnyone === true ? true : undefined;
+  }
+  if (params.creatorOnlyRun !== undefined) {
+    job.creatorOnlyRun = params.creatorOnlyRun === true ? true : undefined;
   }
   if (params.enabled !== undefined) {
     job.enabled = params.enabled;

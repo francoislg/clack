@@ -25,7 +25,8 @@ import { isSlackAccessError } from "./slackErrors.js";
 import { isQuiescing } from "./shutdown.js";
 import { humanReadableSchedule } from "./cronFormatter.js";
 import { resolveJobActor, actorDmTarget, actorDisplay, type Actor } from "./actor.js";
-import { loadRoles, type UserRole } from "./roles.js";
+import { getRole, loadRoles, type UserRole } from "./roles.js";
+import type { ScheduledOwner } from "./tools/pluginConnectionGate.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
 import { slackGrant, type AccessGrant } from "./accessGrants.js";
@@ -480,6 +481,7 @@ export async function executeDynamicJob(
       : actor.kind === "system"
         ? { roleOverride: "system", noRequester: true }
         : {};
+  const scheduledOwner = await resolveScheduledOwner(job, actor, override);
   const response = await deps.processMessage({
     client,
     userId: effectiveUserId,
@@ -496,6 +498,7 @@ export async function executeDynamicJob(
     jobId: job.id,
     pluginManagedJob: job.pluginManaged === true,
     ...runAs,
+    ...(scheduledOwner && { scheduledOwner }),
     asOf,
     preAttachedTopics: job.attachedTopics,
     accessGrants: override ? override.accessGrants : job.accessGrants,
@@ -511,6 +514,20 @@ export async function executeDynamicJob(
   // the same value, so this still finds the right record.
   const session = await deps.findSessionByMessage(dispatchChannelId, messageTs, effectiveUserId);
   return { skipped: false, responseTs: session?.responseTs };
+}
+
+/**
+ * The job's creator with their current role, whose connection grant the run uses whoever
+ * started it. A plugin-managed or system job (`createdBy: null`) has none.
+ */
+async function resolveScheduledOwner(
+  job: CronJob,
+  actor: Actor,
+  override: { actor: RunNowActor } | undefined,
+): Promise<ScheduledOwner | undefined> {
+  if (job.createdBy === null || job.pluginManaged === true) return undefined;
+  if (!override && actor.kind === "user") return { userId: actor.userId, role: actor.role };
+  return { userId: job.createdBy, role: await getRole(job.createdBy) };
 }
 
 async function buildAdditionalSystemPrompt(job: CronJob, asOf?: Date): Promise<string> {

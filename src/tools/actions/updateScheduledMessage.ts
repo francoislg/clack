@@ -22,6 +22,7 @@ import {
   canEdit,
   isPrivateTarget,
   canToggleShared,
+  canToggleCreatorOnly,
   scheduleRebind,
 } from "../cronJobAccess.js";
 import type { Viewer } from "../cronJobAccess.js";
@@ -169,6 +170,14 @@ export function createUpdateScheduledMessageTool(
             "owner/admin only) or un-share it. Only the job's owner or an admin may change this. Omit " +
             "to leave unchanged.",
         ),
+      creator_only_run: z
+        .boolean()
+        .optional()
+        .describe(
+          "Restrict run-now to the job's creator (true): nobody else, admins included, can run it " +
+            "now; scheduled fires and edits are unaffected. Pass false to lift it. Only the job's " +
+            "creator may change this. Omit to leave unchanged.",
+        ),
     },
     async (args) => {
       const job = await getJob(args.id);
@@ -199,6 +208,19 @@ export function createUpdateScheduledMessageTool(
           const creatorTag = job.createdBy ? `<@${job.createdBy}>` : "the system";
           return errorResult(
             `Only the creator (${creatorTag}) or an admin can change the shared setting.`,
+          );
+        }
+      }
+
+      if (args.creator_only_run !== undefined) {
+        if (job.createdBy === null) {
+          return errorResult(
+            "creator_only_run applies only to schedules with a creator; this one is a system or plugin schedule.",
+          );
+        }
+        if (!canToggleCreatorOnly(job, viewer)) {
+          return errorResult(
+            `Only the creator (<@${job.createdBy}>) can change who may run this schedule now.`,
           );
         }
       }
@@ -308,6 +330,7 @@ export function createUpdateScheduledMessageTool(
           ...(args.editable_by_anyone !== undefined && {
             editableByAnyone: args.editable_by_anyone,
           }),
+          ...(args.creator_only_run !== undefined && { creatorOnlyRun: args.creator_only_run }),
         });
 
         if (!updated) {
@@ -323,6 +346,7 @@ export function createUpdateScheduledMessageTool(
           type: updated.prompt ? "dynamic" : "static",
           enabled: updated.enabled,
           editableByAnyone: updated.editableByAnyone ?? false,
+          creatorOnlyRun: updated.creatorOnlyRun ?? false,
           ...(rebind && {
             ownershipTransferredFrom: previousOwner,
             ownershipNote:

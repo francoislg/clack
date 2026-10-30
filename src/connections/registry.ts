@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { logger } from "../logger.js";
 import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
-import { whereValueZod, type WhereValue } from "./gate.js";
+import { assignableRoleZod, whereValueZod, type AssignableRole, type WhereValue } from "./gate.js";
 import type { TurnContext } from "../plugins-sdk/sdk.js";
 
 const KEY_PATTERN = /^[a-z0-9-]+$/;
@@ -107,10 +107,12 @@ export const connectionFeatureSpecZod = z.object({
   key: keyZod,
   label: z.string().min(1),
   scopes: z.array(z.string().min(1)).min(1),
+  /** Places of the feature's Where default; `dm` is added when missing. */
   defaultWhere: whereValueZod.optional(),
+  defaultMinRole: assignableRoleZod.optional(),
 });
 
-export type ConnectionFeatureSpec = z.infer<typeof connectionFeatureSpecZod>;
+export type ConnectionFeatureSpec = z.input<typeof connectionFeatureSpecZod>;
 
 export interface RegisteredProvider {
   ownerPlugin: string;
@@ -125,8 +127,10 @@ export interface RegisteredFeature {
   key: string;
   label: string;
   scopes: string[];
-  /** Default of the feature's built-in Where permission. */
+  /** Default of the feature's Where permission. */
   defaultWhere: WhereValue;
+  /** Default of the feature's Minimum role permission. */
+  defaultMinRole: AssignableRole;
 }
 
 export type RegistrationResult = { ok: true } | { ok: false; error: string };
@@ -135,6 +139,8 @@ export type RegistrationResult = { ok: true } | { ok: false; error: string };
 export function featureId(pluginName: string, key: string): string {
   return `${pluginName}:${key}`;
 }
+
+const DEFAULT_WHERE: readonly WhereValue[number][] = ["dm", "group", "channel"];
 
 const providers = new Map<string, RegisteredProvider>();
 const features = new Map<string, RegisteredFeature>();
@@ -170,7 +176,7 @@ export function registerConnectionProvider(
 
 export function registerConnectionFeature(
   pluginName: string,
-  spec: z.input<typeof connectionFeatureSpecZod>,
+  spec: ConnectionFeatureSpec,
 ): RegistrationResult {
   const parsed = connectionFeatureSpecZod.safeParse(spec);
   if (!parsed.success) {
@@ -180,7 +186,7 @@ export function registerConnectionFeature(
       zodErrorToResult(parsed.error, "feature").error,
     );
   }
-  const { provider, key, label, scopes, defaultWhere } = parsed.data;
+  const { provider, key, label, scopes, defaultWhere, defaultMinRole } = parsed.data;
   const owner = providers.get(provider);
   if (!owner) {
     return refuse(
@@ -204,7 +210,8 @@ export function registerConnectionFeature(
     key,
     label,
     scopes,
-    defaultWhere: defaultWhere ?? "anywhere",
+    defaultWhere: defaultWhere ?? [...DEFAULT_WHERE],
+    defaultMinRole: defaultMinRole ?? "member",
   });
   return { ok: true };
 }

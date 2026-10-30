@@ -81,6 +81,7 @@ interface CallArgs {
   jitterMinutes?: number;
   attached_topics?: string[];
   editable_by_anyone?: boolean;
+  creator_only_run?: boolean;
 }
 
 type CreateTool = ReturnType<typeof createCreateScheduledMessageTool>;
@@ -104,6 +105,7 @@ function callHandler(tool: CreateTool, args: CallArgs) {
       attentionLevel: undefined,
       attached_topics: undefined,
       editable_by_anyone: undefined,
+      creator_only_run: undefined,
       ...args,
     },
     { sessionId: "test" },
@@ -324,6 +326,7 @@ describe("createScheduledMessage tool", () => {
         attentionLevel: undefined,
         attached_topics: undefined,
         editable_by_anyone: undefined,
+        creator_only_run: undefined,
       },
       { sessionId: "test" },
     );
@@ -360,6 +363,7 @@ describe("createScheduledMessage tool", () => {
         attentionLevel: undefined,
         attached_topics: undefined,
         editable_by_anyone: undefined,
+        creator_only_run: undefined,
       },
       { sessionId: "test" },
     );
@@ -605,6 +609,27 @@ describe("createScheduledMessage tool", () => {
     const jobs = await getJobs();
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].editableByAnyone, true);
+  });
+
+  it("creates a job with creator_only_run: true", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    const result = await callHandler(tool, {
+      channel: "C456",
+      prompt: "Summarize PRs",
+      creator_only_run: true,
+    });
+
+    expect(parseToolResult(result).creatorOnlyRun).toBe(true);
+    const jobs = await getJobs();
+    expect(jobs.map((j) => [j.createdBy, j.creatorOnlyRun])).toEqual([["U123", true]]);
+  });
+
+  it("leaves creatorOnlyRun off when creator_only_run is not supplied", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    const result = await callHandler(tool, { channel: "C456", prompt: "Summarize PRs" });
+
+    expect(parseToolResult(result).creatorOnlyRun).toBeUndefined();
+    expect((await getJobs())[0].creatorOnlyRun).toBeUndefined();
   });
 
   it("omits editableByAnyone from result when not supplied", async () => {

@@ -9,14 +9,12 @@ import type {
   InputBlock,
   KnownBlock,
   ModalView,
-  MultiConversationsSelect,
-  PlainTextElement,
   PlainTextOption,
+  RadioButtons,
   StaticSelect,
 } from "@slack/types";
-import { WHERE_VALUES } from "../connections/gate.js";
+import { ASSIGNABLE_ROLES, WHERE_VALUES, type WherePlace } from "../connections/gate.js";
 import {
-  ASSIGNABLE_ROLES,
   permissionValueZod,
   type PermissionValue,
   type RegisteredPermission,
@@ -28,13 +26,13 @@ import type { StringKey } from "../i18n/strings/en.js";
 
 export const CALLBACK_CONNECTION_PERMISSIONS = "connection_permissions_submit";
 export const USE_DEFAULT = "__default__";
+export const CUSTOM = "__custom__";
 
 const VALUE_ACTION = "value";
 
 export interface PermissionRow {
   permission: RegisteredPermission;
   stored: unknown;
-  featureLabels: string[];
 }
 
 export interface FeatureSection {
@@ -42,11 +40,15 @@ export interface FeatureSection {
   rows: PermissionRow[];
 }
 
-const WHERE_KEYS = {
-  dm: "connections.permissions.where.dm",
-  private: "connections.permissions.where.private",
-  anywhere: "connections.permissions.where.anywhere",
-} as const satisfies Record<(typeof WHERE_VALUES)[number], StringKey>;
+const PLACE_KEYS = {
+  dm: "connections.permissions.place.dm",
+  group: "connections.permissions.place.group",
+  channel: "connections.permissions.place.channel",
+  scheduled: "connections.permissions.place.scheduled",
+} as const satisfies Record<WherePlace, StringKey>;
+
+/** The places an admin can tick; `dm` is always allowed, so it has no box. */
+const TICKABLE_PLACES = WHERE_VALUES.filter((place) => place !== "dm");
 
 const ROLE_KEYS = {
   member: "connections.permissions.role.member",
@@ -59,31 +61,13 @@ export function permissionBlockId(permissionId: string): string {
   return `perm:${permissionId}`;
 }
 
-function defaultBlockId(permissionId: string): string {
-  return `permdefault:${permissionId}`;
+/** The block holding a Where permission's place checkboxes. */
+export function placesBlockId(permissionId: string): string {
+  return `permplaces:${permissionId}`;
 }
 
 function option(value: string, text: string): PlainTextOption {
   return { value, text: plainText(text) };
-}
-
-/** The value options of a single-choice permission, without the Use default option. */
-function valueOptions(permission: RegisteredPermission): PlainTextOption[] {
-  switch (permission.type) {
-    case "conversation":
-      return WHERE_VALUES.map((value) => option(value, t(WHERE_KEYS[value])));
-    case "role":
-      return ASSIGNABLE_ROLES.map((value) => option(value, t(ROLE_KEYS[value])));
-    case "select":
-      return (permission.options ?? []).map((entry) => option(entry.value, entry.label));
-    case "boolean":
-      return [
-        option("true", t("connections.permissions.boolean.on")),
-        option("false", t("connections.permissions.boolean.off")),
-      ];
-    case "channels":
-      return [];
-  }
 }
 
 function validStored(permission: RegisteredPermission, stored: unknown): PermissionValue | null {
@@ -92,26 +76,70 @@ function validStored(permission: RegisteredPermission, stored: unknown): Permiss
   return parsed.success ? parsed.data : null;
 }
 
-function rowHint(row: PermissionRow, extra?: string): PlainTextElement | undefined {
-  const parts: string[] = [];
-  if (row.permission.description) parts.push(row.permission.description);
-  if (extra) parts.push(extra);
-  if (row.featureLabels.length > 1) {
-    parts.push(t("connections.permissions.applies_to", { features: row.featureLabels.join(", ") }));
-  }
-  return parts.length > 0 ? plainText(parts.join(" ")) : undefined;
+function asPlaces(value: PermissionValue): string[] {
+  return Array.isArray(value) ? value : [value];
 }
 
-function rowLabel(permission: RegisteredPermission): string {
-  return permission.builtIn ? t("connections.permissions.where_label") : permission.label;
+function placesText(value: PermissionValue): string {
+  const places = new Set(asPlaces(value));
+  return WHERE_VALUES.filter((place) => places.has(place))
+    .map((place) => t(PLACE_KEYS[place]))
+    .join(", ");
 }
 
-function selectInput(row: PermissionRow): InputBlock {
+function whereBlocks(row: PermissionRow): KnownBlock[] {
   const { permission } = row;
-  const options = valueOptions(permission);
+  const stored = validStored(permission, row.stored);
+  const useDefault = option(
+    USE_DEFAULT,
+    t("connections.permissions.use_default", { value: placesText(permission.defaultValue) }),
+  );
+  const custom = option(CUSTOM, t("connections.permissions.where.custom"));
+  const radio: RadioButtons = {
+    type: "radio_buttons",
+    action_id: VALUE_ACTION,
+    options: [useDefault, custom],
+    initial_option: stored === null ? useDefault : custom,
+  };
+  const placeOptions = TICKABLE_PLACES.map((place) => option(place, t(PLACE_KEYS[place])));
+  // Unset, the boxes show the default, so choosing Custom starts from it.
+  const ticked = new Set(asPlaces(stored ?? permission.defaultValue));
+  const initial = placeOptions.filter((entry) => entry.value && ticked.has(entry.value));
+  const checkboxes: Checkboxes = {
+    type: "checkboxes",
+    action_id: VALUE_ACTION,
+    options: placeOptions,
+    ...(initial.length > 0 ? { initial_options: initial } : {}),
+  };
+  return [
+    {
+      type: "input",
+      block_id: permissionBlockId(permission.id),
+      label: plainText(t("connections.permissions.where_label")),
+      element: radio,
+    },
+    {
+      type: "context",
+      elements: [plainText(t("connections.permissions.where.dm_always"))],
+    },
+    {
+      type: "input",
+      block_id: placesBlockId(permission.id),
+      optional: true,
+      label: plainText(t("connections.permissions.where.places_label")),
+      element: checkboxes,
+    },
+  ];
+}
+
+function roleInput(
+  row: PermissionRow,
+  permission: Extract<RegisteredPermission, { type: "role" }>,
+): InputBlock {
+  const options = ASSIGNABLE_ROLES.map((value) => option(value, t(ROLE_KEYS[value])));
   const defaultLabel =
-    options.find((entry) => entry.value === String(permission.defaultValue))?.text.text ??
-    String(permission.defaultValue);
+    options.find((entry) => entry.value === permission.defaultValue)?.text.text ??
+    permission.defaultValue;
   const useDefault = option(
     USE_DEFAULT,
     t("connections.permissions.use_default", { value: defaultLabel }),
@@ -127,63 +155,26 @@ function selectInput(row: PermissionRow): InputBlock {
     options: [useDefault, ...options],
     initial_option: initial,
   };
-  const hint = rowHint(row);
   return {
     type: "input",
     block_id: permissionBlockId(permission.id),
-    label: plainText(rowLabel(permission)),
+    label: plainText(t("connections.permissions.min_role_label")),
     element,
-    ...(hint ? { hint } : {}),
   };
 }
 
-function channelsInputs(row: PermissionRow): InputBlock[] {
-  const { permission } = row;
-  const stored = validStored(permission, row.stored);
-  const defaultList = Array.isArray(permission.defaultValue) ? permission.defaultValue : [];
-  const initial = Array.isArray(stored) ? stored : defaultList;
-  const element: MultiConversationsSelect = {
-    type: "multi_conversations_select",
-    action_id: VALUE_ACTION,
-    filter: { include: ["public", "private"], exclude_bot_users: true },
-    ...(initial.length > 0 ? { initial_conversations: initial } : {}),
-  };
-  const useDefault = option(USE_DEFAULT, t("connections.permissions.channels_use_default"));
-  const checkbox: Checkboxes = {
-    type: "checkboxes",
-    action_id: VALUE_ACTION,
-    options: [useDefault],
-    ...(stored === null ? { initial_options: [useDefault] } : {}),
-  };
-  const hint = rowHint(row, t("connections.permissions.channels_hint"));
-  return [
-    {
-      type: "input",
-      block_id: permissionBlockId(permission.id),
-      optional: true,
-      label: plainText(rowLabel(permission)),
-      element,
-      ...(hint ? { hint } : {}),
-    },
-    {
-      type: "input",
-      block_id: defaultBlockId(permission.id),
-      optional: true,
-      label: plainText(t("connections.permissions.channels_use_default")),
-      element: checkbox,
-    },
-  ];
-}
+const openedValueZod = z.json();
+type OpenedValue = z.infer<typeof openedValueZod>;
 
 const permissionsMetadataZod = z.object({
   provider: z.string().min(1),
-  opened: z.record(z.string(), z.unknown()),
+  opened: z.record(z.string(), openedValueZod),
 });
 
 export interface PermissionsMetadata {
   provider: string;
   /** Permission id → the stored value the modal was opened with (absent when unset). */
-  opened: Record<string, unknown>;
+  opened: { [permissionId: string]: OpenedValue };
 }
 
 /** Parses the modal's private_metadata; anything malformed is null. */
@@ -198,11 +189,12 @@ export function readPermissionsMetadata(raw: string): PermissionsMetadata | null
   return parsed.success ? parsed.data : null;
 }
 
-function openedValues(sections: FeatureSection[]): Record<string, unknown> {
-  const opened: Record<string, unknown> = {};
+function openedValues(sections: FeatureSection[]): PermissionsMetadata["opened"] {
+  const opened: PermissionsMetadata["opened"] = {};
   for (const section of sections) {
     for (const row of section.rows) {
-      if (row.stored !== undefined) opened[row.permission.id] = row.stored;
+      const parsed = openedValueZod.safeParse(row.stored);
+      if (row.stored !== undefined && parsed.success) opened[row.permission.id] = parsed.data;
     }
   }
   return opened;
@@ -225,8 +217,14 @@ export function buildPermissionsModal(
   for (const section of sections) {
     blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${section.label}*` } });
     for (const row of section.rows) {
-      if (row.permission.type === "channels") blocks.push(...channelsInputs(row));
-      else blocks.push(selectInput(row));
+      switch (row.permission.type) {
+        case "conversation":
+          blocks.push(...whereBlocks(row));
+          break;
+        case "role":
+          blocks.push(roleInput(row, row.permission));
+          break;
+      }
     }
   }
   return {
@@ -242,28 +240,28 @@ export function buildPermissionsModal(
 
 type ViewValues = ViewOutput["state"]["values"];
 
-type Submitted = { useDefault: true } | { useDefault: false; raw: unknown };
+type Submitted =
+  | { useDefault: true }
+  | { useDefault: false; raw: string | string[]; errorBlockId: string };
 
 function readSubmitted(values: ViewValues, row: PermissionRow): Submitted {
-  const { permission } = row;
-  const state = values[permissionBlockId(permission.id)]?.[VALUE_ACTION];
-  if (permission.type === "channels") {
-    const checked = (values[defaultBlockId(permission.id)]?.[VALUE_ACTION]?.selected_options ?? [])
-      .map((entry) => entry.value)
-      .includes(USE_DEFAULT);
-    if (checked) return { useDefault: true };
-    return { useDefault: false, raw: state?.selected_conversations ?? [] };
-  }
-  const selected = state?.selected_option?.value;
+  const { id, type } = row.permission;
+  const selected = values[permissionBlockId(id)]?.[VALUE_ACTION]?.selected_option?.value;
   if (selected === undefined || selected === USE_DEFAULT) return { useDefault: true };
-  if (permission.type === "boolean") {
-    if (selected === "true") return { useDefault: false, raw: true };
-    if (selected === "false") return { useDefault: false, raw: false };
+  switch (type) {
+    case "conversation": {
+      // The boxes are read only with Custom chosen; no box ticked means DMs only.
+      const ticked = (values[placesBlockId(id)]?.[VALUE_ACTION]?.selected_options ?? []).map(
+        (entry) => entry.value,
+      );
+      return { useDefault: false, raw: ["dm", ...ticked], errorBlockId: placesBlockId(id) };
+    }
+    case "role":
+      return { useDefault: false, raw: selected, errorBlockId: permissionBlockId(id) };
   }
-  return { useDefault: false, raw: selected };
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: PermissionValue, b: PermissionValue | null): boolean {
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((entry, index) => entry === b[index]);
   }
@@ -285,10 +283,12 @@ export function parsePermissionsSubmission(
     }
     const parsed = permissionValueZod(row.permission).safeParse(submitted.raw);
     if (!parsed.success) {
-      errors[permissionBlockId(id)] = t("connections.permissions.invalid_value");
+      errors[submitted.errorBlockId] = t("connections.permissions.invalid_value");
       continue;
     }
-    if (!sameValue(parsed.data, row.stored)) changes.push({ id, value: parsed.data });
+    if (!sameValue(parsed.data, validStored(row.permission, row.stored))) {
+      changes.push({ id, value: parsed.data });
+    }
   }
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true, changes };

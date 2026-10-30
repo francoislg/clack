@@ -69,7 +69,10 @@ sdk.registerConnectionProvider({
 
 ## Permissions
 
-Admins decide where and for whom each feature works. Every feature has a built-in **Where** permission: `dm` (DMs only), `private` (DMs and group DMs) or `anywhere`. Its default comes from the feature's optional `defaultWhere`, else `anywhere`:
+Admins decide where and for whom each feature works. Every feature gets the same two core permissions; a plugin sets only their defaults and registers no permissions of its own.
+
+- **Where**: the places the feature works, a list drawn from `dm` (DMs with Clack), `group` (group DMs), `channel` (channels and their threads) and `scheduled` (scheduled jobs). `dm` is always in the list. Its default is the feature's `defaultWhere`, else `dm`, `group` and `channel`.
+- **Minimum role**: the lowest Clack role (`member`, `dev`, `admin` or `owner`) of the user whose grant the turn would use. Its default is the feature's `defaultMinRole`, else `member`.
 
 ```ts
 sdk.registerConnectionFeature({
@@ -77,43 +80,20 @@ sdk.registerConnectionFeature({
   key: "docs",
   label: "Acme documents",
   scopes: ["docs.read"],
-  defaultWhere: "dm",
+  defaultWhere: ["dm"],
+  defaultMinRole: "dev",
 });
 ```
 
-A plugin adds its own permissions with `registerConnectionPermission`, naming one or more of its features:
-
-```ts
-sdk.registerConnectionPermission({
-  key: "own-org",
-  label: "Own organization only",
-  features: ["docs"],
-  type: "select",
-  options: [
-    { value: "own", label: "Own organization" },
-    { value: "any", label: "Any organization" },
-  ],
-  default: "own",
-  evaluate: (value, facts) =>
-    value === "any" || facts.conversation === "dm"
-      ? { allowed: true }
-      : { allowed: false, reason: "Acme data is only available in a DM here." },
-});
-```
-
-| Type           | Value                                                      | Evaluated by            |
-| -------------- | ---------------------------------------------------------- | ----------------------- |
-| `conversation` | `dm`, `private` or `anywhere`                              | core                    |
-| `role`         | minimum role: `member`, `dev`, `admin` or `owner`          | core                    |
-| `channels`     | allowlist of channel ids; DMs and group DMs are unaffected | core                    |
-| `boolean`      | `true` / `false`                                           | the plugin's `evaluate` |
-| `select`       | one of the declared `options` values                       | the plugin's `evaluate` |
-
-- `evaluate(value, facts)` is synchronous and gets only `{ requesterId, role, conversation, channelId, addressed }`. It returns `{ allowed: true }` or `{ allowed: false, reason? }`; a throw or a malformed return denies. Its third argument, `tool`, is reserved for per-tool permissions and is `undefined`.
-- A permission is stored as `<plugin>:<key>`; a feature's built-in Where permission is `<plugin>:<feature>/where`. A permission may only name features its own plugin registered.
-- Admins set values from the Home Tab → Connected accounts → Manage permissions. Values live in `data/state/connection-permissions.json` and apply from the next turn; until a value is set, `default` applies.
-- A turn where any of a feature's permissions denies gets the feature's `connect_<provider>_<feature>` stub, which explains why. Connection-bound MCP servers and thread-shared resources follow the same verdict.
+- `dm` is added to a `defaultWhere` that omits it. A `defaultWhere` that isn't a list of those places (a string such as `"dm"` included), or a `defaultMinRole` that isn't a Clack role, refuses the registration with a logged error.
+- The permissions are stored as `<plugin>:<feature>/where` and `<plugin>:<feature>/minRole`. Admins set values from the Home Tab → Connected accounts → Manage permissions: DMs shown as always allowed, checkboxes for Group DMs, Channels and Scheduled jobs, and a Minimum role select. Values live in `data/state/connection-permissions.json` and apply from the next turn; until a value is set, the default applies. A stored value of the wrong shape is ignored with a warning and the default applies.
+- A turn that either permission denies gets the feature's `connect_<provider>_<feature>` stub, which explains why. Connection-bound MCP servers and thread-shared resources follow the same verdict.
+- A plugin that needs a condition of its own checks it inside its tool handler and returns an error result.
 - Per-tool permissions are planned: stored entries may carry `toolOverrides`, which are ignored.
+
+### Scheduled runs
+
+A scheduled run of a user-created job (one with `createdBy`) can use a feature whose Where includes `scheduled`, with the job creator's own grant, when the creator's role meets the Minimum role. This holds whatever the job's destination and whoever starts the run, on schedule or with run-now; Group DMs and Channels are not consulted. The run's turn context names the creator as requester (conversation `none`), the run uses the creator's private conversation for its thread, and a resource it shares in the thread is recorded with the creator as grantor. An action staged with `sdk.connections.stageAction` from such a run is posted to the creator's DM with Clack, and only the creator can confirm it. When the creator's grant isn't usable, the prompt says why and no stub is registered. System and plugin-managed jobs have no creator and never use a connection.
 
 ## Register a tool that needs the connection
 
@@ -128,7 +108,7 @@ The `requires.connection` option works the same on `sdk.registerInlineTool` and 
 Core registers the tool for an addressed turn whose requester has an active grant listing the feature, with every scope the feature needs, in any conversation (DM, group DM, channel, thread). A turn is addressed when its requester wrote the message Clack answers: a DM, an @mention, a reaction, or a thread reply Clack takes up, whoever started the thread.
 
 - In an addressed turn without a usable grant, Claude gets a `connect_<provider>_<feature>` stub that says why (not connected, expired, feature not granted, or a missing permission) and how the user can connect.
-- Turns that aren't addressed (auto-respond on a message not aimed at Clack, channel-conversation replies, scheduled runs, investigation rounds, plugin turns, system runs) get none of the requester's connection tools. When they have a requester, the prompt says the feature works when the person asks Clack directly.
+- Turns that aren't addressed (auto-respond on a message not aimed at Clack, channel-conversation replies, scheduled runs, investigation rounds, plugin turns, system runs) get none of the requester's connection tools. When they have a requester, the prompt says the feature works when the person asks Clack directly. A scheduled run of a user-created job is the exception described in "Scheduled runs".
 
 A turn whose requester can use a connection feature runs in that requester's own Claude conversation for the thread, so their tool results never reach another user's turn.
 

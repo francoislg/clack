@@ -662,6 +662,7 @@ describe("attach_integration tool", () => {
     const USABLE: QueryToolContext["connectionAccess"] = {
       ...NO_CONNECTION_ACCESS,
       requesterId: "U123",
+      connectionUserId: "U123",
       addressed: true,
       usableFeatures: new Set(["google:docs"]),
     };
@@ -703,7 +704,7 @@ describe("attach_integration tool", () => {
     });
 
     it.each([
-      ["no requester", { ...USABLE, requesterId: null }],
+      ["no requester", { ...USABLE, requesterId: null, connectionUserId: null }],
       ["the feature is not usable", { ...USABLE, usableFeatures: new Set<string>() }],
       ["no connection access", undefined],
       [
@@ -760,6 +761,22 @@ describe("attach_integration tool", () => {
       expect(t.recordMcpAttach.mock.calls[0]).toHaveLength(2);
       expect(t.lastRecord().entry.outcome).toBe("ok");
       expect(t.deps.addPrivateAttachedServer).toHaveBeenCalledWith("sess-1", "U123", "gdocs");
+    });
+
+    it("attaches a scheduled run's server with the creator's token and records it on the creator's conversation", async () => {
+      const t = connectionSetup({
+        resolved: DOCS_SERVER,
+        access: { ...USABLE, requesterId: "U999", connectionUserId: "UCREATOR", scheduled: true },
+        attach: MADE_LIVE,
+      });
+
+      await t.run("gdocs");
+
+      const [, getConfig, binding] = t.manager.attachConnectionServer.mock.calls[0]!;
+      expect(binding).toEqual(expect.objectContaining({ userId: "UCREATOR" }));
+      await getConfig();
+      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "UCREATOR");
+      expect(t.deps.addPrivateAttachedServer).toHaveBeenCalledWith("sess-1", "UCREATOR", "gdocs");
     });
 
     it("returns a failure and records no private attach when the attach fails", async () => {

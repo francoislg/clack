@@ -19,6 +19,8 @@ import {
   canDelete,
   canEdit,
   canToggleShared,
+  canToggleCreatorOnly,
+  canRunNow,
   canViewFull,
   scheduleRebind,
   type Viewer,
@@ -1397,7 +1399,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
           client,
           body,
           body.trigger_id,
-          deps.buildCronJobModal(job, viewerTz, canShare),
+          deps.buildCronJobModal(job, viewerTz, canShare, canToggleCreatorOnly(job, viewer)),
         );
       } catch (error) {
         logger.error("Failed to open edit cron job modal:", error);
@@ -1427,7 +1429,12 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
             const canShare = canToggleShared(updated, viewer);
             await client.views.update({
               view_id: viewId,
-              view: deps.buildCronJobModal(updated, viewerTz, canShare),
+              view: deps.buildCronJobModal(
+                updated,
+                viewerTz,
+                canShare,
+                canToggleCreatorOnly(updated, viewer),
+              ),
             });
           }
         }
@@ -1446,8 +1453,14 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       const job = await deps.getJob(jobId);
       if (!job) return;
       const viewer = await homeViewer(deps, body.user.id);
-      if (!canEdit(job, viewer)) {
-        await postHomeNotice(client, body.user.id, t("home.scheduled.refused_run"));
+      if (!canRunNow(job, viewer)) {
+        await postHomeNotice(
+          client,
+          body.user.id,
+          canEdit(job, viewer)
+            ? t("home.scheduled.refused_run_creator_only", { owner: job.createdBy ?? "" })
+            : t("home.scheduled.refused_run"),
+        );
         return;
       }
       const grant = await deps.resolveRunNowGrant(job, client, viewer);
@@ -1556,6 +1569,8 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
     const jitterRaw = view.state.values.cron_jitter_block?.cron_jitter.value?.trim() ?? "";
     const sharedChecked =
       (view.state.values.cron_shared_block?.cron_shared?.selected_options?.length ?? 0) > 0;
+    const creatorOnlyBlock = view.state.values.cron_creator_only_block?.cron_creator_only;
+    const creatorOnlyChecked = (creatorOnlyBlock?.selected_options?.length ?? 0) > 0;
 
     if (name.length === 0) {
       await ack({
@@ -1642,6 +1657,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         | "skipConditions"
         | "jitterMinutes"
         | "editableByAnyone"
+        | "creatorOnlyRun"
         | "createdBy"
         | "accessGrants"
       > = {
@@ -1655,6 +1671,13 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
 
       if (canToggleShared(job, viewer) && sharedChecked !== (job.editableByAnyone ?? false)) {
         updates.editableByAnyone = sharedChecked;
+      }
+      if (
+        creatorOnlyBlock !== undefined &&
+        canToggleCreatorOnly(job, viewer) &&
+        creatorOnlyChecked !== (job.creatorOnlyRun ?? false)
+      ) {
+        updates.creatorOnlyRun = creatorOnlyChecked;
       }
 
       // A prompt or channel change by anyone but the owner makes them the owner: the job's runs

@@ -204,6 +204,13 @@ export function createCreateScheduledMessageTool(
           "Mark the schedule as Shared: anyone can edit, disable/re-enable, and run it (deleting it " +
             "and changing this flag stay with you and admins). Default false.",
         ),
+      creator_only_run: z
+        .boolean()
+        .optional()
+        .describe(
+          "Only you can run this schedule now: nobody else, admins included, can trigger it on " +
+            "demand; scheduled fires and edits are unaffected. Default false.",
+        ),
     },
     async (args) => {
       if (!ctx.slackClient) {
@@ -279,6 +286,7 @@ export function createCreateScheduledMessageTool(
           attachedTopics,
           accessGrants: [slackGrant("slackConversation", channelId, ctx.userId)],
           editableByAnyone: args.editable_by_anyone,
+          creatorOnlyRun: args.creator_only_run,
         });
 
         const schedule = humanReadableSchedule(cronExpression, args.timezone);
@@ -296,6 +304,7 @@ export function createCreateScheduledMessageTool(
           ...(args.submitResponseMode ? { submitResponseMode: args.submitResponseMode } : {}),
           ...(attachedTopics.length > 0 ? { attachedTopics } : {}),
           ...(args.editable_by_anyone ? { editableByAnyone: args.editable_by_anyone } : {}),
+          ...(args.creator_only_run ? { creatorOnlyRun: true } : {}),
         });
       } catch (error) {
         logger.error("Failed to create scheduled message:", error);

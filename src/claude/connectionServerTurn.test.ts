@@ -48,7 +48,12 @@ function sessionWith(attachedServers: string[]): SessionContext {
 }
 
 function access(requesterId: string, usable: string[] = [FEATURE]): TurnConnectionAccess {
-  return { ...NO_CONNECTION_ACCESS, requesterId, usableFeatures: new Set(usable) };
+  return {
+    ...NO_CONNECTION_ACCESS,
+    requesterId,
+    connectionUserId: requesterId,
+    usableFeatures: new Set(usable),
+  };
 }
 
 function binding(userId: string = OWNER) {
@@ -94,6 +99,21 @@ describe("reattachConnectionServers", () => {
     await expect(passedBinding!.isUsable()).resolves.toBe(false);
     expect(isFeatureUsable).toHaveBeenCalledWith(FEATURE, OWNER);
     expect(manager.recordTopicAttached).toHaveBeenCalledWith("gmail");
+  });
+
+  it("re-attaches with the job creator's token in a scheduled run run-now'd by another user", async () => {
+    await reattachConnectionServers({
+      session: sessionWith(["gmail"]),
+      conversation: PRIVATE,
+      access: { ...access("U_BOB"), connectionUserId: OWNER, scheduled: true },
+      manager,
+    });
+
+    expect(manager.attachConnectionServer).toHaveBeenCalledWith(
+      "gmail",
+      expect.any(Function),
+      binding(),
+    );
   });
 
   it("attaches nothing in a shared conversation", async () => {

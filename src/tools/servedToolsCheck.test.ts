@@ -104,6 +104,8 @@ describe("collectToolServers", () => {
   it("never lists a connection-bound mcp.json server, even with its feature usable", () => {
     const access: TurnConnectionAccess = {
       requesterId: "served-tools-check",
+      connectionUserId: "served-tools-check",
+      scheduled: false,
       conversation: "dm",
       addressed: true,
       usableFeatures: new Set(["acme-plugin:workspace"]),

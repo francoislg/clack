@@ -5,6 +5,8 @@ import {
   canEdit,
   canDelete,
   canToggleShared,
+  canRunNow,
+  canToggleCreatorOnly,
   isPrivateTarget,
   scheduleRebind,
 } from "./cronJobAccess.js";
@@ -306,6 +308,67 @@ describe("cronJobAccess", () => {
       const creator = { userId: "U001", role: "member" as UserRole };
       const job = makeJob({ createdBy: "U001", channel: undefined, pluginManaged: undefined });
       assert.equal(canToggleShared(job, creator), false);
+    });
+  });
+
+  describe("canRunNow", () => {
+    const creator = { userId: "U001", role: "member" as UserRole };
+    const admin = { userId: "U999", role: "admin" as UserRole };
+    const editor = { userId: "U002", role: "member" as UserRole };
+
+    it("follows canEdit when creatorOnlyRun is off", () => {
+      const job = makeJob({ channel: "C1", editableByAnyone: true });
+      expect([canRunNow(job, creator), canRunNow(job, admin), canRunNow(job, editor)]).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+
+    it("lets only the creator run a creatorOnlyRun job", () => {
+      const job = makeJob({ channel: "C1", creatorOnlyRun: true });
+      expect([canRunNow(job, creator), canRunNow(job, admin)]).toEqual([true, false]);
+    });
+
+    it("refuses a shared editor on a creatorOnlyRun job, who can still edit it", () => {
+      const job = makeJob({ channel: "C1", editableByAnyone: true, creatorOnlyRun: true });
+      expect([canRunNow(job, editor), canEdit(job, editor)]).toEqual([false, true]);
+    });
+
+    it("refuses a non-editor even when creatorOnlyRun is off", () => {
+      const job = makeJob({ channel: "C1" });
+      expect(canRunNow(job, editor)).toBe(false);
+    });
+
+    it("lets an admin run a system job", () => {
+      const job = makeJob({ createdBy: null, systemActor: "plugin:trivia", pluginManaged: true });
+      expect(canRunNow(job, admin)).toBe(true);
+    });
+
+    it("ignores a creatorOnlyRun flag on a job without a creator", () => {
+      const job = makeJob({
+        createdBy: null,
+        systemActor: "plugin:trivia",
+        pluginManaged: true,
+        creatorOnlyRun: true,
+      });
+      expect(canRunNow(job, admin)).toBe(true);
+    });
+  });
+
+  describe("canToggleCreatorOnly", () => {
+    it("allows the creator only", () => {
+      const job = makeJob({ channel: "C1", editableByAnyone: true });
+      expect([
+        canToggleCreatorOnly(job, { userId: "U001", role: "member" }),
+        canToggleCreatorOnly(job, { userId: "U999", role: "admin" }),
+        canToggleCreatorOnly(job, { userId: "U002", role: "member" }),
+      ]).toEqual([true, false, false]);
+    });
+
+    it("refuses everyone on a system job", () => {
+      const job = makeJob({ createdBy: null, systemActor: "plugin:trivia", pluginManaged: true });
+      expect(canToggleCreatorOnly(job, { userId: "U999", role: "owner" })).toBe(false);
     });
   });
 

@@ -11,7 +11,7 @@ import {
 } from "../../cronScheduler.js";
 import { logger } from "../../logger.js";
 import { errorMessage } from "../../errors.js";
-import { canViewFull, canEdit, isPrivateTarget, type Viewer } from "../cronJobAccess.js";
+import { canViewFull, canEdit, canRunNow, isPrivateTarget, type Viewer } from "../cronJobAccess.js";
 import type { App } from "@slack/bolt";
 
 export interface RunScheduledMessageNowDeps {
@@ -50,7 +50,8 @@ export function createRunScheduledMessageNowTool(
       "original run's `executedAt` (read it from `get_scheduled_message_runs`); " +
       "(3) replace with `replaceResponseTs` deletes a prior bot post in the job's channel before firing — " +
       "the supplied ts must match a `responseTs` from this job's run history. " +
-      "Permissions: the job's creator, an admin, or anyone on a shared job (editableByAnyone) can run it. " +
+      "Permissions: the job's creator, an admin, or anyone on a shared job (editableByAnyone) can run it, " +
+      "except a job with creatorOnlyRun, which only its creator can run. " +
       "The run acts as the caller: it reads the job's channel only when the caller can see it, and is " +
       "refused otherwise. " +
       "Limits: tool calls during the run use real wall-clock time (you must translate relative date " +
@@ -96,6 +97,10 @@ export function createRunScheduledMessageNowTool(
       if (!canEdit(job, viewer)) {
         const creatorRef = job.createdBy ? `the job's creator (<@${job.createdBy}>)` : "the owner";
         return errorResult(`Only ${creatorRef}, an admin, or anyone on a shared job can run it.`);
+      }
+
+      if (!canRunNow(job, viewer)) {
+        return errorResult(`Only <@${job.createdBy ?? ""}> can run this scheduled message.`);
       }
 
       if (!job.prompt) {

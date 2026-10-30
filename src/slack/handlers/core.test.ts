@@ -43,6 +43,8 @@ vi.mock("../../tools/pluginConnectionGate.js", async (importOriginal) => {
 
 const DM_ACCESS: TurnConnectionAccess = {
   requesterId: "U001",
+  connectionUserId: "U001",
+  scheduled: false,
   conversation: "dm",
   usableFeatures: new Set(["google:docs"]),
   addressed: false,
@@ -1582,6 +1584,35 @@ describe("processMessage — addressed turns and connection resolution", () => {
       [],
     );
   });
+
+  it("passes a scheduled run's owner to the connection resolution and hands its result on", async () => {
+    const owner = { userId: "U_CREATOR", role: "dev" as const };
+    const access: TurnConnectionAccess = {
+      ...DM_ACCESS,
+      connectionUserId: "U_CREATOR",
+      scheduled: true,
+    };
+    mockResolveTurnConnections.mockResolvedValue(access);
+
+    await processMessage(
+      makeParams({ triggerType: "scheduled", scheduledOwner: owner }),
+      makeDeps(),
+    );
+
+    expect(mockResolveTurnConnections).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "U001", scheduledOwner: owner }),
+      [],
+    );
+    const { claudeOptions } = mockExecuteAndDeliver.mock.calls[0]![0];
+    expect(claudeOptions.connectionAccess).toBe(access);
+  });
+
+  it("passes no scheduled owner when the run has none", async () => {
+    await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
+
+    const [input] = mockResolveTurnConnections.mock.calls[0]!;
+    expect("scheduledOwner" in input).toBe(false);
+  });
 });
 
 describe("processMessage — requester recorded on the turn", () => {
@@ -1598,12 +1629,38 @@ describe("processMessage — requester recorded on the turn", () => {
       role: "member" as const,
       changesWorkflowEnabled: false,
     }));
-    mockResolveTurnConnections.mockResolvedValue({ ...NO_CONNECTION_ACCESS, requesterId: "U001" });
+    mockResolveTurnConnections.mockResolvedValue({
+      ...NO_CONNECTION_ACCESS,
+      requesterId: "U001",
+      connectionUserId: "U001",
+    });
 
     await processMessage(makeParams({ triggerType: "mentions" }), makeDeps());
 
     expect(mockExecuteAndDeliver).toHaveBeenCalledWith(
       expect.objectContaining({ requesterId: "U001" }),
+    );
+  });
+
+  it("records the job's creator as the requester of a run-now by another user", async () => {
+    mockResolveTurnConnections.mockResolvedValue({
+      ...NO_CONNECTION_ACCESS,
+      requesterId: "U002",
+      connectionUserId: "UCREATOR",
+      scheduled: true,
+    });
+
+    await processMessage(
+      makeParams({
+        triggerType: "scheduled",
+        userId: "U002",
+        scheduledOwner: { userId: "UCREATOR", role: "member" },
+      }),
+      makeDeps(),
+    );
+
+    expect(mockExecuteAndDeliver).toHaveBeenCalledWith(
+      expect.objectContaining({ requesterId: "UCREATOR" }),
     );
   });
 
@@ -1636,7 +1693,7 @@ describe("processMessage — requester recorded on the turn", () => {
   });
 
   it("hands the turn's connection record to delivery", async () => {
-    const access = { ...NO_CONNECTION_ACCESS, requesterId: "U001" };
+    const access = { ...NO_CONNECTION_ACCESS, requesterId: "U001", connectionUserId: "U001" };
     const record: TurnConnectionRecord = {
       addressed: true,
       features: [{ feature: "google:docs", status: "expired" }],

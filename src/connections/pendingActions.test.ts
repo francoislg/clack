@@ -1,5 +1,6 @@
-import type { ChatPostEphemeralArguments } from "@slack/web-api";
+import type { ChatPostEphemeralArguments, ChatPostMessageArguments } from "@slack/web-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDmChannel } from "../slack/channelResolver.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { lookupCallContext, type CallContextEntry } from "./callContext.js";
 import {
@@ -21,9 +22,12 @@ import {
 } from "./registry.js";
 
 vi.mock("./callContext.js", () => ({ lookupCallContext: vi.fn() }));
+vi.mock("../slack/channelResolver.js", () => ({ openDmChannel: vi.fn() }));
 
 /** The pending id carried by the Confirm button of a posted prompt. */
-function promptedActionId(args: ChatPostEphemeralArguments | undefined): string | undefined {
+function promptedActionId(
+  args: ChatPostEphemeralArguments | ChatPostMessageArguments | undefined,
+): string | undefined {
   const blocks = args && "blocks" in args ? args.blocks : undefined;
   const actions = blocks?.at(-1);
   const button = actions && "elements" in actions ? actions.elements[0] : undefined;
@@ -169,6 +173,67 @@ describe("pending actions", () => {
     it("refuses when Slack isn't connected", async () => {
       const result = await stageConnectionAction("acme", CTX, action, { getClient: () => null });
       expect(result.ok).toBe(false);
+    });
+  });
+
+  describe("stageConnectionAction in a scheduled run", () => {
+    beforeEach(() => {
+      vi.mocked(openDmChannel).mockResolvedValue("D_CREATOR");
+    });
+
+    it.each([
+      ["a channel job", { channelId: "C1", threadTs: "1.0" }],
+      ["a channelless job", { channelId: "channelless:job-1" }],
+      ["a run with no thread", undefined],
+    ])("posts the prompt to the creator's DM for %s", async (_label, thread) => {
+      vi.mocked(lookupCallContext).mockReturnValue(
+        entry({ requesterId: "U_CREATOR", conversation: "none", scheduled: true, thread }),
+      );
+
+      expect(await stage()).toEqual({ ok: true });
+
+      expect(openDmChannel).toHaveBeenCalledWith(client, "U_CREATOR");
+      expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+      const args = client.chat.postMessage.mock.calls[0]?.[0];
+      expect(args).toMatchObject({ channel: "D_CREATOR", text: "Edit *doc*" });
+      expect(args).not.toHaveProperty("thread_ts");
+      const id = promptedActionId(args);
+      const staged = id === undefined ? undefined : getPendingAction(id);
+      expect(staged).toMatchObject({
+        requesterId: "U_CREATOR",
+        conversation: "dm",
+        channelId: "D_CREATOR",
+      });
+      expect(staged).not.toHaveProperty("threadTs");
+    });
+
+    it("refuses, posting nothing, when the creator's DM can't be opened", async () => {
+      vi.mocked(lookupCallContext).mockReturnValue(
+        entry({ requesterId: "U_CREATOR", conversation: "none", scheduled: true }),
+      );
+      vi.mocked(openDmChannel).mockResolvedValue(null);
+
+      expect(await stage()).toEqual({
+        ok: false,
+        error: "The confirmation prompt could not be posted: could not open a DM with <@U_CREATOR>",
+      });
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+      expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+    });
+
+    it("keeps no pending action when the DM prompt can't be posted", async () => {
+      vi.mocked(lookupCallContext).mockReturnValue(
+        entry({ requesterId: "U_CREATOR", conversation: "none", scheduled: true }),
+      );
+      client.chat.postMessage.mockRejectedValue(new Error("not_allowed"));
+
+      expect(await stage()).toEqual({
+        ok: false,
+        error: "The confirmation prompt could not be posted: not_allowed",
+      });
+      const id = promptedActionId(client.chat.postMessage.mock.calls[0]?.[0]);
+      expect(id).toBeDefined();
+      expect(id && getPendingAction(id)).toBeUndefined();
     });
   });
 

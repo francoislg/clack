@@ -19,7 +19,7 @@ import {
 } from "./cronScheduler.js";
 import type { CronJob } from "./cronJobs.js";
 import type { ClaudeResponse } from "./claude/index.js";
-import type { RolesConfig } from "./roles.js";
+import { getRole, type RolesConfig } from "./roles.js";
 import { beginQuiesce, _resetForTesting } from "./shutdown.js";
 import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { createSlackClientMock, type MockSlackClient } from "./slack/testSlackClient.js";
@@ -30,6 +30,15 @@ vi.mock("./slack/requesterAccess.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./slack/requesterAccess.js")>()),
   checkConversationAccess: vi.fn(),
 }));
+
+vi.mock("./roles.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./roles.js")>()),
+  getRole: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(getRole).mockResolvedValue("member");
+});
 
 vi.mock("./streaming/toolMappingLoader.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./streaming/toolMappingLoader.js")>()),
@@ -1263,6 +1272,50 @@ describe("cronScheduler", () => {
       const params = processMessage.mock.calls[0]![0];
       expect(params).toMatchObject({ roleOverride: "system", noRequester: true });
       expect(params.pluginActor).toBeUndefined();
+    });
+
+    it("names the creator as the scheduled owner of a scheduled fire", async () => {
+      vi.mocked(getRole).mockResolvedValue("dev");
+
+      await executeDynamicJob(job({ createdBy: "U_CREATOR" }), client, deps);
+
+      expect(getRole).toHaveBeenCalledWith("U_CREATOR");
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: "U_CREATOR",
+          scheduledOwner: { userId: "U_CREATOR", role: "dev" },
+        }),
+      );
+    });
+
+    it("keeps the creator as the scheduled owner of a run-now by another user", async () => {
+      vi.mocked(getRole).mockResolvedValue("member");
+
+      await executeDynamicJob(job({ createdBy: "U_CREATOR" }), client, deps, undefined, {
+        actor: { userId: "U_OTHER", role: "admin" },
+      });
+
+      expect(getRole).toHaveBeenCalledWith("U_CREATOR");
+      expect(processMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: "U_OTHER",
+          scheduledOwner: { userId: "U_CREATOR", role: "member" },
+        }),
+      );
+    });
+
+    it("sets no scheduled owner for a system or plugin-managed job", async () => {
+      await executeDynamicJob(job({ systemActor: "system:memory-review" }), client, deps);
+      await executeDynamicJob(
+        job({ systemActor: "plugin:trivia", plugin: "trivia:daily", pluginManaged: true }),
+        client,
+        deps,
+      );
+
+      for (const [params] of processMessage.mock.calls) {
+        expect(params.scheduledOwner).toBeUndefined();
+      }
+      expect(processMessage).toHaveBeenCalledTimes(2);
     });
   });
 

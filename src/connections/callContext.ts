@@ -18,6 +18,8 @@ export interface CallContextEntry {
   grantUserId?: string;
   /** The conversation the turn runs in, where a staged action's confirmation prompt goes. */
   thread?: { channelId: string; threadTs?: string };
+  /** A run of a cron job with a creator; `requesterId` is the creator. */
+  scheduled?: boolean;
 }
 
 const turnContextZod = z.object({

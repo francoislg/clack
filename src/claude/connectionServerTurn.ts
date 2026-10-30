@@ -27,7 +27,7 @@ export async function reattachConnectionServers(input: {
 }): Promise<void> {
   const { session, conversation, access, manager } = input;
   if (conversation.kind !== "private") return;
-  const requesterId = access.requesterId;
+  const requesterId = access.connectionUserId;
   if (requesterId === null || requesterId !== conversation.ownerId) return;
   const entry = session.privateConversations?.find((c) => c.userId === requesterId);
   const results = await Promise.all(

@@ -88,13 +88,11 @@ function createMockDeps() {
   const mockDiscardWarmSpares = vi.fn<LifecycleDeps["discardWarmSpares"]>();
 
   const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
-  const mockClearPluginPermissions = vi.fn<LifecycleDeps["clearPluginPermissions"]>();
   const mockClearPluginRefKinds = vi.fn<LifecycleDeps["clearPluginRefKinds"]>();
   const mockReportMissingSecretsKey = vi.fn<LifecycleDeps["reportMissingSecretsKey"]>(() => false);
 
   const mocks = {
     mockClearPluginConnections,
-    mockClearPluginPermissions,
     mockClearPluginRefKinds,
     mockReportMissingSecretsKey,
     mockLoadConfig,
@@ -193,7 +191,6 @@ function createMockDeps() {
     clearUserSkillBodyCache: mockClearUserSkillBodyCache,
     loadAndInstallPlugins: mockLoadAndInstallPlugins,
     clearPluginConnections: mockClearPluginConnections,
-    clearPluginPermissions: mockClearPluginPermissions,
     clearPluginRefKinds: mockClearPluginRefKinds,
     reportMissingSecretsKey: mockReportMissingSecretsKey,
     checkServedToolServers: mockCheckServedToolServers,
@@ -415,7 +412,6 @@ describe("restartAll", () => {
     });
     mocks.mockLoadAndInstallPlugins.mockImplementation(async () => {
       expect(mocks.mockClearPluginConnections).toHaveBeenCalledWith("google");
-      expect(mocks.mockClearPluginPermissions).toHaveBeenCalledWith("google");
       expect(mocks.mockClearPluginRefKinds).toHaveBeenCalledWith("google");
       return { results: [] };
     });

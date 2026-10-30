@@ -38,7 +38,8 @@ const FEATURE: RegisteredFeature = {
   key: "docs",
   label: "Google Docs",
   scopes: ["docs.readonly"],
-  defaultWhere: "anywhere",
+  defaultWhere: ["dm", "group", "channel"],
+  defaultMinRole: "member",
 };
 
 const GRANT = stub<ConnectionGrant>({
@@ -97,8 +98,10 @@ describe("everyConnectionFeatureAccess", () => {
 
     expect(access).toEqual({
       requesterId: "U1",
+      connectionUserId: "U1",
       conversation: "dm",
       addressed: true,
+      scheduled: false,
       usableFeatures: new Set(["google:docs", "acme:items"]),
       sharedResources: new Map(),
       featureStatus: new Map(),
@@ -193,8 +196,10 @@ describe("resolveTurnConnections", () => {
     });
     expect(access).toEqual({
       requesterId: "U1",
+      connectionUserId: "U1",
       conversation: "dm",
       addressed: true,
+      scheduled: false,
       usableFeatures: new Set(["google:docs"]),
       sharedResources: new Map(),
       featureStatus: new Map([["google:docs", "usable"]]),
@@ -588,6 +593,159 @@ describe("resolveTurnConnections", () => {
     });
   });
 
+  describe("scheduled runs", () => {
+    const OWNER = { userId: "UOWNER", role: "dev" as const };
+    const scheduledInput: TurnConnectionInput = {
+      userId: "UCLICKER",
+      role: "admin",
+      channelId: "C1",
+      addressed: false,
+      accessGrants: [],
+      scheduledOwner: OWNER,
+    };
+    const READ_DOC = registeredTool({
+      name: "read_doc",
+      requiresConnection: {
+        provider: "google",
+        feature: "google:docs",
+        shareInThread: { resourceArg: "doc", resourceId: (value: string) => value },
+      },
+    });
+    const WHERE_DENIAL = {
+      permissionId: "google:docs/where",
+      reason: "Google Docs is not available in scheduled jobs.",
+    };
+    const ROLE_DENIAL = {
+      permissionId: "google:docs/minRole",
+      reason: "Google Docs is limited to admin and above.",
+    };
+    const ASKS_DIRECTLY =
+      "Google Docs (Google) works when the person asks Clack directly (a DM, an @mention, a reaction or a thread reply to Clack).";
+    let verdictDeps: ConnectionVerdictDeps;
+
+    beforeEach(() => {
+      verdictDeps = {
+        getFeature: vi.fn<ConnectionVerdictDeps["getFeature"]>(() => FEATURE),
+        getProvider: vi.fn<ConnectionVerdictDeps["getProvider"]>(() =>
+          stub<RegisteredProvider>({ spec: { label: "Google" } }),
+        ),
+        connectionsEnabled: vi.fn<ConnectionVerdictDeps["connectionsEnabled"]>(() => true),
+      };
+    });
+
+    it("evaluates the owner with their role and the scheduled place, and uses their grant", async () => {
+      const access = await resolveTurnConnections(
+        { ...scheduledInput, slackClient: createSlackClientMock() },
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(deps.evaluateFeature).toHaveBeenCalledWith(
+        "google:docs",
+        {
+          requesterId: "UOWNER",
+          role: "dev",
+          conversation: "none",
+          channelId: "C1",
+          addressed: false,
+          scheduled: true,
+        },
+        {},
+      );
+      expect(deps.getChannelInfo).not.toHaveBeenCalled();
+      expect(deps.getConnection).toHaveBeenCalledWith("UOWNER", "google");
+      expect(deps.getConnection).not.toHaveBeenCalledWith("UCLICKER", "google");
+      expect(access).toMatchObject({
+        requesterId: "UCLICKER",
+        connectionUserId: "UOWNER",
+        conversation: "none",
+        scheduled: true,
+        addressed: false,
+      });
+      expect(access.usableFeatures).toEqual(new Set(["google:docs"]));
+      expect(connectionToolVerdict("google:docs", access, verdictDeps)).toEqual({
+        kind: "register",
+      });
+    });
+
+    it("gives the asks-directly note and no stub when the Scheduled jobs box is off", async () => {
+      deps.evaluateFeature.mockReturnValue({ allowed: false, ...WHERE_DENIAL });
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(access.usableFeatures.size).toBe(0);
+      expect(access.featureStatus).toEqual(new Map([["google:docs", "not_permitted"]]));
+      expect(connectionToolVerdict("google:docs", access, verdictDeps)).toEqual({
+        kind: "absent",
+        note: ASKS_DIRECTLY,
+      });
+    });
+
+    it("notes the owner's expired grant and records it as expired", async () => {
+      vi.mocked(connectionStatus).mockReturnValue("expired");
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(connectionToolVerdict("google:docs", access, verdictDeps)).toEqual({
+        kind: "absent",
+        note: "Google Docs (Google) can't be used in this scheduled run: <@UOWNER>'s Google connection has expired. The job's creator can connect, reconnect or add Google Docs from the Connected accounts section of Clack's Home Tab.",
+      });
+      expect(connectionRecord(access)).toEqual({
+        addressed: false,
+        scheduled: true,
+        features: [{ feature: "google:docs", status: "expired" }],
+        shared: [],
+      });
+    });
+
+    it("notes a Minimum role denial of the owner and records the denying permission", async () => {
+      deps.evaluateFeature.mockReturnValue({ allowed: false, ...ROLE_DENIAL });
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("google", [GATED])],
+        deps,
+      );
+
+      expect(access.usableFeatures.size).toBe(0);
+      expect(connectionToolVerdict("google:docs", access, verdictDeps)).toEqual({
+        kind: "absent",
+        note: ROLE_DENIAL.reason,
+      });
+      expect(connectionRecord(access)?.features).toEqual([
+        { feature: "google:docs", status: "not_permitted", deniedBy: "google:docs/minRole" },
+      ]);
+    });
+
+    it("gives a feature with the box off neither full nor shared mode over another user's shared Doc", async () => {
+      deps.evaluateFeature.mockReturnValue({ allowed: false, ...WHERE_DENIAL });
+      const access = await resolveTurnConnections(
+        { ...scheduledInput, accessGrants: [sharedGrant("doc-1", "U2")] },
+        [plugin("google", [READ_DOC])],
+        deps,
+      );
+
+      const verdict = pluginToolTurnVerdict(
+        plugin("google", [READ_DOC]),
+        READ_DOC,
+        { role: "admin", attachedIntegrations: [], preAttachedTopics: [] },
+        access,
+        verdictDeps,
+      );
+
+      expect(access.sharedResources.size).toBe(0);
+      expect(verdict).toEqual({ kind: "absent", note: ASKS_DIRECTLY });
+    });
+  });
+
   it("checks no grant when connections are disabled or the feature is not registered", async () => {
     deps.connectionsEnabled.mockReturnValue(false);
     const disabled = await resolveTurnConnections(
@@ -626,8 +784,10 @@ describe("connectionToolVerdict", () => {
   function access(overrides: Partial<TurnConnectionAccess>): TurnConnectionAccess {
     return {
       requesterId: "U1",
+      connectionUserId: "U1",
       conversation: "dm",
       addressed: true,
+      scheduled: false,
       usableFeatures: new Set(),
       sharedResources: new Map(),
       featureStatus: new Map(),
@@ -826,8 +986,10 @@ describe("unusableSharedRefusal", () => {
 describe("connectionRecord", () => {
   const BASE: TurnConnectionAccess = {
     requesterId: "U1",
+    connectionUserId: "U1",
     conversation: "channel",
     addressed: true,
+    scheduled: false,
     usableFeatures: new Set(),
     sharedResources: new Map(),
     featureStatus: new Map(),
@@ -974,8 +1136,10 @@ describe("turnPluginToolNames", () => {
       { role: "member", attachedIntegrations: [], preAttachedTopics: [] },
       {
         requesterId: "U1",
+        connectionUserId: "U1",
         conversation: "dm",
         addressed: true,
+        scheduled: false,
         usableFeatures: new Set(["google:docs"]),
         sharedResources: new Map(),
         featureStatus: new Map(),
@@ -993,8 +1157,10 @@ describe("turnPluginToolNames", () => {
       { role: "dev", attachedIntegrations: ["google:management"], preAttachedTopics: [] },
       {
         requesterId: "U1",
+        connectionUserId: "U1",
         conversation: "channel",
         addressed: false,
+        scheduled: false,
         usableFeatures: new Set(),
         sharedResources: new Map(),
         featureStatus: new Map(),
@@ -1059,8 +1225,10 @@ describe("pluginToolTurnVerdict", () => {
   };
   const DM_ACCESS: TurnConnectionAccess = {
     requesterId: "U1",
+    connectionUserId: "U1",
     conversation: "dm",
     addressed: true,
+    scheduled: false,
     usableFeatures: new Set(),
     sharedResources: new Map(),
     featureStatus: new Map(),

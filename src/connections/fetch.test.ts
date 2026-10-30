@@ -58,7 +58,8 @@ const FEATURE: RegisteredFeature = {
   key: "drive",
   label: "Drive",
   scopes: ["drive.readonly"],
-  defaultWhere: "anywhere",
+  defaultWhere: ["dm", "group", "channel"],
+  defaultMinRole: "member",
 };
 
 function grant(overrides: Partial<ConnectionGrant> = {}): ConnectionGrant {

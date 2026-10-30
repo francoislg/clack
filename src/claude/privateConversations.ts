@@ -39,7 +39,8 @@ function sharedChoice(state: ConversationState): ConversationChoice {
 }
 
 /**
- * Selects the conversation a requester's turn runs in:
+ * Selects the conversation a requester's turn runs in. `requesterId` is the turn's connection
+ * user (a scheduled run's job creator), and `addressed` is also true for a scheduled run:
  * - no requester → the shared conversation;
  * - an unaddressed turn → always the shared conversation, even for a requester
  *   who has a private one;

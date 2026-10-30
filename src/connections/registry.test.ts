@@ -4,7 +4,6 @@ import { stub } from "../testStubs.js";
 import {
   clearPluginConnectionActionExecutors,
   clearPluginConnections,
-  connectionFeatureSpecZod,
   featureId,
   getConnectionActionExecutor,
   getFeature,
@@ -18,6 +17,7 @@ import {
   resetConnectionActionExecutorsForTesting,
   resetConnectionRegistryForTesting,
   type ConnectionActionExecutor,
+  type ConnectionFeatureSpec,
   type ConnectionProviderSpec,
 } from "./registry.js";
 
@@ -173,28 +173,54 @@ describe("connection registry", () => {
       key: "docs",
       label: "Docs",
       scopes: ["docs.readonly"],
-      defaultWhere: "anywhere",
+      defaultWhere: ["dm", "group", "channel"],
+      defaultMinRole: "member",
     });
     expect(listFeatures("google")).toHaveLength(1);
   });
 
-  it("stores a feature's defaultWhere", () => {
+  it("stores a feature's defaultWhere and defaultMinRole", () => {
     registerConnectionProvider("google", providerSpec());
-    expect(registerConnectionFeature("google", { ...docsFeature, defaultWhere: "dm" })).toEqual({
-      ok: true,
+    expect(
+      registerConnectionFeature("google", {
+        ...docsFeature,
+        defaultWhere: ["dm", "scheduled"],
+        defaultMinRole: "dev",
+      }),
+    ).toEqual({ ok: true });
+    expect(getFeature("google:docs")).toMatchObject({
+      defaultWhere: ["dm", "scheduled"],
+      defaultMinRole: "dev",
     });
-    expect(getFeature("google:docs")?.defaultWhere).toBe("dm");
   });
 
-  it("defaults a feature's defaultWhere to anywhere", () => {
+  it("adds dm to a defaultWhere without it", () => {
     registerConnectionProvider("google", providerSpec());
-    registerConnectionFeature("google", docsFeature);
-    expect(getFeature("google:docs")?.defaultWhere).toBe("anywhere");
+    registerConnectionFeature("google", { ...docsFeature, defaultWhere: ["channel"] });
+    expect(getFeature("google:docs")?.defaultWhere).toEqual(["dm", "channel"]);
   });
 
-  it("refuses an unknown defaultWhere", () => {
-    const result = connectionFeatureSpecZod.safeParse({ ...docsFeature, defaultWhere: "channel" });
-    expect(result.success).toBe(false);
+  it("dedupes a defaultWhere", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", { ...docsFeature, defaultWhere: ["group", "dm", "group"] });
+    expect(getFeature("google:docs")?.defaultWhere).toEqual(["dm", "group"]);
+  });
+
+  it.each<[string, object]>([
+    ["an unknown place", { defaultWhere: ["anywhere"] }],
+    ["a string defaultWhere", { defaultWhere: "dm" }],
+    ["the system role", { defaultMinRole: "system" }],
+  ])("refuses %s and logs it", (_label, overrides) => {
+    registerConnectionProvider("google", providerSpec());
+    const result = registerConnectionFeature(
+      "google",
+      stub<ConnectionFeatureSpec>({ ...docsFeature, ...overrides }),
+    );
+    expect(result.ok).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[connections] Refused connection feature from plugin "google":'),
+    );
+    expect(getFeature("google:docs")).toBeUndefined();
   });
 
   it("refuses a feature on an unregistered provider and logs it", () => {

@@ -38,22 +38,8 @@ export const plugin: ClackPlugin = async (sdk) => {
     key: "docs",
     label: "Acme documents",
     scopes: ["docs.read"],
-    defaultWhere: "dm",
-  });
-  sdk.registerConnectionPermission({
-    key: "own-org",
-    label: "Own organization only",
-    features: ["docs"],
-    type: "select",
-    options: [
-      { value: "own", label: "Own organization" },
-      { value: "any", label: "Any organization" },
-    ],
-    default: "own",
-    evaluate: (value, facts) =>
-      value === "any" || facts.conversation === "dm"
-        ? { allowed: true }
-        : { allowed: false, reason: "Acme data is only available in a DM here." },
+    defaultWhere: ["dm", "group"],
+    defaultMinRole: "dev",
   });
   sdk.registerConnectionToolMappings("admin", {
     default: "Checking Acme",

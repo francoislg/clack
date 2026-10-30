@@ -45,7 +45,6 @@ import {
 } from "../../connections/registry.js";
 import { connectionsFetch } from "../../connections/fetch.js";
 import { stageConnectionAction } from "../../connections/pendingActions.js";
-import { registerConnectionPermission } from "../../connections/permissions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "../toolResults.js";
 import { zodErrorToResult } from "../zodResult.js";
@@ -350,7 +349,6 @@ export function createClackSdk(
     registerConnectionProvider: (spec) => registerConnectionProvider(pluginName, spec),
 
     registerConnectionFeature: (spec) => registerConnectionFeature(pluginName, spec),
-    registerConnectionPermission: (spec) => registerConnectionPermission(pluginName, spec),
 
     registerConnectionToolMappings: (featureKey, mapping) => {
       const label = `connection tool mapping '${featureKey}'`;

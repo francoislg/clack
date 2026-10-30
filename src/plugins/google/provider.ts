@@ -52,7 +52,7 @@ export function buildDocsFeature(label: string): FeatureSpec {
     key: DOCS_FEATURE_KEY,
     label,
     scopes: [DRIVE_READONLY_SCOPE],
-    defaultWhere: "dm",
+    defaultWhere: ["dm"],
   };
 }
 
@@ -67,7 +67,7 @@ export function buildCalendarFeature(label: string): FeatureSpec {
       CALENDAR_CALENDARLIST_READONLY_SCOPE,
       CALENDAR_FREEBUSY_SCOPE,
     ],
-    defaultWhere: "dm",
+    defaultWhere: ["dm"],
   };
 }
 
@@ -78,7 +78,7 @@ export function buildCalendarEditFeature(label: string): FeatureSpec {
     key: CALENDAR_EDIT_FEATURE_KEY,
     label,
     scopes: [CALENDAR_EVENTS_SCOPE],
-    defaultWhere: "dm",
+    defaultWhere: ["dm"],
   };
 }
 
@@ -89,6 +89,6 @@ export function buildGmailFeature(label: string): FeatureSpec {
     key: GMAIL_FEATURE_KEY,
     label,
     scopes: [GMAIL_READONLY_SCOPE],
-    defaultWhere: "dm",
+    defaultWhere: ["dm"],
   };
 }

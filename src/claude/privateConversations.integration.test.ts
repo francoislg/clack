@@ -218,7 +218,10 @@ describe("private conversations — two requesters in one channel thread", () =>
     );
     setLoadedPlugins(plugins);
     // Google features default to DM-only; an admin widens Docs so the channel thread can use it.
-    await savePermissionChanges([{ id: "google:docs/where", value: "anywhere" }], "UADMIN001");
+    await savePermissionChanges(
+      [{ id: "google:docs/where", value: ["dm", "group", "channel"] }],
+      "UADMIN001",
+    );
 
     const created = await createSession({
       channelId: CHANNEL,

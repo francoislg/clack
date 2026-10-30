@@ -63,6 +63,7 @@ import {
   NO_CONNECTION_ACCESS,
   resolveTurnConnections,
   turnPluginToolNames,
+  type ScheduledOwner,
 } from "../../tools/pluginConnectionGate.js";
 import { getLoadedPlugins } from "../../plugins-core/state.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
@@ -395,6 +396,12 @@ export interface ProcessMessageParams {
    *  role, and the turn carries no requester identity. */
   pluginActor?: string;
   /**
+   * The creator of the firing cron job and their current role, set by the cron scheduler for
+   * every run of a job with a creator (run-now by another user included). The run's
+   * connection features use this user's grant; its actor stays `userId`.
+   */
+  scheduledOwner?: ScheduledOwner;
+  /**
    * Effective "now" for time-sensitive tools. Threaded onto the Claude session/tool context
    * so tools (e.g. `process_reveal_answers`) can read it instead of relying on the
    * system-prompt REPLAY CONTEXT block. Populated by the cron scheduler on replay runs.
@@ -483,6 +490,8 @@ interface ProcessingContext {
   readonly noRequester?: boolean;
   /** Plugin the turn runs as — see ProcessMessageParams.pluginActor. */
   readonly pluginActor?: string;
+  /** Firing job's creator — see ProcessMessageParams.scheduledOwner. */
+  readonly scheduledOwner?: ScheduledOwner;
   /** Topic names pre-attached for the session — see ProcessMessageParams.preAttachedTopics. */
   readonly preAttachedTopics?: string[];
   /** Access grants seeded onto a NEW session — see ProcessMessageParams.accessGrants. */
@@ -1041,6 +1050,7 @@ async function runTurn(
       // A plugin actor never has a requester.
       noRequester: runHasNoRequester(params),
       pluginActor: params.pluginActor,
+      scheduledOwner: params.scheduledOwner,
       preAttachedTopics: params.preAttachedTopics,
       accessGrants: params.accessGrants,
       resumeSessionId: params.resumeSessionId,
@@ -1105,6 +1115,7 @@ async function runTurn(
         role,
         noRequester: runHasNoRequester(ctx),
         ...(ctx.pluginActor !== undefined && { pluginActor: ctx.pluginActor }),
+        ...(ctx.scheduledOwner !== undefined && { scheduledOwner: ctx.scheduledOwner }),
         channelId: ctx.channelReply?.channelId ?? session.channelId,
         slackClient: client,
         addressed: ctx.addressed,
@@ -1112,7 +1123,7 @@ async function runTurn(
       },
       plugins,
     );
-    const turnRequesterId = connectionAccess.requesterId ?? undefined;
+    const turnRequesterId = connectionAccess.connectionUserId ?? undefined;
     const turnConnections = connectionRecord(connectionAccess);
     const registeredTools = deps.turnPluginToolNames(
       plugins,

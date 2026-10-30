@@ -317,8 +317,7 @@ export async function routeShareableCall(
   const sharedEntries = access.sharedResources.get(feature) ?? [];
   const shared = id === null ? undefined : sharedEntries.find((entry) => entry.id === id);
   const entry: CallContextEntry = {
-    requesterId: access.requesterId,
-    conversation: access.conversation,
+    ...callContextIdentity(access),
     pluginName,
     feature,
     ...(thread && { thread }),
@@ -335,7 +334,7 @@ export async function routeShareableCall(
     );
   }
   const result = await run(entry);
-  if (result.isError !== true && id !== null && access.requesterId !== null) {
+  if (result.isError !== true && id !== null && access.connectionUserId !== null) {
     try {
       // No usable grantor holds this id this turn, so an existing entry's grantor is replaced.
       await recordSessionAccessGrant(
@@ -344,7 +343,7 @@ export async function routeShareableCall(
           kind: "connectionResource",
           feature,
           id,
-          grantedBy: access.requesterId,
+          grantedBy: access.connectionUserId,
           grantedAt: new Date().toISOString(),
         },
         { replaceGrantor: () => true },
@@ -356,6 +355,17 @@ export async function routeShareableCall(
     }
   }
   return result;
+}
+
+/** Whose call it is: the connection user (a scheduled run's creator), and the run's kind. */
+function callContextIdentity(
+  access: TurnConnectionAccess,
+): Pick<CallContextEntry, "requesterId" | "conversation" | "scheduled"> {
+  return {
+    requesterId: access.connectionUserId,
+    conversation: access.conversation,
+    ...(access.scheduled && { scheduled: true }),
+  };
 }
 
 /**
@@ -397,8 +407,7 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
     handler: (args) =>
       withCallContext(
         {
-          requesterId: scope.access.requesterId,
-          conversation: scope.access.conversation,
+          ...callContextIdentity(scope.access),
           pluginName: scope.pluginName,
           ...(feature !== undefined && { feature }),
           ...(thread && { thread }),

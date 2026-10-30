@@ -172,6 +172,8 @@ function makeSession(overrides: Partial<SessionContext> = {}): SessionContext {
 
 const DM_ACCESS = {
   requesterId: "U_SPEAKER",
+  connectionUserId: "U_SPEAKER",
+  scheduled: false,
   conversation: "dm" as const,
   addressed: true,
   usableFeatures: new Set(["google:docs"]),
@@ -478,6 +480,8 @@ describe("buildQuerySetup connection access", () => {
   it("uses the caller's connection access without resolving it again", async () => {
     const supplied = {
       requesterId: "U_SPEAKER",
+      connectionUserId: "U_SPEAKER",
+      scheduled: false,
       conversation: "channel" as const,
       addressed: true,
       usableFeatures: new Set<string>(),
@@ -590,6 +594,8 @@ function lastClackSessionParams(): Parameters<typeof clackSession>[0] {
 describe("askClaude conversation selection", () => {
   const OTHER_ACCESS = {
     requesterId: "U_OTHER",
+    connectionUserId: "U_OTHER",
+    scheduled: false,
     conversation: "channel" as const,
     addressed: true,
     usableFeatures: new Set<string>(),
@@ -630,6 +636,124 @@ describe("askClaude conversation selection", () => {
       "sess-123",
       expect.objectContaining({ sdkSessionId: expect.anything() }),
     );
+  });
+
+  describe("scheduled runs of a job with a creator", () => {
+    const SCHEDULED_ACCESS = {
+      ...DM_ACCESS,
+      requesterId: "U_OTHER",
+      connectionUserId: "U_CREATOR",
+      conversation: "none" as const,
+      addressed: false,
+      scheduled: true,
+    };
+    const CREATOR_ENTRY = {
+      userId: "U_CREATOR",
+      sdkSessionId: "priv-1",
+      attachedServers: ["acme"],
+    };
+
+    it("starts the creator's private conversation when a feature is usable", async () => {
+      vi.mocked(resolveTurnConnections).mockResolvedValue(SCHEDULED_ACCESS);
+
+      await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+      const params = lastClackSessionParams();
+      expect(params.resumeSessionId).toBeUndefined();
+      params.onSessionId?.("priv-new");
+      expect(updatePrivateConversation).toHaveBeenCalledWith("sess-123", "U_CREATOR", {
+        sdkSessionId: "priv-new",
+      });
+      expect(updateSession).not.toHaveBeenCalledWith(
+        "sess-123",
+        expect.objectContaining({ sdkSessionId: expect.anything() }),
+      );
+    });
+
+    it("resumes the creator's private conversation on their later addressed turn", async () => {
+      vi.mocked(resolveTurnConnections).mockResolvedValue({
+        ...DM_ACCESS,
+        requesterId: "U_CREATOR",
+        connectionUserId: "U_CREATOR",
+      });
+      const session = makeSession({
+        sdkSessionId: "shared-1",
+        privateConversations: [CREATOR_ENTRY],
+      });
+
+      const setup = await buildQuerySetup(
+        session,
+        { requester: { userId: "U_CREATOR" } },
+        () => false,
+        () => [],
+        () => {},
+      );
+
+      expect(setup.conversation).toEqual({
+        kind: "private",
+        ownerId: "U_CREATOR",
+        resumeId: "priv-1",
+        fork: false,
+      });
+    });
+
+    it("uses the shared conversation for another user's turn", async () => {
+      vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
+      const session = makeSession({
+        sdkSessionId: "shared-1",
+        privateConversations: [CREATOR_ENTRY],
+      });
+
+      const setup = await buildQuerySetup(
+        session,
+        { requester: { userId: "U_OTHER" } },
+        () => false,
+        () => [],
+        () => {},
+      );
+
+      expect(setup.conversation).toEqual({ kind: "shared", resumeId: "shared-1", fork: false });
+    });
+
+    it("uses the shared conversation and creates no entry when no feature is usable", async () => {
+      vi.mocked(resolveTurnConnections).mockResolvedValue({
+        ...SCHEDULED_ACCESS,
+        usableFeatures: new Set<string>(),
+      });
+
+      await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
+
+      const params = lastClackSessionParams();
+      params.onSessionId?.("shared-2");
+      expect(updateSession).toHaveBeenCalledWith("sess-123", { sdkSessionId: "shared-2" });
+      expect(updatePrivateConversation).not.toHaveBeenCalled();
+    });
+
+    it("resumes the creator's existing entry when no feature is usable", async () => {
+      vi.mocked(resolveTurnConnections).mockResolvedValue({
+        ...SCHEDULED_ACCESS,
+        usableFeatures: new Set<string>(),
+      });
+      const session = makeSession({
+        sdkSessionId: "shared-1",
+        privateConversations: [CREATOR_ENTRY],
+      });
+
+      const setup = await buildQuerySetup(
+        session,
+        { requester: { userId: "U_OTHER" } },
+        () => false,
+        () => [],
+        () => {},
+      );
+
+      expect(setup.conversation).toEqual({
+        kind: "private",
+        ownerId: "U_CREATOR",
+        resumeId: "priv-1",
+        fork: false,
+      });
+    });
   });
 
   it("passes a full-thread fallbackPrompt on a resumed turn", async () => {
@@ -695,7 +819,11 @@ describe("askClaude conversation selection", () => {
   });
 
   it("uses the shared conversation for a turn without a requester", async () => {
-    vi.mocked(resolveTurnConnections).mockResolvedValue({ ...DM_ACCESS, requesterId: null });
+    vi.mocked(resolveTurnConnections).mockResolvedValue({
+      ...DM_ACCESS,
+      requesterId: null,
+      connectionUserId: null,
+    });
     const session = makeSession({ sdkSessionId: "shared-1" });
 
     await askClaude(session, { role: "member", noRequester: true });
@@ -788,6 +916,8 @@ describe("askClaude conversation selection", () => {
 describe("askClaude warm spares", () => {
   const OTHER_ACCESS = {
     requesterId: "U_OTHER",
+    connectionUserId: "U_OTHER",
+    scheduled: false,
     conversation: "channel" as const,
     addressed: true,
     usableFeatures: new Set<string>(),

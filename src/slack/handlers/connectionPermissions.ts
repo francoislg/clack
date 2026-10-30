@@ -41,28 +41,19 @@ export const defaultConnectionPermissionsDeps: ConnectionPermissionsDeps = {
   publishHomeView,
 };
 
-/** One section per feature; a permission shared by several features appears under the first. */
+/** One section per feature, holding its permissions. */
 async function buildSections(
   providerKey: string,
   deps: ConnectionPermissionsDeps,
 ): Promise<{ sections: FeatureSection[]; rows: PermissionRow[] }> {
   const features = deps.listFeatures(providerKey);
   const stored = await deps.loadPermissionValues();
-  const seen = new Set<string>();
   const sections: FeatureSection[] = [];
   const rows: PermissionRow[] = [];
   for (const feature of features) {
     const sectionRows: PermissionRow[] = [];
     for (const permission of deps.permissionsForFeature(feature.id)) {
-      if (seen.has(permission.id)) continue;
-      seen.add(permission.id);
-      const row: PermissionRow = {
-        permission,
-        stored: stored[permission.id]?.value,
-        featureLabels: features
-          .filter((entry) => permission.featureIds.includes(entry.id))
-          .map((entry) => entry.label),
-      };
+      const row: PermissionRow = { permission, stored: stored[permission.id]?.value };
       sectionRows.push(row);
       rows.push(row);
     }

@@ -12,7 +12,8 @@ import { t } from "../i18n/t.js";
 import { scrub } from "../secretRedaction.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
-import { lookupCallContext } from "./callContext.js";
+import { openDmChannel } from "../slack/channelResolver.js";
+import { lookupCallContext, type CallContextEntry } from "./callContext.js";
 import type { ConversationKind } from "./gate.js";
 import {
   getConnectionActionExecutor,
@@ -127,9 +128,32 @@ function promptBlocks(summary: string, id: string): KnownBlock[] {
   ];
 }
 
+type PromptTarget = Pick<PendingActionInput, "conversation" | "channelId" | "threadTs">;
+
+/** Where the prompt goes: the turn's thread, or the job creator's DM for a scheduled run. */
+async function promptTarget(
+  client: SlackClient,
+  entry: CallContextEntry,
+  requesterId: string,
+): Promise<PromptTarget> {
+  if (entry.scheduled === true) {
+    const dmChannel = await openDmChannel(client, requesterId);
+    if (dmChannel === null) throw new Error(`could not open a DM with <@${requesterId}>`);
+    return { conversation: "dm", channelId: dmChannel };
+  }
+  if (!entry.thread) throw new Error("this turn has no conversation");
+  const { channelId, threadTs } = entry.thread;
+  return {
+    conversation: entry.conversation,
+    channelId,
+    ...(threadTs !== undefined && { threadTs }),
+  };
+}
+
 /**
  * Stage a write from inside a connection-gated tool call and post the requester a Confirm/Cancel
- * prompt in the turn's thread. Errors are worded for Claude.
+ * prompt in the turn's thread, or in the job creator's DM for a scheduled run. Errors are worded
+ * for Claude.
  */
 export async function stageConnectionAction(
   callerPlugin: string,
@@ -153,7 +177,7 @@ export async function stageConnectionAction(
   if (entry.requesterId === null) {
     return { ok: false, error: "This turn has no requester to confirm the change." };
   }
-  if (!entry.thread) {
+  if (!entry.thread && entry.scheduled !== true) {
     return { ok: false, error: "This turn has no conversation to ask for confirmation in." };
   }
   if (!getConnectionActionExecutor(callerPlugin, action.key)) {
@@ -168,34 +192,34 @@ export async function stageConnectionAction(
       error: `The action summary is longer than ${MAX_ACTION_SUMMARY_CHARS} characters.`,
     };
   }
-  const { channelId, threadTs } = entry.thread;
-  const id = stagePendingAction({
-    pluginName: callerPlugin,
-    feature: entry.feature,
-    key: action.key,
-    payload: action.payload,
-    summary: action.summary,
-    requesterId: entry.requesterId,
-    conversation: entry.conversation,
-    channelId,
-    ...(threadTs !== undefined && { threadTs }),
-  });
+  const requesterId = entry.requesterId;
+  let id: string | undefined;
   try {
     const client = deps.getClient();
     if (!client) throw new Error("Slack is not connected");
+    const target = await promptTarget(client, entry, requesterId);
+    id = stagePendingAction({
+      pluginName: callerPlugin,
+      feature: entry.feature,
+      key: action.key,
+      payload: action.payload,
+      summary: action.summary,
+      requesterId,
+      ...target,
+    });
     const message = {
-      channel: channelId,
-      ...(threadTs !== undefined && { thread_ts: threadTs }),
+      channel: target.channelId,
+      ...(target.threadTs !== undefined && { thread_ts: target.threadTs }),
       text: action.summary,
       blocks: promptBlocks(action.summary, id),
     };
-    if (entry.conversation === "dm") {
+    if (target.conversation === "dm") {
       await client.chat.postMessage(message);
     } else {
-      await client.chat.postEphemeral({ ...message, user: entry.requesterId });
+      await client.chat.postEphemeral({ ...message, user: requesterId });
     }
   } catch (err) {
-    removePendingAction(id);
+    if (id !== undefined) removePendingAction(id);
     const reason = scrub(errorMessage(err));
     logger.warn(
       `[connections] Could not post the confirmation prompt for ${callerPlugin}:${action.key}: ${reason}`,

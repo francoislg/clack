@@ -342,7 +342,7 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
   if (!server)
     return run.reportAttachFailure("it is not available (its configuration is invalid).", false);
 
-  const requesterId = ctx.connectionAccess?.requesterId ?? null;
+  const requesterId = ctx.connectionAccess?.connectionUserId ?? null;
   if (!requesterId || !ctx.connectionAccess?.usableFeatures.has(server.feature)) {
     const provider = deps.getProvider(server.provider)?.spec.label ?? server.provider;
     logger.info(`mcp.attach sessionId=${sessionId} name=${name} outcome=connection_unavailable`);

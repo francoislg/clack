@@ -54,7 +54,7 @@ const mockBuildConfigEditorModal =
   vi.fn<(dir: string, filename: string, content: string, fileState: string) => View>();
 const mockBuildConfigCreateFileModal = vi.fn<(dir: string) => View>();
 const mockBuildAutoRespondModal = vi.fn<() => View>();
-const mockBuildCronJobModal = vi.fn<() => View>();
+const mockBuildCronJobModal = vi.fn<HomeTabDeps["buildCronJobModal"]>();
 const mockAddRule = vi.fn<
   (
     channels: string[],
@@ -2170,9 +2170,13 @@ describe("scheduled job actions", () => {
 
   function editSubmitArgs(
     userId: string,
-    fields: { prompt?: string; channel?: string; cron?: string } = {},
+    fields: { prompt?: string; channel?: string; cron?: string; creatorOnly?: boolean } = {},
     client?: MockSlackClient,
   ) {
+    const creatorOnlyOption = {
+      text: { type: "plain_text" as const, text: "Only I can run it" },
+      value: "creator_only",
+    };
     return createViewSubmitArgs({
       userId,
       client,
@@ -2187,6 +2191,14 @@ describe("scheduled job actions", () => {
         },
         cron_expression_block: { cron_expression: textInputValue(fields.cron ?? "0 9 * * *") },
         cron_prompt_block: { prompt: textInputValue(fields.prompt ?? "Summarize PRs") },
+        ...(fields.creatorOnly !== undefined && {
+          cron_creator_only_block: {
+            cron_creator_only: {
+              type: "checkboxes",
+              selected_options: fields.creatorOnly ? [creatorOnlyOption] : [],
+            },
+          },
+        }),
       },
     });
   }
@@ -2233,6 +2245,20 @@ describe("scheduled job actions", () => {
 
       expect(client.views.open).toHaveBeenCalledTimes(1);
       expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+    });
+
+    it("offers the creator-only checkbox to the creator only", async () => {
+      const shared = job({ editableByAnyone: true });
+      mockGetJob.mockResolvedValue(shared);
+      mockGetRole.mockImplementation(async (userId) => (userId === "U_ADMIN" ? "admin" : "member"));
+
+      for (const userId of ["U_CREATOR", "U_ADMIN", "U_STRANGER"]) {
+        await getActionHandler("cron_edit_job:job-1")(
+          createBlockActionArgs({ userId, actionId: "cron_edit_job:job-1", client: makeClient() }),
+        );
+      }
+
+      expect(mockBuildCronJobModal.mock.calls.map((call) => call[3])).toEqual([true, false, false]);
     });
   });
 
@@ -2304,6 +2330,55 @@ describe("scheduled job actions", () => {
       const viewer = { userId: "U_STRANGER", role: "member" };
       expect(mockResolveRunNowGrant).toHaveBeenCalledWith(shared, client, viewer);
       expect(mockRunJobNow).toHaveBeenCalledWith(shared, client, undefined, viewer);
+    });
+
+    it("refuses an admin on a creator-only job, naming the creator", async () => {
+      mockGetJob.mockResolvedValue(job({ creatorOnlyRun: true }));
+      mockGetRole.mockResolvedValue("admin");
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_ADMIN", actionId: "cron_run_job:job-1", client }),
+      );
+
+      expect(mockRunJobNow).not.toHaveBeenCalled();
+      expect(mockResolveRunNowGrant).not.toHaveBeenCalled();
+      expectNotice(
+        client,
+        "U_ADMIN",
+        t("home.scheduled.refused_run_creator_only", { owner: "U_CREATOR" }),
+      );
+    });
+
+    it("refuses a shared-job editor on a creator-only job", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true, creatorOnlyRun: true }));
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_STRANGER", actionId: "cron_run_job:job-1", client }),
+      );
+
+      expect(mockRunJobNow).not.toHaveBeenCalled();
+      expectNotice(
+        client,
+        "U_STRANGER",
+        t("home.scheduled.refused_run_creator_only", { owner: "U_CREATOR" }),
+      );
+    });
+
+    it("runs a creator-only job for its creator", async () => {
+      const own = job({ creatorOnlyRun: true });
+      mockGetJob.mockResolvedValue(own);
+      const client = makeClient();
+
+      await getActionHandler("cron_run_job:job-1")(
+        createBlockActionArgs({ userId: "U_CREATOR", actionId: "cron_run_job:job-1", client }),
+      );
+
+      expect(mockRunJobNow).toHaveBeenCalledWith(own, client, undefined, {
+        userId: "U_CREATOR",
+        role: "member",
+      });
     });
   });
 
@@ -2507,6 +2582,44 @@ describe("scheduled job actions", () => {
       expect(mockUpdateJob).not.toHaveBeenCalled();
       expect(args.ack).toHaveBeenCalledWith();
       expectNotice(client, "U_CREATOR", t("home.scheduled.error_channel_denied"));
+    });
+
+    it("sets and clears creatorOnlyRun from the creator's checkbox", async () => {
+      mockGetJob.mockResolvedValue(job());
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_CREATOR", { creatorOnly: true }),
+      );
+      mockGetJob.mockResolvedValue(job({ creatorOnlyRun: true }));
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_CREATOR", { creatorOnly: false }),
+      );
+
+      expect(mockUpdateJob.mock.calls.map((call) => call[1].creatorOnlyRun)).toEqual([true, false]);
+    });
+
+    it("leaves creatorOnlyRun out when the creator's checkbox is unchanged", async () => {
+      mockGetJob.mockResolvedValue(job({ creatorOnlyRun: true }));
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_CREATOR", { creatorOnly: true }),
+      );
+
+      const updates = mockUpdateJob.mock.calls[0]?.[1];
+      assert.ok(updates);
+      assert.equal("creatorOnlyRun" in updates, false);
+    });
+
+    it("ignores the checkbox in a submission by anyone but the creator", async () => {
+      mockGetJob.mockResolvedValue(job({ editableByAnyone: true }));
+      mockGetRole.mockImplementation(async (userId) => (userId === "U_ADMIN" ? "admin" : "member"));
+      await getViewHandler("cron_edit_job_modal")(editSubmitArgs("U_ADMIN", { creatorOnly: true }));
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_STRANGER", { creatorOnly: true }),
+      );
+
+      expect(mockUpdateJob).toHaveBeenCalledTimes(2);
+      for (const call of mockUpdateJob.mock.calls) {
+        assert.equal("creatorOnlyRun" in call[1], false);
+      }
     });
 
     it("leaves the creator's own prompt edit without a re-bind", async () => {

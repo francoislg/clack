@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { UserRole, RolesConfig } from "../roles.js";
@@ -1840,6 +1840,49 @@ describe("buildCronJobModal — name input", () => {
   });
 });
 
+describe("buildCronJobModal — creator-only checkbox", () => {
+  function jobWith(overrides: Partial<CronJob> = {}): CronJob {
+    return {
+      id: "job-1",
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "Summarize PRs",
+      createdBy: "U001",
+      createdAt: new Date().toISOString(),
+      enabled: true,
+      timezone: "UTC",
+      ...overrides,
+    };
+  }
+
+  function findCreatorOnlyBlock(view: View): KnownBlock | undefined {
+    const blocks = view.blocks as KnownBlock[];
+    return blocks.find((b) => "block_id" in b && b.block_id === "cron_creator_only_block");
+  }
+
+  it("omits the checkbox unless the viewer may set it", () => {
+    expect(findCreatorOnlyBlock(buildCronJobModal(jobWith(), undefined, true))).toBeUndefined();
+  });
+
+  it("shows the checkbox, labelled through t(), unticked when the switch is off", () => {
+    const block = findCreatorOnlyBlock(buildCronJobModal(jobWith(), undefined, false, true));
+    assert.ok(block && block.type === "input" && block.element.type === "checkboxes");
+    expect(block.label.text).toBe(t("home.scheduled.modal_creator_only_label"));
+    expect(block.element.options.map((o) => o.text.text)).toEqual([
+      t("home.scheduled.modal_creator_only_option"),
+    ]);
+    expect(block.element.initial_options).toBeUndefined();
+  });
+
+  it("ticks the checkbox when the switch is on", () => {
+    const block = findCreatorOnlyBlock(
+      buildCronJobModal(jobWith({ creatorOnlyRun: true }), undefined, false, true),
+    );
+    assert.ok(block && block.type === "input" && block.element.type === "checkboxes");
+    expect(block.element.initial_options?.map((o) => o.value)).toEqual(["creator_only"]);
+  });
+});
+
 describe("buildHomeView — schedule name prefix", () => {
   const buildHomeView = renderSchedulesAsView;
 
@@ -2417,7 +2460,8 @@ describe("buildConnectedAccountsSection", () => {
       key: "drive",
       label: "Drive",
       scopes: ["d"],
-      defaultWhere: "anywhere",
+      defaultWhere: ["dm", "group", "channel"],
+      defaultMinRole: "member",
     },
     {
       id: "google:mail",
@@ -2426,7 +2470,8 @@ describe("buildConnectedAccountsSection", () => {
       key: "mail",
       label: "Mail",
       scopes: ["m"],
-      defaultWhere: "anywhere",
+      defaultWhere: ["dm", "group", "channel"],
+      defaultMinRole: "member",
     },
   ];
 

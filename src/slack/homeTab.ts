@@ -2550,10 +2550,40 @@ function buildPluginCronJobModal(job: CronJob, viewerTimezone?: string): View {
   };
 }
 
+/** An optional input holding one checkbox, ticked when `checked`. */
+function singleCheckboxBlock(opts: {
+  blockId: string;
+  actionId: string;
+  value: string;
+  optionText: string;
+  label: string;
+  hint: string;
+  checked: boolean;
+}): KnownBlock {
+  const option = {
+    text: { type: "plain_text" as const, text: opts.optionText },
+    value: opts.value,
+  };
+  return {
+    type: "input",
+    block_id: opts.blockId,
+    optional: true,
+    label: { type: "plain_text", text: opts.label },
+    element: {
+      type: "checkboxes",
+      action_id: opts.actionId,
+      options: [option],
+      ...(opts.checked ? { initial_options: [option] } : {}),
+    },
+    hint: { type: "plain_text", text: opts.hint },
+  };
+}
+
 export function buildCronJobModal(
   job?: CronJob,
   viewerTimezone?: string,
   canShare: boolean = false,
+  canSetCreatorOnly: boolean = false,
 ): View {
   const isEdit = !!job;
   if (isEdit && job?.pluginManaged) {
@@ -2658,23 +2688,31 @@ export function buildCronJobModal(
   ];
 
   if (canShare) {
-    const shareOption = {
-      text: { type: "plain_text" as const, text: t("home.scheduled.modal_share_option") },
-      value: "share",
-    };
-    blocks.push({
-      type: "input",
-      block_id: "cron_shared_block",
-      optional: true,
-      label: { type: "plain_text", text: t("home.scheduled.modal_share_label") },
-      element: {
-        type: "checkboxes",
-        action_id: "cron_shared",
-        options: [shareOption],
-        ...(job?.editableByAnyone ? { initial_options: [shareOption] } : {}),
-      },
-      hint: { type: "plain_text", text: t("home.scheduled.modal_share_hint") },
-    });
+    blocks.push(
+      singleCheckboxBlock({
+        blockId: "cron_shared_block",
+        actionId: "cron_shared",
+        value: "share",
+        optionText: t("home.scheduled.modal_share_option"),
+        label: t("home.scheduled.modal_share_label"),
+        hint: t("home.scheduled.modal_share_hint"),
+        checked: job?.editableByAnyone === true,
+      }),
+    );
+  }
+
+  if (canSetCreatorOnly) {
+    blocks.push(
+      singleCheckboxBlock({
+        blockId: "cron_creator_only_block",
+        actionId: "cron_creator_only",
+        value: "creator_only",
+        optionText: t("home.scheduled.modal_creator_only_option"),
+        label: t("home.scheduled.modal_creator_only_label"),
+        hint: t("home.scheduled.modal_creator_only_hint"),
+        checked: job?.creatorOnlyRun === true,
+      }),
+    );
   }
 
   blocks.push({

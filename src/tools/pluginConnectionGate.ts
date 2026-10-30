@@ -17,6 +17,7 @@ import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import {
   evaluateFeature,
   toStoredPermissionValues,
+  wherePermissionId,
   type PermissionFacts,
 } from "../connections/permissions.js";
 import { loadPermissionValues, type StoredPermission } from "../connections/permissionStore.js";
@@ -34,12 +35,19 @@ import { isSlackUserId } from "../slack/slackIds.js";
 export interface TurnConnectionAccess {
   /** The turn's requester, or null when the run has none. */
   requesterId: string | null;
+  /**
+   * Whose grant the turn's connection features use: the job's creator in a scheduled run,
+   * otherwise the requester.
+   */
+  connectionUserId: string | null;
   conversation: ConversationKind;
   /** Whether the turn was aimed at Clack by its requester (see `isAddressedTrigger`). */
   addressed: boolean;
+  /** A run of a cron job with a creator, using that creator's grant (`scheduledOwner`). */
+  scheduled: boolean;
   /**
-   * Registered feature ids the requester's own grants make usable. Filled only for addressed
-   * turns.
+   * Registered feature ids the connection user's own grants make usable. Filled only for
+   * addressed turns and scheduled runs.
    */
   usableFeatures: ReadonlySet<string>;
   /**
@@ -48,8 +56,8 @@ export interface TurnConnectionAccess {
    */
   sharedResources: ReadonlyMap<string, readonly { id: string; grantedBy: string }[]>;
   /**
-   * The requester's connection status per required registered feature. Filled only for
-   * addressed turns.
+   * The connection user's status per required registered feature. Filled only for addressed
+   * turns and scheduled runs.
    */
   featureStatus: ReadonlyMap<string, ConnectionStatus>;
   /** Per feature, the resources read earlier in this session whose grantor's connection isn't usable. */
@@ -74,8 +82,10 @@ export interface UnusableSharedResource {
 
 export const NO_CONNECTION_ACCESS: TurnConnectionAccess = {
   requesterId: null,
+  connectionUserId: null,
   conversation: "none",
   addressed: false,
+  scheduled: false,
   usableFeatures: new Set(),
   sharedResources: new Map(),
   featureStatus: new Map(),
@@ -123,6 +133,8 @@ function unusableSharedSuffix(featureId: string, access: TurnConnectionAccess): 
  */
 export interface TurnConnectionRecord {
   addressed: boolean;
+  /** Present on a scheduled run, whose features were evaluated for the job's creator. */
+  scheduled?: true;
   features: { feature: string; status: ConnectionStatus; deniedBy?: string }[];
   shared: { feature: string; id: string; grantedBy: string; usable: boolean }[];
 }
@@ -152,7 +164,18 @@ export function connectionRecord(access: TurnConnectionAccess): TurnConnectionRe
     }
   }
   if (features.length === 0 && shared.length === 0) return undefined;
-  return { addressed: access.addressed, features, shared };
+  return {
+    addressed: access.addressed,
+    ...(access.scheduled && { scheduled: true as const }),
+    features,
+    shared,
+  };
+}
+
+/** The creator of the cron job a scheduled run belongs to, with their current role. */
+export interface ScheduledOwner {
+  userId: string;
+  role: UserRole;
 }
 
 export interface TurnConnectionInput {
@@ -160,6 +183,8 @@ export interface TurnConnectionInput {
   role: UserRole;
   noRequester?: boolean;
   pluginActor?: string;
+  /** Set for a run of a cron job with a creator: its connection features use this user's grant. */
+  scheduledOwner?: ScheduledOwner;
   channelId?: string;
   slackClient?: App["client"];
   addressed: boolean;
@@ -231,8 +256,10 @@ export function everyConnectionFeatureAccess(
 ): TurnConnectionAccess {
   return {
     requesterId,
+    connectionUserId: requesterId,
     conversation: "dm",
     addressed: true,
+    scheduled: false,
     usableFeatures: requiredFeatureIds(plugins, deps),
     sharedResources: new Map(),
     featureStatus: new Map(),
@@ -349,10 +376,12 @@ async function resolveDeniedFeatures(
 }
 
 /**
- * Resolve the turn's requester, conversation kind, the features the requester's own grants
- * make usable (addressed turns only), the features a permission denies this turn (every turn),
- * and the session's shared resources whose grantor's connection is still usable (every turn,
- * denied features excluded).
+ * Resolve the turn's requester, conversation kind, the features the connection user's own
+ * grants make usable (addressed turns and scheduled runs only), the features a permission
+ * denies this turn (every turn), and the session's shared resources whose grantor's connection
+ * is still usable (every turn, denied features excluded). A scheduled run (`scheduledOwner`)
+ * is evaluated for the job's creator, with their role and the `scheduled` place, as
+ * conversation `none`.
  */
 export async function resolveTurnConnections(
   input: TurnConnectionInput,
@@ -361,14 +390,19 @@ export async function resolveTurnConnections(
 ): Promise<TurnConnectionAccess> {
   if (!hasRequester(input)) return NO_CONNECTION_ACCESS;
   const requesterId = input.userId;
-  const conversation = await resolveConversation(input, deps);
+  const owner = input.scheduledOwner;
+  const scheduled = owner !== undefined;
+  const connectionUserId = owner?.userId ?? requesterId;
+  const conversation = scheduled ? "none" : await resolveConversation(input, deps);
   const addressed = input.addressed;
   const featureIds = requiredFeatureIds(plugins, deps);
   if (featureIds.size === 0 || !deps.connectionsEnabled()) {
     return {
       requesterId,
+      connectionUserId,
       conversation,
       addressed,
+      scheduled,
       usableFeatures: new Set(),
       sharedResources: new Map(),
       featureStatus: new Map(),
@@ -378,18 +412,20 @@ export async function resolveTurnConnections(
   }
 
   const facts: PermissionFacts = {
-    requesterId,
-    role: input.role,
+    requesterId: connectionUserId,
+    role: owner?.role ?? input.role,
     conversation,
     channelId: input.channelId ?? null,
     addressed,
+    ...(scheduled && { scheduled: true }),
   };
   const deniedFeatures = await resolveDeniedFeatures(featureIds, facts, deps);
 
   const readGrant = createGrantReader(deps.getConnection);
-  const featureStatus = addressed
-    ? await resolveFeatureStatus(requesterId, featureIds, deps.getFeature, readGrant)
-    : new Map<string, ConnectionStatus>();
+  const featureStatus =
+    addressed || scheduled
+      ? await resolveFeatureStatus(connectionUserId, featureIds, deps.getFeature, readGrant)
+      : new Map<string, ConnectionStatus>();
   for (const id of deniedFeatures.keys()) {
     if (featureStatus.has(id)) featureStatus.set(id, "not_permitted");
   }
@@ -405,8 +441,10 @@ export async function resolveTurnConnections(
   );
   return {
     requesterId,
+    connectionUserId,
     conversation,
     addressed,
+    scheduled,
     usableFeatures,
     sharedResources: shared,
     featureStatus,
@@ -489,6 +527,7 @@ export function connectionToolVerdict(
   if (!feature || !deps.connectionsEnabled()) return { kind: "absent" };
   const providerLabel = providerLabelFor(feature, deps);
   if (access.requesterId === null) return { kind: "absent" };
+  if (access.scheduled) return scheduledVerdict(featureId, feature, providerLabel, access);
   const stubName = `connect_${feature.provider}_${feature.key}`;
   const denial = access.deniedFeatures.get(featureId);
   if (denial) {
@@ -514,26 +553,72 @@ export function connectionToolVerdict(
       message: `${reason} Tell them they can connect, reconnect or add ${feature.label} from the Connected accounts section of Clack's Home Tab, then ask again.${sharedSuffix}`,
     };
   }
+  return { kind: "absent", note: `${asksDirectlyNote(feature, providerLabel)}${sharedSuffix}` };
+}
+
+function asksDirectlyNote(feature: RegisteredFeature, providerLabel: string): string {
+  return `${feature.label} (${providerLabel}) works when the person asks Clack directly (a DM, an @mention, a reaction or a thread reply to Clack).`;
+}
+
+/**
+ * A scheduled run's verdict for a feature its creator's grant doesn't make usable. Never a
+ * stub: when the feature's Where value leaves out scheduled jobs, the note says it works when
+ * the person asks Clack directly; another denial gives its reason; otherwise the note names the
+ * creator's connection status.
+ */
+function scheduledVerdict(
+  featureId: string,
+  feature: RegisteredFeature,
+  providerLabel: string,
+  access: TurnConnectionAccess,
+): ConnectionToolVerdict {
+  const denial = access.deniedFeatures.get(featureId);
+  if (denial?.permissionId === wherePermissionId(featureId)) {
+    return { kind: "absent", note: asksDirectlyNote(feature, providerLabel) };
+  }
+  if (denial) return { kind: "absent", note: denial.reason };
+  const status = access.featureStatus.get(featureId) ?? "not_connected";
   return {
     kind: "absent",
-    note: `${feature.label} (${providerLabel}) works when the person asks Clack directly (a DM, an @mention, a reaction or a thread reply to Clack).${sharedSuffix}`,
+    note: `${feature.label} (${providerLabel}) can't be used in this scheduled run: ${ownerReason(status, access.connectionUserId, providerLabel, feature.label)} The job's creator can connect, reconnect or add ${feature.label} from the Connected accounts section of Clack's Home Tab.${unusableSharedSuffix(featureId, access)}`,
   };
+}
+
+/** Why the job's creator can't use a feature, naming them. */
+function ownerReason(
+  status: ConnectionStatus,
+  ownerId: string | null,
+  providerLabel: string,
+  featureLabel: string,
+): string {
+  const owner = ownerId === null ? "the job's creator" : `<@${ownerId}>`;
+  return connectionReason(status, owner, providerLabel, featureLabel);
 }
 
 /** Why the requester can't use a feature, as the connect stub's opening sentence. */
 function stubReason(status: ConnectionStatus, providerLabel: string, featureLabel: string): string {
+  return connectionReason(status, "The user", providerLabel, featureLabel);
+}
+
+/** Why `subject` can't use a feature, by their connection status. */
+function connectionReason(
+  status: ConnectionStatus,
+  subject: string,
+  providerLabel: string,
+  featureLabel: string,
+): string {
   switch (status) {
     case "expired":
-      return `The user's ${providerLabel} connection has expired.`;
+      return `${subject}'s ${providerLabel} connection has expired.`;
     case "feature_not_granted":
-      return `The user's ${providerLabel} connection doesn't include ${featureLabel}.`;
+      return `${subject}'s ${providerLabel} connection doesn't include ${featureLabel}.`;
     case "missing_scope":
-      return `The user's ${providerLabel} connection is missing a permission ${featureLabel} needs.`;
+      return `${subject}'s ${providerLabel} connection is missing a permission ${featureLabel} needs.`;
     case "not_permitted":
       return `${featureLabel} is not permitted here.`;
     case "not_connected":
     case "usable":
-      return `The user hasn't connected ${providerLabel} for ${featureLabel}.`;
+      return `${subject} hasn't connected ${providerLabel} for ${featureLabel}.`;
   }
 }
 
