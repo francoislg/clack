@@ -9,8 +9,11 @@ import { EXTRACT_FAILED_EXIT, pullArchiveCommand, pushApplyCommand } from "./rem
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const SUDO_SHIM = `#!/bin/sh
-case "$1" in chown) echo "$*" >> "$(dirname "$0")/chown.log"; exit 0 ;; esac
 exec "$@"
+`;
+
+const CHOWN_SHIM = `#!/bin/sh
+echo "chown $*" >> "$(dirname "$0")/chown.log"
 `;
 
 describe("remoteCommands (integration)", () => {
@@ -44,6 +47,7 @@ describe("remoteCommands (integration)", () => {
     mkdirSync(join(root, "src"), { recursive: true });
     mkdirSync(join(root, "bin"), { recursive: true });
     writeFileSync(join(root, "bin/sudo"), SUDO_SHIM, { mode: 0o755 });
+    writeFileSync(join(root, "bin/chown"), CHOWN_SHIM, { mode: 0o755 });
   });
 
   afterEach(() => {

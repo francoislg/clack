@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { isUnder } from "./manifest.js";
-import { shellQuote, shellWords } from "./shell.js";
+import { rootShell, shellQuote, shellWords } from "./shell.js";
 import type { Inventory } from "./plan.js";
 
 /** macOS metadata files, skipped in both directions. */
@@ -44,7 +44,7 @@ export function localInventory(
   return inventory;
 }
 
-/** Shell run on the VM that prints `sha256sum` lines for every regular file under `roots`. */
+/** Shell run on the VM, as root, that prints `sha256sum` lines for every regular file under `roots`. */
 export function remoteInventoryCommand(
   mount: string,
   roots: readonly string[],
@@ -55,13 +55,15 @@ export function remoteInventoryCommand(
     "-name '.DS_Store'",
     ...pruned.map((p) => `-path ${shellQuote(p)}`),
   ].join(" -o ");
-  return [
-    `cd ${shellQuote(mount)} || exit 0`,
-    `for p in ${shellWords(roots)}; do`,
-    `  sudo test -e "$p" || continue`,
-    `  sudo find "$p" \\( ${prunes} \\) -prune -o -type f -exec sha256sum {} +`,
-    `done`,
-  ].join("\n");
+  return rootShell(
+    [
+      `cd ${shellQuote(mount)} || exit 0`,
+      `for p in ${shellWords(roots)}; do`,
+      `  test -e "$p" || continue`,
+      `  find "$p" \\( ${prunes} \\) -prune -o -type f -exec sha256sum {} +`,
+      `done`,
+    ].join("\n"),
+  );
 }
 
 /**

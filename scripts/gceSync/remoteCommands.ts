@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { shellQuote, shellWords } from "./shell.js";
+import { rootShell, shellQuote, shellWords } from "./shell.js";
 
 /** The container user (uid/gid 1001 per the Dockerfile) must own everything it reads or edits. */
 const CONTAINER_OWNER = "1001:1001";
@@ -34,7 +34,8 @@ export interface ReplacedFile {
  * to replace still has the hash the plan saw and that every file to create still doesn't exist,
  * so an edit landing between planning and pushing aborts the whole push. It then backs up the
  * files to replace to `<mount>/.gce-sync-backups/push-<stamp>/` (outside `data/`), extracts,
- * and hands the written files and any directories tar created to the container user.
+ * and hands the written files and any directories tar created to the container user. It runs
+ * as root.
  */
 export function pushApplyCommand(
   mount: string,
@@ -48,7 +49,7 @@ export function pushApplyCommand(
   if (replaced.length > 0) {
     const checks = replaced.map((r) => `${r.expectedVmHash}  ${r.path}`).join("\n");
     lines.push(
-      `printf '%s\\n' ${shellQuote(checks)} | sudo sha256sum -c --quiet - >/dev/null 2>&1 || { echo 'A file to replace changed on the VM since the plan was made; nothing pushed.' >&2; exit 3; }`,
+      `printf '%s\\n' ${shellQuote(checks)} | sha256sum -c --quiet - >/dev/null 2>&1 || { echo 'A file to replace changed on the VM since the plan was made; nothing pushed.' >&2; exit 3; }`,
     );
   }
   if (created.length > 0) {
@@ -60,20 +61,20 @@ export function pushApplyCommand(
     lines.push(
       `B=${shellQuote(`${mount}/.gce-sync-backups/push-${stamp}`)}`,
       `for f in ${shellWords(replacedPaths)}; do`,
-      `  sudo mkdir -p "$B/$(dirname "$f")"`,
-      `  sudo cp -p "$f" "$B/$f"`,
+      `  mkdir -p "$B/$(dirname "$f")"`,
+      `  cp -p "$f" "$B/$f"`,
       `done`,
     );
   }
   const handOver = [
-    `sudo chown ${CONTAINER_OWNER} ${shellWords(written)}`,
-    `sudo chmod u+rw,go-rwx ${shellWords(written)}`,
+    `chown ${CONTAINER_OWNER} ${shellWords(written)}`,
+    `chmod u+rw,go-rwx ${shellWords(written)}`,
   ];
   const dirs = ancestorDirs(written);
   if (dirs.length > 0) {
     handOver.push(
-      `sudo chown ${CONTAINER_OWNER} ${shellWords(dirs)}`,
-      `sudo chmod u+rwx,go-rwx ${shellWords(dirs)}`,
+      `chown ${CONTAINER_OWNER} ${shellWords(dirs)}`,
+      `chmod u+rwx,go-rwx ${shellWords(dirs)}`,
     );
   }
   // A partial extraction still hands over what it wrote, so the bot can read it.
@@ -82,13 +83,13 @@ export function pushApplyCommand(
     "echo 'Extraction failed partway; the files written so far were handed to the container user.' >&2",
     `exit ${EXTRACT_FAILED_EXIT}`,
   ].join("; ");
-  lines.push(`sudo tar -xf - || { ${salvage}; }`, ...handOver);
-  return lines.join("\n");
+  lines.push(`tar -xf - || { ${salvage}; }`, ...handOver);
+  return rootShell(lines.join("\n"));
 }
 
 /** Runs on the VM with a newline-separated path list on stdin; writes a tar of them to stdout. */
 export function pullArchiveCommand(mount: string): string {
-  return `cd ${shellQuote(mount)} && sudo tar -cf - -T -`;
+  return `sudo tar -C ${shellQuote(mount)} -cf - -T -`;
 }
 
 export function readRemoteFileCommand(mount: string, path: string): string {

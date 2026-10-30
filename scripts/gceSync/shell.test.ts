@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shellQuote, shellWords } from "./shell.js";
+import { rootShell, shellQuote, shellWords } from "./shell.js";
 
 describe("shellQuote", () => {
   it("wraps a plain value in single quotes", () => {
@@ -18,5 +18,11 @@ describe("shellQuote", () => {
 describe("shellWords", () => {
   it("quotes and space-joins each value", () => {
     expect(shellWords(["a b", "c"])).toBe("'a b' 'c'");
+  });
+});
+
+describe("rootShell", () => {
+  it("runs the script under sudo sh -c as one quoted word", () => {
+    expect(rootShell("cd '/mnt/m' && ls")).toBe(`sudo sh -c 'cd '\\''/mnt/m'\\'' && ls'`);
   });
 });
