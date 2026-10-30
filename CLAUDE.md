@@ -189,7 +189,7 @@ All runtime data lives in `data/` (mostly gitignored), except credentials (see "
 
 ### GCE sync and deploy
 
-Four commands are the only paths to the VM, all through IAP: `scripts/gce-deploy.sh` (image-only, builds the committed HEAD, waits for idle before swapping), `scripts/gce-push.sh` / `scripts/gce-pull.sh` (per-file data sync against a hash baseline; never deletes; push replaces a file only with `--overwrite <path>`), and `scripts/gce-plugin-deploy.sh` (external plugins). Committed scripts and docs carry no zone, region, IP range or project name; instance settings come from `data/gce.env`. Details: [`docs/gce-deploy.md`](docs/gce-deploy.md).
+Four commands are the only paths to the VM, all through IAP: `scripts/gce-deploy.sh` (image-only, builds the committed HEAD, waits for idle before swapping), `scripts/gce-push.sh` / `scripts/gce-pull.sh` (per-file data sync against a hash baseline; never deletes; push replaces a file only with `--overwrite <path>`), and `scripts/gce-plugin-deploy.sh` (external plugins). Committed scripts and docs carry no zone, region, IP range or project name; instance settings come from `data/gce.env`. The VM runs as the dedicated service account `GCE_SERVICE_ACCOUNT` (required by `--provision`), holding only `roles/artifactregistry.reader` bound on the image repository; a deploy refuses a VM on the default compute service account and prints the one-time move (create the account, bind the role, stop the VM, `set-service-account`, start it, deploy). Details: [`docs/gce-deploy.md`](docs/gce-deploy.md).
 
 ### Migrations
 

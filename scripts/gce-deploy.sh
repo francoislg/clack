@@ -73,6 +73,25 @@ else
     require_instance
 fi
 
+# Service account gate: the VM must not run as the default compute service account.
+VM_SERVICE_ACCOUNT=$(gcloud compute instances describe "$INSTANCE_NAME" --zone="$ZONE" --format='value(serviceAccounts[0].email)')
+case "$VM_SERVICE_ACCOUNT" in
+    *-compute@developer.gserviceaccount.com)
+        echo -e "${RED}✗ Refusing: the VM runs as the default compute service account ($VM_SERVICE_ACCOUNT).${NC}"
+        if [ -z "$SERVICE_ACCOUNT_EMAIL" ]; then
+            echo "  Set GCE_SERVICE_ACCOUNT in data/gce.env (see data/gce.env.example) and re-run to get the move commands."
+        else
+            print_service_account_move_steps
+        fi
+        exit 1
+        ;;
+esac
+if [ -n "$SERVICE_ACCOUNT_EMAIL" ] && [ "$VM_SERVICE_ACCOUNT" != "$SERVICE_ACCOUNT_EMAIL" ]; then
+    echo -e "${YELLOW}⚠ The VM runs as '$VM_SERVICE_ACCOUNT', not GCE_SERVICE_ACCOUNT's '$SERVICE_ACCOUNT_EMAIL'.${NC}"
+else
+    echo -e "${GREEN}✓ VM runs as $VM_SERVICE_ACCOUNT${NC}"
+fi
+
 BUILD_SHA=$(git -C "$PROJECT_DIR" rev-parse HEAD)
 echo -e "${BLUE}Deploying commit ${BUILD_SHA:0:12} — $(git -C "$PROJECT_DIR" log -1 --format=%s)${NC}"
 if [ -n "$(git -C "$PROJECT_DIR" status --porcelain --untracked-files=no)" ]; then

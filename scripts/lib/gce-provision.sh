@@ -2,6 +2,11 @@
 # First-time infrastructure for the Clack GCE VM. Sourced by scripts/gce-deploy.sh after gce-common.sh; defines provision_infra, write_startup_script and seed_data_disk_if_empty.
 
 provision_infra() {
+if [ -z "$SERVICE_ACCOUNT_EMAIL" ]; then
+    echo -e "${RED}✗ GCE_SERVICE_ACCOUNT is not set (see data/gce.env.example) — the VM must run as its own service account, never the default compute one.${NC}"
+    exit 1
+fi
+
 # ============================================
 # Provision dedicated VPC network for Clack
 # ============================================
@@ -84,6 +89,30 @@ if gcloud compute instances describe "$INSTANCE_NAME" --zone="$ZONE" &>/dev/null
         echo -e "${GREEN}✓ Data disk attached${NC}"
     fi
 else
+    # The VM's dedicated service account: Artifact Registry read on the image
+    # repository only, bound on that repository.
+    if gcloud iam service-accounts describe "$SERVICE_ACCOUNT_EMAIL" --project="$PROJECT_ID" &>/dev/null; then
+        echo -e "${GREEN}✓ Service account '$SERVICE_ACCOUNT_EMAIL' already exists${NC}"
+    else
+        echo "Creating service account '$SERVICE_ACCOUNT_EMAIL'..."
+        gcloud iam service-accounts create "${SERVICE_ACCOUNT_EMAIL%%@*}" \
+            --display-name="Clack VM" \
+            --project="$PROJECT_ID" \
+            --quiet
+        echo -e "${GREEN}✓ Service account created${NC}"
+    fi
+
+    gcloud services enable artifactregistry.googleapis.com --quiet 2>/dev/null || true
+    require_ar_repo
+    echo "Granting the service account read access to the '$AR_REPO' repository..."
+    gcloud artifacts repositories add-iam-policy-binding "$AR_REPO" \
+        --location="$AR_REGION" \
+        --project="$PROJECT_ID" \
+        --member="serviceAccount:$SERVICE_ACCOUNT_EMAIL" \
+        --role=roles/artifactregistry.reader \
+        --quiet >/dev/null
+    echo -e "${GREEN}✓ Artifact Registry reader role granted on '$AR_REPO'${NC}"
+
     echo "Creating new instance '$INSTANCE_NAME'..."
 
     gcloud compute instances create "$INSTANCE_NAME" \
@@ -96,29 +125,12 @@ else
         --network="$NETWORK_NAME" \
         --subnet="$NETWORK_NAME" \
         --tags=clack \
+        --service-account="$SERVICE_ACCOUNT_EMAIL" \
         --scopes=cloud-platform \
         --quiet
 
     echo -e "${GREEN}✓ Instance created${NC}"
     INSTANCE_EXISTS=false
-
-    # Grant the VM's default compute service account read access to Artifact
-    # Registry so it can pull the image. AR is strictly IAM-gated (unlike GCR's
-    # backing bucket), so a fresh VM cannot pull without this. Project-level grant.
-    #
-    # For a VM provisioned before this change, grant the role manually:
-    #   PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
-    #   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-    #       --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-    #       --role=roles/artifactregistry.reader
-    echo "Granting Artifact Registry read access to the VM service account..."
-    PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
-    gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-        --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-        --role=roles/artifactregistry.reader \
-        --condition=None \
-        --quiet >/dev/null
-    echo -e "${GREEN}✓ Artifact Registry reader role granted${NC}"
 
     # Wait for instance to be ready
     echo "Waiting for instance to be ready..."

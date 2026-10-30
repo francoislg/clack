@@ -91,6 +91,59 @@ describe("deploy hardening", () => {
     expect(disabled).toMatch(/docker network rm[^\n]*clack-svc/);
   });
 
+  it("creates the VM as its dedicated service account with repository-scoped read", () => {
+    const create = between(
+      provision,
+      'gcloud compute instances create "$INSTANCE_NAME"',
+      "--quiet",
+    );
+    expect(create).toContain('--service-account="$SERVICE_ACCOUNT_EMAIL"');
+    expect(create).toContain("--scopes=cloud-platform");
+    expect(provision).not.toContain("compute@developer.gserviceaccount.com");
+    const binding = between(
+      provision,
+      'gcloud artifacts repositories add-iam-policy-binding "$AR_REPO"',
+      "--quiet",
+    );
+    expect(binding).toContain('--member="serviceAccount:$SERVICE_ACCOUNT_EMAIL"');
+    expect(binding).toContain("--role=roles/artifactregistry.reader");
+  });
+
+  it("refuses a VM on the default compute service account before Phase 1", () => {
+    const beforePhase1 = deploy.slice(0, deploy.indexOf("# Phase 1: Pre-pull"));
+    const gate = between(beforePhase1, "serviceAccounts[0].email", "esac");
+    expect(gate).toContain("*-compute@developer.gserviceaccount.com)");
+    expect(gate).toContain("print_service_account_move_steps");
+    expect(gate).toContain("exit 1");
+    expect(beforePhase1.indexOf("serviceAccounts[0].email")).toBeLessThan(
+      beforePhase1.indexOf("BUILD_DIR=$(mktemp -d)"),
+    );
+  });
+
+  it("prints the move commands only when GCE_SERVICE_ACCOUNT is set", () => {
+    const gate = between(deploy, "serviceAccounts[0].email", "esac");
+    const unset = between(gate, 'if [ -z "$SERVICE_ACCOUNT_EMAIL" ]; then', "else");
+    expect(unset).not.toContain("print_service_account_move_steps");
+    expect(between(gate, "else", "fi")).toContain("print_service_account_move_steps");
+  });
+
+  it("warns without refusing when the VM runs as another account", () => {
+    const after = between(deploy, "esac", "# Phase 1: Pre-pull");
+    const warning = between(after, '[ "$VM_SERVICE_ACCOUNT" != "$SERVICE_ACCOUNT_EMAIL" ]', "else");
+    expect(warning).toContain("⚠");
+    expect(warning).not.toContain("exit 1");
+  });
+
+  it("requires GCE_SERVICE_ACCOUNT before provisioning any infrastructure", () => {
+    const guard = between(provision, "provision_infra() {", "gcloud compute networks");
+    expect(guard).toContain('if [ -z "$SERVICE_ACCOUNT_EMAIL" ]');
+    expect(guard).toContain("exit 1");
+  });
+
+  it("lists GCE_SERVICE_ACCOUNT in gce.env.example", () => {
+    expect(read("../data/gce.env.example")).toMatch(/^GCE_SERVICE_ACCOUNT=/m);
+  });
+
   it("keeps only image refs in the tester image allowlist", () => {
     const fn = between(common, "read_tester_image_allowlist() {", "\" || echo ''\n}\n");
     const snippet = between(fn, 'node --input-type=module -e "', "\nconsole.log(");

@@ -39,6 +39,14 @@ MACHINE_TYPE="${GCE_MACHINE_TYPE:-e2-standard-2}"
 # Source ranges the SSH firewall rule admits (provisioning only): the IAP
 # TCP-forwarding range, since every connection goes through IAP.
 SSH_SOURCE_RANGES="${GCE_SSH_SOURCE_RANGES:-}"
+# Dedicated service account the VM runs as (a short name or a full email). It holds
+# only Artifact Registry read on the image repository, never the default compute account.
+SERVICE_ACCOUNT="${GCE_SERVICE_ACCOUNT:-}"
+case "$SERVICE_ACCOUNT" in
+    "") SERVICE_ACCOUNT_EMAIL="" ;;
+    *@*) SERVICE_ACCOUNT_EMAIL="$SERVICE_ACCOUNT" ;;
+    *) SERVICE_ACCOUNT_EMAIL="${SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com" ;;
+esac
 
 # Container memory limits. The clack container's cap is computed ON THE VM as
 # total memory minus these reserves, so a machine-type bump raises it
@@ -220,6 +228,24 @@ require_ar_repo() {
         --description="Clack container images" \
         --quiet
     echo -e "${GREEN}✓ Artifact Registry repo ready${NC}"
+}
+
+# Prints the operator's one-time commands that move the VM onto SERVICE_ACCOUNT_EMAIL.
+print_service_account_move_steps() {
+    local name="${SERVICE_ACCOUNT_EMAIL%%@*}"
+    echo "  Move the VM onto its dedicated service account (one time):"
+    echo ""
+    echo "  1. Create the account if it doesn't exist yet:"
+    echo "     gcloud iam service-accounts create $name --display-name=\"Clack VM\" --project=$PROJECT_ID"
+    echo "  2. Let it read the image repository:"
+    echo "     gcloud artifacts repositories add-iam-policy-binding \"$AR_REPO\" --location=\"$AR_REGION\" --project=$PROJECT_ID --member=\"serviceAccount:$SERVICE_ACCOUNT_EMAIL\" --role=roles/artifactregistry.reader"
+    echo "  3. Stop the VM, switch its account, start it again:"
+    echo "     gcloud compute instances stop \"$INSTANCE_NAME\" --zone=\"$ZONE\" --project=$PROJECT_ID"
+    echo "     gcloud compute instances set-service-account \"$INSTANCE_NAME\" --zone=\"$ZONE\" --project=$PROJECT_ID --service-account=\"$SERVICE_ACCOUNT_EMAIL\" --scopes=cloud-platform"
+    echo "     gcloud compute instances start \"$INSTANCE_NAME\" --zone=\"$ZONE\" --project=$PROJECT_ID"
+    echo "  4. Re-run this deploy."
+    echo ""
+    echo "  The stop takes Clack down until the start finishes and the next deploy brings the container up."
 }
 
 # Wait, with the bot still running and accepting everything, until its /status
