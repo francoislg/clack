@@ -46,4 +46,11 @@ describe("validateQuery", () => {
     assert.ok(!validateQuery("abcdef", 5).ok);
     assert.ok(validateQuery("abcde", 5).ok);
   });
+
+  it("names the given field in its error messages", () => {
+    const empty = validateQuery(" ", 200, "artist");
+    assert.equal(!empty.ok && empty.error.message, "artist is empty");
+    const oversized = validateQuery("a".repeat(201), 200, "album");
+    assert.equal(!oversized.ok && oversized.error.message, "album exceeds 200 characters");
+  });
 });

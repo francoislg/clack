@@ -3,8 +3,8 @@ import { createFindAlbumTool } from "./findAlbum.js";
 
 export const coverartImageSearchPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   sdk.registerDictionary({
-    en: { "label.find_album": "Searching album covers — {query}" },
-    fr: { "label.find_album": "Recherche de pochettes d'album — {query}" },
+    en: { "label.find_album": "Searching album covers — {album|query}" },
+    fr: { "label.find_album": "Recherche de pochettes d'album — {album|query}" },
   });
 
   // Registered on the on-demand `coverart-image-search:search` group, so the tool resolves to

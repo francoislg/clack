@@ -26,7 +26,7 @@ plugin installed, behavior is identical to text-only trivia.
 
 Trivia's visual-research subflow discovers image sources by reading each available tool's
 **description**, NOT by matching a substring in the tool's name. A tool is treated as an image
-source when its description identifies it as one: it accepts a subject `query` and returns an
+source when its description identifies it as one: it accepts a subject `query` (or structured subject arguments) and returns an
 image inline plus the metadata block defined below. **Tool names are not load-bearing.**
 
 > **Why not a name convention?** An earlier draft of this contract required the substring
@@ -60,10 +60,13 @@ runs have the tool without an `attach_integration` step; a new image-search plug
 
 ## Argument contract
 
-Each image-search tool SHALL accept at minimum:
+Each image-search tool SHALL accept at minimum either:
 
-- `query: string` (required, non-empty, ≤ 200 characters) — the subject hint. Reject empty/oversized
-  queries with a structured error (below).
+- `query: string` (non-empty, ≤ 200 characters) — the subject hint; or
+- structured subject arguments its description documents (e.g. `find_album`'s `artist` + `album`,
+  with `query` as the fallback), each validated the same way (non-empty, ≤ 200 characters).
+
+Reject empty/oversized subject arguments with a structured error (below).
 
 Tools MAY accept additional optional args (e.g. `category`, `imageKind`). Trivia's prompt is agnostic
 — it reads the tool's description to decide how to invoke it.
@@ -89,13 +92,15 @@ On success, return a multimodal MCP tool result with **both** content blocks:
 2. **A text content block** carrying metadata JSON:
 
    ```json
-   { "source": "<plugin-name>",
+   {
+     "source": "<plugin-name>",
      "subjectId": "<source-namespaced-id>",
      "title": "<canonical title>",
      "imageUrl": "<upstream HTTPS URL — always populated>",
      "license": "<license string, optional, may be 'unknown'>",
      "attribution": "<attribution string, optional>",
-     "format": "data" }
+     "format": "data"
+   }
    ```
 
    `imageUrl` MUST always be populated — trivia's `post_questions` re-fetches it to re-host the image
@@ -123,7 +128,7 @@ On failure, return a structured error result with a `kind` from this discriminat
   message: string }
 ```
 
-- Reject empty/oversized `query` with a structured error (`notFound` is acceptable).
+- Reject empty/oversized subject arguments with a structured error (`notFound` is acceptable).
 - Oversize (> byte cap) may be reported as `tooLarge` or `unsupportedFormat` — the shipped plugins
   use `unsupportedFormat`. Trivia treats every kind identically (re-roll), so the distinction is
   informational.

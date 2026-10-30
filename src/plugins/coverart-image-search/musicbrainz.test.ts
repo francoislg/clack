@@ -2,6 +2,8 @@ import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
   searchReleaseGroups,
+  buildReleaseGroupQuery,
+  escapeLucene,
   fetchFrontCover,
   fetchImageBytes,
   frontCoverUrl,
@@ -17,6 +19,8 @@ interface MockResponseSpec {
   contentType?: string;
   /** When set, the fetch rejects (timeout / connection failure). */
   throws?: boolean;
+  /** When set, the fetch rejects with an Error whose cause carries this message and code. */
+  throwsCause?: { message?: string; code?: string };
 }
 
 interface CapturedRequest {
@@ -34,6 +38,13 @@ function buildFetch(responses: MockResponseSpec[], captured?: CapturedRequest[])
       headers: (init?.headers as { [name: string]: string }) ?? {},
     });
     if (spec.throws) throw new Error("aborted");
+    if (spec.throwsCause) {
+      const { message = "connect", code } = spec.throwsCause;
+      const cause = new Error(message);
+      throw new Error("fetch failed", {
+        cause: code === undefined ? cause : Object.assign(cause, { code }),
+      });
+    }
     const headers: { [k: string]: string } = {};
     if (spec.contentType) headers["content-type"] = spec.contentType;
     const body =
@@ -67,7 +78,7 @@ describe("searchReleaseGroups", () => {
         },
       },
     ]);
-    const result = await searchReleaseGroups("Nirvana Nevermind", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "Nirvana Nevermind" }, fastDeps(fetchImpl));
     assert.ok("ok" in result);
     assert.equal(result.releaseGroups.length, 1);
     assert.equal(result.releaseGroups[0].id, "abc");
@@ -78,56 +89,145 @@ describe("searchReleaseGroups", () => {
   it("sends the descriptive User-Agent, Accept header, and encoded query", async () => {
     const captured: CapturedRequest[] = [];
     const fetchImpl = buildFetch([{ json: { "release-groups": [] } }], captured);
-    await searchReleaseGroups("Björk / Homogenic", fastDeps(fetchImpl));
+    await searchReleaseGroups({ query: "Björk / Homogenic" }, fastDeps(fetchImpl));
     assert.equal(captured.length, 1);
     assert.match(captured[0].headers["User-Agent"], /^Clack-Trivia-Image-Search\/1\.0 \(.+\)$/);
     assert.equal(captured[0].headers["Accept"], "application/json");
     assert.ok(captured[0].url.includes(`query=${encodeURIComponent("Björk / Homogenic")}`));
     assert.ok(captured[0].url.includes("fmt=json"));
-    assert.ok(captured[0].url.includes("limit=10"));
+    assert.ok(captured[0].url.includes("limit=25"));
   });
 
   it("returns ok with an empty list when release-groups is empty", async () => {
     const fetchImpl = buildFetch([{ json: { "release-groups": [] } }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.ok("ok" in result);
     assert.equal(result.releaseGroups.length, 0);
   });
 
   it("retries a 503 then succeeds", async () => {
     const fetchImpl = buildFetch([{ status: 503 }, { json: { "release-groups": [] } }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.ok("ok" in result);
   });
 
   it("returns rateLimit after exhausting 429 retries", async () => {
     const fetchImpl = buildFetch([{ status: 429 }, { status: 429 }, { status: 429 }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "rateLimit");
   });
 
   it("retries a 500 once then returns network", async () => {
     const fetchImpl = buildFetch([{ status: 500 }, { status: 500 }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "network");
   });
 
-  it("maps a thrown fetch (timeout) to network", async () => {
+  it("sends a fielded query for an album and artist", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch([{ json: { "release-groups": [] } }], captured);
+    await searchReleaseGroups({ album: "Nevermind", artist: "Nirvana" }, fastDeps(fetchImpl));
+    const expected = 'releasegroup:"Nevermind" AND primarytype:album AND artist:"Nirvana"';
+    assert.ok(captured[0].url.includes(`query=${encodeURIComponent(expected)}`));
+  });
+
+  it("omits the artist clause when no artist is given", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch([{ json: { "release-groups": [] } }], captured);
+    await searchReleaseGroups({ album: "Nevermind" }, fastDeps(fetchImpl));
+    const expected = 'releasegroup:"Nevermind" AND primarytype:album';
+    assert.ok(captured[0].url.includes(`query=${encodeURIComponent(expected)}&`));
+    assert.ok(!captured[0].url.includes(encodeURIComponent("artist:")));
+  });
+
+  it("ranks release-groups without secondary types first, keeping order", async () => {
+    const fetchImpl = buildFetch([
+      {
+        json: {
+          "release-groups": [
+            { id: "live", "secondary-types": ["Live"] },
+            { id: "studio" },
+            { id: "comp", "secondary-types": ["Compilation"] },
+            { id: "studio2", "secondary-types": [] },
+          ],
+        },
+      },
+    ]);
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
+    assert.ok("ok" in result);
+    assert.deepEqual(
+      result.releaseGroups.map((group) => group.id),
+      ["studio", "studio2", "live", "comp"],
+    );
+  });
+
+  it("retries a thrown fetch once then succeeds", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch([{ throws: true }, { json: { "release-groups": [] } }], captured);
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
+    assert.ok("ok" in result);
+    assert.equal(captured.length, 2);
+  });
+
+  it("maps two thrown fetches to network with the cause code", async () => {
+    const captured: CapturedRequest[] = [];
+    const fetchImpl = buildFetch(
+      [{ throwsCause: { code: "ECONNRESET" } }, { throwsCause: { code: "ECONNRESET" } }],
+      captured,
+    );
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
+    assert.ok(!("ok" in result));
+    assert.equal(result.kind, "network");
+    assert.equal(result.message, "request failed: fetch failed (ECONNRESET)");
+    assert.equal(captured.length, 2);
+  });
+
+  it("falls back to the cause's message when it has no code", async () => {
+    const fetchImpl = buildFetch([{ throwsCause: { message: "underlying failure" } }]);
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
+    assert.ok(!("ok" in result));
+    assert.equal(result.message, "request failed: fetch failed (underlying failure)");
+  });
+
+  it("omits the parenthetical when the thrown error has no cause", async () => {
     const fetchImpl = buildFetch([{ throws: true }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
-    assert.equal("ok" in result ? "ok" : result.kind, "network");
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
+    assert.ok(!("ok" in result));
+    assert.equal(result.message, "request failed: aborted");
   });
 
   it("maps malformed JSON to unknown", async () => {
     const fetchImpl = buildFetch([{ text: "not json" }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "unknown");
   });
 
   it("maps a missing release-groups array to unknown", async () => {
     const fetchImpl = buildFetch([{ json: { count: 0 } }]);
-    const result = await searchReleaseGroups("X", fastDeps(fetchImpl));
+    const result = await searchReleaseGroups({ query: "X" }, fastDeps(fetchImpl));
     assert.equal("ok" in result ? "ok" : result.kind, "unknown");
+  });
+});
+
+describe("buildReleaseGroupQuery", () => {
+  it("returns free text unchanged", () => {
+    assert.equal(buildReleaseGroupQuery({ query: "a:b" }), "a:b");
+  });
+
+  it("escapes the album and artist values", () => {
+    assert.equal(
+      buildReleaseGroupQuery({ album: 'AC/DC "Live"', artist: "Guns N' Roses" }),
+      String.raw`releasegroup:"AC\/DC \"Live\"" AND primarytype:album AND artist:"Guns N' Roses"`,
+    );
+  });
+});
+
+describe("escapeLucene", () => {
+  it("escapes every Lucene special character", () => {
+    assert.equal(
+      escapeLucene("a+b-c&&d||e!(f){g}[h]^i~j*k?l:m\\n"),
+      String.raw`a\+b\-c\&\&d\|\|e\!\(f\)\{g\}\[h\]\^i\~j\*k\?l\:m\\n`,
+    );
   });
 });
 

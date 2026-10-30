@@ -27,6 +27,6 @@ describe("coverart-image-search plugin load", () => {
     assert.equal(result.instructions.length, 0);
 
     const mapping = result.toolMappings.get("find_album");
-    assert.equal(mapping, "Searching album covers — {query}");
+    assert.equal(mapping, "Searching album covers — {album|query}");
   });
 });

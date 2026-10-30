@@ -40,20 +40,22 @@ export const MAX_QUERY_LENGTH = 200;
 /**
  * Shared in-handler query validation: blank (trimmed-empty) or oversized queries become
  * structured `notFound` errors — never a schema-level throw, which would bypass the
- * `SourceError` contract. Returns the trimmed query on success.
+ * `SourceError` contract. Returns the trimmed query on success. `field` names the
+ * argument in the error message, for tools that validate more than a `query`.
  */
 export function validateQuery(
   raw: string,
   maxLength: number = MAX_QUERY_LENGTH,
+  field: string = "query",
 ): { ok: true; query: string } | { ok: false; error: ImageSourceError } {
   const query = raw.trim();
   if (query.length === 0) {
-    return { ok: false, error: { kind: "notFound", message: "query is empty" } };
+    return { ok: false, error: { kind: "notFound", message: `${field} is empty` } };
   }
   if (query.length > maxLength) {
     return {
       ok: false,
-      error: { kind: "notFound", message: `query exceeds ${maxLength} characters` },
+      error: { kind: "notFound", message: `${field} exceeds ${maxLength} characters` },
     };
   }
   return { ok: true, query };

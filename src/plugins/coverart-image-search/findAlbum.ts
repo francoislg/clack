@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import { imageAndTextResult, sourceErrorResult, validateQuery } from "../../plugins-sdk/sdk.js";
+import {
+  imageAndTextResult,
+  MAX_QUERY_LENGTH,
+  sourceErrorResult,
+  validateQuery,
+  type ImageSourceError,
+} from "../../plugins-sdk/sdk.js";
 import {
   searchReleaseGroups,
   fetchFrontCover,
   fetchImageBytes,
+  type AlbumSearch,
   type ReleaseGroup,
   type MusicBrainzDeps,
 } from "./musicbrainz.js";
@@ -14,11 +21,11 @@ const CAA_FETCH_BUDGET = 3;
 
 const DESCRIPTION =
   "Album cover art via MusicBrainz + Cover Art Archive (keyless). Best for 'what album is this " +
-  "cover?'. Returns the canonical front cover inline plus artist/album metadata. Pass " +
-  "`artist album` (e.g. 'Nirvana Nevermind') or an album title as `query`. Check the returned " +
-  "`title` — tribute/cover albums can outrank the original; if it names the wrong artist, retry " +
-  "with a more distinctive query. Note: some covers print the title — prefer iconic textless " +
-  "covers for guessing.";
+  "cover?'. Returns the canonical front cover inline plus artist/album metadata. Pass `artist` " +
+  "and `album` separately (e.g. artist 'Nirvana', album 'Nevermind') — a fielded search that " +
+  "matches the original album and ranks studio albums before compilations and live albums; use " +
+  "`query` only when the exact album title isn't known. Check the returned `title`. Note: some " +
+  "covers print the title — prefer iconic textless covers for guessing.";
 
 export interface FindAlbumDeps {
   searchReleaseGroups: typeof searchReleaseGroups;
@@ -39,26 +46,73 @@ function albumTitle(releaseGroup: ReleaseGroup): string {
   return artist ? `${artist} – ${title}` : title;
 }
 
+function isPresent(value: string | undefined): value is string {
+  return value !== undefined && value.trim().length > 0;
+}
+
+/**
+ * Turn the tool args into a search: fielded when `album` is set, free text from `query`
+ * otherwise. `subject` names the lookup in the not-found message.
+ */
+function resolveSearch(args: {
+  artist?: string;
+  album?: string;
+  query?: string;
+}): { ok: true; search: AlbumSearch; subject: string } | { ok: false; error: ImageSourceError } {
+  if (isPresent(args.album)) {
+    const album = validateQuery(args.album, MAX_QUERY_LENGTH, "album");
+    if (!album.ok) return album;
+    if (!isPresent(args.artist)) {
+      return { ok: true, search: { album: album.query }, subject: album.query };
+    }
+    const artist = validateQuery(args.artist, MAX_QUERY_LENGTH, "artist");
+    if (!artist.ok) return artist;
+    return {
+      ok: true,
+      search: { album: album.query, artist: artist.query },
+      subject: `${artist.query} ${album.query}`,
+    };
+  }
+  if (args.query !== undefined) {
+    const query = validateQuery(args.query);
+    if (!query.ok) return query;
+    return { ok: true, search: { query: query.query }, subject: query.query };
+  }
+  return {
+    ok: false,
+    error: { kind: "notFound", message: "pass album (with artist when known) or query" },
+  };
+}
+
 export function createFindAlbumTool(deps: FindAlbumDeps = defaultFindAlbumDeps) {
   return tool(
     "find_album",
     DESCRIPTION,
     {
+      artist: z
+        .string()
+        .optional()
+        .describe("The album's artist, e.g. 'Nirvana'. Pass with `album`."),
+      album: z.string().optional().describe("The album title alone, e.g. 'Nevermind'."),
       query: z
         .string()
-        .describe("Artist + album (e.g. 'Nirvana Nevermind') or an album title alone."),
+        .optional()
+        .describe(
+          "Free-text fallback when the album title isn't known exactly, e.g. 'Nirvana Nevermind'. " +
+            "Ignored when `album` is set.",
+        ),
     },
     async (args) => {
-      const validated = validateQuery(args.query);
-      if (!validated.ok) return sourceErrorResult(validated.error);
-      const query = validated.query;
+      const resolved = resolveSearch(args);
+      if (!resolved.ok) return sourceErrorResult(resolved.error);
+      const { search, subject } = resolved;
 
-      const searchResult = await deps.searchReleaseGroups(query, deps.musicBrainzDeps);
+      const searchResult = await deps.searchReleaseGroups(search, deps.musicBrainzDeps);
       if (!("ok" in searchResult)) return sourceErrorResult(searchResult);
       if (searchResult.releaseGroups.length === 0) {
         return sourceErrorResult({
           kind: "notFound",
-          message: `no MusicBrainz release-group matches "${query}"`,
+          message: `no MusicBrainz release-group matches "${subject}"`,
         });
       }
 

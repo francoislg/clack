@@ -12,6 +12,7 @@ const COVERART_BASE = "https://coverartarchive.org/release-group/";
 const DEFAULT_TIMEOUT_MS = 5000;
 const RATE_LIMIT_RETRIES = 2;
 const BACKOFF_BASE_MS = 500;
+const SEARCH_LIMIT = 25;
 /** Cap on downloaded cover bytes — Claude's vision input has practical size limits. */
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -26,6 +27,22 @@ export interface ReleaseGroup {
   id: string;
   title?: string;
   "artist-credit"?: Array<{ name?: string }>;
+  "secondary-types"?: string[];
+}
+
+/** A fielded album lookup, or free text when only a loose description is known. */
+export type AlbumSearch = { album: string; artist?: string } | { query: string };
+
+/** Backslash-escape every Lucene query-syntax special character. */
+export function escapeLucene(value: string): string {
+  return value.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&");
+}
+
+/** Build the MusicBrainz release-group Lucene query for a search. */
+export function buildReleaseGroupQuery(search: AlbumSearch): string {
+  if ("query" in search) return search.query;
+  const base = `releasegroup:"${escapeLucene(search.album)}" AND primarytype:album`;
+  return search.artist ? `${base} AND artist:"${escapeLucene(search.artist)}"` : base;
 }
 
 interface ReleaseGroupSearchResponse {
@@ -44,6 +61,22 @@ export interface MusicBrainzDeps {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
+}
+
+/** The underlying cause of a failed fetch: its error code when present, else its message. */
+function errorCause(err: unknown): string | undefined {
+  if (!(err instanceof Error)) return undefined;
+  const cause = err.cause;
+  if (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    typeof cause.code === "string"
+  ) {
+    return cause.code;
+  }
+  if (cause instanceof Error) return cause.message;
+  return undefined;
 }
 
 function isError(result: { ok: true } | SourceError): result is SourceError {
@@ -73,7 +106,8 @@ async function fetchWithTimeout(
  * Status handling:
  * - 429/503: up to 2 jittered exponential-backoff retries, then `rateLimit`.
  * - other 5xx: one retry, then `network`.
- * - 404: `notFound`. timeout/connection failure: `network`.
+ * - 404: `notFound`.
+ * - timeout/connection failure: one retry, then `network` (message carries the underlying cause code).
  * Body parsing (and the `unknown` malformed-body case) is the caller's responsibility.
  */
 async function requestRaw(
@@ -88,14 +122,24 @@ async function requestRaw(
 
   let rateLimitAttempts = 0;
   let serverErrorRetried = false;
+  let networkErrorRetried = false;
 
   while (true) {
     let res: Response;
     try {
       res = await fetchWithTimeout(fetchImpl, url, timeoutMs, extraHeaders);
     } catch (err) {
+      if (!networkErrorRetried) {
+        networkErrorRetried = true;
+        await sleep(BACKOFF_BASE_MS);
+        continue;
+      }
       const message = err instanceof Error ? err.message : String(err);
-      return { kind: "network", message: `request failed: ${message}` };
+      const cause = errorCause(err);
+      return {
+        kind: "network",
+        message: `request failed: ${message}${cause ? ` (${cause})` : ""}`,
+      };
     }
 
     if (res.ok) return { ok: true, response: res };
@@ -128,15 +172,16 @@ async function requestRaw(
 }
 
 /**
- * Search MusicBrainz release-groups (album-as-work granularity) for `query`.
- * Returns the raw candidate list in rank order — an empty list is `ok` (the
- * caller's selection loop turns it into `notFound`).
+ * Search MusicBrainz release-groups (album-as-work granularity) for `search`.
+ * Returns the candidate list in rank order — an empty list is `ok` (the
+ * caller's selection loop turns it into `notFound`). Studio albums are moved
+ * before compilations/live/soundtracks, without excluding them.
  */
 export async function searchReleaseGroups(
-  query: string,
+  search: AlbumSearch,
   deps: MusicBrainzDeps = {},
 ): Promise<{ ok: true; releaseGroups: ReleaseGroup[] } | SourceError> {
-  const url = `${MUSICBRAINZ_SEARCH_BASE}?query=${encodeURIComponent(query)}&fmt=json&limit=10`;
+  const url = `${MUSICBRAINZ_SEARCH_BASE}?query=${encodeURIComponent(buildReleaseGroupQuery(search))}&fmt=json&limit=${SEARCH_LIMIT}`;
   const raw = await requestRaw(url, deps, { Accept: "application/json" });
   if (isError(raw)) return raw;
   let json: unknown;
@@ -152,7 +197,15 @@ export async function searchReleaseGroups(
   if (!Array.isArray(releaseGroups)) {
     return { kind: "unknown", message: "release-group search response missing release-groups" };
   }
-  return { ok: true, releaseGroups };
+  const hasSecondary = (group: ReleaseGroup): boolean =>
+    (group["secondary-types"]?.length ?? 0) > 0;
+  return {
+    ok: true,
+    releaseGroups: [
+      ...releaseGroups.filter((group) => !hasSecondary(group)),
+      ...releaseGroups.filter(hasSecondary),
+    ],
+  };
 }
 
 /** The canonical CAA front-cover URL for a release-group MBID (500px variant). */

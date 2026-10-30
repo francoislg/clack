@@ -1,7 +1,7 @@
 # coverart-image-search
 
 Album-cover image source for visual trivia, backed by **MusicBrainz** (release-group search) +
-the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(query)`, in the
+the **Cover Art Archive** (front-cover images). Exposes one MCP tool, `find_album(artist, album, query)`, in the
 on-demand `coverart-image-search:search` group (`mcp__coverart-image-search_search__find_album`),
 pre-attached by trivia's question and prep runs. Trivia discovers it
 by DESCRIPTION — a keyless album-cover source, good for "what album is this cover?".
@@ -18,7 +18,10 @@ by DESCRIPTION — a keyless album-cover source, good for "what album is this co
 
 ## Resolution
 
-1. Search MusicBrainz release-groups (album-as-work granularity) for the query.
+1. Search MusicBrainz release-groups (album-as-work granularity). When `album` is given, the
+   search is fielded (`releasegroup:"…" AND primarytype:album AND artist:"…"`, Lucene special
+   characters escaped); otherwise it is free text from `query`. Results with no secondary type
+   (studio albums) are ranked ahead of compilations and live albums.
 2. For each of the top candidates (budget: 3), probe the CAA front-500 cover; a 404 (no cover
    art) advances to the next candidate.
 3. Download the first cover found (5 MB cap, SVG/non-image rejected) and return it inline
@@ -42,7 +45,8 @@ the Commons plugin only.
 
 MusicBrainz and the CAA are keyless but expect a descriptive `User-Agent` (set on every request)
 and ≤ 1 req/sec sustained — trivia cadence is far below this. 429/503 responses get bounded
-jittered retry-with-backoff, then surface as a `rateLimit` error.
+jittered retry-with-backoff, then surface as a `rateLimit` error. A request that throws (network
+failure) is retried once, and the resulting `network` error carries the underlying cause code.
 
 ## Album-cover spoilers
 
