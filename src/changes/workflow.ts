@@ -568,15 +568,15 @@ async function runAdoptedContinuation(
 
 const TESTER_SERVICE_ERROR_KEYS: Record<
   TesterServiceErrorKind,
-  | "tester.services_proxy_missing"
-  | "tester.services_proxy_unreachable"
+  | "tester.services_launcher_missing"
+  | "tester.services_launcher_unreachable"
   | "tester.services_image_not_allowlisted"
   | "tester.services_budget_exceeded"
   | "tester.services_readiness_timeout"
   | "tester.services_provision_failed"
 > = {
-  proxy_missing: "tester.services_proxy_missing",
-  proxy_unreachable: "tester.services_proxy_unreachable",
+  launcher_missing: "tester.services_launcher_missing",
+  launcher_unreachable: "tester.services_launcher_unreachable",
   image_not_allowlisted: "tester.services_image_not_allowlisted",
   budget_exceeded: "tester.services_budget_exceeded",
   readiness_timeout: "tester.services_readiness_timeout",

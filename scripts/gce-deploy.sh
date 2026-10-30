@@ -585,7 +585,7 @@ TESTER_ENABLED=$(read_tester_enabled)
 SIDECAR_RESERVE_MB=0
 if [ "$TESTER_ENABLED" = "true" ]; then
     SERVICES_BUDGET_MB=$(read_tester_services_budget)
-    SIDECAR_RESERVE_MB=$((SIDECAR_MEM_MB + PROXY_MEM_MB + SERVICES_BUDGET_MB))
+    SIDECAR_RESERVE_MB=$((SIDECAR_MEM_MB + LAUNCHER_MEM_MB + SERVICES_BUDGET_MB))
 fi
 
 DOWNTIME_START=$(date +%s)
@@ -692,45 +692,64 @@ if [ "$TESTER_ENABLED" = "true" ]; then
         "
     echo -e "${GREEN}✓ Playwright sidecar running (shared docker network: clack)${NC}"
 
-    # Tester-services control plane: a docker-socket-proxy restricted to container +
-    # image endpoints (no exec, no volumes, no host introspection). Never port-mapped
-    # to the host — reachable only over the clack network at
-    # config.tester.dockerProxyUrl (http://clack-docker-proxy:2375). Clack's service
-    # lifecycle is the only consumer; Claude gets no docker-facing tool.
-    echo -e "${YELLOW}Ensuring docker-socket-proxy (tester services control plane)...${NC}"
+    # Tester-services control plane: the service launcher, run from the app image
+    # itself. It validates every Docker API request (image allowlist, memory budget,
+    # name prefix) before it reaches the socket. Never port-mapped to the host —
+    # reachable only over the clack-ctl network at config.tester.dockerProxyUrl
+    # (http://clack-svc-launcher:2375). Three networks keep the planes apart:
+    # `clack` carries the app and Playwright, `clack-ctl` the app and the launcher,
+    # and `clack-svc` the app and the per-run service containers the launcher
+    # creates. Clack's service lifecycle is the only consumer; Claude gets no
+    # docker-facing tool.
+    echo -e "${YELLOW}Ensuring service launcher (tester services control plane)...${NC}"
+    ALLOWLIST=$(read_tester_image_allowlist)
+    LAUNCHER_CFG_HASH=$(printf '%s' "$ALLOWLIST|$SERVICES_BUDGET_MB" | shasum -a 256 | cut -d' ' -f1)
     gce_ssh --command="
         set -e
-        PULLED=0
-        if [ '$REFRESH_SIDECARS' = true ] || ! docker image inspect '$PROXY_IMAGE' >/dev/null 2>&1; then
-            docker pull $PROXY_IMAGE; PULLED=1
+        docker network create clack-ctl 2>/dev/null || true
+        docker network create clack-svc 2>/dev/null || true
+        docker network connect clack-ctl clack 2>/dev/null || true
+        docker network connect clack-svc clack 2>/dev/null || true
+        if docker ps -a --format '{{.Names}}' | grep -qx clack-docker-proxy; then
+            docker rm -f clack-docker-proxy
+            echo 'Removed legacy clack-docker-proxy sidecar'
         fi
-        if [ \"\$PULLED\" = 1 ] || ! docker ps --format '{{.Names}}' | grep -qx $PROXY_CONTAINER_NAME; then
-            docker rm -f $PROXY_CONTAINER_NAME 2>/dev/null || true
+        RUNNING_IMAGE=\$(docker inspect -f '{{.Image}}' $LAUNCHER_CONTAINER_NAME 2>/dev/null || true)
+        RUNNING_CFG=\$(docker inspect -f '{{index .Config.Labels \"clack.launcher-config\"}}' $LAUNCHER_CONTAINER_NAME 2>/dev/null || true)
+        CURRENT_IMAGE=\$(docker image inspect -f '{{.Id}}' $IMAGE_NAME 2>/dev/null || true)
+        if ! docker ps --format '{{.Names}}' | grep -qx $LAUNCHER_CONTAINER_NAME \\
+            || [ \"\$RUNNING_IMAGE\" != \"\$CURRENT_IMAGE\" ] \\
+            || [ \"\$RUNNING_CFG\" != '$LAUNCHER_CFG_HASH' ]; then
+            docker rm -f $LAUNCHER_CONTAINER_NAME 2>/dev/null || true
             docker run -d \\
-                --name $PROXY_CONTAINER_NAME \\
+                --name $LAUNCHER_CONTAINER_NAME \\
                 --restart unless-stopped \\
-                --memory ${PROXY_MEM_MB}m \\
-                --memory-swap ${PROXY_MEM_MB}m \\
-                --network clack \\
-                -e CONTAINERS=1 \\
-                -e POST=1 \\
-                -e IMAGES=1 \\
-                -v /var/run/docker.sock:/var/run/docker.sock:ro \\
-                $PROXY_IMAGE
-            echo 'Docker proxy (re)created'
+                --memory ${LAUNCHER_MEM_MB}m \\
+                --memory-swap ${LAUNCHER_MEM_MB}m \\
+                --network clack-ctl \\
+                --cap-drop=ALL \\
+                --security-opt no-new-privileges \\
+                --group-add \$(stat -c %g /var/run/docker.sock) \\
+                -v /var/run/docker.sock:/var/run/docker.sock \\
+                -e LAUNCHER_IMAGE_ALLOWLIST='$ALLOWLIST' \\
+                -e LAUNCHER_BUDGET_MB='$SERVICES_BUDGET_MB' \\
+                --label clack.launcher-config=$LAUNCHER_CFG_HASH \\
+                $IMAGE_NAME node dist/serviceLauncher/main.js
+            echo 'Service launcher (re)created'
         else
-            echo 'Docker proxy unchanged — left running'
+            echo 'Service launcher unchanged — left running'
         fi
     "
-    echo -e "${GREEN}✓ Docker proxy running (reserve: playwright ${SIDECAR_MEM_MB}m + proxy ${PROXY_MEM_MB}m + services ${SERVICES_BUDGET_MB}m)${NC}"
+    echo -e "${GREEN}✓ Service launcher running (reserve: playwright ${SIDECAR_MEM_MB}m + launcher ${LAUNCHER_MEM_MB}m + services ${SERVICES_BUDGET_MB}m)${NC}"
 else
     gce_ssh --command="
-        for c in clack-playwright $PROXY_CONTAINER_NAME; do
+        for c in clack-playwright $LAUNCHER_CONTAINER_NAME clack-docker-proxy; do
             if docker ps -a --format '{{.Names}}' | grep -q \"^\$c\$\"; then
                 docker rm -f \"\$c\"
                 echo \"Tester disabled — removed stale \$c sidecar.\"
             fi
         done
+        docker network rm clack-ctl clack-svc 2>/dev/null || true
     " || true
 fi
 echo ""

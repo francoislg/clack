@@ -673,10 +673,10 @@ export const en = {
     "The test run ended without delivering a recording or a status report, and a corrective wrap-up attempt did not deliver either. Check the execution log for what the run was doing when it stopped.",
   "tester.services_invalid":
     ":warning: This repo's `tester_services.json` is invalid — the test was not started. {detail}",
-  "tester.services_proxy_missing":
+  "tester.services_launcher_missing":
     ":warning: This repo declares tester services, but `tester.dockerProxyUrl` is not configured — the test was not started.",
-  "tester.services_proxy_unreachable":
-    ":warning: The docker proxy for tester services is unreachable — the test was not started. {detail}",
+  "tester.services_launcher_unreachable":
+    ":warning: The service launcher for tester services is unreachable — the test was not started. {detail}",
   "tester.services_image_not_allowlisted":
     ":no_entry: A declared tester service uses an image outside `tester.serviceImageAllowlist` — the test was not started. {detail}",
   "tester.services_budget_exceeded":

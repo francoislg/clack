@@ -1906,14 +1906,14 @@ describe("tester config", () => {
           enabled: true,
           sidecarUrl: "http://clack-playwright:8931/mcp",
           recordingsDir: "/recordings",
-          dockerProxyUrl: "http://clack-docker-proxy:2375",
+          dockerProxyUrl: "http://clack-svc-launcher:2375",
           servicesBudgetMb: 512,
           serviceImageAllowlist: ["mysql:8", "redis:7"],
         },
       }),
     );
     const cfg = loadConfig(configPath, true);
-    assert.equal(cfg.tester?.dockerProxyUrl, "http://clack-docker-proxy:2375");
+    assert.equal(cfg.tester?.dockerProxyUrl, "http://clack-svc-launcher:2375");
     assert.equal(cfg.tester?.servicesBudgetMb, 512);
     assert.deepEqual(cfg.tester?.serviceImageAllowlist, ["mysql:8", "redis:7"]);
   });

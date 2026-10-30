@@ -57,16 +57,15 @@ export function isGitPushCommand(command: string): boolean {
 }
 
 const DOCKER_CONTROL_PLANE_PATTERNS = [
-  /clack-docker-proxy/i,
+  /clack-svc-launcher/i,
   /:2375\b/,
   /\/var\/run\/docker\.sock/,
 ];
 
 /**
  * Whether a shell command references the tester-services docker control plane (the
- * socket proxy's container name, the docker API port, or the raw socket). The proxy
- * filters endpoints, not payloads, so an agent reaching it directly could create
- * containers the core-code guards (image allowlist, name prefix) never see. Like the
+ * service launcher's container name `clack-svc-launcher`, the docker API port, or the
+ * raw socket). Only core code talks to the launcher; an agent never needs to. Like the
  * git-push guard this blocks casual/accidental access, not deliberate obfuscation —
  * the residual risk is documented in docs/tester-services.md.
  */
@@ -294,7 +293,7 @@ export function buildWorkerBashGuardHook(
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason:
-                "Direct access to the docker control plane (socket proxy, docker API port, or docker socket) is not allowed. Tester services are provisioned for you before the run — see the TEST SERVICES section; you never need to talk to docker.",
+                "Direct access to the docker control plane (service launcher, docker API port, or docker socket) is not allowed. Tester services are provisioned for you before the run — see the TEST SERVICES section; you never need to talk to docker.",
             },
           };
         }

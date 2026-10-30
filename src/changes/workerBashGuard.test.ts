@@ -73,11 +73,11 @@ describe("isGitPushCommand", () => {
 describe("isDockerControlPlaneCommand", () => {
   it("matches commands touching the docker control plane", () => {
     for (const cmd of [
-      "curl http://clack-docker-proxy:2375/containers/json",
-      'curl -X POST http://clack-docker-proxy:2375/containers/create -d \'{"Image":"x"}\'',
+      "curl http://clack-svc-launcher:2375/containers/json",
+      'curl -X POST http://clack-svc-launcher:2375/containers/create -d \'{"Image":"x"}\'',
       "wget -qO- http://localhost:2375/images/json",
       "curl --unix-socket /var/run/docker.sock http://x/containers/json",
-      "CLACK_DOCKER_PROXY=1 node -e \"fetch('http://clack-docker-proxy:2375/info')\"",
+      "CLACK_DOCKER_PROXY=1 node -e \"fetch('http://clack-svc-launcher:2375/info')\"",
     ]) {
       assert.equal(isDockerControlPlaneCommand(cmd), true, cmd);
     }
@@ -382,7 +382,7 @@ describe("buildWorkerBashGuardHook", () => {
     const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const out = syncOut(
       await hook.hooks[0]!(
-        bashInput("curl -X POST http://clack-docker-proxy:2375/containers/create"),
+        bashInput("curl -X POST http://clack-svc-launcher:2375/containers/create"),
         "id",
         { signal },
       ),

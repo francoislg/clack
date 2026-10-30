@@ -54,13 +54,13 @@ PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright/mcp:v0.0.83"
 # service-account token). The same address is the VM's DNS resolver, so port 53 stays open.
 METADATA_BLOCK_RULE="-d 169.254.169.254/32 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset"
 
-# Tester-services control plane: a restricted docker-socket-proxy that lets Clack
-# provision per-repo service containers (mysql, redis, ...) for tester runs. Deployed
-# (and its reserve applied) only when config.tester.enabled; the per-repo services
-# themselves are additionally budgeted by config.tester.servicesBudgetMb.
-PROXY_IMAGE="tecnativa/docker-socket-proxy:latest"
-PROXY_CONTAINER_NAME="clack-docker-proxy"
-PROXY_MEM_MB=64
+# Tester-services control plane: the service launcher, a sidecar run from the app
+# image that validates every Docker API request before it reaches the socket, so Clack
+# can provision per-repo service containers (mysql, redis, ...) for tester runs.
+# Deployed (and its reserve applied) only when config.tester.enabled; the per-repo
+# services themselves are additionally budgeted by config.tester.servicesBudgetMb.
+LAUNCHER_CONTAINER_NAME="clack-svc-launcher"
+LAUNCHER_MEM_MB=96
 
 # "true"/"false": whether the local config enables the tester feature (drives
 # the sidecar container + the sidecar memory reserve). Callers use this both
@@ -84,6 +84,27 @@ const v = c.tester?.servicesBudgetMb;
 // break the reserve arithmetic in gce-deploy.sh).
 console.log(String(Number.isInteger(v) && v >= 0 ? v : 0));
 " 2>/dev/null || echo 0
+}
+
+# Comma-separated image refs the service launcher may run, from the local config's
+# tester.serviceImageAllowlist (only string entries that look like image refs; empty
+# when absent/invalid). Each dropped entry is named in a warning on stderr.
+read_tester_image_allowlist() {
+    node --input-type=module -e "
+import { readFileSync } from 'node:fs';
+let v;
+try {
+  v = JSON.parse(readFileSync('$DATA_DIR/config.json', 'utf-8')).tester?.serviceImageAllowlist;
+} catch {
+  v = undefined;
+}
+const IMAGE_REF = /^[A-Za-z0-9][A-Za-z0-9._\/:@-]*$/;
+const entries = Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+for (const x of entries) {
+  if (!IMAGE_REF.test(x)) console.error('Warning: dropping tester.serviceImageAllowlist entry ' + JSON.stringify(x) + ' (not an image reference)');
+}
+console.log(entries.filter((x) => IMAGE_REF.test(x)).join(','));
+" || echo ''
 }
 
 # Artifact Registry: region is derived from ZONE by stripping the trailing

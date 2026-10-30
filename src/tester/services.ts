@@ -4,27 +4,26 @@ import type { TesterConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
 import type { TesterServiceSpec } from "./servicesConfig.js";
+import { SERVICE_CONTAINER_PREFIX, SERVICE_NETWORK } from "../serviceLauncher/namespace.js";
 
 /**
  * Run-scoped lifecycle for per-repo tester service containers, driven through the
- * restricted docker-socket-proxy (Docker Engine HTTP API over fetch — no docker CLI,
- * no SDK dependency). Only containers under the derived `clack-svc-<repo>-<name>`
+ * service launcher (`clack-svc-launcher`, which validates every request before it
+ * reaches the docker socket; Docker Engine HTTP API over fetch — no docker CLI, no SDK
+ * dependency). Only containers under the derived `clack-svc-<repo>-<name>`
  * namespace are ever created, stopped, or removed.
  */
 
-export const SERVICE_CONTAINER_PREFIX = "clack-svc-";
-
 const READINESS_TIMEOUT_MS = 60_000;
 const READINESS_POLL_INTERVAL_MS = 1_000;
-const DOCKER_NETWORK = "clack";
 
 export function serviceContainerName(repoName: string, serviceName: string): string {
   return `${SERVICE_CONTAINER_PREFIX}${repoName}-${serviceName}`;
 }
 
 export type TesterServiceErrorKind =
-  | "proxy_missing"
-  | "proxy_unreachable"
+  | "launcher_missing"
+  | "launcher_unreachable"
   | "image_not_allowlisted"
   | "budget_exceeded"
   | "provision_failed"
@@ -87,8 +86,8 @@ interface DockerApi {
   request(method: string, path: string, body?: unknown): Promise<Response>;
 }
 
-function buildDockerApi(proxyUrl: string, deps: ServiceLifecycleDeps): DockerApi {
-  const base = proxyUrl.replace(/\/$/, "");
+function buildDockerApi(launcherUrl: string, deps: ServiceLifecycleDeps): DockerApi {
+  const base = launcherUrl.replace(/\/$/, "");
   return {
     async request(method, path, body) {
       try {
@@ -101,8 +100,8 @@ function buildDockerApi(proxyUrl: string, deps: ServiceLifecycleDeps): DockerApi
         });
       } catch (err) {
         throw new TesterServiceError(
-          "proxy_unreachable",
-          `Docker proxy unreachable at ${proxyUrl}: ${errorMessage(err)}`,
+          "launcher_unreachable",
+          `Service launcher unreachable at ${launcherUrl}: ${errorMessage(err)}`,
         );
       }
     },
@@ -130,14 +129,14 @@ async function listRunContainers(api: DockerApi, repoName: string): Promise<stri
   } catch (err) {
     throw new TesterServiceError(
       "provision_failed",
-      `Non-JSON container-list response from the docker proxy: ${errorMessage(err)}`,
+      `Non-JSON container-list response from the service launcher: ${errorMessage(err)}`,
     );
   }
   const parsed = containerListSchema.safeParse(payload);
   if (!parsed.success) {
     throw new TesterServiceError(
       "provision_failed",
-      `Unexpected container-list payload from the docker proxy: ${parsed.error.message}`,
+      `Unexpected container-list payload from the service launcher: ${parsed.error.message}`,
     );
   }
   // The name filter is a substring match on the docker side — re-check the prefix so
@@ -210,7 +209,8 @@ async function createAndStart(
     HostConfig: {
       Memory: service.memoryMb * 1024 * 1024,
       MemorySwap: service.memoryMb * 1024 * 1024,
-      NetworkMode: DOCKER_NETWORK,
+      NetworkMode: SERVICE_NETWORK,
+      SecurityOpt: ["no-new-privileges"],
       ...(service.tmpfs && {
         Tmpfs: Object.fromEntries(service.tmpfs.map((path) => [path, ""])),
       }),
@@ -273,7 +273,7 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
 
   if (!tester.dockerProxyUrl) {
     throw new TesterServiceError(
-      "proxy_missing",
+      "launcher_missing",
       "Repo declares tester services but 'tester.dockerProxyUrl' is not configured",
     );
   }

@@ -5,6 +5,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 
 const provision = read("./lib/gce-provision.sh");
 const deploy = read("./gce-deploy.sh");
+const common = read("./gce-common.sh");
 
 const between = (text: string, start: string, end: string): string => {
   const from = text.indexOf(start);
@@ -46,5 +47,53 @@ describe("deploy hardening", () => {
 
   it("gives the recordings dir setgid group access only", () => {
     expect(deploy).toContain("sudo chmod 2770 '$REMOTE_DATA_DIR/tester/recordings'");
+  });
+
+  it.each([
+    ["gce-deploy.sh", deploy],
+    ["gce-common.sh", common],
+  ])("%s does not reference the docker-socket-proxy", (_name, text) => {
+    expect(text).not.toContain("tecnativa");
+    expect(text).not.toContain("docker-socket-proxy");
+  });
+
+  it("runs the service launcher from the app image on the control network", () => {
+    const phase25 = between(deploy, "# Phase 2.5", "# Phase 3");
+    const run = between(
+      phase25,
+      "--name $LAUNCHER_CONTAINER_NAME",
+      "echo 'Service launcher (re)created'",
+    );
+    expect(run).toContain("$IMAGE_NAME node dist/serviceLauncher/main.js");
+    expect(run).toContain("--network clack-ctl");
+    expect(run).toContain("--cap-drop=ALL");
+    expect(run).toContain("--label clack.launcher-config=$LAUNCHER_CFG_HASH");
+  });
+
+  it("keeps the Playwright sidecar on the clack network only", () => {
+    const phase25 = between(deploy, "# Phase 2.5", "# Phase 3");
+    const run = between(
+      phase25,
+      "--name clack-playwright",
+      "echo 'Playwright sidecar (re)created'",
+    );
+    expect(run).toContain("--network clack ");
+    expect(run).not.toContain("clack-ctl");
+    expect(run).not.toContain("clack-svc");
+  });
+
+  it("removes the service launcher when the tester is disabled", () => {
+    const phase25 = between(deploy, "# Phase 2.5", "# Phase 3");
+    const disabled = between(phase25, "\nelse\n", "\nfi\n");
+    expect(disabled).toContain("$LAUNCHER_CONTAINER_NAME");
+    expect(common).toContain('LAUNCHER_CONTAINER_NAME="clack-svc-launcher"');
+    expect(disabled).toMatch(/docker network rm[^\n]*clack-ctl/);
+    expect(disabled).toMatch(/docker network rm[^\n]*clack-svc/);
+  });
+
+  it("keeps only image refs in the tester image allowlist", () => {
+    const fn = between(common, "read_tester_image_allowlist() {", "\" || echo ''\n}\n");
+    const snippet = between(fn, 'node --input-type=module -e "', "\nconsole.log(");
+    expect(snippet).toContain("/^[A-Za-z0-9][A-Za-z0-9._\\/:@-]*$/");
   });
 });

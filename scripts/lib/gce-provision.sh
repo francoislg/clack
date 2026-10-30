@@ -193,7 +193,7 @@ chmod 0750 "\$MOUNT_POINT"
 # Containers race this mount at boot: their binds under the mountpoint resolve
 # to empty paths pre-mount (the tester sidecar exits 127; clack can come up
 # against an empty data dir). Restart them now that the disk is up.
-for c in clack clack-playwright clack-docker-proxy; do
+for c in clack clack-playwright clack-svc-launcher; do
   if docker ps -a --format '{{.Names}}' | grep -q "^\$c\$"; then
     docker restart "\$c" || true
   fi

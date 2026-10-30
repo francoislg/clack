@@ -50,27 +50,37 @@ services:
     networks:
       - clack
 
-  # Tester-services control plane: restricted docker-socket-proxy (containers +
-  # images only — no exec, no volumes, no host endpoints). Not port-mapped to the
-  # host on GCP; exposed on localhost here so a host-run `npm run dev` Clack can
-  # reach it (set config.tester.dockerProxyUrl to "http://localhost:2375" locally,
-  # "http://clack-docker-proxy:2375" on the VM).
-  clack-docker-proxy:
-    image: tecnativa/docker-socket-proxy:latest
-    container_name: clack-docker-proxy
+  # Tester-services control plane: the service launcher, run from the app image.
+  # It validates every Docker API request (image allowlist, memory budget, name
+  # prefix) before it reaches the socket. Not port-mapped to the host on GCP;
+  # exposed on localhost here so a host-run `npm run dev` Clack can reach it (set
+  # config.tester.dockerProxyUrl to "http://localhost:2375" locally,
+  # "http://clack-svc-launcher:2375" on the VM). Networks: `clack` carries Clack and
+  # Playwright, `clack-ctl` Clack and the launcher, `clack-svc` Clack and the per-run
+  # service containers the launcher creates.
+  clack-svc-launcher:
+    build: .
+    container_name: clack-svc-launcher
     restart: unless-stopped
+    command: ["node", "dist/serviceLauncher/main.js"]
+    # Local dev only: root so the launcher can open the host's docker socket
+    # whatever its group. The VM runs it as the image user with the socket's gid.
+    user: root
     environment:
-      CONTAINERS: 1
-      POST: 1
-      IMAGES: 1
+      LAUNCHER_IMAGE_ALLOWLIST: ${LAUNCHER_IMAGE_ALLOWLIST:-}
+      LAUNCHER_BUDGET_MB: ${LAUNCHER_BUDGET_MB:-1024}
     ports:
       - "127.0.0.1:2375:2375"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    mem_limit: 64m
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 96m
     networks:
-      - clack
+      - clack-ctl
 
 networks:
   clack:
     name: clack
+  clack-ctl:
+    name: clack-ctl
+  clack-svc:
+    name: clack-svc

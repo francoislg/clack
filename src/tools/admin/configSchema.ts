@@ -678,7 +678,7 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
         dockerProxyUrl: {
           type: "string",
           description:
-            "URL of the restricted docker-socket-proxy used to run per-repo tester services (e.g. http://clack-docker-proxy:2375). Required only when a repo declares tester_services.json.",
+            "URL of the service launcher used to run per-repo tester services (e.g. http://clack-svc-launcher:2375). Required only when a repo declares tester_services.json.",
           required: false,
         },
         servicesBudgetMb: {

@@ -385,8 +385,8 @@ export interface TesterConfig {
   /** Max simultaneous tester runs (each adds a browser + the app dev server). Default 1. */
   maxConcurrent?: number;
   /**
-   * URL of the restricted docker-socket-proxy the service lifecycle talks to, e.g.
-   * "http://clack-docker-proxy:2375". Workspace-wide (one proxy serves all repos).
+   * URL of the service launcher the service lifecycle talks to, e.g.
+   * "http://clack-svc-launcher:2375". Workspace-wide (one launcher serves all repos).
    * Required at run time only when the target repo declares tester services.
    */
   dockerProxyUrl?: string;

@@ -44,6 +44,7 @@ interface DockerCreateBody {
     MemorySwap: number;
     NetworkMode: string;
     Tmpfs?: Record<string, string>;
+    SecurityOpt: string[];
   };
 }
 
@@ -178,8 +179,9 @@ describe("ensureServices", () => {
       HostConfig: {
         Memory: 384 * 1024 * 1024,
         MemorySwap: 384 * 1024 * 1024,
-        NetworkMode: "clack",
+        NetworkMode: "clack-svc",
         Tmpfs: { "/var/lib/mysql": "" },
+        SecurityOpt: ["no-new-privileges"],
       },
     });
     expect(deps.probeTcp).toHaveBeenCalledWith("clack-svc-repo-mysql", 3306, expect.any(Number));
@@ -234,7 +236,7 @@ describe("ensureServices", () => {
     assert.deepEqual(docker.calls, []);
   });
 
-  it("fails with proxy_missing when dockerProxyUrl is not configured", async () => {
+  it("fails with launcher_missing when dockerProxyUrl is not configured", async () => {
     const err = await expectServiceError(
       ensureServices({
         repoName: "repo",
@@ -242,12 +244,12 @@ describe("ensureServices", () => {
         tester: { ...TESTER, dockerProxyUrl: undefined },
         deps: depsWith(fakeDocker()),
       }),
-      "proxy_missing",
+      "launcher_missing",
     );
-    assert.equal(err.kind, "proxy_missing");
+    assert.equal(err.kind, "launcher_missing");
   });
 
-  it("fails with proxy_unreachable when fetch rejects", async () => {
+  it("fails with launcher_unreachable when fetch rejects", async () => {
     const deps = depsWith(fakeDocker(), {
       fetch: async () => {
         throw new Error("ECONNREFUSED");
@@ -255,7 +257,7 @@ describe("ensureServices", () => {
     });
     const err = await expectServiceError(
       ensureServices({ repoName: "repo", services: [MYSQL], tester: TESTER, deps }),
-      "proxy_unreachable",
+      "launcher_unreachable",
     );
     assert.match(err.message, /http:\/\/proxy:2375/);
   });
