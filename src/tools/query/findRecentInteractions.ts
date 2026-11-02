@@ -8,8 +8,12 @@ import { getSessionsDir } from "../../config.js";
 import { fileExists } from "../../fs.js";
 import { getChannelInfo } from "../../slack/channelCache.js";
 import { extractDisplayText } from "../../slack/blockText.js";
-import type { SessionMessage, SessionTrigger } from "../../sessions.js";
-import { isReactionSession, synthesizeMessagesFromLegacy } from "../../sessions.js";
+import type { PersistedSessionFile } from "../../sessions.js";
+import {
+  isReactionSession,
+  parseSessionContextFile,
+  synthesizeMessagesFromLegacy,
+} from "../../sessions.js";
 import {
   addUsage,
   formatUsageSummary,
@@ -22,7 +26,6 @@ import {
   contextUsageRecords,
   type ContextAggregate,
 } from "../../claude/contextUsage.js";
-import type { TriggerType } from "../../changes/types.js";
 
 /** Cap on how many session directories are loaded per query.
  *  Sessions older than MAX_AGE_DAYS (30) are already pruned by cleanup, but this
@@ -50,30 +53,7 @@ export const defaultDeps: FindRecentInteractionsDeps = {
   getChannelPrivacy: async () => undefined,
 };
 
-interface PersistedSession {
-  sessionId: string;
-  channelId: string;
-  channelName?: string;
-  triggerType?: TriggerType;
-  userId: string;
-  displayName?: string;
-  createdAt: number;
-  lastActivity?: number;
-  /** DM-first delivered sessions carry the channel where the reaction originated. */
-  originChannel?: string;
-  /** Post-split sessions carry a structured trigger; pre-split sessions rely on
-   *  legacy fields (originalQuestion + triggerType) that the synthesizer converts. */
-  trigger?: SessionTrigger;
-  messageTs?: string;
-  /** Unified conversation log. */
-  messages?: SessionMessage[];
-  /** Legacy fields — still on-disk for pre-migration sessions. */
-  originalQuestion?: string;
-  refinements?: string[];
-  lastAnswer?: string;
-  /** Cumulative token + cost usage, absent on sessions persisted before usage tracking. */
-  usage?: SessionUsage;
-}
+type PersistedSession = PersistedSessionFile;
 
 export interface InteractionResult {
   sessionId: string;
@@ -208,17 +188,8 @@ async function loadSession(
 
   try {
     const content = await deps.readFile(contextPath, "utf-8");
-    const parsed: PersistedSession = JSON.parse(content);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !parsed.sessionId ||
-      !parsed.channelId ||
-      !parsed.userId ||
-      !parsed.createdAt
-    ) {
-      return null;
-    }
+    const parsed: PersistedSession | null = parseSessionContextFile(JSON.parse(content));
+    if (!parsed) return null;
     // Post-split sessions carry a structured trigger; pre-split sessions synthesize one
     // on read so every downstream consumer sees a uniform shape.
     if (!parsed.trigger) {

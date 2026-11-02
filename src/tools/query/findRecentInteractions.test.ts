@@ -230,6 +230,19 @@ describe("searchRecentInteractions", () => {
       const results = await search(deps, makeCtx());
       assert.deepEqual(results, []);
     });
+
+    it("skips a session with every base field but neither messages nor originalQuestion", async () => {
+      const deps = makeDeps({
+        "sess-1": JSON.stringify({
+          sessionId: "sess-1",
+          channelId: "C001",
+          userId: "U001",
+          createdAt: 1000,
+        }),
+      });
+      const results = await search(deps, makeCtx());
+      assert.deepEqual(results, []);
+    });
   });
 
   describe("privacy filter", () => {

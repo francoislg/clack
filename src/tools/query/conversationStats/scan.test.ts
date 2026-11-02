@@ -61,6 +61,16 @@ describe("computeConversationStats scan", () => {
     assert.equal(bundle.totals.sessions, 2);
   });
 
+  it("skips a session file that fails the schema and counts the rest", async () => {
+    const { deps } = makeDeps([
+      struct("C1-1-1-U1-1000", 1000),
+      { id: "C2-1-1-U2-2000", body: { sessionId: "C2-1-1-U2-2000", messages: [] } },
+      struct("C3-1-1-U3-3000", 3000),
+    ]);
+    const bundle = await computeConversationStats({ from: null, to: null }, deps);
+    assert.equal(bundle.totals.sessions, 2);
+  });
+
   it("excludes out-of-window sessions and never reads their bodies", async () => {
     const { deps, readFile } = makeDeps([
       struct("C1-1-1-U1-1000", 1000),

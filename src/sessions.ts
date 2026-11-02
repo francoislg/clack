@@ -508,6 +508,52 @@ export interface LegacySessionShape {
   lastActivity: number;
 }
 
+/**
+ * Permissive reader over a persisted session's `context.json`. Every on-disk format passes:
+ * pre-unified (`originalQuestion`, no `messages`), first-wave (`messages`, no `trigger`) and
+ * current (`trigger` + `messages`). Never make it strict, because a rejected session cannot load.
+ */
+const sessionContextFileZod = z.preprocess(
+  moveLegacyAccessGranted,
+  z
+    .looseObject({
+      sessionId: z.string(),
+      channelId: z.string(),
+      userId: z.string(),
+      createdAt: z.number(),
+      trigger: z.looseObject({ type: z.string() }).optional(),
+      messages: z.array(z.looseObject({ role: z.string() })).optional(),
+      originalQuestion: z.string().optional(),
+    })
+    .refine((s) => s.messages !== undefined || s.originalQuestion !== undefined, {
+      message: "session has neither messages nor originalQuestion",
+    }),
+);
+
+export type SessionContextFile = SessionContext & Partial<LegacySessionShape>;
+
+/** A parsed file as a reader that does no load-time filling sees it: only the fields the schema
+ *  requires are guaranteed. */
+export type PersistedSessionFile = Pick<
+  SessionContextFile,
+  "sessionId" | "channelId" | "userId" | "createdAt"
+> &
+  Partial<SessionContextFile>;
+
+export function parseSessionContextFile(raw: unknown): SessionContextFile | null {
+  const result = sessionContextFileZod.safeParse(raw);
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    logger.warn(`Session file rejected by schema: ${issues}`);
+    return null;
+  }
+  // The schema proves the fields the readers gate on and stays loose so no real file is rejected.
+  // The remaining fields are trusted as written by the session writers, and getSession fills the
+  // ones older files lack.
+  const file: object = result.data;
+  return file as SessionContextFile;
+}
+
 /** Result of synthesizing a pre-trigger-split session file: produces both the trigger
  *  metadata and the post-trigger messages log. */
 export interface SynthesizedSession {
@@ -857,22 +903,16 @@ export async function getSession(sessionId: string): Promise<SessionContext | nu
   try {
     const content = await readFile(contextPath, "utf-8");
     const parsed: unknown = JSON.parse(content);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("sessionId" in parsed) ||
-      (!("messages" in parsed) && !("originalQuestion" in parsed))
-    ) {
-      logger.warn(`Corrupt session file ${contextPath}: missing required fields`);
-      return null;
-    }
     // On-disk files may be in one of three shapes:
     //   (a) Pre-unified-log: has `originalQuestion` + `refinements` + `lastAnswer`/`lastResponse`, no `messages`.
     //   (b) First-wave unified-log: has `messages[]` with `messages[0]` as `source: "initial"`, no `trigger`.
     //   (c) Final: has `trigger` + `messages[]` (assistant-first).
     // The synthesizer handles (a) and (b); (c) passes through untouched.
-    const migrated = moveLegacyAccessGranted(parsed);
-    const session = migrated as SessionContext & Partial<LegacySessionShape>;
+    const session = parseSessionContextFile(parsed);
+    if (!session) {
+      logger.warn(`Session file ${contextPath} failed the schema; leaving it in place`);
+      return null;
+    }
 
     // Backward compatibility: ensure arrays exist
     if (!session.errors) session.errors = [];

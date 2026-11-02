@@ -285,10 +285,4 @@ describe("conversation-stats normalizeSession", () => {
     assert.equal(result?.triggerType, "scheduled");
     assert.equal(result?.triggerText, "cron prompt");
   });
-
-  it("rejects sessions missing required fields", () => {
-    assert.equal(normalizeSession({ channelId: "C1", userId: "U1", createdAt: 5 }), null);
-    assert.equal(normalizeSession({ sessionId: "s", userId: "U1", createdAt: 5 }), null);
-    assert.equal(normalizeSession({ sessionId: "s", channelId: "C1", userId: "U1" }), null);
-  });
 });

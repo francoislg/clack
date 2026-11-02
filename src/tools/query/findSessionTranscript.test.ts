@@ -543,6 +543,20 @@ describe("fetchSessionTranscript", () => {
       );
       assert.ok("error" in result, "corrupt file should surface as not-found, not throw");
     });
+
+    it("returns not-found for valid JSON that fails the schema", async () => {
+      const deps = makeDeps({
+        "sess-bad-shape": JSON.stringify({ sessionId: "sess-bad-shape" }),
+      });
+      const result = await fetchSessionTranscript(
+        makeCtx("U001"),
+        { sessionId: "sess-bad-shape", offset: 0, limit: 20 },
+        deps,
+      );
+      assert.ok("error" in result, "rejected file should surface as not-found, not throw");
+      if (!("error" in result)) return;
+      assert.match(result.error, /not found/i);
+    });
   });
 
   describe("legacy synthesis", () => {

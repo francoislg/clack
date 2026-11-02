@@ -2,12 +2,13 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
-import type { QueryToolContext, SubmitResponsePayload, ToolCallRecord } from "../types.js";
+import type { QueryToolContext, ToolCallRecord } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { getSessionsDir } from "../../config.js";
 import { fileExists } from "../../fs.js";
 import { getChannelInfo } from "../../slack/channelCache.js";
 import type {
+  PersistedSessionFile,
   SessionAssistantMessage,
   SessionMessage,
   SessionTrigger,
@@ -15,6 +16,7 @@ import type {
 } from "../../sessions.js";
 import {
   isReactionSession,
+  parseSessionContextFile,
   readLegacyImageFiles,
   synthesizeMessagesFromLegacy,
 } from "../../sessions.js";
@@ -57,28 +59,7 @@ export const defaultDeps: FindSessionTranscriptDeps = {
   connectionGatedTools: () => connectionGatedToolNames(getLoadedPlugins().results),
 };
 
-interface PersistedSession {
-  sessionId: string;
-  channelId: string;
-  channelName?: string;
-  triggerType?: TriggerType;
-  userId: string;
-  messageTs?: string;
-  displayName?: string;
-  createdAt: number;
-  lastActivity?: number;
-  /** Post-split shape: structured trigger metadata. */
-  trigger?: SessionTrigger;
-  /** Unified conversation log. Present on migrated sessions. */
-  messages?: SessionMessage[];
-  /** Legacy fields — still on-disk for pre-split sessions. */
-  originalQuestion?: string;
-  refinements?: string[];
-  lastAnswer?: string;
-  lastResponse?: SubmitResponsePayload;
-  toolCallHistory?: ToolCallRecord[];
-  imageFiles?: unknown;
-}
+type PersistedSession = PersistedSessionFile;
 
 /** A tool call as shown to someone other than the session owner: which tool ran and when,
  *  with no args and no result. */
@@ -141,18 +122,7 @@ async function loadSession(
 
   try {
     const content = await deps.readFile(contextPath, "utf-8");
-    const parsed = JSON.parse(content);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      typeof parsed.sessionId !== "string" ||
-      typeof parsed.channelId !== "string" ||
-      typeof parsed.userId !== "string" ||
-      typeof parsed.createdAt !== "number"
-    ) {
-      return null;
-    }
-    return parsed;
+    return parseSessionContextFile(JSON.parse(content));
   } catch {
     return null;
   }

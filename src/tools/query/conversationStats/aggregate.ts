@@ -43,31 +43,21 @@ export interface FoldSession {
 }
 
 interface RawSession {
-  sessionId?: unknown;
-  channelId?: unknown;
+  sessionId: string;
+  channelId: string;
   channelName?: unknown;
-  userId?: unknown;
+  userId: string;
   displayName?: unknown;
   triggerType?: unknown;
   trigger?: { type?: string; messageText?: string; prompt?: string };
   originalQuestion?: unknown;
-  createdAt?: unknown;
+  createdAt: number;
   lastActivity?: unknown;
   messages?: unknown;
 }
 
-/** Resolve a persisted session (structured or legacy) into the fold shape, or null when unusable. */
-export function normalizeSession(raw: RawSession): FoldSession | null {
-  if (
-    typeof raw !== "object" ||
-    raw === null ||
-    typeof raw.sessionId !== "string" ||
-    typeof raw.channelId !== "string" ||
-    typeof raw.userId !== "string" ||
-    typeof raw.createdAt !== "number"
-  ) {
-    return null;
-  }
+/** Resolve a schema-validated persisted session (structured or legacy) into the fold shape. */
+export function normalizeSession(raw: RawSession): FoldSession {
   const triggerType =
     typeof raw.triggerType === "string" ? raw.triggerType : (raw.trigger?.type ?? "unknown");
   const triggerText =

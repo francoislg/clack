@@ -231,6 +231,35 @@ describe("updateSession concurrency", () => {
     assert.ok(parsed.additionalSystemPrompt?.startsWith(bigPayload));
   });
 
+  it("returns null without quarantining a context.json that fails the schema", async () => {
+    // Create a fresh session dir manually (bypassing createSession) so the
+    // in-memory cache never sees it — otherwise getSession would hit the
+    // cache and never touch disk.
+    const freshId = "C555-5000-0005-UEEE-5555555555555";
+    const freshDir = join(sessionsDir, freshId);
+    mkdirSync(freshDir, { recursive: true });
+    const missingChannelId = JSON.stringify({
+      sessionId: freshId,
+      messageTs: "5000.0005",
+      threadTs: "5000.0005",
+      userId: "UEEE",
+      createdAt: 5555555555555,
+      originalQuestion: "schema rejection",
+    });
+    writeFileSync(join(freshDir, "context.json"), missingChannelId, "utf-8");
+
+    const result = await getSession(freshId);
+    assert.equal(result, null, "schema-rejected session should return null");
+
+    const files = readdirSync(freshDir);
+    assert.equal(files.includes("context.json"), true, "context.json should stay in place");
+    assert.equal(
+      files.some((f) => f.startsWith("context.json.corrupt-")),
+      false,
+      "schema-rejected file should not be quarantined",
+    );
+  });
+
   it("quarantines a corrupt context.json on read so callers stop re-logging it", async () => {
     // Create a fresh session dir manually (bypassing createSession) so the
     // in-memory cache never sees it — otherwise getSession would hit the
@@ -856,6 +885,7 @@ describe("followedThreads persistence", () => {
       messageTs: "7000.0001",
       threadTs: "7000.0001",
       userId: "UOWN",
+      createdAt: 1000,
       trigger: {
         type: "mentions",
         userId: "UOWN",
@@ -937,6 +967,7 @@ describe("privateConversations persistence", () => {
       messageTs: "7200.0001",
       threadTs: "7200.0001",
       userId: "UOWN",
+      createdAt: 1000,
       trigger: {
         type: "mentions",
         userId: "UOWN",
@@ -1149,6 +1180,7 @@ describe("accessGrants persistence", () => {
     messageTs: string;
     threadTs: string;
     userId: string;
+    createdAt: number;
     trigger: { type: string; userId: string; messageTs: string; messageText: string };
     messages: never[];
     accessGranted?: string | Array<string | number>;
@@ -1162,6 +1194,7 @@ describe("accessGrants persistence", () => {
       messageTs,
       threadTs: messageTs,
       userId: "UOWN",
+      createdAt: 1000,
       trigger: { type: "mentions", userId: "UOWN", messageTs, messageText: "grants" },
       messages: [],
     };
@@ -1502,6 +1535,7 @@ describe("legacy imageFiles on load", () => {
       messageTs,
       threadTs: messageTs,
       userId: "UOWN",
+      createdAt: 1000,
       messages: [],
       ...extra,
     };

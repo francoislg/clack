@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { getSessionsDir } from "../../../config.js";
 import { fileExists } from "../../../fs.js";
 import { logger } from "../../../logger.js";
+import { parseSessionContextFile } from "../../../sessions.js";
 import { createAccumulators, finalize, foldSession, normalizeSession } from "./aggregate.js";
 import type { StatsBundle } from "./types.js";
 
@@ -78,8 +79,12 @@ export async function computeConversationStats(
         logger.warn(`conversation-stats: skipping unparseable session ${ids[index]}`);
         continue;
       }
-      const session = normalizeSession(parsed as Parameters<typeof normalizeSession>[0]);
-      if (session) foldSession(acc, session);
+      const file = parseSessionContextFile(parsed);
+      if (!file) {
+        logger.warn(`conversation-stats: skipping invalid session ${ids[index]}`);
+        continue;
+      }
+      foldSession(acc, normalizeSession(file));
     }
   };
 
