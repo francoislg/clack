@@ -12,6 +12,7 @@ import {
 import { logger } from "./logger.js";
 import type { ClaudeRunHandle } from "./claude/runHandle.js";
 import type { ClaudeResponse } from "./claude/index.js";
+import { deferred } from "./testDeferred.js";
 
 /** A controllable fake run handle. `settle()` resolves its `futureResponse`. */
 function makeHandle(): {
@@ -36,17 +37,6 @@ function makeHandle(): {
     hasDelivered: () => false,
   };
   return { handle, settle: () => resolve({ success: true, answer: "" }), stop };
-}
-
-/** A promise settled from the outside. */
-function deferred(): { promise: Promise<void>; resolve: () => void; reject: (e: Error) => void } {
-  let resolve!: () => void;
-  let reject!: (e: Error) => void;
-  const promise = new Promise<void>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 function baseDeps(overrides: Partial<DrainDeps> = {}): DrainDeps {

@@ -220,6 +220,27 @@ function buildCancelledResult(
   };
 }
 
+// The shutdown drain stops stragglers without setting `cancelledBy`, so a stopped
+// handle while quiescing means a restart interrupted the run; a run that failed on
+// its own keeps its error.
+function isShutdownInterrupted(
+  success: boolean,
+  activeChange: ActiveChangeState,
+  handle: ClaudeRunHandle | undefined,
+): boolean {
+  return !success && isQuiescing() && !activeChange.cancelledBy && handle?.status === "stopped";
+}
+
+function buildInterruptedResult(
+  deps: Pick<WorkflowDeps, "updateActiveChangeStatus">,
+  sessionId: string,
+  error: string | undefined,
+  status: ChangeStatus,
+): ChangeResult {
+  deps.updateActiveChangeStatus(sessionId, status);
+  return { success: false, interrupted: true, error: error ?? "Interrupted by a restart" };
+}
+
 /**
  * Settle a recovery execution (continue / restart): mirror the start-workflow
  * outcome handling — PR created means success, anything else returns the change
@@ -230,9 +251,13 @@ async function settleRecoveryResult(
   sessionId: string,
   activeChange: ActiveChangeState,
   result: ExecutionResult,
+  interrupted: boolean,
 ): Promise<ChangeResult> {
   if (result.sdkSessionId) {
     activeChange.sdkSessionId = result.sdkSessionId;
+  }
+  if (interrupted) {
+    return buildInterruptedResult(deps, sessionId, result.error, "failed");
   }
   if (!result.success) {
     const cancelled = buildCancelledResult(
@@ -288,12 +313,7 @@ async function settleTestResult(
   }
   activeChange.worktree = undefined;
   if (interrupted) {
-    deps.updateActiveChangeStatus(sessionId, "failed");
-    return {
-      success: false,
-      interrupted: true,
-      error: execResult.error ?? "Interrupted by a restart",
-    };
+    return buildInterruptedResult(deps, sessionId, execResult.error, "failed");
   }
   if (!execResult.success) {
     const cancelledTest = buildCancelledResult(
@@ -811,14 +831,7 @@ async function runAcquiredChangeWorkflow(
     if (ac) ac.sdkSessionId = execResult.sdkSessionId;
   }
 
-  // The shutdown drain stops stragglers without setting `cancelledBy`, so a stopped
-  // handle while quiescing means a restart interrupted the run; a run that failed on
-  // its own keeps its error.
-  const interrupted =
-    !execResult.success &&
-    isQuiescing() &&
-    !activeChange.cancelledBy &&
-    runHandle?.status === "stopped";
+  const interrupted = isShutdownInterrupted(execResult.success, activeChange, runHandle);
 
   if (isTest) {
     return settleTestResult(deps, sessionId, plan, worker, activeChange, execResult, interrupted);
@@ -826,12 +839,7 @@ async function runAcquiredChangeWorkflow(
 
   if (!execResult.success) {
     if (interrupted) {
-      deps.updateActiveChangeStatus(sessionId, "failed");
-      return {
-        success: false,
-        interrupted: true,
-        error: execResult.error ?? "Interrupted by a restart",
-      };
+      return buildInterruptedResult(deps, sessionId, execResult.error, "failed");
     }
     const cancelledResult = buildCancelledResult(
       activeChange,
@@ -991,8 +999,10 @@ export async function handleFollowUp(
   // captured into `activeChange.handle` via the `onHandle` callback on each inner call so
   // `cancel_worker_run` and Slack-side stop paths can call `handle.stop(reason)`.
   const abortController = new AbortController();
+  let lastHandle: ClaudeRunHandle | undefined;
   const captureHandle = (handle: ClaudeRunHandle): void => {
     activeChange.handle = handle;
+    lastHandle = handle;
   };
 
   // Build worker context for this command
@@ -1056,6 +1066,9 @@ export async function handleFollowUp(
           deps.updateActiveChangeStatus(session.sessionId, "pr_created");
           return { success: true, summary: "Review feedback addressed" };
         }
+        if (isShutdownInterrupted(result.success, activeChange, lastHandle)) {
+          return buildInterruptedResult(deps, session.sessionId, result.error, "pr_created");
+        }
         const cancelledReview = buildCancelledResult(
           activeChange,
           deps,
@@ -1113,6 +1126,14 @@ The instructions above were generated from the user's full Slack thread context 
         }
 
         if (!updateResult.success) {
+          if (isShutdownInterrupted(updateResult.success, activeChange, lastHandle)) {
+            return buildInterruptedResult(
+              deps,
+              session.sessionId,
+              updateResult.error,
+              "pr_created",
+            );
+          }
           const cancelledUpdate = buildCancelledResult(
             activeChange,
             deps,
@@ -1166,6 +1187,9 @@ The instructions above were generated from the user's full Slack thread context 
           };
         }
 
+        if (isShutdownInterrupted(result.success, activeChange, lastHandle)) {
+          return buildInterruptedResult(deps, session.sessionId, result.error, "pr_created");
+        }
         const cancelledMerge = buildCancelledResult(
           activeChange,
           deps,
@@ -1210,6 +1234,9 @@ The instructions above were generated from the user's full Slack thread context 
           };
         }
 
+        if (isShutdownInterrupted(result.success, activeChange, lastHandle)) {
+          return buildInterruptedResult(deps, session.sessionId, result.error, "pr_created");
+        }
         const cancelledClose = buildCancelledResult(
           activeChange,
           deps,
@@ -1276,7 +1303,13 @@ The instructions above were generated from the user's full Slack thread context 
           onHandle: captureHandle,
           resumeContext,
         });
-        return settleRecoveryResult(deps, session.sessionId, activeChange, result);
+        return settleRecoveryResult(
+          deps,
+          session.sessionId,
+          activeChange,
+          result,
+          isShutdownInterrupted(result.success, activeChange, lastHandle),
+        );
       }
 
       case "restart": {
@@ -1322,7 +1355,13 @@ The instructions above were generated from the user's full Slack thread context 
           abortController,
           onHandle: captureHandle,
         });
-        return settleRecoveryResult(deps, session.sessionId, activeChange, result);
+        return settleRecoveryResult(
+          deps,
+          session.sessionId,
+          activeChange,
+          result,
+          isShutdownInterrupted(result.success, activeChange, lastHandle),
+        );
       }
     }
   } finally {

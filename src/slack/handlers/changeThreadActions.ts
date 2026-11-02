@@ -106,7 +106,8 @@ export async function maybeOfferRecovery(
 
 /**
  * Shared logic for triggering a follow-up action on an existing change.
- * Used by both button click handlers and auto-execute.
+ * Used by both button click handlers and auto-execute. The whole lifecycle, through the result
+ * post and recovery offer, is tracked so a graceful shutdown waits for it.
  */
 export function triggerFollowUp(
   session: SessionContext,

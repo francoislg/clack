@@ -54,16 +54,18 @@ function makeDeps(): AssistantDeps {
     updateSession: mockUpdateSession,
     processMessage: mockProcessMessage,
     extractAttachments: () => ({}),
-    stopThreadAndAcknowledge: mockAssistantStopThread,
+    stopThreadAndAcknowledge: mockAssistantStopThreadAndAcknowledge,
   };
 }
 
-const mockAssistantStopThread = vi.fn<AssistantDeps["stopThreadAndAcknowledge"]>(async () => ({
-  queryAborted: 0,
-  workerAborted: false,
-  queuedCancelled: false,
-  sessionDisengaged: false,
-}));
+const mockAssistantStopThreadAndAcknowledge = vi.fn<AssistantDeps["stopThreadAndAcknowledge"]>(
+  async () => ({
+    queryAborted: 0,
+    workerAborted: false,
+    queuedCancelled: false,
+    sessionDisengaged: false,
+  }),
+);
 
 // ============================================================================
 // Helpers
@@ -589,7 +591,7 @@ const stubThreadCtx = async (): Promise<undefined> => undefined;
 
 describe("assistant userMessage — inline stop emoji", () => {
   beforeEach(() => {
-    mockAssistantStopThread.mockClear();
+    mockAssistantStopThreadAndAcknowledge.mockClear();
     mockProcessMessage.mockClear();
     capturedAssistantHandlers = null;
     app = makeApp();
@@ -611,9 +613,9 @@ describe("assistant userMessage — inline stop emoji", () => {
       setTitle: stubTitle,
       getThreadContext: stubThreadCtx,
     });
-    assert.equal(mockAssistantStopThread.mock.calls.length, 1);
+    assert.equal(mockAssistantStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
-    const args = mockAssistantStopThread.mock.calls[0];
+    const args = mockAssistantStopThreadAndAcknowledge.mock.calls[0];
     assert.equal(args?.[0], client);
     assert.equal(args?.[1], "D001");
     assert.equal(args?.[2], "1700000000.000001");
@@ -634,7 +636,7 @@ describe("assistant userMessage — inline stop emoji", () => {
       setTitle: stubTitle,
       getThreadContext: stubThreadCtx,
     });
-    assert.equal(mockAssistantStopThread.mock.calls.length, 1);
+    assert.equal(mockAssistantStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
   });
 
@@ -651,7 +653,7 @@ describe("assistant userMessage — inline stop emoji", () => {
       setTitle: stubTitle,
       getThreadContext: stubThreadCtx,
     });
-    assert.equal(mockAssistantStopThread.mock.calls.length, 1);
+    assert.equal(mockAssistantStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
   });
 
@@ -670,7 +672,7 @@ describe("assistant userMessage — inline stop emoji", () => {
       setTitle: stubTitle,
       getThreadContext: stubThreadCtx,
     });
-    assert.equal(mockAssistantStopThread.mock.calls.length, 0);
+    assert.equal(mockAssistantStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockProcessMessage.mock.calls.length, 1);
   });
 });

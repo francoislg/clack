@@ -20,11 +20,11 @@ function makeDeps(): MentionDeps {
     processMessage: mockProcessMessage,
     findSessionByThread: async () => null,
     setAttentionLevel: async () => {},
-    stopThreadAndAcknowledge: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThreadAndAcknowledge,
   };
 }
 
-const mockStopThread = vi.fn<MentionDeps["stopThreadAndAcknowledge"]>(async () => ({
+const mockStopThreadAndAcknowledge = vi.fn<MentionDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -377,13 +377,13 @@ function makeStopDeps(stopEmoji: string | null = "octagonal_sign"): MentionDeps 
     processMessage: mockInlineProcess,
     findSessionByThread: async () => null,
     setAttentionLevel: async () => {},
-    stopThreadAndAcknowledge: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThreadAndAcknowledge,
   };
 }
 
 describe("registerMentionHandler — inline stop emoji", () => {
   beforeEach(() => {
-    mockStopThread.mockClear();
+    mockStopThreadAndAcknowledge.mockClear();
     mockInlineProcess.mockClear();
     const app = makeApp();
     registerMentionHandler(app, makeStopDeps());
@@ -400,9 +400,9 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls.length, 1);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockInlineProcess.mock.calls.length, 0);
-    const args = mockStopThread.mock.calls[0];
+    const args = mockStopThreadAndAcknowledge.mock.calls[0];
     assert.equal(args?.[0], client);
     assert.equal(args?.[1], "C001");
     assert.equal(args?.[2], "1700000000.000001");
@@ -421,7 +421,7 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls.length, 1);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockInlineProcess.mock.calls.length, 0);
   });
 
@@ -437,7 +437,7 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls[0]?.[2], "1700000000.000001");
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls[0]?.[2], "1700000000.000001");
   });
 
   it("stops when the mention body is long and carries the emoji", async () => {
@@ -452,7 +452,7 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls.length, 1);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockInlineProcess.mock.calls.length, 0);
   });
 
@@ -469,7 +469,7 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockInlineProcess.mock.calls.length, 1);
   });
 });

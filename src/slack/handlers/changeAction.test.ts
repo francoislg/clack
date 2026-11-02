@@ -12,6 +12,7 @@ import {
   type ChangeActionDeps,
 } from "./changeAction.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { deferred } from "../../testDeferred.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -515,15 +516,12 @@ describe("triggerChangeWorkflow", () => {
       ],
     }));
     let resolveSpinoffs!: () => void;
-    let signalReached!: () => void;
-    const reached = new Promise<void>((resolve) => {
-      signalReached = resolve;
-    });
+    const reached = deferred();
     mockProvisionSpinoffSiblings.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
           resolveSpinoffs = resolve;
-          signalReached();
+          reached.resolve();
         }),
     );
 
@@ -540,7 +538,7 @@ describe("triggerChangeWorkflow", () => {
       settled = true;
     });
 
-    await reached;
+    await reached.promise;
     assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 1);
     await setImmediate();
     assert.equal(settled, false);

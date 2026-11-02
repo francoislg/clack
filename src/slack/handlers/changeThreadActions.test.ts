@@ -14,6 +14,7 @@ import {
   type ChangeThreadActionsDeps,
 } from "./changeThreadActions.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { deferred } from "../../testDeferred.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -667,15 +668,12 @@ describe("triggerFollowUp", () => {
   it("keeps the tracked work pending through finalize and the recovery offer", async () => {
     mockGetActiveChange.mockImplementation(() => makeActiveChangeForRecovery("failed"));
     let resolveRecoveryPost!: () => void;
-    let signalReached!: () => void;
-    const reached = new Promise<void>((resolve) => {
-      signalReached = resolve;
-    });
+    const reached = deferred();
     mockPostMessageFn.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveRecoveryPost = () => resolve({ ok: true });
-          signalReached();
+          reached.resolve();
         }),
     );
 
@@ -694,7 +692,7 @@ describe("triggerFollowUp", () => {
       settled = true;
     });
 
-    await reached;
+    await reached.promise;
     assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 1);
     await setImmediate();
     assert.equal(settled, false);

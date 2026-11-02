@@ -27,6 +27,7 @@ import type { TriggerType } from "../../changes/types.js";
 import type { AskClaudeOptions } from "../../claude/index.js";
 import type { UserRecord } from "../../userRegistry.js";
 import { stub } from "../../testStubs.js";
+import { deferred } from "../../testDeferred.js";
 import { t } from "../../i18n/t.js";
 import {
   connectionRecord,
@@ -616,14 +617,6 @@ describe("processMessage — requester identity", () => {
 // In-flight tracking moved out of `processMessage`: `askClaude` self-registers via
 // `activeRuns.register` and self-deregisters through the handle's `onTerminal` hook.
 // Coverage for that lives in askClaude / activeRuns tests.
-
-function deferred<T = void>(): { promise: Promise<T>; resolve: (v: T) => void } {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
 
 function fakeRunHandle(sendUpdate: (text: string) => Promise<void>): ClaudeRunHandle {
   return {

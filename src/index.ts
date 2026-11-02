@@ -354,7 +354,10 @@ async function main(): Promise<void> {
 
   // Step 3.97: Remove tester service containers a killed process left behind. Awaited before
   // the Slack app starts so no tester run can create a container the sweep would then remove.
-  await removeOrphanedServices(getConfig().tester);
+  await removeOrphanedServices(
+    getConfig().tester,
+    getConfig().repositories.map((repo) => repo.name),
+  );
 
   // Step 4: Create and start Slack app
   logger.info("Starting Slack app...");

@@ -412,12 +412,20 @@ describe("stopServices", () => {
 describe("removeOrphanedServices", () => {
   /** A sweep timeout that never elapses, so the sweep itself decides the outcome. */
   const pendingSleep = () => vi.fn((_ms: number) => new Promise<void>(() => {}));
+  const REPOS = ["repo", "other"];
 
-  it("removes every clack-svc-* container across repos and logs each one", async () => {
+  it("removes every configured repo's service containers and logs each one", async () => {
     const docker = fakeDocker({
-      existing: ["clack-svc-repo-mysql", "clack-svc-other-redis", "clack", "clack-playwright"],
+      existing: [
+        "clack-svc-repo-mysql",
+        "clack-svc-other-redis",
+        "clack-svc-launcher",
+        "clack-svc-unconfigured-mysql",
+        "clack",
+        "clack-playwright",
+      ],
     });
-    await removeOrphanedServices(TESTER, depsWith(docker, { sleep: pendingSleep() }));
+    await removeOrphanedServices(TESTER, REPOS, depsWith(docker, { sleep: pendingSleep() }));
     assert.deepEqual(docker.removed.sort(), ["clack-svc-other-redis", "clack-svc-repo-mysql"]);
     expect(logger.info).toHaveBeenCalledWith(
       "Tester services: removed orphaned container clack-svc-repo-mysql",
@@ -433,7 +441,7 @@ describe("removeOrphanedServices", () => {
       existing: ["clack-svc-repo-mysql", "clack-svc-repo-redis"],
       failRemoveFor: "clack-svc-repo-mysql",
     });
-    await removeOrphanedServices(TESTER, depsWith(docker, { sleep: pendingSleep() }));
+    await removeOrphanedServices(TESTER, REPOS, depsWith(docker, { sleep: pendingSleep() }));
     assert.deepEqual(docker.removed, ["clack-svc-repo-redis"]);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("clack-svc-repo-mysql"));
   });
@@ -442,9 +450,13 @@ describe("removeOrphanedServices", () => {
     const fetch = vi.fn(async (_input: string, _init?: RequestInit): Promise<Response> => {
       throw new Error("ECONNREFUSED");
     });
-    await removeOrphanedServices(TESTER, depsWith(fakeDocker(), { fetch, sleep: pendingSleep() }));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][1]?.method).toBe("GET");
+    await removeOrphanedServices(
+      TESTER,
+      REPOS,
+      depsWith(fakeDocker(), { fetch, sleep: pendingSleep() }),
+    );
+    expect(fetch).toHaveBeenCalledTimes(REPOS.length);
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET"]);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("could not list"));
   });
 
@@ -454,7 +466,7 @@ describe("removeOrphanedServices", () => {
     ["missing dockerProxyUrl", { ...TESTER, dockerProxyUrl: undefined }],
   ])("makes no request when the tester is %s", async (_label, tester) => {
     const docker = fakeDocker({ existing: ["clack-svc-repo-mysql"] });
-    await removeOrphanedServices(tester, depsWith(docker));
+    await removeOrphanedServices(tester, REPOS, depsWith(docker));
     expect(docker.fetch).not.toHaveBeenCalled();
   });
 
@@ -463,9 +475,45 @@ describe("removeOrphanedServices", () => {
       (_input: string, _init?: RequestInit): Promise<Response> => new Promise(() => {}),
     );
     const sleep = vi.fn(async (_ms: number) => {});
-    await removeOrphanedServices(TESTER, depsWith(fakeDocker(), { fetch, sleep }));
+    await removeOrphanedServices(TESTER, REPOS, depsWith(fakeDocker(), { fetch, sleep }));
     expect(sleep).toHaveBeenCalledWith(10_000);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("did not finish"));
+  });
+
+  it("aborts the in-flight request on timeout", async () => {
+    const fetch = vi.fn(
+      (_input: string, _init?: RequestInit): Promise<Response> => new Promise(() => {}),
+    );
+    const sleep = vi.fn(async (_ms: number) => {});
+    await removeOrphanedServices(TESTER, REPOS, depsWith(fakeDocker(), { fetch, sleep }));
+    const signal = fetch.mock.calls[0][1]?.signal;
+    assert.ok(signal);
+    assert.equal(signal.aborted, true);
+  });
+
+  it("logs no removal failure for a request aborted after the timeout", async () => {
+    vi.mocked(logger.warn).mockClear();
+    const docker = fakeDocker({ existing: ["clack-svc-repo-mysql"] });
+    let releaseSleep = (): void => {};
+    const sleep = vi.fn(
+      (_ms: number) =>
+        new Promise<void>((resolve) => {
+          releaseSleep = resolve;
+        }),
+    );
+    const fetch = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
+      if (init?.method === "DELETE") {
+        releaseSleep();
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      }
+      return docker.fetch(input, init);
+    });
+    await removeOrphanedServices(TESTER, REPOS, depsWith(docker, { fetch, sleep }));
+    await setImmediate();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("did not finish"));
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("failed to remove"));
   });
 
   it("removes nothing when the list returns after the timeout", async () => {
@@ -479,7 +527,7 @@ describe("removeOrphanedServices", () => {
       return docker.fetch(input, init);
     });
     const sleep = vi.fn(async (_ms: number) => {});
-    await removeOrphanedServices(TESTER, depsWith(docker, { fetch, sleep }));
+    await removeOrphanedServices(TESTER, REPOS, depsWith(docker, { fetch, sleep }));
     releaseList();
     await setImmediate();
     assert.deepEqual(docker.removed, []);

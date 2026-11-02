@@ -27,15 +27,7 @@ import { makeFakeRunHandle } from "../claude/runHandle.testFixtures.js";
 import type { SessionContext } from "../sessions.js";
 import type { SlackRef } from "./slackRefs.js";
 import { stub } from "../testStubs.js";
-
-/** A manually-resolvable promise, for ordering assertions without real timers. */
-function deferred<T = void>(): { promise: Promise<T>; resolve: (v: T) => void } {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+import { deferred } from "../testDeferred.js";
 
 /** Run every pending promise callback. */
 async function flush(): Promise<void> {

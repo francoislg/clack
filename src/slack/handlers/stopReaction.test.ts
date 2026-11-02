@@ -13,12 +13,14 @@ interface ReactionEvent {
 
 type EventHandler = (args: { event: ReactionEvent; client: App["client"] }) => Promise<void>;
 
-const mockStopThread = vi.fn<StopReactionDeps["stopThreadAndAcknowledge"]>(async () => ({
-  queryAborted: 0,
-  workerAborted: false,
-  queuedCancelled: false,
-  sessionDisengaged: false,
-}));
+const mockStopThreadAndAcknowledge = vi.fn<StopReactionDeps["stopThreadAndAcknowledge"]>(
+  async () => ({
+    queryAborted: 0,
+    workerAborted: false,
+    queuedCancelled: false,
+    sessionDisengaged: false,
+  }),
+);
 
 let resolvedThreadTs = "thread-default";
 const mockResolveThreadTs = vi.fn<
@@ -42,7 +44,7 @@ function makeConfig(): Config {
 function makeDeps(): StopReactionDeps {
   return {
     getConfig: () => makeConfig(),
-    stopThreadAndAcknowledge: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThreadAndAcknowledge,
     resolveThreadTs: mockResolveThreadTs,
   };
 }
@@ -71,7 +73,7 @@ function reactionEvent(overrides: Partial<ReactionEvent> = {}): ReactionEvent {
 }
 
 beforeEach(() => {
-  mockStopThread.mockClear();
+  mockStopThreadAndAcknowledge.mockClear();
   mockResolveThreadTs.mockClear();
   resolvedThreadTs = "thread-default";
   configOverride = { trigger: "robot_face", stop: "octagonal_sign" };
@@ -85,8 +87,8 @@ describe("registerStopReactionHandler", () => {
     const client = dummyClient();
     await captured!({ event: reactionEvent(), client });
 
-    assert.equal(mockStopThread.mock.calls.length, 1);
-    const args = mockStopThread.mock.calls[0];
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
+    const args = mockStopThreadAndAcknowledge.mock.calls[0];
     assert.equal(args?.[0], client);
     assert.equal(args?.[1], "C1");
     assert.equal(args?.[2], "900.001");
@@ -97,12 +99,12 @@ describe("registerStopReactionHandler", () => {
   it("uses the message ts directly when it is not in a thread (resolver falls back)", async () => {
     resolvedThreadTs = "1000.001";
     await captured!({ event: reactionEvent(), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls[0]?.[2], "1000.001");
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls[0]?.[2], "1000.001");
   });
 
   it("ignores non-stop reactions", async () => {
     await captured!({ event: reactionEvent({ reaction: "heart" }), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockResolveThreadTs.mock.calls.length, 0);
   });
 
@@ -111,7 +113,7 @@ describe("registerStopReactionHandler", () => {
       event: reactionEvent({ item: { type: "file", channel: "C1", ts: "1000.001" } }),
       client: dummyClient(),
     });
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockResolveThreadTs.mock.calls.length, 0);
   });
 
@@ -120,7 +122,7 @@ describe("registerStopReactionHandler", () => {
     captured = null;
     registerStopReactionHandler(makeApp(), makeDeps());
     await captured!({ event: reactionEvent(), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockResolveThreadTs.mock.calls.length, 0);
   });
 
@@ -129,7 +131,7 @@ describe("registerStopReactionHandler", () => {
     captured = null;
     registerStopReactionHandler(makeApp(), makeDeps());
     await captured!({ event: reactionEvent(), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
   });
 
   it("matches a custom stop emoji name", async () => {
@@ -137,13 +139,13 @@ describe("registerStopReactionHandler", () => {
     captured = null;
     registerStopReactionHandler(makeApp(), makeDeps());
     await captured!({ event: reactionEvent({ reaction: "clack-stop" }), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls.length, 1);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
   });
 
   it("applies regardless of reactor identity (no role check)", async () => {
     for (const user of ["U-member", "U-dev", "U-admin", "U-owner"]) {
       await captured!({ event: reactionEvent({ user }), client: dummyClient() });
     }
-    assert.equal(mockStopThread.mock.calls.length, 4);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 4);
   });
 });

@@ -13,7 +13,7 @@ const mockProcessMessage = vi.fn<ProcessMessageFn>(async () => ({
   answer: "",
 }));
 
-const mockStopThread = vi.fn<ClassicDmDeps["stopThreadAndAcknowledge"]>(async () => ({
+const mockStopThreadAndAcknowledge = vi.fn<ClassicDmDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -31,7 +31,7 @@ function makeDeps(overrides: { stop?: string | null; enabled?: boolean } = {}): 
     }),
     processMessage: mockProcessMessage,
     extractAttachments: mockExtractAttachments,
-    stopThreadAndAcknowledge: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThreadAndAcknowledge,
   };
 }
 
@@ -42,7 +42,7 @@ const FAKE_CLIENT: App["client"] = Object.create(null);
 
 beforeEach(() => {
   mockProcessMessage.mockClear();
-  mockStopThread.mockClear();
+  mockStopThreadAndAcknowledge.mockClear();
   mockExtractAttachments.mockClear();
 });
 
@@ -301,10 +301,10 @@ describe("classic DM inline stop emoji", () => {
       FAKE_CLIENT,
       makeDeps(),
     );
-    assert.equal(mockStopThread.mock.calls.length, 1);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 1);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
 
-    const stopCall = mockStopThread.mock.calls[0];
+    const stopCall = mockStopThreadAndAcknowledge.mock.calls[0];
     assert.equal(stopCall[0], FAKE_CLIENT);
     assert.equal(stopCall[1], "D001");
     assert.equal(stopCall[2], "1.0");
@@ -323,7 +323,7 @@ describe("classic DM inline stop emoji", () => {
       FAKE_CLIENT,
       makeDeps(),
     );
-    assert.equal(mockStopThread.mock.calls[0][2], "5.0");
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls[0][2], "5.0");
   });
 
   it("does not fire when stop emoji config is null", async () => {
@@ -338,7 +338,7 @@ describe("classic DM inline stop emoji", () => {
       FAKE_CLIENT,
       makeDeps({ stop: null }),
     );
-    assert.equal(mockStopThread.mock.calls.length, 0);
+    assert.equal(mockStopThreadAndAcknowledge.mock.calls.length, 0);
     assert.equal(mockProcessMessage.mock.calls.length, 1);
   });
 });

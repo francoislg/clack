@@ -12,6 +12,7 @@ import type { ChangeResult } from "../../changes/types.js";
 import type { SpinoffIntentData } from "../../changes/spinoff.js";
 import type { SlackStreamer } from "../../streaming/slackStreamer.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { deferred } from "../../testDeferred.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -131,21 +132,15 @@ describe("provisionSpinoffSiblings", () => {
   it("keeps a sibling's tracked work pending until its run finishes", async () => {
     const { client } = makeClient();
     const { deps, startChangeWorkflow } = makeDeps();
-    let resolveRun!: (result: ChangeResult) => void;
-    let signalReached!: () => void;
-    const reached = new Promise<void>((resolve) => {
-      signalReached = resolve;
-    });
-    const runPromise = new Promise<ChangeResult>((resolve) => {
-      resolveRun = resolve;
-    });
+    const reached = deferred();
+    const run = deferred<ChangeResult>();
     startChangeWorkflow.mockImplementationOnce(() => {
-      signalReached();
-      return runPromise;
+      reached.resolve();
+      return run.promise;
     });
 
     const provisioning = provisionSpinoffSiblings(makeArgs([makeSpinoff()], deps, client));
-    await reached;
+    await reached.promise;
 
     const tracked = vi.mocked(trackShutdownWork).mock.calls[0]![1];
     let settled = false;
@@ -155,7 +150,7 @@ describe("provisionSpinoffSiblings", () => {
     await setImmediate();
     expect(settled).toBe(false);
 
-    resolveRun({ success: true, prUrl: "https://pr" });
+    run.resolve({ success: true, prUrl: "https://pr" });
     await provisioning;
     expect(settled).toBe(true);
   });

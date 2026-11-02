@@ -6,6 +6,7 @@ import type { SlackStreamerLogger } from "./slackStreamer.js";
 import { TaskCardProjection } from "./taskCardProjection.js";
 import { notificationText } from "../slack/messagePoster.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
+import { deferred } from "../testDeferred.js";
 
 vi.mock("../slack/messagePoster.js", () => ({ notificationText: vi.fn() }));
 
@@ -32,14 +33,6 @@ function makeUpdater(): CardUpdater {
   const updater = new CardUpdater({ client, channel: "C_CHAN", logger, diagnostics });
   updater.attach(TS);
   return updater;
-}
-
-function deferred(): { promise: Promise<UpdateResult>; resolve: () => void } {
-  let resolve: () => void = () => {};
-  const promise = new Promise<UpdateResult>((r) => {
-    resolve = () => r({ ok: true });
-  });
-  return { promise, resolve };
 }
 
 describe("CardUpdater", () => {
@@ -70,7 +63,7 @@ describe("CardUpdater", () => {
   });
 
   it("coalesces flushes during an in-flight update into one follow-up", async () => {
-    const first = deferred();
+    const first = deferred<UpdateResult>();
     client.chat.update.mockReturnValueOnce(first.promise);
     const updater = makeUpdater();
 
@@ -79,27 +72,27 @@ describe("CardUpdater", () => {
     const c = updater.flush();
     expect(b).toBe(a);
     expect(c).toBe(a);
-    first.resolve();
+    first.resolve({ ok: true });
     await a;
 
     expect(client.chat.update).toHaveBeenCalledTimes(2);
   });
 
   it("markDirty during an in-flight update adds one follow-up iteration", async () => {
-    const first = deferred();
+    const first = deferred<UpdateResult>();
     client.chat.update.mockReturnValueOnce(first.promise);
     const updater = makeUpdater();
 
     const flushing = updater.flush();
     updater.markDirty();
-    first.resolve();
+    first.resolve({ ok: true });
     await flushing;
 
     expect(client.chat.update).toHaveBeenCalledTimes(2);
   });
 
   it("whenIdle waits for the in-flight update", async () => {
-    const first = deferred();
+    const first = deferred<UpdateResult>();
     client.chat.update.mockReturnValueOnce(first.promise);
     const updater = makeUpdater();
     const idle = vi.fn();
@@ -108,7 +101,7 @@ describe("CardUpdater", () => {
     const waiting = updater.whenIdle().then(idle);
     await setImmediate();
     expect(idle).not.toHaveBeenCalled();
-    first.resolve();
+    first.resolve({ ok: true });
     await Promise.all([flushing, waiting]);
 
     expect(idle).toHaveBeenCalledTimes(1);
@@ -172,7 +165,7 @@ describe("CardUpdater", () => {
   });
 
   it("finalize waits for the in-flight update", async () => {
-    const first = deferred();
+    const first = deferred<UpdateResult>();
     client.chat.update.mockReturnValueOnce(first.promise);
     const updater = makeUpdater();
 
@@ -180,7 +173,7 @@ describe("CardUpdater", () => {
     const finalizing = updater.finalize({ markdownText: "Done." });
     await setImmediate();
     expect(client.chat.update).toHaveBeenCalledTimes(1);
-    first.resolve();
+    first.resolve({ ok: true });
     await Promise.all([flushing, finalizing]);
 
     expect(client.chat.update).toHaveBeenCalledTimes(2);
@@ -191,13 +184,13 @@ describe("CardUpdater", () => {
     const v1: PlanBlock & { tasks: TaskCardBlock[] } = { ...PLAN, title: "v1" };
     const v2: PlanBlock & { tasks: TaskCardBlock[] } = { ...PLAN, title: "v2" };
     toPlanBlock.mockReturnValueOnce(v1).mockReturnValueOnce(v2);
-    const first = deferred();
+    const first = deferred<UpdateResult>();
     client.chat.update.mockReturnValueOnce(first.promise);
     const updater = makeUpdater();
 
     const flushing = updater.flush();
     updater.flush();
-    first.resolve();
+    first.resolve({ ok: true });
     await flushing;
 
     expect(client.chat.update).toHaveBeenCalledTimes(2);

@@ -179,14 +179,19 @@ With no `tester_services.json` files and none of the new config keys set, tester
 
 ### Requirement: Boot removes orphaned service containers
 
-At startup, when the tester is enabled with a docker proxy URL, the system SHALL remove every container whose name starts with `clack-svc-`, for every repo, before any tester run can start. No tester run is live at boot, so every such container is an orphan of a run the previous process could not clean up. The sweep SHALL be best effort: a failure is logged and never blocks startup.
+At startup, when the tester is enabled with a docker proxy URL, the system SHALL remove every service container of every configured repo (name prefix `clack-svc-<repo>-`) before any tester run can start, and SHALL never act on the service launcher's own container (`clack-svc-launcher`). No tester run is live at boot, so every such service container is an orphan of a run the previous process could not clean up. The sweep SHALL be best effort: a failure is logged and never blocks startup.
 
 #### Scenario: Containers left by a killed process
 
 - **WHEN** the previous process was killed while a tester run had service containers running
 - **AND** the system starts with the tester enabled and `tester.dockerProxyUrl` set
-- **THEN** every `clack-svc-*` container is stopped and removed
+- **THEN** every `clack-svc-<repo>-*` container of a configured repo is stopped and removed
 - **AND** the removed container names are logged
+
+#### Scenario: Repo no longer configured
+
+- **WHEN** a service container belongs to a repo that is no longer in the configuration
+- **THEN** the boot sweep leaves it in place
 
 #### Scenario: Proxy unreachable at boot
 
@@ -202,5 +207,5 @@ At startup, when the tester is enabled with a docker proxy URL, the system SHALL
 #### Scenario: Only service containers are touched
 
 - **WHEN** the boot sweep runs
-- **THEN** it removes only containers whose name starts with `clack-svc-`
-- **AND** never touches the app, Playwright, docker-proxy or any other container
+- **THEN** it removes only containers whose name starts with `clack-svc-<repo>-` for a configured repo
+- **AND** never touches the service launcher (`clack-svc-launcher`), the app, Playwright or any other container

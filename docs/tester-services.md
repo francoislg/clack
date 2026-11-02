@@ -67,10 +67,12 @@ is acquired — a tester silently missing its database wastes the whole run.
 5. Teardown runs in the same `finally` as the slot release, on every exit path
    (success, failure, timeout, cancellation). Teardown errors are logged, never thrown.
    A graceful shutdown waits for this teardown before exiting.
-6. At boot, before Slack connects, every `clack-svc-*` container is removed
-   (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at boot,
-   so any such container is left over from a killed process. The next run's stale cleanup
-   still catches anything the boot sweep missed.
+6. At boot, before Slack connects, every configured repo's `clack-svc-<repo>-*` containers
+   are removed (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is
+   live at boot, so any such container is left over from a killed process. The launcher's
+   own container, `clack-svc-launcher`, is outside every repo's namespace and is never
+   touched; containers of a repo no longer in the config are left in place. The next run's
+   stale cleanup still catches anything the boot sweep missed.
 
 ## Control plane & security model
 

@@ -172,6 +172,12 @@ A change or tester run stopped by the drain SHALL settle with a result marked as
 - **THEN** the change settles as failed, its worktree is preserved, and its thread shows the localized "interrupted by a restart" notice
 - **AND** the failed-change recovery actions remain available after restart
 
+#### Scenario: Follow-up stopped by shutdown
+
+- **WHEN** the drain stops a straggler follow-up run (review, update, merge, close, continue or restart)
+- **THEN** the run's thread shows the localized "interrupted by a restart" notice
+- **AND** a follow-up on an open PR returns the change to `pr_created`, while a continue or restart settles it as failed with its recovery actions
+
 #### Scenario: Run that fails on its own during the drain
 
 - **WHEN** a change or tester run fails or is cancelled by a user while the process is quiescing, and the drain did not stop it

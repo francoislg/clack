@@ -13,7 +13,7 @@ import type { UserRecord } from "../userRegistry.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { AlreadyInFlight } from "../workers/errors.js";
-import { createRunHandle } from "../claude/runHandle.js";
+import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 
@@ -113,6 +113,7 @@ interface RunClaudeInWorktreeOpts {
   timeout?: number;
   resumeSessionId?: string;
   onSessionId?: (id: string) => void;
+  onHandle?: (handle: ClaudeRunHandle) => void;
 }
 
 const mockRunClaudeInWorktree =
@@ -2073,6 +2074,89 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
 
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("Remote branch"));
+  });
+});
+
+// ============================================================================
+// handleFollowUp: runs the shutdown drain stopped
+// ============================================================================
+
+describe("handleFollowUp shutdown interruption", () => {
+  it("reports a review the shutdown drain stopped as interrupted and back to pr_created", async () => {
+    mockRunClaudeInWorktree.mockImplementation(async (_repo, opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+    const session = makeSessionContext({
+      activeChange: makeActiveChangeState({ status: "pr_created" }),
+    });
+
+    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+    assert.equal(result.success, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.cancelled, undefined);
+    assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), ["session-123", "pr_created"]);
+  });
+
+  it("reports an update the shutdown drain stopped as interrupted and back to pr_created", async () => {
+    mockExecuteChange.mockImplementation(async (opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+    const session = makeSessionContext({
+      activeChange: makeActiveChangeState({ status: "pr_created" }),
+    });
+
+    const result = await handleFollowUp(session, "update", "more work", undefined, makeDeps());
+
+    assert.equal(result.interrupted, true);
+    assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), ["session-123", "pr_created"]);
+  });
+
+  it("reports a continue recovery the shutdown drain stopped as interrupted and failed", async () => {
+    mockExecuteChange.mockImplementation(async (opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+    const session = makeSessionContext({
+      activeChange: makeActiveChangeState({ status: "failed", prUrl: undefined }),
+    });
+
+    const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+
+    assert.equal(result.success, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.cancelled, undefined);
+    assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), ["session-123", "failed"]);
+  });
+
+  it("keeps a user-cancelled follow-up cancelled while quiescing", async () => {
+    const session = makeSessionContext({
+      activeChange: makeActiveChangeState({ status: "pr_created" }),
+    });
+    mockRunClaudeInWorktree.mockImplementation(async (_repo, opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      if (session.activeChange) session.activeChange.cancelledBy = { userId: "U999" };
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+
+    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+    assert.equal(result.cancelled, true);
+    assert.equal(result.interrupted, undefined);
   });
 });
 
