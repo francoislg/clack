@@ -163,10 +163,18 @@ export function formatBaselineContextLine(
   const categories = report.categories
     .filter(isOccupyingCategory)
     .map((row) => `${row.id ?? row.name}=${row.tokens}`);
+  // isLoaded is false for every tool not loaded through ToolSearch, even when the CLI
+  // sends all schemas (ENABLE_TOOL_SEARCH=auto below its threshold); only a non-empty
+  // mcp_tools_deferred row means the unloaded tools were actually held back.
+  const toolsDeferred = report.categories.some(
+    (row) => row.id === "mcp_tools_deferred" && row.tokens > 0,
+  );
   const mcpTools = [...report.mcpTools]
     .sort((a, b) => b.tokens - a.tokens)
     .slice(0, BASELINE_MCP_TOOLS_SHOWN)
-    .map((t) => `${t.name}=${t.tokens}${t.isLoaded === false ? " (deferred)" : ""}`);
+    .map(
+      (t) => `${t.name}=${t.tokens}${toolsDeferred && t.isLoaded === false ? " (deferred)" : ""}`,
+    );
   const mcpInstructions = (report.mcpInstructions ?? []).map((s) => `${s.serverName}=${s.tokens}`);
   const attachments = (report.messageBreakdown?.attachmentsByType ?? []).map(
     (a) => `${a.name}=${a.tokens}`,

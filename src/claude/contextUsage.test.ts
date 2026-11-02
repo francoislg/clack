@@ -266,6 +266,18 @@ describe("formatBaselineContextLine", () => {
     );
   });
 
+  it("leaves unloaded tools unmarked when no MCP tools are deferred", () => {
+    const line = formatBaselineContextLine(
+      "member",
+      report({
+        totalTokens: 500,
+        categories: [category({ name: "MCP tools", tokens: 300, id: "mcp_tools" })],
+        mcpTools: [{ name: "tool0", serverName: "srv", tokens: 300, isLoaded: false }],
+      }),
+    );
+    expect(line).toContain(" | mcp tools: tool0=300 | ");
+  });
+
   it("renders empty sections as none", () => {
     expect(formatBaselineContextLine("owner", report({ totalTokens: 5 }))).toBe(
       "baseline.context role=owner total=5 | categories: none | mcp tools: none" +
