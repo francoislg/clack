@@ -90,7 +90,7 @@ Attaching a connection-bound server SHALL replace `${CLACK_CONNECTION_TOKEN}` wi
 - **THEN** the attach fails with an error and no server is added
 
 ### Requirement: Per-requester attachment
-A successful attach SHALL be recorded on the private conversation entry, for the thread, of the user whose token it carries (the requester, or the creator in a scheduled run), never on the session's attached integrations. At the start of each later addressed turn of that user with a usable grant, the server SHALL be re-attached with a fresh token. It SHALL NOT be attached in any other turn.
+A successful attach SHALL be recorded on the private conversation entry, for the thread, of the user whose token it carries (the requester, or the creator in a scheduled run), never on the session's attached integrations. At the start of each later addressed turn of that user with a usable grant, the server SHALL be re-attached with a fresh token, unless it is hidden from the turn (see `mcp-access-control`). It SHALL NOT be attached in any other turn.
 
 #### Scenario: Requester's next turn
 - **WHEN** the granted user replies to Clack in the thread after attaching `acme`
@@ -115,6 +115,12 @@ A successful attach SHALL be recorded on the private conversation entry, for the
 #### Scenario: Another user follows up on a scheduled run
 - **WHEN** a scheduled run of user A's job attached `acme` and user B replies in the job's thread
 - **THEN** `acme` is not attached for B's turn
+
+#### Scenario: Requester's role dropped below minRole since the attach
+- **GIVEN** `acme` has `minRole: "admin"` and a user attached it while an admin
+- **WHEN** that user, now a `member` with a usable grant, mentions Clack in the thread
+- **THEN** `acme` is not attached and no token is requested
+- **AND** their private conversation entry still records `acme`
 
 ### Requirement: Token kept fresh during a turn
 While a turn runs with a connection-bound server attached, core SHALL re-attach it with a refreshed token before the current token's expiry, and stop doing so when the turn ends.

@@ -822,9 +822,10 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
   app.action<BlockAction>("home_open_mcp", async ({ ack, body, client }) => {
     await ack();
     try {
+      const role = await deps.getRole(body.user.id);
       await client.views.open({
         trigger_id: body.trigger_id,
-        view: buildMcpModalView(),
+        view: buildMcpModalView(role),
       });
     } catch (error) {
       logger.error("Failed to open MCP modal:", error);

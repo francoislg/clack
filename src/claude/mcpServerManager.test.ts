@@ -21,7 +21,12 @@ import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from ".
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { join } from "node:path";
 import { getDownloadsDir, type Config, type McpServerRegistry } from "../config.js";
-import { resolveEffectiveRegistry, type ConnectionMcpServer } from "../mcp.js";
+import {
+  hiddenMcpServers,
+  resolveEffectiveRegistry,
+  visibleMcpRegistry,
+  type ConnectionMcpServer,
+} from "../mcp.js";
 import { getLoadedPluginIntegrations } from "../plugins-core/state.js";
 import { logger } from "../logger.js";
 import type { SessionContext } from "../sessions.js";
@@ -30,6 +35,8 @@ import type { ConnectionServerConfig } from "../connections/mcpServers.js";
 vi.mock("../mcp.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../mcp.js")>()),
   resolveEffectiveRegistry: vi.fn(),
+  hiddenMcpServers: vi.fn(),
+  visibleMcpRegistry: vi.fn(),
 }));
 vi.mock("../plugins-core/state.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../plugins-core/state.js")>()),
@@ -1432,6 +1439,60 @@ describe("McpServerManager", () => {
     });
   });
 
+  describe("dropServersWithin", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("rejects at the timeout while later queued work keeps waiting for the real call", async () => {
+      const setMcpServers = okSetMcpServers();
+      let resolveFirst: (value: Awaited<ReturnType<SetMcpServersFn>>) => void = () => {};
+      setMcpServers.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      );
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers);
+      manager.seedAttached("monday", METABASE_CFG);
+
+      const onRejected = vi.fn<(error: Error) => void>();
+      const dropped = manager.dropServersWithin(["monday"], 1_000).catch(onRejected);
+      const attached = manager.attach("metabase", METABASE_CFG);
+
+      await vi.advanceTimersByTimeAsync(999);
+      expect(onRejected).not.toHaveBeenCalled();
+      expect(setMcpServers).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await dropped;
+      expect(onRejected).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "not dropped within 1000 ms" }),
+      );
+      expect(setMcpServers).toHaveBeenCalledTimes(1);
+
+      resolveFirst({ added: [], removed: [], errors: {} });
+      const result = await attached;
+
+      expect(result.ok).toBe(true);
+      expect(setMcpServers).toHaveBeenCalledTimes(2);
+    });
+
+    it("rejects when setMcpServers rejects", async () => {
+      const setMcpServers = okSetMcpServers();
+      setMcpServers.mockRejectedValueOnce(new Error("boom"));
+      const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
+      manager.bind(setMcpServers);
+      manager.seedAttached("monday", METABASE_CFG);
+
+      await expect(manager.dropServersWithin(["monday"], 1_000)).rejects.toThrow("boom");
+    });
+  });
+
   describe("registry queries", () => {
     it("knowsServer reflects registry entries", () => {
       const manager = new McpServerManager({ clack: BASELINE_CLACK }, makeRegistry());
@@ -1493,6 +1554,117 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
   beforeEach(() => {
     vi.mocked(getLoadedPluginIntegrations).mockReturnValue([]);
     vi.mocked(resolveEffectiveRegistry).mockReturnValue({ registry: REGISTRY, unmapped: [] });
+    vi.mocked(hiddenMcpServers).mockReturnValue([]);
+    vi.mocked(visibleMcpRegistry).mockImplementation((registry) => registry);
+  });
+
+  describe("servers hidden from the role", () => {
+    beforeEach(() => {
+      vi.mocked(hiddenMcpServers).mockReturnValue(["sentry"]);
+      vi.mocked(visibleMcpRegistry).mockReturnValue({
+        metabase: REGISTRY.metabase,
+        "trivia:management": REGISTRY["trivia:management"],
+      });
+    });
+
+    it("asks which servers are hidden from the full registry and the role", async () => {
+      await prepareMcpSession(makeSetupSession(), config, "dev", [], makeDeps());
+
+      expect(hiddenMcpServers).toHaveBeenCalledWith(REGISTRY, "dev");
+      expect(visibleMcpRegistry).toHaveBeenCalledWith(REGISTRY, "dev");
+    });
+
+    it("returns the registry without hidden names, alongside those names", async () => {
+      const setup = await prepareMcpSession(makeSetupSession(), config, "member", [], makeDeps());
+
+      assert.ok(!("sentry" in setup.registry));
+      assert.ok("metabase" in setup.registry);
+      assert.deepEqual(setup.hiddenNames, ["sentry"]);
+    });
+
+    it("returns the registry unchanged with no hidden names when none is hidden", async () => {
+      vi.mocked(hiddenMcpServers).mockReturnValue([]);
+      vi.mocked(visibleMcpRegistry).mockReturnValue(REGISTRY);
+
+      const setup = await prepareMcpSession(makeSetupSession(), config, "member", [], makeDeps());
+
+      assert.deepEqual(setup.registry, REGISTRY);
+      assert.deepEqual(setup.hiddenNames, []);
+    });
+
+    it("does not give a hidden alwaysLoad server to always-on loading", async () => {
+      const metabase = { alwaysLoad: true, description: "Metabase" };
+      vi.mocked(resolveEffectiveRegistry).mockReturnValue({
+        registry: { metabase, sentry: { alwaysLoad: true, description: "Sentry" } },
+        unmapped: [],
+      });
+      vi.mocked(visibleMcpRegistry).mockReturnValue({ metabase });
+      const deps = makeDeps();
+
+      await prepareMcpSession(makeSetupSession(), config, "member", [], deps);
+
+      expect(deps.loadAlwaysOnMcpServers).toHaveBeenCalledWith({ metabase });
+    });
+
+    it("keeps a hidden persisted name on the session without loading or seeding it", async () => {
+      const deps = makeDeps();
+
+      const setup = await prepareMcpSession(
+        makeSetupSession({ attachedIntegrations: ["sentry"] }),
+        config,
+        "member",
+        [],
+        deps,
+      );
+
+      expect(deps.loadMcpServer).not.toHaveBeenCalled();
+      assert.deepEqual(setup.resumedAttached, {});
+      assert.equal(setup.manager.isRegistered("sentry"), false);
+      expect(deps.updateSession).not.toHaveBeenCalled();
+    });
+
+    it("keeps a hidden persisted name when rewriting out a stale one", async () => {
+      vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const deps = makeDeps();
+
+      await prepareMcpSession(
+        makeSetupSession({ attachedIntegrations: ["gone", "sentry", "metabase"] }),
+        config,
+        "member",
+        [],
+        deps,
+      );
+
+      expect(deps.updateSession).toHaveBeenCalledWith("s1", {
+        attachedIntegrations: ["sentry", "metabase"],
+      });
+      expect(deps.loadMcpServer).toHaveBeenCalledTimes(1);
+      expect(deps.loadMcpServer).toHaveBeenCalledWith("metabase");
+    });
+
+    it("does not load a hidden pre-attached name", async () => {
+      const deps = makeDeps();
+
+      const setup = await prepareMcpSession(makeSetupSession(), config, "member", ["sentry"], deps);
+
+      expect(deps.loadMcpServer).not.toHaveBeenCalled();
+      assert.deepEqual(setup.preAttached, {});
+    });
+
+    it("tells the manager what is hidden, and keeps it out of the known names", async () => {
+      const { manager } = await prepareMcpSession(
+        makeSetupSession(),
+        config,
+        "member",
+        [],
+        makeDeps(),
+      );
+
+      assert.equal(manager.isHidden("sentry"), true);
+      assert.equal(manager.isHidden("metabase"), false);
+      assert.deepEqual(manager.knownNames(), ["metabase", "trivia:management"]);
+      assert.equal(manager.knowsServer("sentry"), false);
+    });
   });
 
   it("loads the server behind a pre-attached registry name into the session-start map", async () => {
@@ -1500,6 +1672,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const setup = await prepareMcpSession(
       makeSetupSession(),
       config,
+      "member",
       ["response-rendering", "metabase"],
       deps,
     );
@@ -1514,7 +1687,13 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
 
   it("skips a registry name with no mcp.json server (plugin on-demand / instructions-only)", async () => {
     const deps = makeDeps();
-    const setup = await prepareMcpSession(makeSetupSession(), config, ["trivia:management"], deps);
+    const setup = await prepareMcpSession(
+      makeSetupSession(),
+      config,
+      "member",
+      ["trivia:management"],
+      deps,
+    );
 
     assert.deepEqual(setup.preAttached, {});
     const loadedNames = vi.mocked(deps.loadMcpServer).mock.calls.map((c) => c[0]);
@@ -1529,7 +1708,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       }),
     });
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    const setup = await prepareMcpSession(makeSetupSession(), config, ["metabase"], deps);
+    const setup = await prepareMcpSession(makeSetupSession(), config, "member", ["metabase"], deps);
 
     assert.deepEqual(setup.preAttached, {});
     assert.ok(warn.mock.calls.some((c) => String(c[0]).includes("pre-attached topic 'metabase'")));
@@ -1547,6 +1726,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     await prepareMcpSession(
       makeSetupSession({ attachedIntegrations: ["gone", "metabase"] }),
       config,
+      "member",
       [],
       deps,
     );
@@ -1559,6 +1739,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const setup = await prepareMcpSession(
       makeSetupSession({ attachedIntegrations: ["metabase"] }),
       config,
+      "member",
       ["metabase"],
       deps,
     );
@@ -1576,7 +1757,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const deps = makeDeps({
       loadAlwaysOnMcpServers: vi.fn(async () => ({ github: stdioCfg("github") })),
     });
-    const setup = await prepareMcpSession(makeSetupSession(), config, ["github"], deps);
+    const setup = await prepareMcpSession(makeSetupSession(), config, "member", ["github"], deps);
 
     assert.deepEqual(setup.preAttached, {});
     assert.equal(vi.mocked(deps.loadMcpServer).mock.calls.length, 0);
@@ -1586,7 +1767,13 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const deps = makeDeps({
       loadAlwaysOnMcpServers: vi.fn(async () => ({ github: stdioCfg("github") })),
     });
-    const setup = await prepareMcpSession(makeSetupSession(), config, ["sentry", "metabase"], deps);
+    const setup = await prepareMcpSession(
+      makeSetupSession(),
+      config,
+      "member",
+      ["sentry", "metabase"],
+      deps,
+    );
     const result = completeSessionStart(setup, { clack: BASELINE_CLACK });
 
     assert.deepEqual(Object.keys(result), ["github", "sentry", "metabase", "clack"]);
@@ -1608,6 +1795,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const setup = await prepareMcpSession(
       makeSetupSession({ sessionId: "sess-9", attachedIntegrations: ["sentry"] }),
       config,
+      "member",
       ["metabase"],
       deps,
     );
@@ -1635,6 +1823,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const setup = await prepareMcpSession(
       makeSetupSession({ sessionId: "sess-9" }),
       config,
+      "member",
       [],
       deps,
     );
@@ -1691,8 +1880,8 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
         const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
         const deps = connectionDeps();
 
-        await prepareMcpSession(makeSetupSession(), config, topics, deps);
-        await prepareMcpSession(makeSetupSession(), config, topics, deps);
+        await prepareMcpSession(makeSetupSession(), config, "member", topics, deps);
+        await prepareMcpSession(makeSetupSession(), config, "member", topics, deps);
 
         assert.equal(countWarnings(warn), 1);
       });
@@ -1700,8 +1889,8 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       it("warns again for the entry of a new load", async () => {
         const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 
-        await prepareMcpSession(makeSetupSession(), config, topics, connectionDeps());
-        await prepareMcpSession(makeSetupSession(), config, topics, connectionDeps());
+        await prepareMcpSession(makeSetupSession(), config, "member", topics, connectionDeps());
+        await prepareMcpSession(makeSetupSession(), config, "member", topics, connectionDeps());
 
         assert.equal(countWarnings(warn), 2);
       });
@@ -1714,7 +1903,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       });
       const deps = connectionDeps();
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-      const setup = await prepareMcpSession(makeSetupSession(), config, [], deps);
+      const setup = await prepareMcpSession(makeSetupSession(), config, "member", [], deps);
       const result = completeSessionStart(setup, { clack: BASELINE_CLACK });
 
       expect(deps.getConnectionServer).toHaveBeenCalledWith("gmail");
@@ -1733,7 +1922,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       });
       const deps = connectionDeps();
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-      const setup = await prepareMcpSession(makeSetupSession(), config, ["gmail"], deps);
+      const setup = await prepareMcpSession(makeSetupSession(), config, "member", ["gmail"], deps);
       const result = completeSessionStart(setup, { clack: BASELINE_CLACK });
 
       const warnings = warn.mock.calls.map((c) => String(c[0]));
@@ -1755,6 +1944,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
       const setup = await prepareMcpSession(
         makeSetupSession({ attachedIntegrations: ["gone", "gmail"] }),
         config,
+        "member",
         [],
         deps,
       );
@@ -1771,6 +1961,7 @@ describe("prepareMcpSession + completeSessionStart — pre-attached topic server
     const setup = await prepareMcpSession(
       makeSetupSession({ sessionId: "sess-2" }),
       config,
+      "member",
       [],
       deps,
     );

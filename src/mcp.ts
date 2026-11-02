@@ -12,6 +12,8 @@ import { RESPONSE_RENDERING_TOPIC } from "./claude/builtinTopics.js";
 import { CORE_TOOL_GROUPS, coreGroupPublicName } from "./tools/coreToolGroups.js";
 import { logger } from "./logger.js";
 import type { McpServerRegistry } from "./config.js";
+import { meetsMinimumRole } from "./permissions.js";
+import type { UserRole } from "./roles.js";
 import { defaultMcpCredentialGuard, type McpCredentialGuard } from "./mcpCredentialCheck.js";
 import {
   buildGithubMcpEntry,
@@ -523,6 +525,19 @@ export function resolveEffectiveRegistry(
   }
 
   return { registry, unmapped };
+}
+
+/** Names of the registry entries whose `minRole` the given role does not meet. */
+export function hiddenMcpServers(registry: McpServerRegistry, role: UserRole): string[] {
+  return Object.entries(registry)
+    .filter(([, entry]) => entry.minRole !== undefined && !meetsMinimumRole(role, entry.minRole))
+    .map(([name]) => name);
+}
+
+/** The registry without the entries whose `minRole` the given role does not meet. */
+export function visibleMcpRegistry(registry: McpServerRegistry, role: UserRole): McpServerRegistry {
+  const hidden = new Set(hiddenMcpServers(registry, role));
+  return Object.fromEntries(Object.entries(registry).filter(([name]) => !hidden.has(name)));
 }
 
 /**

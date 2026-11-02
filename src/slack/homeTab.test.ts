@@ -965,14 +965,58 @@ describe("buildMcpModalView", () => {
   });
 
   it("is an mcp_modal_view modal", () => {
-    const view = buildMcpModalView(makeDeps());
+    const view = buildMcpModalView("member", makeDeps());
     assert.equal(view.callback_id, "mcp_modal_view");
+  });
+
+  describe("with a server restricted to admins", () => {
+    function mcpBlockFor(role: UserRole): string | undefined {
+      const deps = makeDeps();
+      mockGetConfiguredMcpServerNames.mockImplementation(() => ["filesystem", "prod-db"]);
+      mockGetConfig.mockImplementation(() => ({
+        ...defaultConfig(),
+        mcpServers: {
+          "prod-db": { alwaysLoad: true, description: "Prod database", minRole: "admin" },
+        },
+      }));
+      const view = buildMcpModalView(role, deps);
+      return getSectionTexts(view.blocks as KnownBlock[]).find((t) => t.includes("MCP Servers"));
+    }
+
+    it("hides it from a member", () => {
+      const block = mcpBlockFor("member");
+      assert.ok(block);
+      assert.ok(block.includes("filesystem"));
+      assert.ok(!block.includes("prod-db"));
+    });
+
+    it("shows the empty state when every configured server is hidden", () => {
+      const deps = makeDeps();
+      mockGetConfiguredMcpServerNames.mockImplementation(() => ["prod-db"]);
+      mockGetConfig.mockImplementation(() => ({
+        ...defaultConfig(),
+        mcpServers: {
+          "prod-db": { alwaysLoad: true, description: "Prod database", minRole: "admin" },
+        },
+      }));
+      const view = buildMcpModalView("member", deps);
+      const texts = getSectionTexts(view.blocks as KnownBlock[]);
+      assert.ok(texts.some((t) => t.includes("No MCP servers")));
+      assert.ok(!texts.some((t) => t.includes("MCP Servers")));
+    });
+
+    it("shows it to an admin", () => {
+      const block = mcpBlockFor("admin");
+      assert.ok(block);
+      assert.ok(block.includes("filesystem"));
+      assert.ok(block.includes("prod-db"));
+    });
   });
 
   it("lists configured MCP servers", () => {
     const deps = makeDeps();
     mockGetConfiguredMcpServerNames.mockImplementation(() => ["filesystem", "github"]);
-    const view = buildMcpModalView(deps);
+    const view = buildMcpModalView("member", deps);
     const texts = getSectionTexts(view.blocks as KnownBlock[]);
     const mcpBlock = texts.find((t) => t.includes("MCP Servers"));
     assert.ok(mcpBlock);
@@ -984,7 +1028,7 @@ describe("buildMcpModalView", () => {
     const deps = makeDeps();
     mockGetConfiguredMcpServerNames.mockImplementation(() => ["filesystem", "github"]);
     mockGetFailedMcpServers.mockImplementation(() => new Set(["github"]));
-    const view = buildMcpModalView(deps);
+    const view = buildMcpModalView("member", deps);
     const texts = getSectionTexts(view.blocks as KnownBlock[]);
     const mcpBlock = texts.find((t) => t.includes("MCP Servers"));
     assert.ok(mcpBlock);
@@ -995,7 +1039,7 @@ describe("buildMcpModalView", () => {
   it("shows an empty-state when none configured", () => {
     const deps = makeDeps();
     mockGetConfiguredMcpServerNames.mockImplementation(() => []);
-    const view = buildMcpModalView(deps);
+    const view = buildMcpModalView("member", deps);
     const texts = getSectionTexts(view.blocks as KnownBlock[]);
     assert.ok(texts.some((t) => t.includes("No MCP servers")));
   });

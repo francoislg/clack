@@ -15,6 +15,7 @@ import {
   TASK_CARD_OPEN_AFTER_SECONDS,
   TOOL_LOADING_BUDGET_KIB,
   TASK_CARD_TRANSPORTS,
+  VALID_ROLES,
   WARM_POOL_SIZE,
 } from "../../configSchemas.js";
 
@@ -246,13 +247,13 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
               read: {
                 type: "enum",
                 description: "Minimum role to read this repo.",
-                enum: ["member", "dev", "admin", "owner"],
+                enum: VALID_ROLES,
                 required: false,
               },
               write: {
                 type: "enum",
                 description: "Minimum role to make changes in this repo.",
-                enum: ["member", "dev", "admin", "owner"],
+                enum: VALID_ROLES,
                 required: false,
               },
             },
@@ -574,6 +575,15 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
                 required: false,
               },
             },
+          },
+          minRole: {
+            type: "enum",
+            description:
+              "Lowest role that sees this server; below it the server is hidden from the turn as " +
+              "if it were not configured. Rejected on names containing ':' and on " +
+              "'response-rendering'.",
+            enum: VALID_ROLES,
+            required: false,
           },
         },
       },

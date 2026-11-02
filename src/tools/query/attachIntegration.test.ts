@@ -75,6 +75,9 @@ interface Setup {
   deps?: Partial<AttachIntegrationDeps>;
   connectionAccess?: QueryToolContext["connectionAccess"];
   pluginActor?: string;
+  /** Answers from a real manager whose registry lacks these names and whose role hides them. */
+  hiddenNames?: string[];
+  setMcpServers?: Parameters<McpServerManager["bind"]>[0];
 }
 
 /**
@@ -87,6 +90,17 @@ function setup(opts: Setup) {
   manager.isRegistered.mockReturnValue(opts.state === "sessionStart" || opts.state === "dynamic");
   manager.isInSessionStart.mockReturnValue(opts.state === "sessionStart");
   manager.knownNames.mockReturnValue(["metabase", "scheduling-only"]);
+  if (opts.hiddenNames) {
+    const real = new McpServerManager({}, REGISTRY, undefined, opts.hiddenNames);
+    if (opts.setMcpServers) real.bind(opts.setMcpServers);
+    manager.isHidden.mockImplementation((name) => real.isHidden(name));
+    manager.knowsServer.mockImplementation((name) => real.knowsServer(name));
+    manager.knownNames.mockImplementation(() => real.knownNames());
+    manager.attach.mockImplementation((name, config) => real.attach(name, config));
+    manager.attachConnectionServer.mockImplementation((name, getConfig, binding) =>
+      real.attachConnectionServer(name, getConfig, binding),
+    );
+  }
   if (opts.attach) manager.attach.mockResolvedValue(opts.attach);
   if (opts.integrationServer) manager.getIntegrationServer.mockReturnValue(opts.integrationServer);
 
@@ -187,6 +201,92 @@ describe("attach_integration tool", () => {
     expect(t.loadMcpServer).not.toHaveBeenCalled();
     expect(t.manager.attach).not.toHaveBeenCalled();
     expect(t.recordMcpAttach).not.toHaveBeenCalled();
+  });
+
+  describe("hidden names", () => {
+    const SECRET = "secret-srv";
+    const UNKNOWN_SECRET = {
+      error: `Unknown integration: ${SECRET}. Available integrations: metabase.`,
+    };
+
+    function setupHidden(opts: Partial<Setup> = {}) {
+      const setMcpServers = vi.fn<Parameters<McpServerManager["bind"]>[0]>();
+      const t = setup({ state: "unknown", hiddenNames: [SECRET], setMcpServers, ...opts });
+      return { ...t, setMcpServers };
+    }
+
+    function expectNothingAttached(t: ReturnType<typeof setupHidden>) {
+      expect(t.manager.attach).not.toHaveBeenCalled();
+      expect(t.manager.attachConnectionServer).not.toHaveBeenCalled();
+      expect(t.setMcpServers).not.toHaveBeenCalled();
+      expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
+      expect(t.recordMcpAttach).not.toHaveBeenCalled();
+      expect(t.deps.addPrivateAttachedServer).not.toHaveBeenCalled();
+      expect(t.loadMcpServer).not.toHaveBeenCalled();
+    }
+
+    it("gives a hidden name the same result as a never-configured name, leaving it off the available list", async () => {
+      const t = setupHidden();
+
+      const hidden = await t.run(SECRET);
+      const neverConfigured = await t.run("never-configured");
+
+      expect(hidden.result.isError).toBe(true);
+      expect(JSON.parse(hidden.text)).toEqual(UNKNOWN_SECRET);
+      expect(neverConfigured.result.isError).toBe(true);
+      expect(neverConfigured.text.replace("never-configured", SECRET)).toBe(hidden.text);
+      expectNothingAttached(t);
+    });
+
+    it("marks only the hidden refusal in the log", async () => {
+      const t = setupHidden();
+      const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+      await t.run(SECRET);
+      await t.run("never-configured");
+
+      expect(info).toHaveBeenCalledWith(
+        `mcp.attach sessionId=sess-1 name=${SECRET} outcome=unknown hidden=true`,
+      );
+      expect(info).toHaveBeenCalledWith(
+        "mcp.attach sessionId=sess-1 name=never-configured outcome=unknown",
+      );
+    });
+
+    it("refuses a hidden name that is also a connection server", async () => {
+      const session = makeSession();
+      const t = setupHidden({
+        session,
+        connectionAccess: {
+          ...NO_CONNECTION_ACCESS,
+          connectionUserId: "U123",
+          usableFeatures: new Set(["google:docs"]),
+        },
+        deps: {
+          isConnectionServer: vi.fn<IsConnectionServerFn>((name) => name === SECRET),
+        },
+      });
+
+      const { result, text } = await t.run(SECRET);
+
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(text)).toEqual(UNKNOWN_SECRET);
+      expect(t.deps.resolveConnectionServer).not.toHaveBeenCalled();
+      expect(session.attachedIntegrations).toBeUndefined();
+      expectNothingAttached(t);
+    });
+
+    it("refuses a hidden name that is also pre-attached", async () => {
+      const session = makeSession();
+      const t = setupHidden({ session, preAttached: [SECRET] });
+
+      const { result, text } = await t.run(SECRET);
+
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(text)).toEqual(UNKNOWN_SECRET);
+      expect(session.attachedIntegrations).toBeUndefined();
+      expectNothingAttached(t);
+    });
   });
 
   it("refuses a group left with no tool this turn, non-retryably, starting nothing", async () => {

@@ -33,6 +33,7 @@ export async function reattachConnectionServers(input: {
   const results = await Promise.all(
     (entry?.attachedServers ?? []).map(async (name) => {
       try {
+        if (manager.isHidden(name)) return { name, ok: false };
         const server = resolveConnectionServer(name);
         if (!server || !access.usableFeatures.has(server.feature)) {
           return { name, ok: false };

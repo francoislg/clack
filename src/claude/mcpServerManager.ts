@@ -3,13 +3,15 @@ import type { McpServerConfig, McpServerStatus } from "@anthropic-ai/claude-agen
 import { getDownloadsDir, type Config, type McpServerRegistry } from "../config.js";
 import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from "../tools/types.js";
 import { logger } from "../logger.js";
-import { errorMessage } from "../errors.js";
+import { errorMessage, withTimeout } from "../errors.js";
 import { scrub } from "../secretRedaction.js";
 import type { ConnectionServerConfig } from "../connections/mcpServers.js";
 import {
   getConnectionMcpServers,
   type ConnectionMcpServer,
   getConfiguredMcpServerNames as defaultGetConfiguredMcpServerNames,
+  hiddenMcpServers,
+  visibleMcpRegistry,
   loadAlwaysOnMcpServers as defaultLoadAlwaysOnMcpServers,
   loadMcpServer as defaultLoadMcpServer,
   resolveEffectiveRegistry,
@@ -18,6 +20,7 @@ import {
 } from "../mcp.js";
 import { ensureOwnerFolder } from "../managedFiles/files.js";
 import { getLoadedPluginIntegrations } from "../plugins-core/state.js";
+import type { UserRole } from "../roles.js";
 import { updateSession as defaultUpdateSession } from "../sessions.js";
 import type { SessionContext } from "../sessions.js";
 
@@ -164,6 +167,8 @@ export class McpServerManager {
     public readonly registry: McpServerRegistry,
     /** Per-session downloads folder substituted into dynamically attached configs. */
     private readonly sessionDownloadsDir?: string,
+    /** Servers the session's role may not use; `registry` already leaves them out. */
+    private readonly hiddenNames: readonly string[] = [],
   ) {}
 
   /**
@@ -192,6 +197,11 @@ export class McpServerManager {
 
   knowsServer(name: string): boolean {
     return name in this.registry;
+  }
+
+  /** True if `name` is a configured server the session's role may not use. */
+  isHidden(name: string): boolean {
+    return this.hiddenNames.includes(name);
   }
 
   /** True if `name` is part of the session-start baseline (e.g. an always-on
@@ -521,7 +531,22 @@ export class McpServerManager {
    * the attach queue.
    */
   dropServers(names: readonly string[]): Promise<void> {
-    return this.enqueue(() => this.dropServersNow(names));
+    return this.enqueue(() =>
+      this.dropServersNow(names).catch((error: unknown) => {
+        logger.warn(
+          `Dropping MCP servers ${names.join(", ")} failed: ${scrub(errorMessage(error))}`,
+        );
+      }),
+    );
+  }
+
+  /** `dropServers` that rejects if `setMcpServers` fails or `timeoutMs` passes. The queue still waits for the real call, so nothing overlaps it. */
+  dropServersWithin(names: readonly string[], timeoutMs: number): Promise<void> {
+    return withTimeout(
+      this.enqueue(() => this.dropServersNow(names)),
+      timeoutMs,
+      `not dropped within ${timeoutMs} ms`,
+    );
   }
 
   private async dropServersNow(names: readonly string[]): Promise<void> {
@@ -538,15 +563,11 @@ export class McpServerManager {
       logger.warn(`setMcpServers not bound; cannot drop MCP servers ${names.join(", ")}`);
       return;
     }
-    try {
-      const result = await fn({ ...this.sessionStart, ...this.attached });
-      for (const [name, err] of Object.entries(result.errors ?? {})) {
-        logger.warn(
-          `setMcpServers reported an error for '${name}' while dropping MCP servers: ${scrub(err)}`,
-        );
-      }
-    } catch (error) {
-      logger.warn(`Dropping MCP servers ${names.join(", ")} failed: ${scrub(errorMessage(error))}`);
+    const result = await fn({ ...this.sessionStart, ...this.attached });
+    for (const [name, err] of Object.entries(result.errors ?? {})) {
+      logger.warn(
+        `setMcpServers reported an error for '${name}' while dropping MCP servers: ${scrub(err)}`,
+      );
     }
   }
 
@@ -691,8 +712,10 @@ function warnOncePerLoad(
 export interface McpSessionSetup {
   /** Manager owning the session's MCP-server lifecycle. */
   manager: McpServerManager;
-  /** Effective registry for this session (used by the prompt builder + catalog). */
+  /** Effective registry the session's role may use (used by the prompt builder + catalog). */
   registry: McpServerRegistry;
+  /** Configured servers the session's role may not use. */
+  hiddenNames: string[];
   /** Always-on external servers loaded from mcp.json. Empty object if none qualify. */
   alwaysOnExternals: Record<string, McpServerConfig>;
   /**
@@ -713,7 +736,8 @@ export interface McpSessionSetup {
 /**
  * Prepare everything MCP-related for a session: resolve the effective registry,
  * load always-on externals, pre-load persisted attachments from resume and the
- * external servers named by `preAttachedTopics`, and construct the manager.
+ * external servers named by `preAttachedTopics`, and construct the manager. Servers `role`
+ * may not use are left out of all of it; a persisted one stays on the session, unloaded.
  *
  * Callers still own the clack/plugin MCP servers (those are built from the tool
  * context, which depends on the manager). Once the caller knows the full
@@ -722,16 +746,19 @@ export interface McpSessionSetup {
 export async function prepareMcpSession(
   session: SessionContext,
   config: Config,
+  role: UserRole,
   preAttachedTopics: readonly string[] = [],
   deps: McpSessionSetupDeps = defaultMcpSessionSetupDeps,
 ): Promise<McpSessionSetup> {
   const mcpServerNames = deps.getConfiguredMcpServerNames();
-  const { registry } = resolveEffectiveRegistry({
+  const { registry: fullRegistry } = resolveEffectiveRegistry({
     configRegistry: config.mcpServers,
     mcpServerNames,
     githubAutoInjected: mcpServerNames.includes("github"),
     pluginIntegrations: getLoadedPluginIntegrations(),
   });
+  const hiddenNames = hiddenMcpServers(fullRegistry, role);
+  const registry = visibleMcpRegistry(fullRegistry, role);
 
   let downloadsDir: string;
   try {
@@ -769,8 +796,13 @@ export async function prepareMcpSession(
   const stale: string[] = [];
   const kept: string[] = [];
   for (const name of persisted) {
-    if (!(name in registry)) {
+    if (!(name in fullRegistry)) {
       stale.push(name);
+      continue;
+    }
+    // Still configured, so it stays persisted for a turn whose role may use it.
+    if (hiddenNames.includes(name)) {
+      kept.push(name);
       continue;
     }
     // A connection-bound server is never pre-loaded: it re-attaches on request with a fresh token.
@@ -824,7 +856,7 @@ export async function prepareMcpSession(
     }
   }
 
-  const manager = new McpServerManager({}, registry, downloadsDir);
+  const manager = new McpServerManager({}, registry, downloadsDir, hiddenNames);
 
   // Seed attached set from resume so isRegistered(…) is truthful and Claude's
   // idempotent attach_integration calls short-circuit correctly.
@@ -832,7 +864,7 @@ export async function prepareMcpSession(
     manager.seedAttached(name, cfg);
   }
 
-  return { manager, registry, alwaysOnExternals, resumedAttached, preAttached };
+  return { manager, registry, hiddenNames, alwaysOnExternals, resumedAttached, preAttached };
 }
 
 /**

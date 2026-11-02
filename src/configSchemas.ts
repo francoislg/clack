@@ -19,13 +19,20 @@ import type {
 
 // Defaults/consts are inlined (not imported from config.ts) so this stays a value-import
 // leaf — config.ts value-imports the validator, so importing values back would cycle.
-export const VALID_ROLES: readonly UserRole[] = ["member", "dev", "admin", "owner"];
+export const VALID_ROLES = [
+  "member",
+  "dev",
+  "admin",
+  "owner",
+] as const satisfies readonly UserRole[];
 export const VALID_MERGE_STRATEGIES = ["squash", "merge", "rebase"] as const;
 export const VALID_DM_TYPES = ["assistant", "classic", "agent"] as const;
 export const TASK_CARD_TRANSPORTS = ["stream", "streamThenUpdate"] as const;
 export const TASK_CARD_MIN_TOOL_CALLS = { min: 1, max: 50, default: 5 } as const;
 export const TASK_CARD_OPEN_AFTER_SECONDS = { min: 5, max: 600, default: 30 } as const;
 export const WARM_POOL_SIZE = { min: 1, max: 3, default: 2 } as const;
+// Equals RESPONSE_RENDERING_TOPIC from claude/builtinTopics.ts; a literal keeps this module out of that module's import graph.
+const RESPONSE_RENDERING_TOPIC_NAME = "response-rendering";
 const MAX_SUGGESTED_PROMPTS = 4;
 const MAX_ADDITIONAL_MESSAGES_MIN = 1;
 const MAX_ADDITIONAL_MESSAGES_MAX = 10;
@@ -199,6 +206,8 @@ export const triggerChangesWorkflowZod = z
 // Registry / complex section schemas (per-key interpolated messages)
 // ---------------------------------------------------------------------------
 
+const mcpServerMinRoleZod = z.enum(VALID_ROLES);
+
 export const mcpServersZod = z.unknown().transform((raw, ctx): Config["mcpServers"] => {
   if (raw === undefined) return undefined;
   if (!isPlainObject(raw as JsonValue)) {
@@ -275,9 +284,31 @@ export const mcpServersZod = z.unknown().transform((raw, ctx): Config["mcpServer
       }
       toolMapping = label !== undefined ? { name: tm.name, label } : { name: tm.name };
     }
-    registry[name] = toolMapping
-      ? { alwaysLoad: value.alwaysLoad, description: value.description, toolMapping }
-      : { alwaysLoad: value.alwaysLoad, description: value.description };
+    let minRole: z.infer<typeof mcpServerMinRoleZod> | undefined;
+    if (value.minRole !== undefined) {
+      const parsedMinRole = mcpServerMinRoleZod.safeParse(value.minRole);
+      if (!parsedMinRole.success) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Config 'mcpServers.${name}.minRole' must be one of: ${mcpServerMinRoleZod.options.join(", ")}`,
+        });
+        return z.NEVER;
+      }
+      if (name.includes(":") || name === RESPONSE_RENDERING_TOPIC_NAME) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Config 'mcpServers.${name}.minRole' is not allowed on names containing ':' or on '${RESPONSE_RENDERING_TOPIC_NAME}'`,
+        });
+        return z.NEVER;
+      }
+      minRole = parsedMinRole.data;
+    }
+    registry[name] = {
+      alwaysLoad: value.alwaysLoad,
+      description: value.description,
+      ...(toolMapping ? { toolMapping } : {}),
+      ...(minRole ? { minRole } : {}),
+    };
   }
   return registry;
 });

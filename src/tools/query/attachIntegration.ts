@@ -413,11 +413,31 @@ function refuseNonAttachablePluginName(
 }
 
 /**
+ * The result for a name that is not attachable as far as the requester can tell. A hidden
+ * name gets the same text as a never-configured one; only the log line tells them apart.
+ */
+function unknownIntegrationResult(
+  ctx: QueryToolContext,
+  manager: McpServerManager,
+  name: string,
+  hidden: boolean,
+): ToolResult {
+  const available = manager.knownNames().join(", ");
+  logger.info(
+    `mcp.attach sessionId=${ctx.session.sessionId} name=${name} outcome=unknown${hidden ? " hidden=true" : ""}`,
+  );
+  return errorResult(
+    `Unknown integration: ${name}. Available integrations: ${available || "(none)"}.`,
+  );
+}
+
+/**
  * Dynamic MCP attach tool. Claude calls `attach_integration({ name })` when a
  * question matches one of the non-always-on integrations listed in the catalog
  * (see `src/claude/integrationsCatalog.ts`). Liveness is the manager's call:
  * `mcpManager.attach(...)` reports `alreadyLive` when the SDK already had the server
- * `connected`, and fails with an error and a `retryable` flag otherwise. The tool:
+ * `connected`, and fails with an error and a `retryable` flag otherwise. A name hidden
+ * from the turn gets the unknown-integration result before anything below. The tool:
  *   1. Handles a pre-attached name, whose instructions are already in the system prompt:
  *      a name with no server behind it, or a server that is live, is a no-op; a
  *      registered server that is not live, or an external server whose pre-load failed,
@@ -457,6 +477,7 @@ export function createAttachIntegrationTool(
           "attach_integration is not available in this session. This is a bug — contact the operator.",
         );
       }
+      if (manager.isHidden(name)) return unknownIntegrationResult(ctx, manager, name, true);
       const run = createAttachRun(ctx, deps, manager, name);
 
       if (deps.isConnectionServer(name)) return handleConnectionServer(run);
@@ -468,13 +489,7 @@ export function createAttachIntegrationTool(
       const refusal = refuseNonAttachablePluginName(ctx, deps, name);
       if (refusal) return refusal;
 
-      if (!manager.knowsServer(name)) {
-        const available = manager.knownNames().join(", ");
-        logger.info(`mcp.attach sessionId=${ctx.session.sessionId} name=${name} outcome=unknown`);
-        return errorResult(
-          `Unknown integration: ${name}. Available integrations: ${available || "(none)"}.`,
-        );
-      }
+      if (!manager.knowsServer(name)) return unknownIntegrationResult(ctx, manager, name, false);
 
       if (manager.isGroupUnavailable(name)) {
         logger.info(

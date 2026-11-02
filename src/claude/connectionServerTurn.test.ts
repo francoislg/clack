@@ -116,6 +116,24 @@ describe("reattachConnectionServers", () => {
     );
   });
 
+  it("requests no token for a server hidden from the role, drops it and leaves the session as is", async () => {
+    vi.mocked(connectionServerConfig).mockClear();
+    manager.isHidden.mockImplementation((name) => name === "gmail");
+    const session = sessionWith(["gmail"]);
+
+    await reattachConnectionServers({
+      session,
+      conversation: PRIVATE,
+      access: access(OWNER),
+      manager,
+    });
+
+    expect(manager.attachConnectionServer).not.toHaveBeenCalled();
+    expect(connectionServerConfig).not.toHaveBeenCalled();
+    expect(manager.dropServers).toHaveBeenCalledWith(["gmail"]);
+    expect(session.privateConversations).toEqual(sessionWith(["gmail"]).privateConversations);
+  });
+
   it("attaches nothing in a shared conversation", async () => {
     await reattachConnectionServers({
       session: sessionWith(["gmail"]),

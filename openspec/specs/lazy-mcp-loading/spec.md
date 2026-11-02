@@ -48,7 +48,7 @@ The system SHALL maintain a Clack-owned registry of MCP servers separately from 
 
 ### Requirement: Always-On Subset at Session Start
 
-The system SHALL attach at the start of a new SDK session only the `alwaysLoad: true` MCP servers plus the servers named by the session's pre-attached topics (see "Pre-Attached Topic Servers at Session Start"). Every other non-always-on server SHALL NOT be attached until `attach_integration` is called.
+The system SHALL attach at the start of a new SDK session only the `alwaysLoad: true` MCP servers plus the servers named by the session's pre-attached topics (see "Pre-Attached Topic Servers at Session Start"), excluding servers hidden from the turn (see `mcp-access-control`). Every other non-always-on server SHALL NOT be attached until `attach_integration` is called.
 
 #### Scenario: New session attaches only always-on servers
 
@@ -57,6 +57,12 @@ The system SHALL attach at the start of a new SDK session only the `alwaysLoad: 
 - **WHEN** a new query session starts (reactions, mentions, DM, autoRespond, or scheduled)
 - **THEN** the SDK's `mcpServers` option contains only `clack` and `github`
 - **AND** none of the other 7 servers' tool schemas appear in the session's initial context
+
+#### Scenario: Always-on server hidden from the turn
+
+- **GIVEN** `prod-db` has `alwaysLoad: true` and `minRole: "admin"`
+- **WHEN** a new query session starts for a `member` requester
+- **THEN** the SDK's `mcpServers` option does not contain `prod-db`
 
 #### Scenario: Baseline token cost measurement
 
@@ -319,7 +325,7 @@ When `mcpServerStatus()` throws or is not bound, the status is unknown and the `
 
 ### Requirement: Integrations Catalog in System Prompt
 
-The system SHALL inject a compact catalog of available integrations into the system prompt on every query-mode turn. The catalog SHALL list, with its description, each non-always-on registry entry and each on-demand core or plugin group the turn can attach. The core inline server, plugin inline servers, cron-only groups and bare plugin topics SHALL NOT appear in the catalog.
+The system SHALL inject a compact catalog of available integrations into the system prompt on every query-mode turn. The catalog SHALL list, with its description, each non-always-on registry entry not hidden from the turn and each on-demand core or plugin group the turn can attach. The core inline server, plugin inline servers, cron-only groups and bare plugin topics SHALL NOT appear in the catalog.
 
 #### Scenario: Catalog includes non-always-on entries with descriptions
 
@@ -328,6 +334,12 @@ The system SHALL inject a compact catalog of available integrations into the sys
 - **THEN** the prompt contains a section listing `metabase`, `monday`, `sentry` with their descriptions
 - **AND** `clack` and `github` are NOT listed (clack is internal; github is always-on and its tools are already available)
 - **AND** the catalog is ordered alphabetically by integration name
+
+#### Scenario: Server hidden from the turn is not listed
+
+- **GIVEN** `sentry` has `minRole: "admin"`
+- **WHEN** the system prompt is built for a `dev` turn
+- **THEN** the catalog lists `metabase` and `monday` but not `sentry`
 
 #### Scenario: Catalog lists groups the role can use
 
@@ -373,7 +385,7 @@ The system SHALL inject a compact catalog of available integrations into the sys
 
 ### Requirement: Persistence of Attached Integrations Across Resume
 
-The system SHALL persist the set of attached integrations on the Clack session and re-attach them at the start of each resumed SDK session. Connection-bound servers SHALL NOT be persisted on the session; they follow the per-requester attachment rule of `connection-mcp-servers`.
+The system SHALL persist the set of attached integrations on the Clack session and re-attach them at the start of each resumed SDK session, except a server hidden from the turn, which SHALL stay persisted and SHALL NOT be available to that turn. Staleness SHALL be judged against the full registry. Connection-bound servers SHALL NOT be persisted on the session; they follow the per-requester attachment rule of `connection-mcp-servers`.
 
 #### Scenario: Resume re-attaches previously attached integrations
 
@@ -395,6 +407,14 @@ The system SHALL persist the set of attached integrations on the Clack session a
 - **GIVEN** a granted user's turn called `attach_integration("acme")` for connection-bound `acme`
 - **WHEN** the session is persisted
 - **THEN** `session.attachedIntegrations` does not contain `"acme"`
+
+#### Scenario: Attachment hidden from the resuming turn
+
+- **GIVEN** `session.attachedIntegrations` contains `"prod-db"` and `prod-db` has `minRole: "admin"`
+- **WHEN** a `member` turn resumes the session
+- **THEN** `prod-db` is not pre-loaded or seeded as attached
+- **AND** `prod-db`'s tools are removed from the run, even if the CLI restored the server, before the first user message is sent
+- **AND** `session.attachedIntegrations` is not modified
 
 ### Requirement: Startup Baseline Token Smoke Test
 

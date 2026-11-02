@@ -44,6 +44,7 @@ vi.mock("./promptBuilder.js", () => ({
 vi.mock("./mcpServerManager.js", () => ({
   prepareMcpSession: vi.fn(async () => ({
     registry: {},
+    hiddenNames: [],
     manager: {
       bind: vi.fn(),
     },
@@ -328,10 +329,12 @@ describe("buildQuerySetup pre-attached topics", () => {
       () => {},
     );
 
-    expect(vi.mocked(prepareMcpSession)).toHaveBeenCalledWith(session, expect.anything(), [
-      "response-rendering",
-      "metabase",
-    ]);
+    expect(vi.mocked(prepareMcpSession)).toHaveBeenCalledWith(
+      session,
+      expect.anything(),
+      "member",
+      ["response-rendering", "metabase"],
+    );
   });
 
   describe("implicit plugin topic", () => {
@@ -398,6 +401,7 @@ describe("buildQuerySetup catalog registry", () => {
         metabase,
       },
       manager,
+      hiddenNames: [],
       alwaysOnExternals: {},
       resumedAttached: {},
       preAttached: {},

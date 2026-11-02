@@ -27,6 +27,7 @@ import {
   type Config,
   type RepositoryConfig,
 } from "./config.js";
+import { RESPONSE_RENDERING_TOPIC } from "./claude/builtinTopics.js";
 import { logger } from "./logger.js";
 
 // Credentials are read from the credentials directory; point it at the temp auth dir below.
@@ -1075,6 +1076,105 @@ describe("loadConfig", () => {
       () => loadConfig(configPath, true),
       /'mcpServers\.mongodb-dev\.toolMapping' contains unknown key 'extra'/,
     );
+  });
+
+  it.each(["member", "dev", "admin", "owner"])("keeps mcpServers minRole %s", (minRole) => {
+    writeSlackAuth();
+    writeConfig(
+      minimalConfig({
+        mcpServers: { metabase: { alwaysLoad: false, description: "d", minRole } },
+      }),
+    );
+
+    const cfg = loadConfig(configPath, true);
+
+    assert.deepEqual(cfg.mcpServers, {
+      metabase: { alwaysLoad: false, description: "d", minRole },
+    });
+  });
+
+  it("keeps mcpServers minRole alongside toolMapping", () => {
+    writeSlackAuth();
+    writeConfig(
+      minimalConfig({
+        mcpServers: {
+          metabase: {
+            alwaysLoad: false,
+            description: "d",
+            toolMapping: { name: "mb" },
+            minRole: "dev",
+          },
+        },
+      }),
+    );
+
+    const cfg = loadConfig(configPath, true);
+
+    assert.deepEqual(cfg.mcpServers, {
+      metabase: {
+        alwaysLoad: false,
+        description: "d",
+        toolMapping: { name: "mb" },
+        minRole: "dev",
+      },
+    });
+  });
+
+  it("leaves no minRole key when the field is absent", () => {
+    writeSlackAuth();
+    writeConfig(
+      minimalConfig({
+        mcpServers: { metabase: { alwaysLoad: false, description: "d" } },
+      }),
+    );
+
+    const cfg = loadConfig(configPath, true);
+
+    assert.equal(Object.hasOwn(cfg.mcpServers?.metabase ?? {}, "minRole"), false);
+  });
+
+  it.each(["superuser", "system"])("throws on invalid mcpServers minRole %s", (minRole) => {
+    writeSlackAuth();
+    writeConfig(
+      minimalConfig({
+        mcpServers: { metabase: { alwaysLoad: false, description: "d", minRole } },
+      }),
+    );
+
+    assert.throws(
+      () => loadConfig(configPath, true),
+      /'mcpServers\.metabase\.minRole' must be one of: member, dev, admin, owner/,
+    );
+  });
+
+  it.each(["clack:admin", "trivia:play", RESPONSE_RENDERING_TOPIC])(
+    "throws when minRole is set on %s",
+    (name) => {
+      writeSlackAuth();
+      writeConfig(
+        minimalConfig({
+          mcpServers: { [name]: { alwaysLoad: false, description: "d", minRole: "admin" } },
+        }),
+      );
+
+      assert.throws(
+        () => loadConfig(configPath, true),
+        new RegExp(`'mcpServers\\.${name}\\.minRole' is not allowed`),
+      );
+    },
+  );
+
+  it.each(["clack:admin", "response-rendering"])("accepts %s without minRole", (name) => {
+    writeSlackAuth();
+    writeConfig(
+      minimalConfig({
+        mcpServers: { [name]: { alwaysLoad: false, description: "d" } },
+      }),
+    );
+
+    const cfg = loadConfig(configPath, true);
+
+    assert.deepEqual(cfg.mcpServers, { [name]: { alwaysLoad: false, description: "d" } });
   });
 
   it("parses a valid skillPlugins registry", () => {

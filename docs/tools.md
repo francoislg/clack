@@ -1,6 +1,6 @@
 # Internal MCP tools
 
-The local MCP server Claude gets (`src/tools/server.ts`): rules, the per-role tool roster, loading buckets, inline budgets and public message search. The root `CLAUDE.md` holds the summary; this file holds the detail.
+The local MCP server Claude gets (`src/tools/server.ts`): rules, the per-role tool roster, loading buckets, inline budgets, the MCP server minimum role and public message search. The root `CLAUDE.md` holds the summary; this file holds the detail.
 
 ## Internal MCP Tools (`src/tools/`)
 
@@ -41,6 +41,24 @@ A tool two groups need is registered on each, under each group's full name. Each
 **Inline budget.** The inline tools' served schemas (total and per tool) and the baseline instruction files have byte budgets, `INLINE_SCHEMA_TOTAL_BUDGET_BYTES`, `INLINE_SCHEMA_PER_TOOL_BUDGET_BYTES` and `BASELINE_INSTRUCTIONS_BUDGET_BYTES` (`src/tools/inlineBudget.ts`). The served-schemas integration test enforces them for an owner turn with every gate open and every bundled plugin loaded; at boot and on every soft restart, `checkServedToolServers` measures the live set and DMs the owner about an overrun, naming the largest contributors and their plugins (it warns, never blocks boot). `config.toolLoading.budgets` (`inlineTotalKiB`, `inlinePerToolKiB`, `baselineInstructionsKiB`; integers 1–1024, fail-fast zod) overrides the boot check's budgets; absent fields keep the code defaults (80 / 35 / 35 KiB); CI always uses the defaults. A tool goes inline only when a large share of interactive turns use it or Claude needs it before it can know it needs anything else; otherwise it joins a group.
 
 A plugin turn (a plugin-managed cron fire, or `sdk.startThreadConversation`'s opening turn as `plugin:<name>`) runs at a capped tier: core and other plugins' tools at the spec's `role` (`"member"` default, `"dev"` at most, `CronJob.role`), the owning plugin's own tools always, admin tools never, and no requester. Core system jobs (`createdBy: null`, not plugin-managed) keep `role: "system"`. See `src/plugins/trivia/index.ts` for the live example: `trivia:rounds` holds the tools the trivia crons drive, `trivia:play` the player read tools, and `trivia:management` the config-mutation and post-reveal correction tools with the trivia admin instruction.
+
+## MCP server minimum role (`minRole`)
+
+An entry in `config.mcpServers` can set `minRole` (`member`, `dev`, `admin`, `owner`; fail-fast zod). Without it, every role can use the server. An entry whose name contains `:` (core and plugin groups) or is the built-in `response-rendering` topic fails validation if it sets the field; those have their own gates.
+
+**Who is checked.** Each turn compares the role it resolved for its tools (`hiddenMcpServers`, `src/mcp.ts`): the requester's role on an interactive turn, the creator's or run-now user's on a user's scheduled job, the capped role on a plugin turn. `system` meets every `minRole`. Worker and tester runs get no `mcp.json` servers.
+
+**What hiding covers.** Below the minimum, the server behaves as if it were never configured, and nothing tells the requester it is restricted:
+
+- It is absent from the integrations catalog and doesn't load, even with `alwaysLoad: true`, as a resumed attachment or as a pre-attached topic.
+- `attach_integration` returns the ordinary unknown-integration error, its available list omits the name, and a connection-bound server requests no token. The log line carries `hidden=true` for operators.
+- A pre-attached topic of the same name contributes no instructions.
+- A server the resumed session already holds is dropped before the first message reaches the model (`holdInputUntilQueryReady`, `src/claude/query.ts`). If that drop fails or times out, the run's input is never sent to that process: a resumed turn falls back to a fresh session, which holds no restored server, and retries the drop there. If the retry fails too, the turn ends in an error.
+- The Home tab's MCP modal omits it for that viewer, and the startup smoke test measures each role tier with its own set.
+
+Hiding never changes persisted state: the name stays on `session.attachedIntegrations` or the private conversation's `attachedServers`, so a later turn at a sufficient role still has it.
+
+**Limit.** `minRole` limits who can use a server; it is not a data boundary. Output from an earlier permitted turn stays in the thread and in the resumed conversation, and a later lower-role turn can read it. Admin tools that read the raw config still show the name.
 
 ## Public message search (`allowPublicSearch`)
 

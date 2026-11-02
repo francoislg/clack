@@ -221,7 +221,7 @@ describe("runBaselineSmoke", () => {
     assert.match(warns[0].message, /stream ended before any assistant turn/);
   });
 
-  it("does not throw when loadAlwaysOnMcpServers rejects", async () => {
+  it("marks each role as error when loadAlwaysOnMcpServers rejects", async () => {
     const calls: LogCall[] = [];
     await assert.doesNotReject(() =>
       runBaselineSmoke(
@@ -231,9 +231,64 @@ describe("runBaselineSmoke", () => {
       ),
     );
     assert.equal(mockQuery.mock.calls.length, 0);
-    const warns = calls.filter((c) => c.level === "warn");
-    assert.equal(warns.length, 1);
-    assert.match(warns[0].message, /baseline\.tokens\.failed stage=load-mcp error=mcp boom/);
+    expect(calls.filter((c) => c.level === "warn").map((c) => c.message)).toEqual([
+      "baseline.tokens.failed role=user error=mcp boom",
+      "baseline.tokens.failed role=dev error=mcp boom",
+      "baseline.tokens.failed role=admin error=mcp boom",
+      "baseline.tokens.failed role=owner error=mcp boom",
+    ]);
+    expect(calls).toContainEqual({
+      level: "info",
+      message: "Current tokens usage per role: user: error, dev: error, admin: error, owner: error",
+    });
+  });
+
+  it("logs stage=load-mcp and measures nothing when the registry can't be resolved", async () => {
+    const calls: LogCall[] = [];
+    const deps: BaselineSmokeDeps = {
+      ...makeDeps(mockQuery, calls),
+      getConfiguredMcpServerNames: () => {
+        throw new Error("registry boom");
+      },
+    };
+
+    await assert.doesNotReject(() => runBaselineSmoke(makeConfig(), {}, deps));
+
+    assert.equal(mockQuery.mock.calls.length, 0);
+    expect(calls).toEqual([
+      { level: "warn", message: "baseline.tokens.failed stage=load-mcp error=registry boom" },
+    ]);
+  });
+
+  it("loads and measures only the servers each role can see", async () => {
+    mockQuery.mockImplementation((params) => answer(params, [fakeAssistantMessage(1000)]));
+    const loadMcp = vi.fn<BaselineSmokeDeps["loadAlwaysOnMcpServers"]>(async (registry) =>
+      "prod-db" in registry ? { "prod-db": { type: "stdio", command: "db", args: [] } } : undefined,
+    );
+    const buildPrompt = vi.fn<BaselineSmokeDeps["buildPrompt"]>(() => "USER_PROMPT");
+    const deps: BaselineSmokeDeps = {
+      ...makeDeps(mockQuery, [], loadMcp),
+      getConfiguredMcpServerNames: () => ["prod-db"],
+      buildPrompt,
+    };
+    const config: Config = {
+      ...makeConfig(),
+      mcpServers: {
+        "prod-db": { alwaysLoad: true, description: "Prod database", minRole: "admin" },
+      },
+    };
+
+    await runBaselineSmoke(config, { timeoutMs: 5000 }, deps);
+
+    const devIndex = 1;
+    const adminIndex = 2;
+    expect(loadMcp.mock.calls[devIndex]![0]).not.toHaveProperty(["prod-db"]);
+    expect(buildPrompt.mock.calls[devIndex]![1]?.mcpRegistry).not.toHaveProperty(["prod-db"]);
+    expect(mockQuery.mock.calls[devIndex]![0].options.mcpServers).not.toHaveProperty(["prod-db"]);
+
+    expect(loadMcp.mock.calls[adminIndex]![0]).toHaveProperty(["prod-db"]);
+    expect(buildPrompt.mock.calls[adminIndex]![1]?.mcpRegistry).toHaveProperty(["prod-db"]);
+    expect(mockQuery.mock.calls[adminIndex]![0].options.mcpServers).toHaveProperty(["prod-db"]);
   });
 
   it("resolves the session-less downloads placeholder before handing servers onward", async () => {
@@ -256,7 +311,7 @@ describe("runBaselineSmoke", () => {
     };
     await runBaselineSmoke(makeConfig(), { timeoutMs: 5000 }, deps);
 
-    assert.equal(ensureSystemDownloadsDir.mock.calls.length, 1);
+    assert.equal(ensureSystemDownloadsDir.mock.calls.length, 4);
     assert.equal(mockQuery.mock.calls.length, 4);
     const github = mockQuery.mock.calls[0]![0].options?.mcpServers?.github;
     assert.ok(github && "command" in github);

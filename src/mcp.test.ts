@@ -16,6 +16,8 @@ import {
   resolveSessionPlaceholdersAll,
   getConnectionMcpServers,
   withConnectionToken,
+  hiddenMcpServers,
+  visibleMcpRegistry,
   type ConnectionMcpServer,
   DEFAULT_RESPONSE_RENDERING_REGISTRY_ENTRY,
   DEFAULT_GITHUB_REGISTRY_ENTRY,
@@ -1288,6 +1290,81 @@ describe("connection-bound servers", () => {
       headers: { Authorization: "Bearer abc" },
     });
     expect(getConnectionMcpServers(deps)).toEqual({});
+  });
+});
+
+describe("hiddenMcpServers", () => {
+  const entry = (minRole?: NonNullable<McpServerRegistry[string]["minRole"]>) => ({
+    alwaysLoad: false,
+    description: "d",
+    ...(minRole ? { minRole } : {}),
+  });
+
+  it.each([
+    ["member", "member", false],
+    ["member", "dev", true],
+    ["member", "admin", true],
+    ["member", "owner", true],
+    ["dev", "member", false],
+    ["dev", "dev", false],
+    ["dev", "admin", true],
+    ["dev", "owner", true],
+    ["admin", "member", false],
+    ["admin", "dev", false],
+    ["admin", "admin", false],
+    ["admin", "owner", true],
+    ["owner", "member", false],
+    ["owner", "dev", false],
+    ["owner", "admin", false],
+    ["owner", "owner", false],
+    ["system", "member", false],
+    ["system", "dev", false],
+    ["system", "admin", false],
+    ["system", "owner", false],
+  ] as const)("role %s against minRole %s: hidden=%s", (role, minRole, hidden) => {
+    expect(hiddenMcpServers({ gated: entry(minRole) }, role)).toEqual(hidden ? ["gated"] : []);
+  });
+
+  it("never hides entries without minRole", () => {
+    expect(hiddenMcpServers({ open: entry() }, "member")).toEqual([]);
+  });
+
+  it("returns only the hidden names among mixed entries", () => {
+    const registry = { open: entry(), low: entry("member"), high: entry("owner") };
+    expect(hiddenMcpServers(registry, "dev")).toEqual(["high"]);
+  });
+
+  it("does not mutate the registry", () => {
+    const registry = { open: entry(), high: entry("owner") };
+    const before = structuredClone(registry);
+    hiddenMcpServers(registry, "member");
+    expect(registry).toEqual(before);
+  });
+});
+
+describe("visibleMcpRegistry", () => {
+  const entry = (minRole?: NonNullable<McpServerRegistry[string]["minRole"]>) => ({
+    alwaysLoad: false,
+    description: "d",
+    ...(minRole ? { minRole } : {}),
+  });
+
+  it("removes an entry above the role and keeps one at the role and one without minRole", () => {
+    const registry = { open: entry(), atRole: entry("dev"), high: entry("admin") };
+
+    expect(visibleMcpRegistry(registry, "dev")).toEqual({
+      open: registry.open,
+      atRole: registry.atRole,
+    });
+  });
+
+  it("does not mutate its input", () => {
+    const registry = { open: entry(), high: entry("owner") };
+    const before = structuredClone(registry);
+
+    visibleMcpRegistry(registry, "member");
+
+    expect(registry).toEqual(before);
   });
 });
 

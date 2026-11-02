@@ -9,7 +9,7 @@
  * moved back into the baseline cascade).
  *
  * Mirrors a real cold-start session: attaches the clack MCP, plugin MCPs, and
- * every `alwaysLoad: true` external MCP. Lazy servers (attached via
+ * every `alwaysLoad: true` external MCP the role can see. Lazy servers (attached via
  * `attach_integration`) are excluded, matching `completeSessionStart` in
  * `mcpServerManager.ts`.
  *
@@ -37,6 +37,7 @@ import {
   loadAlwaysOnMcpServers as defaultLoadAlwaysOnMcpServers,
   resolveEffectiveRegistry,
   resolveSessionPlaceholdersAll,
+  visibleMcpRegistry,
 } from "./mcp.js";
 import { ensureSystemDownloadsDir } from "./managedFiles/files.js";
 import { buildQueryContext as defaultBuildQueryContext } from "./tools/context.js";
@@ -144,7 +145,6 @@ export async function runBaselineSmoke(
     deps.logger.warn(`sandbox.check.failed stage=unexpected error=${errorMessage(error)}`);
   }
 
-  let mcpServers;
   let mcpRegistry;
   try {
     const mcpServerNames = deps.getConfiguredMcpServerNames();
@@ -155,9 +155,6 @@ export async function runBaselineSmoke(
       pluginIntegrations: getLoadedPluginIntegrations(),
     });
     mcpRegistry = resolved.registry;
-    const loaded = await deps.loadAlwaysOnMcpServers(mcpRegistry);
-    mcpServers =
-      loaded && resolveSessionPlaceholdersAll(loaded, await deps.ensureSystemDownloadsDir());
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn(`baseline.tokens.failed stage=load-mcp error=${message}`);
@@ -169,9 +166,13 @@ export async function runBaselineSmoke(
 
   for (const tier of ROLE_TIERS) {
     try {
+      const visible = visibleMcpRegistry(mcpRegistry, tier.role);
+      const loaded = await deps.loadAlwaysOnMcpServers(visible);
+      const mcpServers =
+        loaded && resolveSessionPlaceholdersAll(loaded, await deps.ensureSystemDownloadsDir());
       const tokens = await measureRoleBaseline(
         tier,
-        { model, mcpServers, mcpRegistry, timeoutMs, config },
+        { model, mcpServers, mcpRegistry: visible, timeoutMs, config },
         deps,
       );
       results.push({ label: tier.label, value: String(tokens) });

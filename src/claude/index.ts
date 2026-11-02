@@ -36,6 +36,7 @@ import type { SessionContext, AttentionLevel, DeliveryMode } from "../sessions.j
 import { updateSession, addSessionUsage, updatePrivateConversation } from "../sessions.js";
 import { selectConversation, type ConversationChoice } from "./privateConversations.js";
 import { reattachConnectionServers } from "./connectionServerTurn.js";
+import { dropHiddenServers, hiddenPersistedServers, visibleTopics } from "./hiddenServers.js";
 import { registryForTurn } from "../connections/mcpServers.js";
 import { recordUsageLimit } from "../usageLimits.js";
 import type {
@@ -264,6 +265,8 @@ export interface QuerySetup {
   connectionServerRedaction: ReadonlyMap<string, { redactResults: boolean }>;
   /** The Claude conversation this turn runs in (see `selectConversation`). */
   conversation: ConversationChoice;
+  /** Servers persisted on this turn's conversation that its role may not use; they leave the run in `onQuery`. */
+  hiddenPersisted: string[];
   /** The prompt with full thread context, for a resume that falls back to a fresh session. Set only when resuming. */
   fallbackPrompt?: string;
 }
@@ -305,7 +308,7 @@ export async function buildQuerySetup(
   const userId = options?.requester?.userId ?? session.userId;
   const role = options?.role ?? "member";
   const [mcpSetup, connectionAccess, trackedMemoryKinds] = await Promise.all([
-    prepareMcpSession(session, config, options?.preAttachedTopics),
+    prepareMcpSession(session, config, role, options?.preAttachedTopics),
     options?.connectionAccess ??
       resolveTurnConnections(
         {
@@ -322,12 +325,14 @@ export async function buildQuerySetup(
       ),
     trackedMemoryKindsForRole(options?.role),
   ]);
+  const preAttachedTopics = visibleTopics(options?.preAttachedTopics, mcpSetup.hiddenNames);
   const conversation = selectConversation(
     session,
     connectionAccess.connectionUserId,
     connectionAccess.usableFeatures.size > 0,
     connectionAccess.addressed || connectionAccess.scheduled,
   );
+  const hiddenPersisted = hiddenPersistedServers(session, conversation, mcpSetup.hiddenNames);
 
   const skillsManager = prepareSkillsSession(
     session,
@@ -362,7 +367,7 @@ export async function buildQuerySetup(
     skipConditions: options?.skipConditions,
     submitResponseMode: options?.submitResponseMode,
     channelReply: options?.channelReply,
-    preAttachedTopics: options?.preAttachedTopics,
+    preAttachedTopics,
     allowMultiMessage,
     ...(maxAdditionalMessages !== undefined && { maxAdditionalMessages }),
     asOf: options?.asOf,
@@ -384,7 +389,7 @@ export async function buildQuerySetup(
     ...options,
     trackedMemoryKinds,
     preAttachedTopics: withPluginTopics(
-      options?.preAttachedTopics ?? [],
+      preAttachedTopics ?? [],
       new Set(getLoadedPlugins().results.map((p) => p.name)),
       options?.pluginActor,
     ),
@@ -440,6 +445,7 @@ export async function buildQuerySetup(
     connectionAccess,
     connectionServerRedaction,
     conversation,
+    hiddenPersisted,
     ...(fallbackPrompt !== undefined && { fallbackPrompt }),
   };
 }
@@ -672,6 +678,7 @@ export async function askClaude(
     connectionAccess,
     connectionServerRedaction,
     conversation,
+    hiddenPersisted,
     fallbackPrompt,
   } = await buildQuerySetup(
     session,
@@ -725,6 +732,7 @@ export async function askClaude(
     resumeSessionId: conversation.resumeId,
     ...(conversation.fork && { forkSession: true }),
     ...(spare && { spare }),
+    ...(hiddenPersisted.length > 0 && { holdInputUntilQueryReady: true }),
     dataAccess: queryDataAccess(session.sessionId),
     onSessionId: (id) => {
       pendingSessionIdSave = saveConversationState(session.sessionId, conversation, {
@@ -742,7 +750,7 @@ export async function askClaude(
         unregisterActiveRun(registeredHandle);
       }
     },
-    onQuery: (query) => {
+    onQuery: async (query) => {
       liveQuery = query;
       // Bind the Query's setMcpServers so the manager (and by extension
       // `attach_integration`) can call it mid-session for NEW attachments.
@@ -755,6 +763,7 @@ export async function askClaude(
         query.mcpServerStatus.bind(query),
         query.reconnectMcpServer.bind(query),
       );
+      await dropHiddenServers(mcpManager, hiddenPersisted);
       reattachConnectionServers({
         session,
         conversation,

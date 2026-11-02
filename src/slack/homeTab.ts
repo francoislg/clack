@@ -1,6 +1,6 @@
 import type { View, KnownBlock, Block, Button } from "@slack/types";
 import { getConfig } from "../config.js";
-import { getConfiguredMcpServerNames, resolveEffectiveRegistry } from "../mcp.js";
+import { getConfiguredMcpServerNames, hiddenMcpServers, resolveEffectiveRegistry } from "../mcp.js";
 import { getFailedMcpServers } from "../mcpStatus.js";
 import { loadRoles, getRole, hasOwner, type UserRole } from "../roles.js";
 import { canEditConfig, canManageRoles, canRequestChanges } from "../permissions.js";
@@ -2194,7 +2194,10 @@ export function buildWorkersModalView(repo: string, deps: HomeTabDeps = defaultH
   );
 }
 
-export function buildMcpModalView(deps: HomeTabDeps = defaultHomeTabDeps): View {
+export function buildMcpModalView(
+  viewerRole: UserRole,
+  deps: HomeTabDeps = defaultHomeTabDeps,
+): View {
   const config = deps.getConfig();
   const mcpServers = deps.getConfiguredMcpServerNames();
   const blocks: (KnownBlock | Block)[] = [];
@@ -2210,9 +2213,11 @@ export function buildMcpModalView(deps: HomeTabDeps = defaultHomeTabDeps): View 
       pluginIntegrations: getLoadedPluginIntegrations(),
     });
 
+    const hidden = new Set(hiddenMcpServers(registry, viewerRole));
     const always: string[] = [];
     const onDemand: string[] = [];
     for (const name of mcpServers) {
+      if (hidden.has(name)) continue;
       const marker = failed.has(name) ? `${name} :warning:` : name;
       if (registry[name]?.alwaysLoad !== false) {
         always.push(marker);
@@ -2221,16 +2226,18 @@ export function buildMcpModalView(deps: HomeTabDeps = defaultHomeTabDeps): View 
       }
     }
 
-    blocks.push({
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: t("home.status.mcp_servers_block", {
-          always: always.length > 0 ? always.join(", ") : t("common.none_paren"),
-          onDemand: onDemand.length > 0 ? onDemand.join(", ") : t("common.none_paren"),
-        }),
-      },
-    });
+    if (always.length > 0 || onDemand.length > 0) {
+      blocks.push({
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: t("home.status.mcp_servers_block", {
+            always: always.length > 0 ? always.join(", ") : t("common.none_paren"),
+            onDemand: onDemand.length > 0 ? onDemand.join(", ") : t("common.none_paren"),
+          }),
+        },
+      });
+    }
   }
 
   return wrapListModal(

@@ -217,7 +217,7 @@ function makeMockQuery(items: ReadonlyArray<MessageFixture>): Query {
     streamInput: () => Promise.resolve(),
     stopTask: () => Promise.resolve(),
     backgroundTasks: () => Promise.resolve(false),
-    close: () => {},
+    close: vi.fn<Query["close"]>(),
   };
   return Object.assign(generator, control);
 }
@@ -1173,6 +1173,203 @@ describe("clackSession", () => {
     await collectMessages(run.messages);
 
     assert.equal(mockQuery.mock.calls[0]?.[0].options?.title, "S123");
+  });
+
+  describe("holdInputUntilQueryReady", () => {
+    const flushAsync = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+    async function isPending(read: Promise<IteratorResult<SDKUserMessage>>): Promise<boolean> {
+      const pending = Symbol("pending");
+      const winner = await Promise.race([read, flushAsync().then(() => pending)]);
+      return winner === pending;
+    }
+
+    function inputIterator(callIndex: number): AsyncIterator<SDKUserMessage> {
+      const prompt = mockQuery.mock.calls[callIndex]![0].prompt;
+      if (typeof prompt === "string") return assert.fail("Expected AsyncIterable prompt");
+      return prompt[Symbol.asyncIterator]();
+    }
+
+    async function readText(read: Promise<IteratorResult<SDKUserMessage>>): Promise<string> {
+      const next = await read;
+      return firstText(next.done ? undefined : next.value);
+    }
+
+    function closeOf(callIndex: number): Query["close"] {
+      const result = mockQuery.mock.results[callIndex];
+      if (result?.type !== "return") return assert.fail("Expected a started query");
+      return result.value.close;
+    }
+
+    function deferredOnQuery() {
+      let release: () => void = () => {};
+      const onQuery = vi.fn<(query: Query) => Promise<void>>(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      return { onQuery, release: () => release() };
+    }
+
+    beforeEach(() => {
+      mockQuery.mockImplementation(() =>
+        makeMockQuery([makeInitMessage("id"), makeResultMessage("done")]),
+      );
+    });
+
+    it("pushes nothing until onQuery resolves, then the initial message once", async () => {
+      const { onQuery, release } = deferredOnQuery();
+      const run = clackSession(
+        { options: { tools: [] }, prompt: "first", onQuery, holdInputUntilQueryReady: true },
+        makeDeps(),
+      );
+
+      const drain = collectMessages(run.messages);
+      await flushAsync();
+      expect(onQuery).toHaveBeenCalledTimes(1);
+      const iterator = inputIterator(0);
+      const firstRead = iterator.next();
+      expect(await isPending(firstRead)).toBe(true);
+
+      release();
+      await drain;
+
+      expect(await readText(firstRead)).toBe("first");
+      expect(await isPending(iterator.next())).toBe(true);
+    });
+
+    it("delivers a message pushed while held after release, in order, once each", async () => {
+      const { onQuery, release } = deferredOnQuery();
+      const run = clackSession(
+        { options: { tools: [] }, prompt: "first", onQuery, holdInputUntilQueryReady: true },
+        makeDeps(),
+      );
+
+      const drain = collectMessages(run.messages);
+      await flushAsync();
+      await run.sendUpdate("second");
+      const iterator = inputIterator(0);
+      const firstRead = iterator.next();
+      expect(await isPending(firstRead)).toBe(true);
+
+      release();
+      await drain;
+
+      expect(await readText(firstRead)).toBe("first");
+      expect(await readText(iterator.next())).toBe("second");
+      expect(await isPending(iterator.next())).toBe(true);
+    });
+
+    it("replays the input once on the fresh stream when a resume's onQuery throws", async () => {
+      const onQuery = vi
+        .fn<(query: Query) => Promise<void>>()
+        .mockRejectedValueOnce(new Error("attach failed"))
+        .mockResolvedValue(undefined);
+      const run = clackSession(
+        {
+          options: { tools: [] },
+          prompt: "first",
+          resumeSessionId: "broken-session",
+          onQuery,
+          holdInputUntilQueryReady: true,
+        },
+        makeDeps(),
+      );
+
+      await collectMessages(run.messages);
+
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+      expect((await inputIterator(0).next()).done).toBe(true);
+      const iterator = inputIterator(1);
+      expect(await readText(iterator.next())).toBe("first");
+      const afterReplay = iterator.next();
+      expect(await isPending(afterReplay)).toBe(true);
+
+      await run.sendUpdate("later");
+      expect(await readText(afterReplay)).toBe("later");
+    });
+
+    it("keeps the message off a resumed query whose onQuery rejects, sending it once to a query without resume", async () => {
+      const onQuery = vi
+        .fn<(query: Query) => Promise<void>>()
+        .mockRejectedValueOnce(new Error("drop failed"))
+        .mockResolvedValue(undefined);
+      const run = clackSession(
+        {
+          options: { tools: [] },
+          prompt: "first",
+          resumeSessionId: "resumed-session",
+          onQuery,
+          holdInputUntilQueryReady: true,
+        },
+        makeDeps(),
+      );
+
+      await collectMessages(run.messages);
+
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+      expect(mockQuery.mock.calls[0]![0].options?.resume).toBe("resumed-session");
+      expect((await inputIterator(0).next()).done).toBe(true);
+      expect(mockQuery.mock.calls[1]![0].options?.resume).toBeUndefined();
+      const iterator = inputIterator(1);
+      expect(await readText(iterator.next())).toBe("first");
+      expect(await isPending(iterator.next())).toBe(true);
+      expect(closeOf(0)).toHaveBeenCalledTimes(1);
+      expect(closeOf(1)).not.toHaveBeenCalled();
+    });
+
+    it("closes a cold start's query and pushes nothing when its onQuery rejects", async () => {
+      const onQuery = vi
+        .fn<(query: Query) => Promise<void>>()
+        .mockRejectedValue(new Error("drop failed"));
+      const run = clackSession(
+        { options: { tools: [] }, prompt: "first", onQuery, holdInputUntilQueryReady: true },
+        makeDeps(),
+      );
+
+      await expect(collectMessages(run.messages)).rejects.toThrow("drop failed");
+
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(await isPending(inputIterator(0).next())).toBe(true);
+      expect(closeOf(0)).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects iterating messages when onQuery rejects on the fallback query too", async () => {
+      const onQuery = vi
+        .fn<(query: Query) => Promise<void>>()
+        .mockRejectedValue(new Error("drop failed"));
+      const run = clackSession(
+        {
+          options: { tools: [] },
+          prompt: "first",
+          resumeSessionId: "resumed-session",
+          onQuery,
+          holdInputUntilQueryReady: true,
+        },
+        makeDeps(),
+      );
+
+      await expect(collectMessages(run.messages)).rejects.toThrow("drop failed");
+      expect(onQuery).toHaveBeenCalledTimes(2);
+      expect(closeOf(0)).toHaveBeenCalledTimes(1);
+      expect(closeOf(1)).toHaveBeenCalledTimes(1);
+    });
+
+    it("makes the initial message available before onQuery settles without the param", async () => {
+      const { onQuery, release } = deferredOnQuery();
+      const run = clackSession({ options: { tools: [] }, prompt: "first", onQuery }, makeDeps());
+
+      const drain = collectMessages(run.messages);
+      await flushAsync();
+      const iterator = inputIterator(0);
+      expect(await readText(iterator.next())).toBe("first");
+
+      release();
+      await drain;
+
+      expect(await isPending(iterator.next())).toBe(true);
+    });
   });
 });
 

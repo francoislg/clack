@@ -353,6 +353,11 @@ export interface ClackSessionParams {
    */
   onQuery?: (query: Query) => void | Promise<void>;
   /**
+   * A cold start pushes no user message until `onQuery` settles. Ignored for a warm spare,
+   * whose input is always held.
+   */
+  holdInputUntilQueryReady?: boolean;
+  /**
    * Optional terminal hook — fires exactly once when the run settles or stops. The
    * active-runs registry uses this to deregister the handle.
    */
@@ -435,6 +440,7 @@ export function clackSession(
     forkSession,
     onSessionId,
     onQuery,
+    holdInputUntilQueryReady,
     onTerminal,
     onResumeFallback,
     fallbackPrompt,
@@ -451,7 +457,7 @@ export function clackSession(
   const replayBuffer: SDKUserMessage[] = [];
   let currentInputStream: PushableAsyncIterable<SDKUserMessage> = createPushableAsyncIterable();
 
-  let inputOpen = !spare;
+  let inputOpen = !spare && !holdInputUntilQueryReady;
   // A run stopped before `messages` is iterated never claims its spare, so its terminal closes it.
   let spareTaken = false;
   const fireTerminal = (): void => {
@@ -554,6 +560,20 @@ export function clackSession(
     });
   }
 
+  /** Runs `onQuery`; a rejection closes the process just started, which would otherwise outlive the run. */
+  async function prepareQuery(query: Query): Promise<void> {
+    try {
+      await onQuery?.(query);
+    } catch (error) {
+      try {
+        query.close();
+      } catch (closeError) {
+        logger.warn(`Failed to close a query: ${errorText(closeError)}`);
+      }
+      throw error;
+    }
+  }
+
   /**
    * Claim `warm` with the held input stream, attach the run's MCP servers, then release the held
    * messages. Returns the claimed Query, or undefined after closing the spare when the claim is
@@ -622,7 +642,9 @@ export function clackSession(
 
     try {
       stream = startSdkQuery(true);
-      await onQuery?.(stream);
+      await prepareQuery(stream);
+      // Only a cold start holding its input (holdInputUntilQueryReady) still has something to release.
+      if (!inputOpen) releaseHeldInput();
 
       for await (const message of stream) {
         // Detect resume-missing error reported as a yielded result message
@@ -669,6 +691,8 @@ export function clackSession(
     }
     if (!currentInputStream.ended) currentInputStream.end();
     currentInputStream = createPushableAsyncIterable();
+    // `onQuery` may have thrown while input was held; later pushes must reach this stream.
+    inputOpen = true;
     for (const [index, msg] of replayBuffer.entries()) {
       currentInputStream.push(
         index === 0 && fallbackPrompt !== undefined ? makeUserMessage(fallbackPrompt) : msg,
@@ -676,7 +700,7 @@ export function clackSession(
     }
 
     stream = startSdkQuery(false);
-    await onQuery?.(stream);
+    await prepareQuery(stream);
 
     for await (const message of stream) {
       observeTurnBoundary(message);

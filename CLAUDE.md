@@ -102,11 +102,12 @@ Details in [`docs/conversation-runtime.md`](docs/conversation-runtime.md).
 
 ### Internal MCP Tools (`src/tools/`)
 
-Full reference (per-role roster, served-schema checks, multi-message responses, loading buckets, inline budgets, plugin-turn tiers, public message search): [`docs/tools.md`](docs/tools.md). The rules to keep in mind:
+Full reference (per-role roster, served-schema checks, multi-message responses, loading buckets, inline budgets, plugin-turn tiers, MCP server minimum role, public message search): [`docs/tools.md`](docs/tools.md). The rules to keep in mind:
 
 - Claude **must** call `submit_response` to deliver an answer. Action tools (`propose_change`, `request_update`, …) stage intents that become Slack buttons; worker tools (`git_push`, `ensure_pr`, …) exist only in the Changes Workflow.
 - **Tool input schemas are checked as served.** A schema that can't convert to JSON Schema (`z.bigint`, `z.date`, `z.map`, `z.symbol`, `z.custom`, …) silently drops the tool from its server's list. `src/tools/servedToolSchemas.integration.test.ts` enforces this for every tool.
 - **Loading buckets:** every query tool is in exactly one bucket: inline (every turn its gates allow), an on-demand group (loaded by `attach_integration`, core groups in `CORE_TOOL_GROUPS`, `src/tools/coreToolGroups.ts`), or a cron-only group. A tool goes inline only when a large share of interactive turns use it; inline schemas and baseline instructions have byte budgets (`src/tools/inlineBudget.ts`).
+- **`config.mcpServers.<name>.minRole`:** below it, a turn treats the server as if it were never configured (`hiddenMcpServers`, `src/mcp.ts`), and the persisted attachment stays. It limits use, not data: earlier thread output stays readable.
 
 ### Requester access (Slack reads)
 

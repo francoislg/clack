@@ -239,6 +239,8 @@ export interface McpServerRegistryEntry {
   alwaysLoad: boolean;
   description: string;
   toolMapping?: McpToolMappingOverride;
+  /** Lowest role a turn needs to see this server; below it the server is hidden from the turn. */
+  minRole?: Exclude<UserRole, "system">;
 }
 
 export interface McpToolMappingOverride {

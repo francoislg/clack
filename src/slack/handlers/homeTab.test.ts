@@ -5,6 +5,7 @@ import type { App, ViewOutput, ViewStateValue } from "@slack/bolt";
 import type { View } from "@slack/types";
 import type { HomeTabDeps } from "./homeTab.js";
 import { registerHomeTabHandler } from "./homeTab.js";
+import type { buildMcpModalView } from "../homeTab.js";
 import { t } from "../../i18n/t.js";
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
 import {
@@ -24,6 +25,15 @@ import type { CronJob } from "../../cronJobs.js";
 import type { RoleChangeResult, UserRole } from "../../roles.js";
 import type { JsonObject } from "../../config.js";
 import type { RegisteredPreferences } from "../../plugins-sdk/sdk.js";
+
+const viewMocks = vi.hoisted(() => ({
+  buildMcpModalView: vi.fn<typeof buildMcpModalView>(),
+}));
+
+vi.mock("../homeTab.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../homeTab.js")>()),
+  buildMcpModalView: viewMocks.buildMcpModalView,
+}));
 
 // ============================================================================
 // Mock Functions
@@ -2107,6 +2117,18 @@ describe("See-… modal open handlers", () => {
     const handler = getActionHandler("home_open_investigations");
     await handler(createBlockActionArgs({ userId: "U1", triggerId: "t1", client }));
     assert.equal(client.views.open.mock.calls.length, 0);
+  });
+
+  it("home_open_mcp builds the modal for the role from getRole", async () => {
+    mockGetRole.mockResolvedValue("admin");
+    const view: View = { type: "modal", title: { type: "plain_text", text: "MCP" }, blocks: [] };
+    viewMocks.buildMcpModalView.mockReturnValue(view);
+    const client = makeClient();
+    const handler = getActionHandler("home_open_mcp");
+    await handler(createBlockActionArgs({ userId: "U1", triggerId: "t1", client }));
+    expect(mockGetRole).toHaveBeenCalledWith("U1");
+    expect(viewMocks.buildMcpModalView).toHaveBeenCalledWith("admin");
+    expect(client.views.open).toHaveBeenCalledWith({ trigger_id: "t1", view });
   });
 
   it("registers the plugins, MCP, status, and investigations open handlers", () => {
