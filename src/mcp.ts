@@ -15,6 +15,8 @@ import type { McpServerRegistry } from "./config.js";
 import { meetsMinimumRole } from "./permissions.js";
 import type { UserRole } from "./roles.js";
 import { defaultMcpCredentialGuard, type McpCredentialGuard } from "./mcpCredentialCheck.js";
+import { errorMessage } from "./errors.js";
+import { resolveSidecarPlaceholder } from "./sidecars/urls.js";
 import {
   buildGithubMcpEntry,
   DEFAULT_GITHUB_REGISTRY_ENTRY as GITHUB_DEFAULT_REGISTRY,
@@ -164,8 +166,9 @@ function resolveRemoteMcpEntry(
     assertOnlyConnectionToken(name, [remote.url, ...Object.values(remote.headers ?? {})]);
   }
   const fields = {
-    url: remote.url,
-    headers: remote.connection === undefined ? substituteEnvVars(remote.headers) : remote.headers,
+    url: remote.connection === undefined ? substituteSidecarUrls(name, remote.url) : remote.url,
+    headers:
+      remote.connection === undefined ? substituteEnvVars(name, remote.headers) : remote.headers,
   };
   const remoteConfig: ConnectionMcpServer["config"] =
     remote.type === "http" ? { type: "http", ...fields } : { type: "sse", ...fields };
@@ -236,7 +239,7 @@ function readStaticMcpConfig(deps: McpDeps): Record<string, McpServerConfig> | u
       throw new Error(`MCP '${name}' declares \`connection\` on a stdio server`);
     }
 
-    const parsed = parseStdioEntry(name, server, substituteEnvVars);
+    const parsed = parseStdioEntry(name, server, (env) => substituteEnvVars(name, env));
     const spawnSpec =
       parsed.kind === "pinned" ? parsed.entry : "command" in parsed.config ? parsed.config : {};
     const verdict = guard.check(spawnSpec);
@@ -624,7 +627,10 @@ function assertOnlyConnectionToken(name: string, values: readonly string[]): voi
  * Substitutes environment variables in config values
  * Supports ${VAR_NAME} syntax
  */
-function substituteEnvVars(env?: Record<string, string>): Record<string, string> | undefined {
+function substituteEnvVars(
+  serverName: string,
+  env?: Record<string, string>,
+): Record<string, string> | undefined {
   if (!env) return undefined;
 
   const result: Record<string, string> = {};
@@ -634,6 +640,8 @@ function substituteEnvVars(env?: Record<string, string>): Record<string, string>
       if (varName === SESSION_DOWNLOADS_PLACEHOLDER) return match;
       // Per-turn placeholder: resolved by withConnectionToken.
       if (varName === CONNECTION_TOKEN_PLACEHOLDER) return match;
+      const sidecarUrl = resolveSidecarFor(serverName, varName);
+      if (sidecarUrl !== undefined) return sidecarUrl;
       const envValue = process.env[varName];
       if (!envValue) {
         logger.warn(`Environment variable ${varName} is not set (used in MCP config)`);
@@ -642,4 +650,21 @@ function substituteEnvVars(env?: Record<string, string>): Record<string, string>
     });
   }
   return result;
+}
+
+/** Resolves `${CLACK_SIDECAR_URL_<NAME>}` in a remote server's URL; other placeholders stay literal. */
+function substituteSidecarUrls(serverName: string, url: string): string {
+  return url.replace(
+    /\$\{(\w+)\}/g,
+    (match, varName: string) => resolveSidecarFor(serverName, varName) ?? match,
+  );
+}
+
+/** `resolveSidecarPlaceholder`, with a failure naming the mcp.json server that used the placeholder. */
+function resolveSidecarFor(serverName: string, varName: string): string | undefined {
+  try {
+    return resolveSidecarPlaceholder(varName);
+  } catch (error) {
+    throw new Error(`MCP '${serverName}': ${errorMessage(error)}`, { cause: error });
+  }
 }

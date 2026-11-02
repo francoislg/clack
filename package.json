@@ -26,6 +26,7 @@
     "ask": "npx tsx scripts/askClaude.ts",
     "manifest": "npx tsx scripts/generate-manifest.ts",
     "import-graph": "npx tsx scripts/importGraph.ts",
+    "sidecars": "npx tsx scripts/sidecars/local.ts",
     "docker-setup": "bash scripts/docker-setup.sh",
     "deploy:gce": "bash scripts/gce-deploy.sh",
     "lint": "oxlint --deny-warnings src/ scripts/ fixtures/ vitest.config.ts",

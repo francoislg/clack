@@ -36,6 +36,9 @@ data/auth/*
 # Credentials directory (CLACK_SECURE_DIR, default ./secure)
 secure/
 
+# Sidecar credentials (CLACK_SIDECAR_SECRETS_DIR, default ./secure-sidecars)
+secure-sidecars/
+
 # Generated files
 slack-app-manifest.json
 

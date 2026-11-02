@@ -64,6 +64,25 @@ echo ""
 
 require_settings
 require_secure_settings
+
+# Runs scripts/sidecars/vm.ts <networks|check|apply> against the VM.
+sidecar_vm() {
+    (cd "$PROJECT_DIR" && GCE_INSTANCE="$INSTANCE_NAME" GCE_ZONE="$ZONE" GCE_DATA_MOUNT="$DATA_MOUNT_POINT" \
+        GCE_PROJECT="$PROJECT_ID" SIDECAR_IMAGE_BASE="${AR_REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}" \
+        BUILD_DIR="${BUILD_DIR:-}" GCE_SIDECAR_SECRETS_HOST_DIR="$SIDECAR_SECRETS_HOST_DIR" \
+        GCE_SECURE_HOST_DIR="$SECURE_HOST_DIR" CONTAINER_UID_GID="$CONTAINER_UID_GID" \
+        SIDECAR_PROXY_MEM_MB="$SIDECAR_PROXY_MEM_MB" npx tsx scripts/sidecars/vm.ts "$@")
+}
+SIDECAR_NETWORKS=$(sidecar_vm networks)
+SIDECAR_COUNT=$(printf '%s\n' "$SIDECAR_NETWORKS" | grep -c . || true)
+require_sidecar_settings "$SIDECAR_COUNT"
+# One connect line per sidecar network, run in Phase 2 before the clack container starts.
+SIDECAR_CONNECT_CMDS=""
+while IFS= read -r net; do
+    [ -n "$net" ] || continue
+    SIDECAR_CONNECT_CMDS+="docker network connect '$net' clack || CONNECT_FAILED=\"\$CONNECT_FAILED $net\""$'\n'
+done <<< "$SIDECAR_NETWORKS"
+
 if [ "$PROVISION" = true ]; then
     source "$SCRIPT_DIR/lib/gce-provision.sh"
     provision_infra
@@ -71,6 +90,12 @@ if [ "$PROVISION" = true ]; then
     seed_secure_dir_if_empty
 else
     require_instance
+fi
+
+# The VM's data/sidecars.json must match the local one before anything is built.
+if ! sidecar_vm check; then
+    echo -e "${RED}✗ The VM's data/sidecars.json differs from the local one (or the check failed). Sync it with scripts/gce-push.sh first.${NC}"
+    exit 1
 fi
 
 # Service account gate: the VM must not run as the default compute service account.
@@ -596,6 +621,17 @@ rm -f "$STARTUP_SCRIPT"
 echo ""
 
 # ============================================
+# Phase 1.6: Sidecars (old container keeps running)
+# ============================================
+# Runs with no sidecar listed too: apply removes stale managed sidecars.
+echo -e "${YELLOW}Applying sidecars...${NC}"
+if ! sidecar_vm apply; then
+    echo -e "${RED}✗ Sidecar apply failed; the old container keeps running.${NC}"
+    exit 1
+fi
+echo ""
+
+# ============================================
 # Phase 2: Swap container (downtime starts here)
 # ============================================
 echo -e "${YELLOW}Stopping old container and starting new one...${NC}"
@@ -606,6 +642,7 @@ if [ "$TESTER_ENABLED" = "true" ]; then
     SERVICES_BUDGET_MB=$(read_tester_services_budget)
     SIDECAR_RESERVE_MB=$((SIDECAR_MEM_MB + LAUNCHER_MEM_MB + SERVICES_BUDGET_MB))
 fi
+SIDECAR_RESERVE_MB=$((SIDECAR_RESERVE_MB + SIDECAR_COUNT * SIDECAR_PROXY_MEM_MB))
 
 DOWNTIME_START=$(date +%s)
 echo -e "${YELLOW}Draining old container in-process (docker stop -t ${DRAIN_MAX_WAIT}s)...${NC}"
@@ -630,7 +667,7 @@ gce_ssh --command="
     if sudo test -f '$SECURE_HOST_DIR/auth/secrets-key'; then
         KEY_FILE_ARG=\"-e CLACK_SECRETS_KEY_FILE=$SECURE_CONTAINER_DIR/auth/secrets-key\"
     fi
-    sudo docker run -d \\
+    sudo docker create \\
         --name clack \\
         --restart unless-stopped \\
         --memory \${CLACK_MEM_MB}m \\
@@ -641,11 +678,20 @@ gce_ssh --command="
         --ulimit core=0 \\
         --env-file '$SECURE_HOST_DIR/auth/.env' \\
         -e CLACK_SECURE_DIR='$SECURE_CONTAINER_DIR' \\
+        -e CLACK_SIDECAR_NETWORK=container \\
         \$KEY_FILE_ARG \\
         -p 127.0.0.1:${STATUS_PORT}:${STATUS_PORT} \\
         -v $DATA_MOUNT_POINT/data:$CONTAINER_DATA_DIR \\
         -v '$SECURE_HOST_DIR:$SECURE_CONTAINER_DIR' \\
         $IMAGE_NAME
+    # A failed connect still starts clack, so prod stays up; the deploy then fails naming it.
+    CONNECT_FAILED=
+    $SIDECAR_CONNECT_CMDS
+    docker start clack
+    if [ -n \"\$CONNECT_FAILED\" ]; then
+        echo \"✗ clack started without sidecar network(s):\$CONNECT_FAILED\" >&2
+        exit 1
+    fi
 
     # The pre-pull prune runs while the OLD image is still tagged and in use, so
     # the replaced image survives as ~1.5 GB of dangling garbage until the NEXT

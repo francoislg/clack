@@ -41,7 +41,7 @@ import {
 import { isWorkerBashGuard } from "../changes/workerBashGuard.js";
 import { logger } from "../logger.js";
 import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
-import { getSecureDirSync } from "../secureDir.js";
+import { getSecureDirSync, getSidecarSecretsDir } from "../secureDir.js";
 import { withTimeout } from "../errors.js";
 import { getClaudeConfigDir, getDataDir } from "../config.js";
 import { isResumeMissingError } from "./messageParser.js";
@@ -115,7 +115,7 @@ function withAgentSandbox(
 ): Required<Pick<Options, "hooks" | "env">> {
   assertSandboxedTools(options);
   const guard = createCredentialGuard({
-    protectedRoots: [getSecureDirSync(), getClaudeConfigDir()],
+    protectedRoots: [getSecureDirSync(), getSidecarSecretsDir(), getClaudeConfigDir()],
     dataDir: getDataDir(),
     access,
   });

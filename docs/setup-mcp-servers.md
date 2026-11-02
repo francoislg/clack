@@ -64,6 +64,13 @@ Still works. At boot, Clack logs once per server: `MCP '<name>' uses npx — con
 
 No install path. Pass through to the SDK unchanged.
 
+## Placeholders
+
+`${NAME}` in a value resolves from Clack's environment at load. Two names are Clack's own:
+
+- `${CLACK_SESSION_DOWNLOADS_DIR}` (stdio `env`, http/sse `headers`) — the session's downloads folder, `data/downloads/<sessionId>/` (`data/downloads/_system/` at boot).
+- `${CLACK_SIDECAR_URL_<NAME>}` (stdio `env`, http/sse `url` and `headers`) — the base URL of the sidecar `<name>` from `data/sidecars.json`, upper-cased with hyphens as underscores (`metabase-iap` → `CLACK_SIDECAR_URL_METABASE_IAP`). In the app container it is the sidecar's token alias, `http://sc-<name>-<token>:<port>`; on the host, `http://127.0.0.1:<port>`. The token is redacted from logs. An unknown name fails boot. See [`docs/sidecars.md`](sidecars.md).
+
 ## Validation
 
 If `package` is set without `version` (or vice versa), boot fails fast with a clear error identifying the entry. A partial pin is a config error, not a fallback.

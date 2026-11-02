@@ -4,6 +4,7 @@ import {
   getPluginSecretsDir,
   getSecretsDir,
   getSecureDir,
+  getSidecarSecretsDir,
   initSecureDir,
   isPlainPluginName,
   resolveSecureDir,
@@ -118,6 +119,18 @@ describe("getPluginSecretsDir", () => {
       expect(fs.mkdir).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("getSidecarSecretsDir", () => {
+  it("defaults to <cwd>/secure-sidecars", () => {
+    expect(getSidecarSecretsDir(deps)).toBe("/app/secure-sidecars");
+  });
+
+  it("resolves CLACK_SIDECAR_SECRETS_DIR against the cwd", () => {
+    expect(getSidecarSecretsDir({ env: { CLACK_SIDECAR_SECRETS_DIR: "../sc" }, cwd: CWD })).toBe(
+      "/sc",
+    );
+  });
 });
 
 describe("isPlainPluginName", () => {

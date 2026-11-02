@@ -17,6 +17,19 @@ COPY src/ ./src/
 COPY tsconfig.json tsconfig.build.json ./
 RUN npm run build
 
+# Built-in sidecar proxy (data/sidecars.json kinds googleIap and header): the proxy, the
+# shared entry schema and zod, nothing else from the app.
+FROM node:22-alpine AS sidecar-proxy
+WORKDIR /app
+COPY --from=builder /app/dist/sidecarProxy ./dist/sidecarProxy
+COPY --from=builder /app/dist/sidecars/schema.js ./dist/sidecars/schema.js
+COPY --from=builder /app/node_modules/zod ./node_modules/zod
+COPY --from=builder /app/package.json ./package.json
+USER node
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:'+JSON.parse(require('fs').readFileSync('/run/clack/entry.json','utf8')).entry.port+'/__healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+CMD ["node", "dist/sidecarProxy/main.js"]
+
 # Production stage — bases on the pinned tools image (system deps + corepack +
 # github-mcp-server live there; see Dockerfile.tools). TOOLS_IMAGE is supplied by
 # the deploy as the AR-qualified ref; it defaults to a bare tag for local builds.

@@ -151,5 +151,15 @@ export function getAuthDirSync(): string {
   return join(getSecureDirSync(), "auth");
 }
 
+/**
+ * The sidecar secrets directory: `CLACK_SIDECAR_SECRETS_DIR` (default `<cwd>/secure-sidecars`).
+ * Only sidecars mount it; on the host, agent file tools must not open it.
+ */
+export function getSidecarSecretsDir(
+  deps: Pick<SecureDirDeps, "env" | "cwd"> = defaultSecureDirDeps(),
+): string {
+  return resolve(deps.cwd, deps.env.CLACK_SIDECAR_SECRETS_DIR || "secure-sidecars");
+}
+
 /** github.json fields read by the GitHub loader and the credential relocation; unknown keys are kept. */
 export const githubCredentialsZod = z.looseObject({ privateKeyPath: z.string().optional() });

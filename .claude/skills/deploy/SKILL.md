@@ -57,7 +57,7 @@ Monitor(
   description: "deploy progress",
   timeout_ms: 2400000,    # 40 min — above the 15-min idle-wait cap + 5-min drain + 5-min readiness wait
   persistent: false,
-  command: "tail -f <OUTPUT_FILE> | grep -E --line-buffered \"✓|✗|ERROR|error:|failed|denied|no space|Artifact Registry|Pre-pulling|go idle|Clack is idle|[Ii]dle wait|falling through|Draining old container|Stopping old|Waiting for|Bot is ready|downtime|Step [0-9]+/[0-9]+ : FROM|Successfully built|Successfully tagged|^DONE|New image pulled|Total reclaimed|overlay detected|Deploying commit|Refusing|Could not reach|sidecar|Docker proxy\""
+  command: "tail -f <OUTPUT_FILE> | grep -E --line-buffered \"✓|✗|ERROR|error:|failed|denied|no space|Artifact Registry|Pre-pulling|go idle|Clack is idle|[Ii]dle wait|falling through|Draining old container|Stopping old|Waiting for|Bot is ready|downtime|Step [0-9]+/[0-9]+ : FROM|Successfully built|Successfully tagged|^DONE|New image pulled|Total reclaimed|overlay detected|Deploying commit|Refusing|Could not reach|[Ss]idecar|not healthy|Docker proxy\""
 )
 ```
 
@@ -88,8 +88,11 @@ One sentence per event, matching the marker:
 | `Skipping idle wait` | `Idle wait skipped.` |
 | `Deploying commit` | `Building <short sha>.` |
 | `Refusing` | Forward the refusal verbatim and stop. |
+| `Applying sidecars` | `Applying sidecars (bot still up).` |
+| `sidecar(s) running` | `<n> sidecar(s) healthy.` |
 | `sidecar unchanged` | `Sidecar left running.` |
 | `sidecar (re)created` | `Sidecar recreated.` |
+| `Sidecar apply failed` / `is not healthy` | Forward the line verbatim and stop; the old container keeps running. |
 | `Docker proxy unchanged` | `Proxy left running.` |
 | `Docker proxy (re)created` | `Proxy recreated.` |
 | `Could not reach the VM` | Forward the line verbatim and stop. |

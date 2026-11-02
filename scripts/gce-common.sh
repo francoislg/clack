@@ -146,6 +146,11 @@ REMOTE_DATA_DIR="$DATA_MOUNT_POINT/data"
 # come from data/gce.env; require_secure_settings checks them.
 SECURE_HOST_DIR="${GCE_SECURE_HOST_DIR:-}"
 SECURE_CONTAINER_DIR="${GCE_SECURE_CONTAINER_DIR:-}"
+# Sidecar secrets directory on the VM: mounted only into the sidecars listed in
+# data/sidecars.json, never into the app container. require_sidecar_settings checks it.
+SIDECAR_SECRETS_HOST_DIR="${GCE_SIDECAR_SECRETS_HOST_DIR:-}"
+# Memory cap (MB) per built-in sidecar, reserved out of the clack container's cap.
+SIDECAR_PROXY_MEM_MB="${SIDECAR_PROXY_MEM_MB:-128}"
 CONTAINER_DATA_DIR="/app/data"
 CONTAINER_UID_GID="1001:1001"
 
@@ -204,6 +209,30 @@ require_secure_settings() {
         exit 1
     fi
     require_secure_outside_data "$SECURE_CONTAINER_DIR" "$CONTAINER_DATA_DIR" GCE_SECURE_CONTAINER_DIR
+}
+
+# Stops unless the sidecar secrets directory is set, absolute, and neither equal to,
+# inside, nor containing the data directory or the credentials directory. Passes
+# when no sidecar is listed.
+#   require_sidecar_settings <number of listed sidecars>
+require_sidecar_settings() {
+    [ "$1" -gt 0 ] || return 0
+    if [ -z "$SIDECAR_SECRETS_HOST_DIR" ]; then
+        echo -e "${RED}✗ data/sidecars.json lists sidecars but GCE_SIDECAR_SECRETS_HOST_DIR is not set. Set it in data/gce.env (see data/gce.env.example).${NC}"
+        exit 1
+    fi
+    case "$SIDECAR_SECRETS_HOST_DIR" in
+        /*) ;;
+        *) echo -e "${RED}✗ GCE_SIDECAR_SECRETS_HOST_DIR must be an absolute path on the VM.${NC}"; exit 1 ;;
+    esac
+    if path_within "$SIDECAR_SECRETS_HOST_DIR" "$REMOTE_DATA_DIR" || path_within "$REMOTE_DATA_DIR" "$SIDECAR_SECRETS_HOST_DIR"; then
+        echo -e "${RED}✗ GCE_SIDECAR_SECRETS_HOST_DIR ($SIDECAR_SECRETS_HOST_DIR) must not equal, lie inside, or contain the data directory ($REMOTE_DATA_DIR).${NC}"
+        exit 1
+    fi
+    if path_within "$SIDECAR_SECRETS_HOST_DIR" "$SECURE_HOST_DIR" || path_within "$SECURE_HOST_DIR" "$SIDECAR_SECRETS_HOST_DIR"; then
+        echo -e "${RED}✗ GCE_SIDECAR_SECRETS_HOST_DIR ($SIDECAR_SECRETS_HOST_DIR) must not equal, lie inside, or contain the credentials directory GCE_SECURE_HOST_DIR ($SECURE_HOST_DIR).${NC}"
+        exit 1
+    fi
 }
 
 require_instance() {

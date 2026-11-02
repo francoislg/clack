@@ -29,13 +29,69 @@ describe("deploy hardening", () => {
   it("runs the clack container hardened, with the secrets key file", () => {
     const phase2 = between(deploy, "# Phase 2: Swap container", "# Phase 2.5");
     const sshBlock = between(phase2, 'gce_ssh --command="', '\n"\n');
-    const run = between(sshBlock, "sudo docker run -d", "$IMAGE_NAME");
+    const run = between(sshBlock, "sudo docker create", "$IMAGE_NAME");
     expect(run).toContain("--cap-drop=ALL");
     expect(run).toContain("--security-opt no-new-privileges");
     expect(run).toContain("--pids-limit 4096");
     expect(run).toContain("--ulimit core=0");
     expect(run).toContain("\\$KEY_FILE_ARG");
+    expect(run).toContain("-e CLACK_SIDECAR_NETWORK=container");
     expect(sshBlock).toContain("CLACK_SECRETS_KEY_FILE=");
+  });
+
+  it("connects the sidecar networks before starting the clack container", () => {
+    const phase2 = between(deploy, "# Phase 2: Swap container", "# Phase 2.5");
+    const sshBlock = between(phase2, 'gce_ssh --command="', '\n"\n');
+    const afterImage = sshBlock.slice(sshBlock.indexOf("$IMAGE_NAME\n"));
+    const connect = afterImage.indexOf("$SIDECAR_CONNECT_CMDS");
+    expect(connect).toBeGreaterThan(-1);
+    expect(afterImage.indexOf("docker start clack")).toBeGreaterThan(connect);
+    expect(sshBlock).not.toContain("docker run -d");
+  });
+
+  it("starts the clack container even when a sidecar network connect fails", () => {
+    expect(deploy).toContain(
+      `SIDECAR_CONNECT_CMDS+="docker network connect '$net' clack || CONNECT_FAILED=`,
+    );
+    const phase2 = between(deploy, "# Phase 2: Swap container", "# Phase 2.5");
+    const afterStart = phase2.slice(phase2.indexOf("docker start clack"));
+    expect(afterStart.indexOf('if [ -n \\"\\$CONNECT_FAILED\\" ]')).toBeGreaterThan(0);
+  });
+
+  it("applies the sidecars between the idle wait and the swap", () => {
+    const phase15 = deploy.indexOf("# Phase 1.5");
+    const phase16 = deploy.indexOf("# Phase 1.6");
+    const phase2 = deploy.indexOf("# Phase 2: Swap container");
+    expect(phase15).toBeGreaterThan(-1);
+    expect(phase16).toBeGreaterThan(phase15);
+    expect(phase2).toBeGreaterThan(phase16);
+    const apply = between(deploy, "# Phase 1.6", "# Phase 2: Swap container");
+    const failure = between(apply, "if ! sidecar_vm apply; then", "\nfi\n");
+    expect(failure).toContain("exit 1");
+  });
+
+  it("checks the VM's sidecars before the first build", () => {
+    const check = deploy.indexOf("sidecar_vm check");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(deploy.indexOf("gcloud builds submit"));
+    expect(between(deploy, "if ! sidecar_vm check; then", "\nfi\n")).toContain("exit 1");
+  });
+
+  it("reserves memory for each listed sidecar", () => {
+    expect(deploy).toContain(
+      "SIDECAR_RESERVE_MB=$((SIDECAR_RESERVE_MB + SIDECAR_COUNT * SIDECAR_PROXY_MEM_MB))",
+    );
+  });
+
+  it("checks the sidecar secrets directory against the data and credentials dirs", () => {
+    const fn = between(common, "require_sidecar_settings() {", "\n}\n");
+    expect(fn).toContain("GCE_SIDECAR_SECRETS_HOST_DIR");
+    expect(fn).toContain('case "$SIDECAR_SECRETS_HOST_DIR" in\n        /*) ;;');
+    expect(fn).toContain('path_within "$SIDECAR_SECRETS_HOST_DIR" "$REMOTE_DATA_DIR"');
+    expect(fn).toContain('path_within "$REMOTE_DATA_DIR" "$SIDECAR_SECRETS_HOST_DIR"');
+    expect(fn).toContain('path_within "$SIDECAR_SECRETS_HOST_DIR" "$SECURE_HOST_DIR"');
+    expect(fn).toContain('path_within "$SECURE_HOST_DIR" "$SIDECAR_SECRETS_HOST_DIR"');
+    expect(deploy).toContain('require_sidecar_settings "$SIDECAR_COUNT"');
   });
 
   it("checks the secrets key move in Phase 1 and applies it in Phase 2", () => {

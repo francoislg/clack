@@ -17,7 +17,7 @@ import {
   type DataAccess,
 } from "../agentSandbox/credentialGuard.js";
 import { buildWorkerBashGuardHook } from "../changes/workerBashGuard.js";
-import { getSecureDirSync } from "../secureDir.js";
+import { getSecureDirSync, getSidecarSecretsDir } from "../secureDir.js";
 import { getClaudeConfigDir, getDataDir } from "../config.js";
 import {
   buildSpareOptions,
@@ -32,7 +32,7 @@ import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
 import { logger } from "../logger.js";
 import { createWarmSpareMock } from "./testWarmSpare.js";
 
-vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn() }));
+vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn(), getSidecarSecretsDir: vi.fn() }));
 vi.mock(import("../config.js"), async (importOriginal) => ({
   ...(await importOriginal()),
   getClaudeConfigDir: vi.fn(),
@@ -267,6 +267,7 @@ function guardAccess(n = 0): DataAccess | undefined {
 
 beforeEach(() => {
   vi.mocked(getSecureDirSync).mockReturnValue("/secure");
+  vi.mocked(getSidecarSecretsDir).mockReturnValue("/sidecar-secrets");
   vi.mocked(getClaudeConfigDir).mockReturnValue("/home/.claude");
   vi.mocked(getDataDir).mockReturnValue("/data");
   vi.mocked(defaultDataAccess).mockReturnValue(DEFAULT_ACCESS);
@@ -288,7 +289,7 @@ describe("agent sandbox", () => {
     clackQuery({ options: { tools: [] }, prompt: "test" }, makeDeps());
 
     expect(createCredentialGuard).toHaveBeenCalledWith({
-      protectedRoots: ["/secure", "/home/.claude"],
+      protectedRoots: ["/secure", "/sidecar-secrets", "/home/.claude"],
       dataDir: "/data",
       access: expect.any(Function),
     });
