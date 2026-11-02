@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SERVICE_NAME_PATTERN, SERVICE_NETWORK } from "./namespace.js";
+import { LAUNCHER_CONTAINER_NAME, SERVICE_NAME_PATTERN, SERVICE_NETWORK } from "./namespace.js";
 
 export type LauncherRoute =
   | { kind: "ping" }
@@ -29,6 +29,19 @@ function splitPath(rawPath: string): { path: string; query: string } {
   return { path: path.replace(API_VERSION_PREFIX, ""), query };
 }
 
+/** A tester service container: inside the `clack-svc-` namespace and not the launcher itself. */
+function isServiceContainerName(name: string): boolean {
+  return SERVICE_NAME_PATTERN.test(name) && name !== LAUNCHER_CONTAINER_NAME;
+}
+
+function outsideNamespace(name: string): Classification {
+  return refuse(
+    name === LAUNCHER_CONTAINER_NAME
+      ? `Container '${name}' is the service launcher itself`
+      : `Container '${name}' is outside the clack-svc- namespace`,
+  );
+}
+
 function safeDecode(value: string): string | null {
   try {
     return decodeURIComponent(value);
@@ -55,9 +68,7 @@ function classifyImage(
 }
 
 function classifyContainerAction(method: string, name: string, action: string): Classification {
-  if (!SERVICE_NAME_PATTERN.test(name)) {
-    return refuse(`Container '${name}' is outside the clack-svc- namespace`);
-  }
+  if (!isServiceContainerName(name)) return outsideNamespace(name);
   if (method === "POST" && action === "start") {
     return { ok: true, route: { kind: "containerStart", name } };
   }
@@ -106,9 +117,7 @@ export function classifyRequest(
     const extra = onlyParams(params, ["name"]);
     if (extra) return refuse(`Query parameter '${extra}' is not allowed on container create`);
     const name = params.get("name") ?? "";
-    if (!SERVICE_NAME_PATTERN.test(name)) {
-      return refuse(`Container name '${name}' is outside the clack-svc- namespace`);
-    }
+    if (!isServiceContainerName(name)) return outsideNamespace(name);
     return { ok: true, route: { kind: "containerCreate", name } };
   }
 
@@ -120,9 +129,7 @@ export function classifyRequest(
   const containerRemove = /^\/containers\/([^/]+)$/.exec(path);
   if (containerRemove && method === "DELETE") {
     const name = containerRemove[1];
-    if (!SERVICE_NAME_PATTERN.test(name)) {
-      return refuse(`Container '${name}' is outside the clack-svc- namespace`);
-    }
+    if (!isServiceContainerName(name)) return outsideNamespace(name);
     return { ok: true, route: { kind: "containerRemove", name, query } };
   }
 
@@ -198,7 +205,7 @@ export function serviceNamesOf(entry: unknown): string[] {
   if (!parsed.success) return [];
   return (parsed.data.Names ?? [])
     .map((name) => name.replace(/^\//, ""))
-    .filter((name) => SERVICE_NAME_PATTERN.test(name));
+    .filter(isServiceContainerName);
 }
 
 export function filterContainerList(payload: unknown): unknown[] {

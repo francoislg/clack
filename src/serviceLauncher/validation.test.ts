@@ -96,6 +96,19 @@ describe("classifyRequest", () => {
     const result = classifyRequest(method, path, ALLOWLIST);
     expect(result.ok).toBe(false);
   });
+
+  it.each([
+    ["DELETE", "/containers/clack-svc-launcher?force=1"],
+    ["POST", "/containers/clack-svc-launcher/stop"],
+    ["POST", "/containers/clack-svc-launcher/start"],
+    ["GET", "/containers/clack-svc-launcher/json"],
+    ["POST", "/containers/create?name=clack-svc-launcher"],
+  ])("refuses %s %s on the launcher itself", (method, path) => {
+    expect(classifyRequest(method, path, ALLOWLIST)).toEqual({
+      ok: false,
+      reason: "Container 'clack-svc-launcher' is the service launcher itself",
+    });
+  });
 });
 
 function hostConfig(extra: TestHostConfig = {}): TestHostConfig {
@@ -214,6 +227,7 @@ describe("filterContainerList", () => {
       { Names: ["/clack"] },
       { Names: ["/clack-playwright"] },
       { Names: ["/clack-svc-web-db"] },
+      { Names: ["/clack-svc-launcher"] },
       { Names: ["/clack-svc-"] },
       { Id: "no-names" },
     ];
