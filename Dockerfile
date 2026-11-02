@@ -24,12 +24,24 @@ FROM ${TOOLS_IMAGE}
 
 WORKDIR /app
 
-# Copy package files and install production dependencies only
-COPY package*.json ./
-RUN npm ci --omit=dev
+# Create the non-root user first so every later layer is written with its final owner: a
+# recursive chown after the fact would store a second copy of each file it touches.
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S clack -u 1001 -G nodejs && \
+    chown clack:nodejs /app
+
+USER clack
+
+# Install production dependencies only. The npm cache stays out of the layer, and so does the
+# glibc build of the Claude Code binary: on Alpine the SDK runs the musl build.
+COPY --chown=clack:nodejs package*.json ./
+RUN npm ci --omit=dev --cache /tmp/npm-cache && \
+    rm -rf /tmp/npm-cache \
+        node_modules/@anthropic-ai/claude-agent-sdk-linux-x64 \
+        node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64
 
 # Copy built application from builder stage
-COPY --from=builder /app/dist ./dist
+COPY --chown=clack:nodejs --from=builder /app/dist ./dist
 
 # Commit this image was built from (set by scripts/gce-deploy.sh); the deploy
 # compares it with HEAD before replacing a running container.
@@ -37,27 +49,19 @@ ARG BUILD_SHA=unknown
 LABEL clack.build-sha=$BUILD_SHA
 
 # Copy example configs for reference
-COPY data/config.example.json ./data/
-COPY data/mcp.example.json ./data/
-COPY examples/auth/slack.example.json ./examples/auth/
-COPY examples/auth/.env.example ./examples/auth/
-COPY examples/auth/github.example.json ./examples/auth/
+COPY --chown=clack:nodejs data/config.example.json ./data/
+COPY --chown=clack:nodejs data/mcp.example.json ./data/
+COPY --chown=clack:nodejs examples/auth/slack.example.json ./examples/auth/
+COPY --chown=clack:nodejs examples/auth/.env.example ./examples/auth/
+COPY --chown=clack:nodejs examples/auth/github.example.json ./examples/auth/
 
 # Copy default configuration (instruction templates)
-COPY data/default_configuration/ ./data/default_configuration/
+COPY --chown=clack:nodejs data/default_configuration/ ./data/default_configuration/
 
 # Create data directories and the credentials directory (mounted separately from
 # /app/data at CLACK_SECURE_DIR)
-RUN mkdir -p data/repositories data/sessions data/configuration secure
-
-# Create non-root user and set permissions
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S clack -u 1001 -G nodejs && \
-    chown -R clack:nodejs /app && \
-    chmod 700 /app/secure
-
-# Switch to non-root user
-USER clack
+RUN mkdir -p data/repositories data/sessions data/configuration secure && \
+    chmod 700 secure
 
 # Set HOME for Claude Code
 ENV HOME=/home/clack
