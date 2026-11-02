@@ -1,6 +1,9 @@
-import { describe, it } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
-import { stopThread, type StopPipelineDeps } from "./stopPipeline.js";
+import { stopThread, stopThreadAndAcknowledge, type StopPipelineDeps } from "./stopPipeline.js";
+import { createSlackClientMock } from "./testSlackClient.js";
+import { logger } from "../logger.js";
+import { t } from "../i18n/t.js";
 import type { ActiveChangeState } from "../changes/activeState.js";
 import type { EphemeralRule } from "../ephemeralRules.js";
 import type { SessionContext } from "../sessions.js";
@@ -288,5 +291,121 @@ describe("stopThread", () => {
     };
     await stopThread("C1", "t-1", "U1", "stop reaction", makeDeps(setup));
     assert.deepEqual(setup.deletedEphemeralChannels, []);
+  });
+});
+
+describe("stopThreadAndAcknowledge", () => {
+  it("posts an ephemeral nothing-running notice when nothing was stopped", async () => {
+    const client = createSlackClientMock();
+    const setup: FakeSetup = {
+      queryHandle: null,
+      session: null,
+      activeChange: null,
+      disengagedSessionIds: [],
+    };
+    const result = await stopThreadAndAcknowledge(
+      client,
+      "C1",
+      "t-1",
+      "U-sender",
+      "test",
+      makeDeps(setup),
+    );
+    expect(result.queryAborted).toBe(0);
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C1",
+      user: "U-sender",
+      thread_ts: "t-1",
+      text: t("stop.nothing_running"),
+    });
+  });
+
+  it("posts no notice when a query run was aborted", async () => {
+    const client = createSlackClientMock();
+    const setup: FakeSetup = {
+      queryHandle: makeFakeRunHandle(),
+      session: null,
+      activeChange: null,
+      disengagedSessionIds: [],
+    };
+    const result = await stopThreadAndAcknowledge(
+      client,
+      "C1",
+      "t-1",
+      "U1",
+      "test",
+      makeDeps(setup),
+    );
+    expect(result.queryAborted).toBe(1);
+    expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("posts no notice when a worker run was aborted", async () => {
+    const client = createSlackClientMock();
+    const setup: FakeSetup = {
+      queryHandle: null,
+      session: { sessionId: "s-1", attentionLevel: "medium" },
+      activeChange: { status: "executing" as ChangeStatus, handle: makeFakeRunHandle() },
+      disengagedSessionIds: [],
+    };
+    const result = await stopThreadAndAcknowledge(
+      client,
+      "C1",
+      "t-1",
+      "U1",
+      "test",
+      makeDeps(setup),
+    );
+    expect(result.workerAborted).toBe(true);
+    expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("posts no notice when a queued change was cancelled", async () => {
+    const client = createSlackClientMock();
+    const setup: FakeSetup = {
+      queryHandle: null,
+      session: { sessionId: "s-queued", attentionLevel: "medium" },
+      activeChange: { status: "executing" as ChangeStatus, handle: undefined },
+      disengagedSessionIds: [],
+      queuedSessionId: "s-queued",
+    };
+    const result = await stopThreadAndAcknowledge(
+      client,
+      "C1",
+      "t-1",
+      "U1",
+      "test",
+      makeDeps(setup),
+    );
+    expect(result.queuedCancelled).toBe(true);
+    expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed notice and still resolves with the stop result", async () => {
+    const client = createSlackClientMock();
+    const failure = new Error("channel_not_found");
+    client.chat.postEphemeral.mockRejectedValue(failure);
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const setup: FakeSetup = {
+      queryHandle: null,
+      session: null,
+      activeChange: null,
+      disengagedSessionIds: [],
+    };
+    const result = await stopThreadAndAcknowledge(
+      client,
+      "C1",
+      "t-1",
+      "U1",
+      "test",
+      makeDeps(setup),
+    );
+    expect(result).toEqual({
+      queryAborted: 0,
+      workerAborted: false,
+      queuedCancelled: false,
+      sessionDisengaged: false,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("C1"), failure);
   });
 });

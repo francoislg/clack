@@ -121,9 +121,112 @@ describe("restoreWorkerSessions", () => {
       setActiveChange: mockSetActiveChange,
     });
 
-    await restoreWorkerSessions(deps);
+    const interrupted = await restoreWorkerSessions(deps);
 
     assert.equal(mockSetActiveChange.mock.calls.length, 0);
+    assert.deepEqual(interrupted, []);
+  });
+
+  // ==========================================================================
+  // Interrupted threads
+  // ==========================================================================
+
+  describe("interrupted threads", () => {
+    it("returns the thread of a mid-execution session without PR", async () => {
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({
+            status: "executing",
+            prUrl: null,
+            channel: "C-INT",
+            threadTs: "170.int",
+          }),
+        ]),
+      });
+
+      const interrupted = await restoreWorkerSessions(deps);
+
+      assert.deepEqual(interrupted, [{ channel: "C-INT", threadTs: "170.int" }]);
+    });
+
+    it("returns every interrupted thread of one restore pass", async () => {
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({
+            sessionId: "a",
+            status: "executing",
+            prUrl: null,
+            channel: "C-A",
+            threadTs: "170.a",
+          }),
+          makePersistedState({
+            sessionId: "b",
+            status: "planning",
+            prUrl: null,
+            channel: "C-B",
+            threadTs: "170.b",
+          }),
+        ]),
+      });
+
+      const interrupted = await restoreWorkerSessions(deps);
+
+      assert.deepEqual(
+        [...interrupted].sort((x, y) => x.channel.localeCompare(y.channel)),
+        [
+          { channel: "C-A", threadTs: "170.a" },
+          { channel: "C-B", threadTs: "170.b" },
+        ],
+      );
+    });
+
+    it("does not return an already-failed session", async () => {
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({ status: "failed", prUrl: null }),
+        ]),
+      });
+
+      const interrupted = await restoreWorkerSessions(deps);
+
+      assert.deepEqual(interrupted, []);
+    });
+
+    it("does not return a mid-execution session missing channel or threadTs", async () => {
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({
+            sessionId: "no-chan",
+            status: "executing",
+            prUrl: null,
+            channel: "",
+          }),
+          makePersistedState({
+            sessionId: "no-thread",
+            status: "executing",
+            prUrl: null,
+            threadTs: null,
+          }),
+        ]),
+      });
+
+      const interrupted = await restoreWorkerSessions(deps);
+
+      assert.deepEqual(interrupted, []);
+    });
+
+    it("does not return a restorable session", async () => {
+      const mockSetActiveChange = vi.fn<typeof setActiveChange>();
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [makePersistedState({ status: "pr_created" })]),
+        setActiveChange: mockSetActiveChange,
+      });
+
+      const interrupted = await restoreWorkerSessions(deps);
+
+      assert.equal(mockSetActiveChange.mock.calls.length, 1);
+      assert.deepEqual(interrupted, []);
+    });
   });
 
   // ==========================================================================

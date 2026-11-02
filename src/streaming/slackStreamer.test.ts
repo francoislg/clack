@@ -867,6 +867,35 @@ describe("finalizeStreamedWorkflow", () => {
     );
   });
 
+  it("stops with the restart notice when a restart interrupted the run", async () => {
+    const mockStreamerObj = makeMockChatStreamer();
+    const client = makeClient({ chatStreamer: mockStreamerObj });
+    const streamer = new SlackStreamer({
+      client,
+      channel: "C_CHAN",
+      threadTs: "1234.5678",
+      teamId: "T_TEAM",
+      logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
+    });
+    await startOpen(streamer);
+
+    await finalizeStreamedWorkflow(
+      streamer,
+      client,
+      "C_CHAN",
+      "1234.5678",
+      { success: false, interrupted: true, error: "stopped" },
+      "Change",
+    );
+
+    assert.equal(mockStreamerObj.stop.mock.calls.length, 1);
+    assert.equal(
+      mockStreamerObj.stop.mock.calls[0][0]?.markdown_text,
+      t("shutdown.run_interrupted"),
+    );
+  });
+
   it("posts fallback message when streamer has failed", async () => {
     const mockStreamerObj = makeMockChatStreamer();
     // Make the streamer fail during start
@@ -2999,6 +3028,11 @@ describe("SlackStreamer commit", () => {
         name: "failed",
         result: { success: false, error: "timeout" },
         text: t("streamer.workflow_failed", { label: "Change", error: "timeout" }),
+      },
+      {
+        name: "interrupted",
+        result: { success: false, interrupted: true, error: "stopped" },
+        text: t("shutdown.run_interrupted"),
       },
     ];
 

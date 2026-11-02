@@ -113,8 +113,11 @@ async function failureDetail(response: Response): Promise<string> {
   return `HTTP ${response.status}${text ? ` — ${text.slice(0, 300)}` : ""}`;
 }
 
-async function listRunContainers(api: DockerApi, repoName: string): Promise<string[]> {
-  const prefix = `${SERVICE_CONTAINER_PREFIX}${repoName}-`;
+function listRunContainers(api: DockerApi, repoName: string): Promise<string[]> {
+  return listContainersByPrefix(api, `${SERVICE_CONTAINER_PREFIX}${repoName}-`);
+}
+
+async function listContainersByPrefix(api: DockerApi, prefix: string): Promise<string[]> {
   const filters = encodeURIComponent(JSON.stringify({ name: [prefix] }));
   const response = await api.request("GET", `/containers/json?all=1&filters=${filters}`);
   if (!response.ok) {
@@ -348,5 +351,58 @@ export async function stopServices(
     } catch (err) {
       logger.warn(`Tester service teardown: failed to remove ${name}: ${errorMessage(err)}`);
     }
+  }
+}
+
+const ORPHAN_SWEEP_TIMEOUT_MS = 10_000;
+
+/**
+ * Boot-time removal of every `clack-svc-*` container: no tester run is live at boot, so
+ * any such container is an orphan. Best effort and never throws — remnants are also
+ * recovered by the next run's stale-container cleanup.
+ */
+export async function removeOrphanedServices(
+  tester: TesterConfig | undefined,
+  deps: ServiceLifecycleDeps = defaultServiceLifecycleDeps,
+): Promise<void> {
+  if (!tester?.enabled || !tester.dockerProxyUrl) return;
+  const api = buildDockerApi(tester.dockerProxyUrl, deps);
+  // Set on timeout: a sweep still running after boot moves on must not remove a container a
+  // tester run has just created.
+  let abandoned = false;
+
+  const sweep = async (): Promise<"done"> => {
+    let names: string[];
+    try {
+      names = await listContainersByPrefix(api, SERVICE_CONTAINER_PREFIX);
+    } catch (err) {
+      logger.warn(`Tester services: could not list orphaned containers: ${errorMessage(err)}`);
+      return "done";
+    }
+    for (const name of names) {
+      if (abandoned) return "done";
+      try {
+        await removeContainer(api, name);
+        logger.info(`Tester services: removed orphaned container ${name}`);
+      } catch (err) {
+        logger.warn(
+          `Tester services: failed to remove orphaned container ${name}: ${errorMessage(err)}`,
+        );
+      }
+    }
+    return "done";
+  };
+
+  const timeout = deps.sleep(ORPHAN_SWEEP_TIMEOUT_MS).then(() => "timeout" as const);
+  try {
+    const outcome = await Promise.race([sweep(), timeout]);
+    if (outcome === "timeout") {
+      abandoned = true;
+      logger.warn(
+        `Tester services: orphaned-container sweep did not finish within ${ORPHAN_SWEEP_TIMEOUT_MS / 1000}s`,
+      );
+    }
+  } catch (err) {
+    logger.warn(`Tester services: orphaned-container sweep failed: ${errorMessage(err)}`);
   }
 }

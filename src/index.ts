@@ -29,7 +29,9 @@ import {
   startThreadConversation,
 } from "./slack/handlers/core.js";
 import { setMessageProcessor } from "./slack/handlers/messageProcessor.js";
-import { restoreWorkerSessions } from "./changes/restore.js";
+import { restoreWorkerSessions, type InterruptedThread } from "./changes/restore.js";
+import { announceInterruptedRuns } from "./slack/interruptedRunNotice.js";
+import { removeOrphanedServices } from "./tester/services.js";
 import { runWorktreeInstall, runWorktreeSetup } from "./changes/execution.js";
 import { initializePoolForBoot, provisionMinimumWorkers } from "./workers/index.js";
 import { notifyOwnerOfQuarantine } from "./workers/quarantineNotifier.js";
@@ -40,7 +42,7 @@ import {
   snapshotExecutingHandles,
 } from "./changes/activeState.js";
 import { snapshot as activeRunsSnapshot, snapshotHandles } from "./slack/activeRuns.js";
-import { drainAndExit } from "./shutdown.js";
+import { drainAndExit, trackedWork } from "./shutdown.js";
 import { computeBusy } from "./statusServer.js";
 import { validateInstructionFiles } from "./instructions.js";
 import { runBlockingMigrations, runEnhancementMigrations } from "./migrations/boot.js";
@@ -285,6 +287,7 @@ async function main(): Promise<void> {
 
   // Step 3.5: Initialize worktrees and restore sessions
   const config = getConfig();
+  let interruptedThreads: InterruptedThread[] = [];
   if (config.changesWorkflow?.enabled) {
     try {
       ensureWorktreeDirectories();
@@ -309,9 +312,10 @@ async function main(): Promise<void> {
       logger.warn("Failed to initialize worker pool:", error);
     }
 
-    // Restore persisted worker sessions into memory (before monitor starts)
+    // Restore persisted worker sessions into memory (before monitor starts). The threads of
+    // runs a hard kill interrupted are announced once Slack is connected (Step 4.4).
     try {
-      await restoreWorkerSessions();
+      interruptedThreads = await restoreWorkerSessions();
     } catch (error) {
       logger.warn("Failed to restore worker sessions:", error);
     }
@@ -348,6 +352,10 @@ async function main(): Promise<void> {
     }
   }
 
+  // Step 3.97: Remove tester service containers a killed process left behind. Awaited before
+  // the Slack app starts so no tester run can create a container the sweep would then remove.
+  await removeOrphanedServices(getConfig().tester);
+
   // Step 4: Create and start Slack app
   logger.info("Starting Slack app...");
   try {
@@ -362,6 +370,10 @@ async function main(): Promise<void> {
   // notices were queued before the Slack client existed — and about user skills over the cap.
   checkUserSkillSizes(getConfig());
   await flushOwnerNotices();
+  const bootClient = getSlackClient();
+  if (bootClient && interruptedThreads.length > 0) {
+    await announceInterruptedRuns(bootClient, interruptedThreads);
+  }
 
   // Step 4.5: List every tool server — on-demand plugin servers included — under the live
   // config. testMCP only proves the core server lists; a plugin tool schema the SDK can't
@@ -423,6 +435,7 @@ async function main(): Promise<void> {
       queryHandles: snapshotHandles,
       workerHandles: snapshotExecutingHandles,
       isBusy: () => computeBusy(activeRunsSnapshot().count, snapshotRunningChanges().active),
+      trackedWork,
       teardown: async () => {
         stopAll();
         statusServer?.close();

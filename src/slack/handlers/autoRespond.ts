@@ -36,7 +36,7 @@ import { isImageFile } from "../slackRefs.js";
 import { buildImageOnlyPreAnalysisText } from "../imageFormatting.js";
 import { processMessage } from "./core.js";
 import { matchesInlineStopEmoji } from "../stopEmoji.js";
-import { stopThread } from "../stopPipeline.js";
+import { stopThreadAndAcknowledge } from "../stopPipeline.js";
 import { getBotIdentity } from "../botIdentity.js";
 import { getForChannelMessage as getActiveRunForChannelMessage } from "../activeRuns.js";
 import type { TriggerType } from "../../changes/types.js";
@@ -824,7 +824,13 @@ export async function handleAutoRespondMessageEvent(
     if (!threadTs) {
       await deleteEphemeralRuleForChannel(event.channel);
     }
-    await stopThread(event.channel, targetThread, messageUser, "stopped via inline emoji");
+    await stopThreadAndAcknowledge(
+      client,
+      event.channel,
+      targetThread,
+      messageUser,
+      "stopped via inline emoji",
+    );
     return;
   }
   const rawFiles = "files" in event && Array.isArray(event.files) ? event.files : undefined;

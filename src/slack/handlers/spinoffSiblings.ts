@@ -11,6 +11,7 @@ import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamEvent } from "../../streaming/types.js";
 import type { ChangeRequest, ChangePlan, ChangeResult, TriggerType } from "../../changes/types.js";
 import type { SpinoffIntentData } from "../../changes/spinoff.js";
+import { trackShutdownWork } from "../../shutdown.js";
 
 export interface ProvisionSpinoffDeps {
   getConfig: () => Config;
@@ -83,7 +84,10 @@ export async function provisionSpinoffSiblings(args: ProvisionSpinoffSiblingsArg
 
   for (const spinoff of args.spinoffs) {
     try {
-      await provisionOne(spinoff, args, deps, repo);
+      await trackShutdownWork(
+        `spinoff:${spinoff.proposedBranch}`,
+        provisionOne(spinoff, args, deps, repo),
+      );
     } catch (err) {
       logger.error(`Spinoff sibling provisioning failed for ${spinoff.proposedBranch}:`, err);
     }

@@ -6,6 +6,7 @@ import type { Config } from "../../config.js";
 import type { SessionContext } from "../../sessions.js";
 import type { EphemeralRule } from "../../ephemeralRules.js";
 import { processMessage } from "./core.js";
+import { stopThreadAndAcknowledge } from "../stopPipeline.js";
 import {
   resolveAutoRespondContext,
   handleAutoRespondMessageEvent,
@@ -18,6 +19,7 @@ import type { ClaudeRunHandle } from "../../claude/runHandle.js";
 import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 
 vi.mock(import("./core.js"), () => ({ processMessage: vi.fn() }));
+vi.mock(import("../stopPipeline.js"), () => ({ stopThreadAndAcknowledge: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -866,5 +868,45 @@ describe("handleAutoRespondMessageEvent — channel conversation reply", () => {
       },
     });
     expect(params?.additionalSystemPrompt).toBeUndefined();
+  });
+});
+
+describe("handleAutoRespondMessageEvent — inline stop emoji", () => {
+  it("stops the thread through stopThreadAndAcknowledge with the client and sender", async () => {
+    const client = makeClient();
+    const deps = {
+      getConfig: vi.fn(() =>
+        makeConfig({ reactions: { stop: "octagonal_sign" } } as Partial<Config>),
+      ),
+      getBotIdentity: vi.fn(async () => ({
+        botUserId: "U_BOT",
+        botId: "B_BOT",
+        teamId: undefined,
+      })),
+      resolveContext: vi.fn<AutoRespondMessageDeps["resolveContext"]>(),
+      respond: vi.fn<AutoRespondMessageDeps["respond"]>(),
+    } satisfies AutoRespondMessageDeps;
+    const event = {
+      type: "message",
+      subtype: undefined,
+      channel_type: "channel",
+      channel: "C001",
+      ts: "1700000002.000000",
+      event_ts: "1700000002.000000",
+      thread_ts: "1700000001.000000",
+      user: "U1",
+      text: ":octagonal_sign:",
+    } as MessageEvent;
+
+    await handleAutoRespondMessageEvent(event, client, deps);
+
+    expect(stopThreadAndAcknowledge).toHaveBeenCalledWith(
+      client,
+      "C001",
+      "1700000001.000000",
+      "U1",
+      "stopped via inline emoji",
+    );
+    expect(deps.resolveContext).not.toHaveBeenCalled();
   });
 });

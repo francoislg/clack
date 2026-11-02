@@ -36,6 +36,12 @@ export const defaultRestoreDeps: RestoreDeps = {
  */
 const MID_EXECUTION_STATUSES: ChangeStatus[] = ["executing", "planning", "reviewing", "merging"];
 
+/** A Slack thread whose worker session was marked failed on startup. */
+export interface InterruptedThread {
+  channel: string;
+  threadTs: string;
+}
+
 interface RestorationContext {
   reposByName: Map<string, RepositoryConfig>;
 }
@@ -97,10 +103,16 @@ function classifySession(
  * - Missing `channel`/`threadTs`: Skip (legacy data)
  * - Worktree gone or repo removed: Skip
  * - No matching unified session: Skip (session was cleaned up)
+ *
+ * Returns the threads of the sessions it marked failed, so the caller can
+ * announce them once Slack is connected.
  */
-export async function restoreWorkerSessions(deps: RestoreDeps = defaultRestoreDeps): Promise<void> {
+export async function restoreWorkerSessions(
+  deps: RestoreDeps = defaultRestoreDeps,
+): Promise<InterruptedThread[]> {
+  const interrupted: InterruptedThread[] = [];
   const states = await deps.getAllPersistedSessions();
-  if (states.length === 0) return;
+  if (states.length === 0) return interrupted;
 
   const config = deps.getConfig();
   const ctx: RestorationContext = {
@@ -135,6 +147,9 @@ export async function restoreWorkerSessions(deps: RestoreDeps = defaultRestoreDe
     if (outcome.action === "fail") {
       markSessionFailed(state, deps);
       markedFailed++;
+      if (state.channel && state.threadTs) {
+        interrupted.push({ channel: state.channel, threadTs: state.threadTs });
+      }
       continue;
     }
 
@@ -219,6 +234,8 @@ export async function restoreWorkerSessions(deps: RestoreDeps = defaultRestoreDe
       `Worker sessions restored: ${restored} restored, ${downgraded} downgraded to pr_created, ${markedFailed} marked failed, ${conflictsResolved} branch conflicts resolved, ${skipped} skipped`,
     );
   }
+
+  return interrupted;
 }
 
 /**

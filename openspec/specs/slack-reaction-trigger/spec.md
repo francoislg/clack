@@ -126,14 +126,22 @@ The system SHALL support a configurable "stop" reaction emoji (`config.reactions
 
 #### Scenario: Stop reaction on message with no in-flight work
 
-- **WHEN** a user adds the stop emoji to a thread with no in-flight Claude work
+- **WHEN** a user adds the stop emoji to a thread with no running query run, no running worker or tester run, and no queued change
 - **THEN** the system still disengages the thread (sets `attentionLevel = "off"`)
 - **AND** returns without error (no-op on the abort side)
+- **AND** the reactor receives an ephemeral, localized notice in that thread saying nothing was running there to stop
 
 #### Scenario: Stop reaction on already-disengaged thread
 
 - **WHEN** a user adds the stop emoji to a thread whose session already has `attentionLevel === "off"` and no in-flight work
 - **THEN** the handler is idempotent (no error, no status change, no double-abort)
+- **AND** the reactor receives the same ephemeral "nothing was running" notice
+
+#### Scenario: Nothing-running notice fails to post
+
+- **WHEN** the ephemeral "nothing was running" notice fails to post (Slack error, bot not in the channel)
+- **THEN** the failure is logged as a warning
+- **AND** the thread is still disengaged and the handler does not throw
 
 #### Scenario: Stop reaction when feature is disabled
 

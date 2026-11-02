@@ -13,6 +13,7 @@ import type { UserRecord } from "../userRegistry.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { AlreadyInFlight } from "../workers/errors.js";
+import { createRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 
@@ -620,6 +621,73 @@ describe("startChangeWorkflow", () => {
     assert.equal(result.error, "Compilation failed");
     assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 1);
     assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "failed");
+  });
+
+  it("reports a change run the shutdown drain stopped as interrupted and failed", async () => {
+    mockExecuteChange.mockImplementation(async (opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.success, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.cancelled, undefined);
+    assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), ["session-123", "failed"]);
+  });
+
+  it("keeps the real error of a change run that failed on its own while quiescing", async () => {
+    mockExecuteChange.mockImplementation(async (opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      beginQuiesce();
+      handle.settle({ success: false, answer: "", error: "Compilation failed" });
+      return { success: false, error: "Compilation failed" };
+    });
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.error, "Compilation failed");
+    assert.equal(result.interrupted, undefined);
+  });
+
+  it("keeps a user-cancelled change run cancelled while quiescing", async () => {
+    mockExecuteChange.mockImplementation(async (opts) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      opts.onHandle?.(handle);
+      const activeChange = mockSetActiveChange.mock.calls.at(-1)?.[1];
+      if (activeChange) activeChange.cancelledBy = { userId: "U999" };
+      beginQuiesce();
+      await handle.stop();
+      return { success: false, error: "stopped" };
+    });
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.cancelled, true);
+    assert.equal(result.interrupted, undefined);
   });
 
   it("handles execution exception gracefully", async () => {

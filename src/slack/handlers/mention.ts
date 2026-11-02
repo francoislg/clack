@@ -13,7 +13,7 @@ import {
   isReactionSession,
 } from "../../sessions.js";
 import { matchesInlineStopEmoji } from "../stopEmoji.js";
-import { stopThread, type StopResult } from "../stopPipeline.js";
+import { stopThreadAndAcknowledge } from "../stopPipeline.js";
 
 interface MentionConfigView {
   mentions: { enabled: boolean };
@@ -25,12 +25,7 @@ export interface MentionDeps {
   processMessage: typeof processMessage;
   findSessionByThread: typeof findSessionByThread;
   setAttentionLevel: typeof setAttentionLevel;
-  stopThread: (
-    channelId: string,
-    threadTs: string,
-    triggeredByUserId: string,
-    reason: string,
-  ) => Promise<StopResult>;
+  stopThreadAndAcknowledge: typeof stopThreadAndAcknowledge;
 }
 
 export const defaultMentionDeps: MentionDeps = {
@@ -38,7 +33,7 @@ export const defaultMentionDeps: MentionDeps = {
   processMessage,
   findSessionByThread,
   setAttentionLevel,
-  stopThread,
+  stopThreadAndAcknowledge,
 };
 
 export function registerMentionHandler(app: App, deps: MentionDeps = defaultMentionDeps): void {
@@ -65,7 +60,13 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
       logger.info(
         `Inline stop emoji in @mention from ${userLabel} in ${channelLabel} (thread ${threadTs})`,
       );
-      await deps.stopThread(event.channel, threadTs, event.user, "stopped via inline emoji");
+      await deps.stopThreadAndAcknowledge(
+        client,
+        event.channel,
+        threadTs,
+        event.user,
+        "stopped via inline emoji",
+      );
       return;
     }
 

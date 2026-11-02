@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import {
   ensureServices,
   stopServices,
+  removeOrphanedServices,
   serviceContainerName,
   TesterServiceError,
   type ServiceLifecycleDeps,
@@ -10,6 +12,7 @@ import {
 } from "./services.js";
 import type { TesterServiceSpec } from "./servicesConfig.js";
 import type { TesterConfig } from "../config.js";
+import { logger } from "../logger.js";
 
 vi.mock("../logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -403,5 +406,82 @@ describe("stopServices", () => {
       },
     });
     await assert.doesNotReject(stopServices("repo", TESTER, deps));
+  });
+});
+
+describe("removeOrphanedServices", () => {
+  /** A sweep timeout that never elapses, so the sweep itself decides the outcome. */
+  const pendingSleep = () => vi.fn((_ms: number) => new Promise<void>(() => {}));
+
+  it("removes every clack-svc-* container across repos and logs each one", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-mysql", "clack-svc-other-redis", "clack", "clack-playwright"],
+    });
+    await removeOrphanedServices(TESTER, depsWith(docker, { sleep: pendingSleep() }));
+    assert.deepEqual(docker.removed.sort(), ["clack-svc-other-redis", "clack-svc-repo-mysql"]);
+    expect(logger.info).toHaveBeenCalledWith(
+      "Tester services: removed orphaned container clack-svc-repo-mysql",
+    );
+    expect(logger.info).toHaveBeenCalledWith(
+      "Tester services: removed orphaned container clack-svc-other-redis",
+    );
+    expect(logger.info).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs a failed removal and still removes the next container", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-mysql", "clack-svc-repo-redis"],
+      failRemoveFor: "clack-svc-repo-mysql",
+    });
+    await removeOrphanedServices(TESTER, depsWith(docker, { sleep: pendingSleep() }));
+    assert.deepEqual(docker.removed, ["clack-svc-repo-redis"]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("clack-svc-repo-mysql"));
+  });
+
+  it("logs a list failure and attempts no removal", async () => {
+    const fetch = vi.fn(async (_input: string, _init?: RequestInit): Promise<Response> => {
+      throw new Error("ECONNREFUSED");
+    });
+    await removeOrphanedServices(TESTER, depsWith(fakeDocker(), { fetch, sleep: pendingSleep() }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1]?.method).toBe("GET");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("could not list"));
+  });
+
+  it.each<[string, TesterConfig | undefined]>([
+    ["disabled", { ...TESTER, enabled: false }],
+    ["undefined", undefined],
+    ["missing dockerProxyUrl", { ...TESTER, dockerProxyUrl: undefined }],
+  ])("makes no request when the tester is %s", async (_label, tester) => {
+    const docker = fakeDocker({ existing: ["clack-svc-repo-mysql"] });
+    await removeOrphanedServices(tester, depsWith(docker));
+    expect(docker.fetch).not.toHaveBeenCalled();
+  });
+
+  it("abandons a sweep that does not finish within the timeout", async () => {
+    const fetch = vi.fn(
+      (_input: string, _init?: RequestInit): Promise<Response> => new Promise(() => {}),
+    );
+    const sleep = vi.fn(async (_ms: number) => {});
+    await removeOrphanedServices(TESTER, depsWith(fakeDocker(), { fetch, sleep }));
+    expect(sleep).toHaveBeenCalledWith(10_000);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("did not finish"));
+  });
+
+  it("removes nothing when the list returns after the timeout", async () => {
+    const docker = fakeDocker({ existing: ["clack-svc-repo-mysql"] });
+    let releaseList = (): void => {};
+    const listGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    const fetch = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
+      await listGate;
+      return docker.fetch(input, init);
+    });
+    const sleep = vi.fn(async (_ms: number) => {});
+    await removeOrphanedServices(TESTER, depsWith(docker, { fetch, sleep }));
+    releaseList();
+    await setImmediate();
+    assert.deepEqual(docker.removed, []);
   });
 });

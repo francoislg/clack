@@ -65,8 +65,12 @@ is acquired — a tester silently missing its database wastes the whole run.
    repo's `test_instructions.md` tells the tester how to wire the app (env overrides,
    migrations, seeds — seeding stays repo-side).
 5. Teardown runs in the same `finally` as the slot release, on every exit path
-   (success, failure, timeout, cancellation). Teardown errors are logged, never thrown;
-   remnants (e.g. after a process crash) are removed by the next run's stale cleanup.
+   (success, failure, timeout, cancellation). Teardown errors are logged, never thrown.
+   A graceful shutdown waits for this teardown before exiting.
+6. At boot, before Slack connects, every `clack-svc-*` container is removed
+   (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at boot,
+   so any such container is left over from a killed process. The next run's stale cleanup
+   still catches anything the boot sweep missed.
 
 ## Control plane & security model
 

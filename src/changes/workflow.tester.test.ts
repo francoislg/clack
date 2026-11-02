@@ -7,6 +7,7 @@ import type { Config as AppConfig, RepositoryConfig } from "../config.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { TesterServiceError } from "../tester/services.js";
+import { createRunHandle } from "../claude/runHandle.js";
 
 const checkSidecarReachableMock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../tester/sidecar.js", async (importOriginal) => {
@@ -23,6 +24,16 @@ vi.mock("../tester/concurrency.js", async (importOriginal) => {
     tryAcquireTesterSlot: tryAcquireTesterSlotMock,
     releaseTesterSlot: releaseTesterSlotMock,
   };
+});
+
+const isQuiescingMock = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../shutdown.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../shutdown.js")>();
+  return { ...original, isQuiescing: isQuiescingMock };
+});
+
+beforeEach(() => {
+  isQuiescingMock.mockReturnValue(false);
 });
 
 // ============================================================================
@@ -295,6 +306,69 @@ describe("startChangeWorkflow — tester runs", () => {
     assert.equal(result.success, true);
     assert.equal(checkSidecarReachableMock.mock.calls.length, 0);
     assert.equal(tryAcquireTesterSlotMock.mock.calls.length, 0);
+  });
+});
+
+describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSidecarReachableMock.mockResolvedValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(true);
+  });
+
+  /** An executeChange whose run ends `stopped` after the drain begins, optionally user-cancelled first. */
+  function stoppedByDrain(deps: WorkflowDeps, opts: { cancelledBy?: { userId: string } } = {}) {
+    return vi.fn(async (options: Parameters<WorkflowDeps["executeChange"]>[0]) => {
+      const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+      options.onHandle?.(handle);
+      if (opts.cancelledBy) {
+        const activeChange = vi.mocked(deps.setActiveChange).mock.calls.at(-1)?.[1];
+        if (activeChange) activeChange.cancelledBy = opts.cancelledBy;
+      }
+      isQuiescingMock.mockReturnValue(true);
+      await handle.stop();
+      return { success: false, error: "stopped" } satisfies ExecutionResult;
+    });
+  }
+
+  it("reports a run the drain stopped as interrupted, failed, worker released", async () => {
+    const deps = makeDeps();
+    deps.executeChange = stoppedByDrain(deps);
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.cancelled, undefined);
+    assert.equal(deps.poolCalls.released.length, 1);
+    assert.deepEqual(vi.mocked(deps.updateActiveChangeStatus).mock.calls.at(-1), ["s1", "failed"]);
+  });
+
+  it("keeps a user-cancelled run cancelled while quiescing", async () => {
+    const deps = makeDeps();
+    deps.executeChange = stoppedByDrain(deps, { cancelledBy: { userId: "U999" } });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.cancelled, true);
+    assert.equal(result.interrupted, undefined);
+  });
+
+  it("keeps the real error of a run that failed on its own while quiescing", async () => {
+    const deps = makeDeps({
+      executeChange: vi.fn(async (options: Parameters<WorkflowDeps["executeChange"]>[0]) => {
+        const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
+        options.onHandle?.(handle);
+        isQuiescingMock.mockReturnValue(true);
+        handle.settle({ success: false, answer: "", error: "app never became healthy" });
+        return { success: false, error: "app never became healthy" } satisfies ExecutionResult;
+      }),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.error, "app never became healthy");
+    assert.equal(result.interrupted, undefined);
   });
 });
 

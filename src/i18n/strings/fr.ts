@@ -930,4 +930,9 @@ export const fr: Partial<Record<StringKey, string>> = {
   // ─── Graceful shutdown ────────────────────────────────────────────
   "shutdown.restarting_notice":
     "🔄 Clack redémarre pour une petite mise à jour — réessayez dans un instant.",
+  "shutdown.run_interrupted":
+    "🔄 Cette exécution a été interrompue par un redémarrage de Clack. Redemandez-la pour la relancer.",
+  "shutdown.run_interrupted_boot":
+    "🔄 L'exécution de ce fil a été interrompue par un redémarrage de Clack. Redemandez-la pour la relancer.",
+  "stop.nothing_running": "Rien n'était en cours ici à arrêter.",
 };

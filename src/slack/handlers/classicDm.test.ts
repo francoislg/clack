@@ -13,7 +13,7 @@ const mockProcessMessage = vi.fn<ProcessMessageFn>(async () => ({
   answer: "",
 }));
 
-const mockStopThread = vi.fn<ClassicDmDeps["stopThread"]>(async () => ({
+const mockStopThread = vi.fn<ClassicDmDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -31,7 +31,7 @@ function makeDeps(overrides: { stop?: string | null; enabled?: boolean } = {}): 
     }),
     processMessage: mockProcessMessage,
     extractAttachments: mockExtractAttachments,
-    stopThread: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThread,
   };
 }
 
@@ -288,7 +288,7 @@ describe("classic DM routing", () => {
 });
 
 describe("classic DM inline stop emoji", () => {
-  it("short-circuits to stopThread on inline stop emoji match", async () => {
+  it("short-circuits to stopThreadAndAcknowledge with the client and sender on inline stop emoji match", async () => {
     await handleClassicDmEvent(
       {
         channel_type: "im",
@@ -305,9 +305,10 @@ describe("classic DM inline stop emoji", () => {
     assert.equal(mockProcessMessage.mock.calls.length, 0);
 
     const stopCall = mockStopThread.mock.calls[0];
-    assert.equal(stopCall[0], "D001");
-    assert.equal(stopCall[1], "1.0");
-    assert.equal(stopCall[2], "U1");
+    assert.equal(stopCall[0], FAKE_CLIENT);
+    assert.equal(stopCall[1], "D001");
+    assert.equal(stopCall[2], "1.0");
+    assert.equal(stopCall[3], "U1");
   });
 
   it("uses ts as threadTs when no thread_ts is set on the stop message", async () => {
@@ -322,7 +323,7 @@ describe("classic DM inline stop emoji", () => {
       FAKE_CLIENT,
       makeDeps(),
     );
-    assert.equal(mockStopThread.mock.calls[0][1], "5.0");
+    assert.equal(mockStopThread.mock.calls[0][2], "5.0");
   });
 
   it("does not fire when stop emoji config is null", async () => {

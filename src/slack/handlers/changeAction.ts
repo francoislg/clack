@@ -27,6 +27,7 @@ import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamEvent } from "../../streaming/types.js";
 import type { UserRole } from "../../roles.js";
 import { getUserInfo } from "../userCache.js";
+import { trackShutdownWork } from "../../shutdown.js";
 
 export interface ChangeActionDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -97,12 +98,21 @@ export interface SlackDeliveryContext {
 
 /**
  * Shared logic for triggering a change workflow from a resolved intent.
- * Used by both the button click handler and auto-execute.
+ * Used by both the button click handler and auto-execute. The whole lifecycle, through the result
+ * post, recovery offer and spinoffs, is tracked so a graceful shutdown waits for it.
  */
-export async function triggerChangeWorkflow(
+export function triggerChangeWorkflow(
   intent: StagedChangeIntent,
   slack: SlackDeliveryContext,
   deps: ChangeActionDeps = defaultChangeActionDeps,
+): Promise<void> {
+  return trackShutdownWork(`change:${intent.branch}`, runChangeWorkflow(intent, slack, deps));
+}
+
+async function runChangeWorkflow(
+  intent: StagedChangeIntent,
+  slack: SlackDeliveryContext,
+  deps: ChangeActionDeps,
 ): Promise<void> {
   const { channelId, threadTs, userId, client } = slack;
 

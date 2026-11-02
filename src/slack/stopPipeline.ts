@@ -1,4 +1,6 @@
+import type { WebClient } from "@slack/web-api";
 import { logger } from "../logger.js";
+import { t } from "../i18n/t.js";
 import { getByThread as getActiveRunByThread } from "./activeRuns.js";
 import { findSessionByThread, setAttentionLevel, isEngaged } from "../sessions.js";
 import { getActiveChange } from "../changes/activeState.js";
@@ -123,5 +125,33 @@ export async function stopThread(
       `queuedCancelled=${result.queuedCancelled} sessionDisengaged=${result.sessionDisengaged}`,
   );
 
+  return result;
+}
+
+/** Stop the thread's work via `stopThread`, telling the user ephemerally when nothing was running. */
+export async function stopThreadAndAcknowledge(
+  client: WebClient,
+  channelId: string,
+  threadTs: string,
+  userId: string,
+  reason: string,
+  deps: StopPipelineDeps = defaultStopPipelineDeps,
+): Promise<StopResult> {
+  const result = await stopThread(channelId, threadTs, userId, reason, deps);
+  if (result.queryAborted === 0 && !result.workerAborted && !result.queuedCancelled) {
+    try {
+      await client.chat.postEphemeral({
+        channel: channelId,
+        user: userId,
+        thread_ts: threadTs,
+        text: t("stop.nothing_running"),
+      });
+    } catch (err) {
+      logger.warn(
+        `stopThreadAndAcknowledge: failed to post nothing-running notice in ${channelId}:`,
+        err,
+      );
+    }
+  }
   return result;
 }

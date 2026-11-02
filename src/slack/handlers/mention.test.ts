@@ -20,11 +20,11 @@ function makeDeps(): MentionDeps {
     processMessage: mockProcessMessage,
     findSessionByThread: async () => null,
     setAttentionLevel: async () => {},
-    stopThread: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThread,
   };
 }
 
-const mockStopThread = vi.fn<MentionDeps["stopThread"]>(async () => ({
+const mockStopThread = vi.fn<MentionDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -377,7 +377,7 @@ function makeStopDeps(stopEmoji: string | null = "octagonal_sign"): MentionDeps 
     processMessage: mockInlineProcess,
     findSessionByThread: async () => null,
     setAttentionLevel: async () => {},
-    stopThread: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThread,
   };
 }
 
@@ -403,10 +403,11 @@ describe("registerMentionHandler — inline stop emoji", () => {
     assert.equal(mockStopThread.mock.calls.length, 1);
     assert.equal(mockInlineProcess.mock.calls.length, 0);
     const args = mockStopThread.mock.calls[0];
-    assert.equal(args?.[0], "C001");
-    assert.equal(args?.[1], "1700000000.000001");
-    assert.equal(args?.[2], "U001");
-    assert.equal(args?.[3], "stopped via inline emoji");
+    assert.equal(args?.[0], client);
+    assert.equal(args?.[1], "C001");
+    assert.equal(args?.[2], "1700000000.000001");
+    assert.equal(args?.[3], "U001");
+    assert.equal(args?.[4], "stopped via inline emoji");
   });
 
   it("stops when the mention body uses the colon shortcode form", async () => {
@@ -436,7 +437,7 @@ describe("registerMentionHandler — inline stop emoji", () => {
       },
       client,
     });
-    assert.equal(mockStopThread.mock.calls[0]?.[1], "1700000000.000001");
+    assert.equal(mockStopThread.mock.calls[0]?.[2], "1700000000.000001");
   });
 
   it("stops when the mention body is long and carries the emoji", async () => {

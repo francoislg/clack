@@ -1166,6 +1166,7 @@ export async function finalizeStreamedWorkflow(
     error?: string;
     cancelled?: boolean;
     cancelledBy?: { userId: string; reason?: string };
+    interrupted?: boolean;
     prUrl?: string;
   },
   label: string,
@@ -1185,8 +1186,9 @@ export async function finalizeStreamedWorkflow(
     }
     return;
   }
-  const message =
-    result.cancelled && result.cancelledBy
+  const message = result.interrupted
+    ? t("shutdown.run_interrupted")
+    : result.cancelled && result.cancelledBy
       ? cancelledMessage(result.cancelledBy)
       : t("streamer.workflow_failed", { label, error: String(result.error) });
   if (noCard()) {

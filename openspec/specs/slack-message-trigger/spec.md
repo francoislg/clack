@@ -156,7 +156,21 @@ The system SHALL detect the configured stop emoji (`config.reactions.stop`) appe
 - **AND** does NOT run pre-analysis
 - **AND** does NOT run auto-respond rule matching
 - **AND** dispatches to the same thread-scoped cancel + disengage pipeline used by the stop reaction (abort in-flight query/worker work for the thread, set `attentionLevel = "off"` to disengage)
-- **AND** does NOT post a reply
+- **AND** does NOT post a reply when that pipeline stopped or cancelled work
+
+#### Scenario: Inline stop emoji with nothing running
+
+- **WHEN** an inline stop emoji is detected in a thread
+- **AND** the stop pipeline finds no running query run, no running worker or tester run, and no queued change for the thread
+- **THEN** the thread is still disengaged
+- **AND** the sender receives an ephemeral, localized notice in that thread saying nothing was running there to stop
+- **AND** no visible reply is posted to the thread
+
+#### Scenario: Nothing-running notice fails to post
+
+- **WHEN** the ephemeral "nothing was running" notice fails to post (Slack error, bot not in the channel)
+- **THEN** the failure is logged as a warning
+- **AND** the thread is still disengaged and the handler does not throw
 
 #### Scenario: Inline stop emoji in a long message
 

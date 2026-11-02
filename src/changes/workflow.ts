@@ -276,6 +276,7 @@ async function settleTestResult(
   worker: Worker,
   activeChange: ActiveChangeState,
   execResult: ExecutionResult,
+  interrupted: boolean,
 ): Promise<ChangeResult> {
   try {
     await deps.pool.release(worker, "discarded");
@@ -286,6 +287,14 @@ async function settleTestResult(
     );
   }
   activeChange.worktree = undefined;
+  if (interrupted) {
+    deps.updateActiveChangeStatus(sessionId, "failed");
+    return {
+      success: false,
+      interrupted: true,
+      error: execResult.error ?? "Interrupted by a restart",
+    };
+  }
   if (!execResult.success) {
     const cancelledTest = buildCancelledResult(
       activeChange,
@@ -770,6 +779,7 @@ async function runAcquiredChangeWorkflow(
   const abortController = new AbortController();
 
   let execResult;
+  let runHandle: ClaudeRunHandle | undefined;
   try {
     execResult = await deps.executeChange({
       plan,
@@ -782,6 +792,7 @@ async function runAcquiredChangeWorkflow(
       ...(testerServices && testerServices.length > 0 && { testerServices }),
       onHandle: (handle) => {
         activeChange.handle = handle;
+        runHandle = handle;
       },
     });
   } catch (error) {
@@ -800,11 +811,28 @@ async function runAcquiredChangeWorkflow(
     if (ac) ac.sdkSessionId = execResult.sdkSessionId;
   }
 
+  // The shutdown drain stops stragglers without setting `cancelledBy`, so a stopped
+  // handle while quiescing means a restart interrupted the run; a run that failed on
+  // its own keeps its error.
+  const interrupted =
+    !execResult.success &&
+    isQuiescing() &&
+    !activeChange.cancelledBy &&
+    runHandle?.status === "stopped";
+
   if (isTest) {
-    return settleTestResult(deps, sessionId, plan, worker, activeChange, execResult);
+    return settleTestResult(deps, sessionId, plan, worker, activeChange, execResult, interrupted);
   }
 
   if (!execResult.success) {
+    if (interrupted) {
+      deps.updateActiveChangeStatus(sessionId, "failed");
+      return {
+        success: false,
+        interrupted: true,
+        error: execResult.error ?? "Interrupted by a restart",
+      };
+    }
     const cancelledResult = buildCancelledResult(
       activeChange,
       deps,

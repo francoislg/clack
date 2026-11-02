@@ -2,14 +2,7 @@ import type { App } from "@slack/bolt";
 import { getConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import { resolveChannelLabel, resolveUserLabel, slackLink } from "../logContext.js";
-import { stopThread, type StopResult } from "../stopPipeline.js";
-
-export type StopThreadFn = (
-  channelId: string,
-  threadTs: string,
-  triggeredByUserId: string,
-  reason: string,
-) => Promise<StopResult>;
+import { stopThreadAndAcknowledge } from "../stopPipeline.js";
 
 export type ResolveThreadTsFn = (
   client: App["client"],
@@ -19,7 +12,7 @@ export type ResolveThreadTsFn = (
 
 export interface StopReactionDeps {
   getConfig: typeof getConfig;
-  stopThread: StopThreadFn;
+  stopThreadAndAcknowledge: typeof stopThreadAndAcknowledge;
   resolveThreadTs: ResolveThreadTsFn;
 }
 
@@ -63,7 +56,7 @@ async function defaultResolveThreadTs(
 
 export const defaultStopReactionDeps: StopReactionDeps = {
   getConfig,
-  stopThread,
+  stopThreadAndAcknowledge,
   resolveThreadTs: defaultResolveThreadTs,
 };
 
@@ -92,6 +85,12 @@ export function registerStopReactionHandler(
       logger.debug(`stopReaction: log context resolution failed: ${err}`);
     }
 
-    await deps.stopThread(channel, threadTs, event.user, "stopped via reaction");
+    await deps.stopThreadAndAcknowledge(
+      client,
+      channel,
+      threadTs,
+      event.user,
+      "stopped via reaction",
+    );
   });
 }

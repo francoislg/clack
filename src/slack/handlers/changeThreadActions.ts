@@ -29,6 +29,7 @@ import { finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
 import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamerLike } from "./delivery/types.js";
 import type { UserRole } from "../../roles.js";
+import { trackShutdownWork } from "../../shutdown.js";
 
 export interface ChangeThreadActionsDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -107,12 +108,26 @@ export async function maybeOfferRecovery(
  * Shared logic for triggering a follow-up action on an existing change.
  * Used by both button click handlers and auto-execute.
  */
-export async function triggerFollowUp(
+export function triggerFollowUp(
   session: SessionContext,
   command: FollowUpCommand,
   additionalInstructions: string | undefined,
   slack: SlackDeliveryContext,
   deps: ChangeThreadActionsDeps = defaultChangeThreadActionsDeps,
+  userFeedback?: string,
+): Promise<void> {
+  return trackShutdownWork(
+    `follow-up:${command}:${session.sessionId}`,
+    runFollowUp(session, command, additionalInstructions, slack, deps, userFeedback),
+  );
+}
+
+async function runFollowUp(
+  session: SessionContext,
+  command: FollowUpCommand,
+  additionalInstructions: string | undefined,
+  slack: SlackDeliveryContext,
+  deps: ChangeThreadActionsDeps,
   userFeedback?: string,
 ): Promise<void> {
   const { channelId, threadTs, userId, client } = slack;

@@ -894,6 +894,11 @@ export const en = {
   // ─── Graceful shutdown ────────────────────────────────────────────
   "shutdown.restarting_notice":
     "🔄 Clack is restarting for a quick update — please try again in a moment.",
+  "shutdown.run_interrupted":
+    "🔄 This run was interrupted by a Clack restart. Ask again to start it over.",
+  "shutdown.run_interrupted_boot":
+    "🔄 The run in this thread was interrupted by a Clack restart. Ask again to start it over.",
+  "stop.nothing_running": "Nothing was running here to stop.",
 } as const;
 
 export type StringKey = keyof typeof en;

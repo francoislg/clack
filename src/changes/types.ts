@@ -97,6 +97,8 @@ export interface ChangeResult {
   summary?: string;
   cancelled?: boolean;
   cancelledBy?: { userId: string; reason?: string };
+  /** The run was stopped by the graceful-shutdown drain (a restart), not by a user. */
+  interrupted?: boolean;
   /**
    * Spinoff slices the worker staged during this run. Surfaced here (not provisioned
    * inside the workflow) because provisioning a sibling needs the Slack client, session,

@@ -9,7 +9,7 @@ import { isImageFile } from "../slackRefs.js";
 import { PerThreadContextStore } from "./assistantContextStore.js";
 import { processMessage } from "./core.js";
 import { matchesInlineStopEmoji } from "../stopEmoji.js";
-import { stopThread, type StopResult } from "../stopPipeline.js";
+import { stopThreadAndAcknowledge } from "../stopPipeline.js";
 import { getBotIdentity } from "../botIdentity.js";
 
 type AssistantConstructor = new (handlers: AssistantConfig) => Assistant;
@@ -26,12 +26,7 @@ export interface AssistantDeps {
     sessionId: string,
     updates: { assistantCurrentChannelId: string },
   ) => Promise<SessionContext | null>;
-  stopThread: (
-    channelId: string,
-    threadTs: string,
-    triggeredByUserId: string,
-    reason: string,
-  ) => Promise<StopResult>;
+  stopThreadAndAcknowledge: typeof stopThreadAndAcknowledge;
   processMessage: typeof processMessage;
   extractAttachments: (files: unknown[] | undefined) => ExtractedAttachments;
 }
@@ -43,7 +38,7 @@ export const defaultAssistantDeps: AssistantDeps = {
   updateSession,
   processMessage,
   extractAttachments,
-  stopThread,
+  stopThreadAndAcknowledge,
 };
 
 /**
@@ -220,7 +215,13 @@ export function registerAssistant(app: App, deps: AssistantDeps = defaultAssista
         logger.info(
           `Inline stop emoji in DM thread from ${msg.user} in ${msg.channel} (thread ${threadTs})`,
         );
-        await deps.stopThread(msg.channel, threadTs, msg.user, "stopped via inline emoji");
+        await deps.stopThreadAndAcknowledge(
+          client,
+          msg.channel,
+          threadTs,
+          msg.user,
+          "stopped via inline emoji",
+        );
         return;
       }
 

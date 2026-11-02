@@ -1,5 +1,6 @@
 import { describe, it, vi, beforeEach, type Mock } from "vitest";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import type { App } from "@slack/bolt";
 import type { UserRole } from "../../roles.js";
 import type { StagedIntent, StagedUpdateIntent } from "../../tools/types.js";
@@ -12,6 +13,12 @@ import {
   triggerFollowUp,
   type ChangeThreadActionsDeps,
 } from "./changeThreadActions.js";
+import { trackShutdownWork } from "../../shutdown.js";
+
+vi.mock("../../shutdown.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../shutdown.js")>()),
+  trackShutdownWork: vi.fn(),
+}));
 
 // ============================================================================
 // Mocks
@@ -270,6 +277,9 @@ beforeEach(() => {
     isUncommitted: false,
   }));
   mockFinalizeStreamedWorkflow.mockImplementation(async () => {});
+  vi.mocked(trackShutdownWork)
+    .mockReset()
+    .mockImplementation((_label, work) => work);
 
   // Register handlers
   makeApp(makeDeps());
@@ -633,6 +643,67 @@ describe("registerChangeThreadActionHandlers — close", () => {
 // ============================================================================
 
 describe("triggerFollowUp", () => {
+  it("returns the promise trackShutdownWork hands back", async () => {
+    const tracked = Promise.resolve();
+    vi.mocked(trackShutdownWork).mockImplementationOnce((_label, work) => {
+      void work.catch(() => {});
+      return tracked;
+    });
+
+    const returned = triggerFollowUp(
+      makeSession(),
+      "review",
+      undefined,
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    assert.equal(returned, tracked);
+    assert.equal(vi.mocked(trackShutdownWork).mock.calls.length, 1);
+    assert.equal(vi.mocked(trackShutdownWork).mock.calls[0]![0], "follow-up:review:session-1");
+    await returned;
+  });
+
+  it("keeps the tracked work pending through finalize and the recovery offer", async () => {
+    mockGetActiveChange.mockImplementation(() => makeActiveChangeForRecovery("failed"));
+    let resolveRecoveryPost!: () => void;
+    let signalReached!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      signalReached = resolve;
+    });
+    mockPostMessageFn.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRecoveryPost = () => resolve({ ok: true });
+          signalReached();
+        }),
+    );
+
+    const run = triggerFollowUp(
+      makeSession(),
+      "update",
+      "do it",
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    assert.equal(vi.mocked(trackShutdownWork).mock.calls[0]![0], "follow-up:update:session-1");
+    const tracked = vi.mocked(trackShutdownWork).mock.calls[0]![1];
+    let settled = false;
+    void tracked.then(() => {
+      settled = true;
+    });
+
+    await reached;
+    assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 1);
+    await setImmediate();
+    assert.equal(settled, false);
+
+    resolveRecoveryPost();
+    await run;
+    assert.equal(settled, true);
+  });
+
   it("starts streamer, calls handleFollowUp, and finalizes", async () => {
     const session = makeSession();
     const client = makeClient();

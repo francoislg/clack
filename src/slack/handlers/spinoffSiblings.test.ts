@@ -1,5 +1,6 @@
 import { describe, it, vi, expect, beforeEach } from "vitest";
 import type { App } from "@slack/bolt";
+import { setImmediate } from "node:timers/promises";
 import {
   provisionSpinoffSiblings,
   type ProvisionSpinoffDeps,
@@ -10,6 +11,12 @@ import type { SessionContext } from "../../sessions.js";
 import type { ChangeResult } from "../../changes/types.js";
 import type { SpinoffIntentData } from "../../changes/spinoff.js";
 import type { SlackStreamer } from "../../streaming/slackStreamer.js";
+import { trackShutdownWork } from "../../shutdown.js";
+
+vi.mock("../../shutdown.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../shutdown.js")>()),
+  trackShutdownWork: vi.fn(),
+}));
 
 const repo = {
   name: "my-repo",
@@ -97,7 +104,61 @@ function makeArgs(
 }
 
 describe("provisionSpinoffSiblings", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(trackShutdownWork)
+      .mockReset()
+      .mockImplementation((_label, work) => work);
+  });
+
+  it("tracks each sibling run as shutdown work under spinoff:<proposedBranch>", async () => {
+    const { client } = makeClient();
+    const { deps } = makeDeps();
+
+    await provisionSpinoffSiblings(
+      makeArgs([makeSpinoff(), makeSpinoff({ proposedBranch: "clack/chore/two" })], deps, client),
+    );
+
+    expect(vi.mocked(trackShutdownWork).mock.calls.map((c) => c[0])).toEqual([
+      "spinoff:clack/refactor/extract",
+      "spinoff:clack/chore/two",
+    ]);
+    for (const [, work] of vi.mocked(trackShutdownWork).mock.calls) {
+      expect(work).toBeInstanceOf(Promise);
+    }
+  });
+
+  it("keeps a sibling's tracked work pending until its run finishes", async () => {
+    const { client } = makeClient();
+    const { deps, startChangeWorkflow } = makeDeps();
+    let resolveRun!: (result: ChangeResult) => void;
+    let signalReached!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      signalReached = resolve;
+    });
+    const runPromise = new Promise<ChangeResult>((resolve) => {
+      resolveRun = resolve;
+    });
+    startChangeWorkflow.mockImplementationOnce(() => {
+      signalReached();
+      return runPromise;
+    });
+
+    const provisioning = provisionSpinoffSiblings(makeArgs([makeSpinoff()], deps, client));
+    await reached;
+
+    const tracked = vi.mocked(trackShutdownWork).mock.calls[0]![1];
+    let settled = false;
+    void tracked.then(() => {
+      settled = true;
+    });
+    await setImmediate();
+    expect(settled).toBe(false);
+
+    resolveRun({ success: true, prUrl: "https://pr" });
+    await provisioning;
+    expect(settled).toBe(true);
+  });
 
   it("provisions one sibling per spinoff with its own top-level thread and the slice patch", async () => {
     const { client, postMessage } = makeClient();

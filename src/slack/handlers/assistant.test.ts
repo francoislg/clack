@@ -54,11 +54,11 @@ function makeDeps(): AssistantDeps {
     updateSession: mockUpdateSession,
     processMessage: mockProcessMessage,
     extractAttachments: () => ({}),
-    stopThread: mockAssistantStopThread,
+    stopThreadAndAcknowledge: mockAssistantStopThread,
   };
 }
 
-const mockAssistantStopThread = vi.fn<AssistantDeps["stopThread"]>(async () => ({
+const mockAssistantStopThread = vi.fn<AssistantDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -597,6 +597,7 @@ describe("assistant userMessage — inline stop emoji", () => {
   });
 
   it("stops when a DM thread message is just the Unicode stop emoji", async () => {
+    const client = makeClient();
     await capturedAssistantHandlers!.userMessage({
       event: {
         user: "U001",
@@ -605,7 +606,7 @@ describe("assistant userMessage — inline stop emoji", () => {
         ts: "1700000000.000002",
         thread_ts: "1700000000.000001",
       },
-      client: makeClient(),
+      client,
       setStatus: stubStatus,
       setTitle: stubTitle,
       getThreadContext: stubThreadCtx,
@@ -613,10 +614,11 @@ describe("assistant userMessage — inline stop emoji", () => {
     assert.equal(mockAssistantStopThread.mock.calls.length, 1);
     assert.equal(mockProcessMessage.mock.calls.length, 0);
     const args = mockAssistantStopThread.mock.calls[0];
-    assert.equal(args?.[0], "D001");
-    assert.equal(args?.[1], "1700000000.000001");
-    assert.equal(args?.[2], "U001");
-    assert.equal(args?.[3], "stopped via inline emoji");
+    assert.equal(args?.[0], client);
+    assert.equal(args?.[1], "D001");
+    assert.equal(args?.[2], "1700000000.000001");
+    assert.equal(args?.[3], "U001");
+    assert.equal(args?.[4], "stopped via inline emoji");
   });
 
   it("stops when a DM message is the colon shortcode form", async () => {

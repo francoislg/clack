@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
 import { registerStopReactionHandler, type StopReactionDeps } from "./stopReaction.js";
 import type { Config } from "../../config.js";
-import type { StopResult } from "../stopPipeline.js";
+import { createSlackClientMock } from "../testSlackClient.js";
 
 interface ReactionEvent {
   reaction: string;
@@ -13,9 +13,7 @@ interface ReactionEvent {
 
 type EventHandler = (args: { event: ReactionEvent; client: App["client"] }) => Promise<void>;
 
-const mockStopThread = vi.fn<
-  (channel: string, threadTs: string, userId: string, reason: string) => Promise<StopResult>
->(async () => ({
+const mockStopThread = vi.fn<StopReactionDeps["stopThreadAndAcknowledge"]>(async () => ({
   queryAborted: 0,
   workerAborted: false,
   queuedCancelled: false,
@@ -44,7 +42,7 @@ function makeConfig(): Config {
 function makeDeps(): StopReactionDeps {
   return {
     getConfig: () => makeConfig(),
-    stopThread: mockStopThread,
+    stopThreadAndAcknowledge: mockStopThread,
     resolveThreadTs: mockResolveThreadTs,
   };
 }
@@ -60,9 +58,7 @@ function makeApp(): App {
 }
 
 function dummyClient(): App["client"] {
-  const stub: object = {};
-  const client = stub as App["client"];
-  return client;
+  return createSlackClientMock();
 }
 
 function reactionEvent(overrides: Partial<ReactionEvent> = {}): ReactionEvent {
@@ -84,22 +80,24 @@ beforeEach(() => {
 });
 
 describe("registerStopReactionHandler", () => {
-  it("resolves the thread and calls stopThread with reason 'stopped via reaction'", async () => {
+  it("resolves the thread and calls stopThreadAndAcknowledge with the client, reactor and reason 'stopped via reaction'", async () => {
     resolvedThreadTs = "900.001";
-    await captured!({ event: reactionEvent(), client: dummyClient() });
+    const client = dummyClient();
+    await captured!({ event: reactionEvent(), client });
 
     assert.equal(mockStopThread.mock.calls.length, 1);
     const args = mockStopThread.mock.calls[0];
-    assert.equal(args?.[0], "C1");
-    assert.equal(args?.[1], "900.001");
-    assert.equal(args?.[2], "U1");
-    assert.equal(args?.[3], "stopped via reaction");
+    assert.equal(args?.[0], client);
+    assert.equal(args?.[1], "C1");
+    assert.equal(args?.[2], "900.001");
+    assert.equal(args?.[3], "U1");
+    assert.equal(args?.[4], "stopped via reaction");
   });
 
   it("uses the message ts directly when it is not in a thread (resolver falls back)", async () => {
     resolvedThreadTs = "1000.001";
     await captured!({ event: reactionEvent(), client: dummyClient() });
-    assert.equal(mockStopThread.mock.calls[0]?.[1], "1000.001");
+    assert.equal(mockStopThread.mock.calls[0]?.[2], "1000.001");
   });
 
   it("ignores non-stop reactions", async () => {
