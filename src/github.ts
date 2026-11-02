@@ -268,16 +268,32 @@ export function parseRepoUrl(url: string): { owner: string; repo: string } {
 }
 
 /**
- * Construct an authenticated HTTPS clone URL using a fresh installation token
- * (with `scoped: true`, a token scoped to this repository).
+ * The repository's HTTPS clone URL, with no credential in it.
  */
-export async function getAuthenticatedCloneUrl(
+export function getTokenFreeCloneUrl(repoUrl: string): string {
+  const { owner, repo } = parseRepoUrl(repoUrl);
+  return `https://github.com/${owner}/${repo}.git`;
+}
+
+/**
+ * Environment variables that authenticate one git command against github.com
+ * with a fresh installation token (with `scoped: true`, a token scoped to this
+ * repository). The token travels as an `http.extraheader` set through
+ * `GIT_CONFIG_*`, so it is never part of a remote URL or git's argv.
+ */
+export async function getGitAuthEnv(
   repoUrl: string,
   opts: { scoped?: boolean } = {},
-): Promise<string> {
-  const { owner, repo } = parseRepoUrl(repoUrl);
+): Promise<Record<string, string>> {
   const { token } = opts.scoped ? await getRepoScopedToken(repoUrl) : await getInstallationToken();
-  return `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  registerSecret(basic);
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+    GIT_TERMINAL_PROMPT: "0",
+  };
 }
 
 /**

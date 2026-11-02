@@ -2,54 +2,49 @@ import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
-import { getAuthenticatedCloneUrl } from "../../github.js";
 import { appendExecutionLog } from "../../changes/persistence.js";
 import { findRepoByName, type Config, type RepositoryConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { isProtectedBranchName } from "../../changes/branchNaming.js";
 import { isMissingRemoteRef } from "../../workers/branchSwitch.js";
-import { simpleGit } from "simple-git";
+import { getAuthenticatedGit } from "../../repositories.js";
 
 /**
- * Minimal subset of `SimpleGit` the push tool needs. The default dep wraps the
- * real `SimpleGit` to match this shape; tests can provide a stub without
- * casting to `SimpleGit`.
+ * Minimal subset of `SimpleGit` the push tool needs; tests can provide a stub
+ * without casting to `SimpleGit`.
  */
 export interface MinimalGit {
-  remote(args: string[]): Promise<void>;
   fetch(args: string[]): Promise<void>;
   push(args: string[]): Promise<void>;
   revparse(args: string[]): Promise<string>;
 }
 
 export interface GitPushDeps {
-  getAuthenticatedCloneUrl: (repoUrl: string, opts?: { scoped?: boolean }) => Promise<string>;
+  /** A git instance for `repoPath` whose origin is token-free and whose commands carry the auth env. */
+  getAuthenticatedGit: (
+    repoPath: string,
+    repoUrl: string,
+    opts: { scoped?: boolean },
+  ) => Promise<MinimalGit>;
   appendExecutionLog: (branchName: string, message: string) => void;
   findRepoByName: (name: string, config: Config) => RepositoryConfig | undefined;
-  simpleGit: (opts: { baseDir: string }) => MinimalGit;
 }
 
 export const defaultGitPushDeps: GitPushDeps = {
-  getAuthenticatedCloneUrl,
-  appendExecutionLog,
-  findRepoByName,
-  simpleGit: (opts: { baseDir: string }): MinimalGit => {
-    const git = simpleGit({ baseDir: opts.baseDir });
+  getAuthenticatedGit: async (repoPath, repoUrl, opts): Promise<MinimalGit> => {
+    const git = await getAuthenticatedGit(repoPath, repoUrl, opts);
     return {
-      remote: async (args: string[]): Promise<void> => {
-        await git.remote(args);
-      },
       fetch: async (args: string[]): Promise<void> => {
         await git.fetch(args);
       },
       push: async (args: string[]): Promise<void> => {
         await git.push(args);
       },
-      revparse: async (args: string[]): Promise<string> => {
-        return await git.revparse(args);
-      },
+      revparse: async (args: string[]): Promise<string> => await git.revparse(args),
     };
   },
+  appendExecutionLog,
+  findRepoByName,
 };
 
 export function createGitPushTool(ctx: WorkerToolContext, deps: GitPushDeps = defaultGitPushDeps) {
@@ -78,9 +73,11 @@ export function createGitPushTool(ctx: WorkerToolContext, deps: GitPushDeps = de
           );
         }
 
-        const authenticatedUrl = await deps.getAuthenticatedCloneUrl(ctx.repoUrl, { scoped: true });
-        const git = deps.simpleGit({ baseDir: ctx.worktreePath });
-        await git.remote(["set-url", "origin", authenticatedUrl]);
+        // The fetch and push authenticate through the instance's environment;
+        // origin stays token-free.
+        const git = await deps.getAuthenticatedGit(ctx.worktreePath, ctx.repoUrl, {
+          scoped: true,
+        });
 
         if (args.force) {
           // The implicit --force-with-lease resolves its expected value through

@@ -61,7 +61,9 @@ function makeDeps(overrides: Partial<DeepenHistoryDeps> = {}): DeepenHistoryDeps
     ) as DeepenHistoryDeps["getRepositoriesDir"],
     existsSync: vi.fn((_path: string) => true) as DeepenHistoryDeps["existsSync"],
     simpleGit: makeSimpleGit(),
-    setAuthenticatedRemote: vi.fn(async () => {}) as DeepenHistoryDeps["setAuthenticatedRemote"],
+    getAuthenticatedGit: vi.fn<DeepenHistoryDeps["getAuthenticatedGit"]>(async () => ({
+      raw: (...args: string[][]) => mockGitRaw(...args),
+    })),
     ...overrides,
   };
 }
@@ -230,7 +232,7 @@ describe("deepenHistory tool", () => {
     assert.ok(unshallowCall);
   });
 
-  it("refreshes authenticated remote before fetching", async () => {
+  it("fetches through the authenticated git instance", async () => {
     mockGitRaw.mockImplementation(async (args: unknown) => {
       const cmdArgs = args as string[];
       if (cmdArgs.includes("--is-shallow-repository")) return "true\n";
@@ -238,10 +240,11 @@ describe("deepenHistory tool", () => {
       return "";
     });
 
-    const mockSetAuth = vi.fn(async () => {});
-    const deps = makeDeps({
-      setAuthenticatedRemote: mockSetAuth as DeepenHistoryDeps["setAuthenticatedRemote"],
-    });
+    const authRaw = vi.fn<(args: string[]) => Promise<string>>(async () => "");
+    const getAuthenticatedGit = vi.fn<DeepenHistoryDeps["getAuthenticatedGit"]>(async () => ({
+      raw: authRaw,
+    }));
+    const deps = makeDeps({ getAuthenticatedGit });
     const ctx = makeCtx();
     const toolDef = createDeepenHistoryTool(ctx, deps);
 
@@ -250,7 +253,11 @@ describe("deepenHistory tool", () => {
       { sessionId: "test" },
     );
 
-    assert.equal(mockSetAuth.mock.calls.length, 1);
+    assert.deepEqual(getAuthenticatedGit.mock.calls, [
+      ["/data/repositories/my-repo", "https://github.com/org/my-repo.git"],
+    ]);
+    assert.deepEqual(authRaw.mock.calls, [[["fetch", "--deepen=100"]]]);
+    assert.ok(!mockGitRaw.mock.calls.some(([args]) => (args as string[]).includes("fetch")));
   });
 
   it("returns error when git operation fails", async () => {

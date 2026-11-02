@@ -9,39 +9,34 @@ import { parseToolResult, toolResultText } from "../testHelpers.js";
 // Helpers
 // ---------------------------------------------------------------------------
 
+const TOKEN = "ghs_tok";
+
 function makeDeps(opts: { pushImpl?: (args: string[]) => Promise<void> } = {}) {
-  const mockRemote = vi.fn<(args: string[]) => Promise<void>>(async () => undefined);
   const mockFetch = vi.fn<(args: string[]) => Promise<void>>(async () => undefined);
   const mockPush = vi.fn<(args: string[]) => Promise<void>>(
     opts.pushImpl ?? (async () => undefined),
   );
   const mockRevparse = vi.fn<(args: string[]) => Promise<string>>(async () => "abc123\n");
-  const mockGetAuthenticatedCloneUrl = vi.fn<GitPushDeps["getAuthenticatedCloneUrl"]>(
-    async () => "https://x-access-token:tok@github.com/org/my-repo.git",
-  );
   const mockAppendExecutionLog = vi.fn<GitPushDeps["appendExecutionLog"]>();
-  const mockSimpleGit = vi.fn<GitPushDeps["simpleGit"]>(() => ({
-    remote: mockRemote,
+  const mockGetAuthenticatedGit = vi.fn<GitPushDeps["getAuthenticatedGit"]>(async () => ({
     fetch: mockFetch,
     push: mockPush,
     revparse: mockRevparse,
   }));
 
   const deps: GitPushDeps = {
-    getAuthenticatedCloneUrl: mockGetAuthenticatedCloneUrl,
+    getAuthenticatedGit: mockGetAuthenticatedGit,
     appendExecutionLog: mockAppendExecutionLog,
     findRepoByName,
-    simpleGit: mockSimpleGit,
   };
 
   return {
     deps,
     mockAppendExecutionLog,
-    mockRemote,
     mockFetch,
     mockPush,
     mockRevparse,
-    mockGetAuthenticatedCloneUrl,
+    mockGetAuthenticatedGit,
   };
 }
 
@@ -51,7 +46,7 @@ function makeDeps(opts: { pushImpl?: (args: string[]) => Promise<void> } = {}) {
 
 describe("gitPush tool", () => {
   it("pushes the branch with a same-name refspec and returns success", async () => {
-    const { deps, mockRemote, mockPush, mockFetch, mockGetAuthenticatedCloneUrl } = makeDeps();
+    const { deps, mockPush, mockFetch, mockGetAuthenticatedGit } = makeDeps();
     const ctx = makeWorkerCtx();
     const result = await createGitPushTool(ctx, deps).handler(
       { force: undefined },
@@ -61,22 +56,24 @@ describe("gitPush tool", () => {
     assert.equal(parseToolResult(result).success, true);
     assert.equal(result.isError, undefined);
 
-    assert.deepEqual(mockGetAuthenticatedCloneUrl.mock.calls, [[ctx.repoUrl, { scoped: true }]]);
-    assert.deepEqual(mockRemote.mock.calls[0]![0], [
-      "set-url",
-      "origin",
-      "https://x-access-token:tok@github.com/org/my-repo.git",
+    assert.deepEqual(mockGetAuthenticatedGit.mock.calls, [
+      [ctx.worktreePath, ctx.repoUrl, { scoped: true }],
     ]);
     assert.deepEqual(mockPush.mock.calls[0]![0], ["-u", "origin", ctx.branchName]);
     assert.equal(mockFetch.mock.calls.length, 0);
+    const argv = [mockPush].flatMap((fn) => fn.mock.calls.flat(2));
+    assert.ok(!argv.some((arg) => arg.includes(TOKEN)));
   });
 
   it("force-pushes with an explicit lease on the fetched tip, never bare --force", async () => {
-    const { deps, mockFetch, mockPush, mockRevparse } = makeDeps();
+    const { deps, mockFetch, mockPush, mockRevparse, mockGetAuthenticatedGit } = makeDeps();
     const ctx = makeWorkerCtx();
     const result = await createGitPushTool(ctx, deps).handler({ force: true }, { sessionId: "t" });
 
     assert.equal(parseToolResult(result).success, true);
+    assert.deepEqual(mockGetAuthenticatedGit.mock.calls, [
+      [ctx.worktreePath, ctx.repoUrl, { scoped: true }],
+    ]);
     assert.deepEqual(mockFetch.mock.calls[0]![0], ["origin", ctx.branchName]);
     assert.deepEqual(mockRevparse.mock.calls[0]![0], ["FETCH_HEAD"]);
     const pushArgs = mockPush.mock.calls[0]![0] as string[];

@@ -9,7 +9,7 @@ import {
 } from "./config.js";
 import { logger } from "./logger.js";
 import { errorMessage } from "./errors.js";
-import { getGitInstance, setAuthenticatedRemote } from "./repositories.js";
+import { getAuthenticatedGit, getGitInstance, setTokenFreeRemote } from "./repositories.js";
 import { resolveRemoteBase } from "./workers/branchSwitch.js";
 import { isValidBranchName, isProtectedBranchName } from "./changes/branchNaming.js";
 
@@ -102,9 +102,8 @@ export async function createWorktree(
 
   logger.debug(`Creating worktree for ${repo.name} at ${worktreePath}...`);
 
-  // Refresh remote URL with fresh token before fetching
-  await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
-  const git = getGitInstance(mainRepoPath);
+  // Network commands authenticate through the instance's environment
+  const git = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
 
   // Fetch latest changes first
   try {
@@ -135,8 +134,8 @@ export async function createWorktree(
 
   await git.raw(["worktree", "add", "-b", branchName, worktreePath, base]);
 
-  // Set authenticated remote in the worktree as well (for push)
-  await setAuthenticatedRemote(worktreePath, repo.url, { scoped: true });
+  // The worktree's origin stays token-free; pushes authenticate per command
+  await setTokenFreeRemote(worktreePath, repo.url);
 
   logger.debug(`Successfully created worktree at ${worktreePath}`);
 
@@ -209,13 +208,17 @@ export async function deleteBranch(
   }
 
   if (deleteRemote) {
-    // Refresh remote URL with fresh token before pushing
+    // The push authenticates through the instance's environment
     const repo = findRepoConfig(repoName);
-    if (repo) {
-      await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
+    if (!repo) {
+      logger.warn(
+        `Skipping remote branch delete for ${branchName}: repository "${repoName}" is not in config`,
+      );
+      return;
     }
     try {
-      await git.raw(["push", "origin", "--delete", branchName]);
+      const pushGit = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
+      await pushGit.raw(["push", "origin", "--delete", branchName]);
       logger.debug(`Deleted remote branch ${branchName}`);
     } catch (error) {
       logger.warn(`Failed to delete remote branch ${branchName}: ${errorMessage(error)}`);

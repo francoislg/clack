@@ -33,8 +33,8 @@ const MCP_ALLOWLIST_ENV_KEY = "CLAUDE_CODE_MCP_ALLOWLIST_ENV";
 const PROTECTED_EXTRA_KEYS: ReadonlySet<string> = new Set([SECURE_DIR_KEY, MCP_ALLOWLIST_ENV_KEY]);
 
 /**
- * Environment for a stdio MCP server Clack spawns itself (diagnosis, boot listing): the
- * agent allowlist minus the CLI credentials, plus the server's declared `env`.
+ * Environment for a process Clack spawns itself (a stdio MCP server for diagnosis or the boot
+ * listing, a git command): the agent allowlist minus the CLI credentials, plus `declared`.
  */
 export function buildMcpServerEnv(
   declared: Record<string, string | undefined> = {},

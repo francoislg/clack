@@ -10,7 +10,7 @@ import {
 } from "../config.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
-import { getGitInstance, setAuthenticatedRemote } from "../repositories.js";
+import { getAuthenticatedGit, getGitInstance, setTokenFreeRemote } from "../repositories.js";
 import type { AcquireOptions, ReleaseReason, Worker, WorkerPool, QueueEntry } from "./types.js";
 import { AlreadyInFlight, Cancelled, DirtyWorkerQuarantined, PoolExhausted } from "./errors.js";
 import { reconcilePoolState, savePoolState, writeWorkerSidecar } from "./persistence.js";
@@ -434,8 +434,7 @@ export class ReusablePool implements WorkerPool {
     const worktreePath = resolve(repoWorktreesDir, id);
     const defaultBranch = repo.branch || "main";
 
-    await setAuthenticatedRemote(mainRepoPath, repo.url, { scoped: true });
-    const git = getGitInstance(mainRepoPath);
+    const git = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
     try {
       await git.fetch(["--all"]);
     } catch (err) {
@@ -443,7 +442,7 @@ export class ReusablePool implements WorkerPool {
     }
 
     await git.raw(["worktree", "add", "--detach", worktreePath, `origin/${defaultBranch}`]);
-    await setAuthenticatedRemote(worktreePath, repo.url, { scoped: true });
+    await setTokenFreeRemote(worktreePath, repo.url);
 
     const now = new Date();
     const worker: Worker = {

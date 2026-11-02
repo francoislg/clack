@@ -1685,7 +1685,14 @@ describe("buildClackTools — worker tool redactions", () => {
 describe("buildClackTools — worker mode", () => {
   it("registers git_push and await_ci alongside the other worker tools", () => {
     const result = buildClackTools(makeWorkerCtx());
-    for (const name of ["git_push", "await_ci", "ensure_pr", "merge_pr", "report_status"]) {
+    for (const name of [
+      "git_push",
+      "git_fetch",
+      "await_ci",
+      "ensure_pr",
+      "merge_pr",
+      "report_status",
+    ]) {
       assert.ok(result.toolNames.includes(name), `expected worker tool ${name}`);
     }
   });
@@ -1707,6 +1714,7 @@ describe("buildClackTools — tester mode (kind: 'test')", () => {
     const result = buildClackTools(makeWorkerCtx({ kind: "test" }));
     for (const name of [
       "git_push",
+      "git_fetch",
       "ensure_pr",
       "merge_pr",
       "close_pr",

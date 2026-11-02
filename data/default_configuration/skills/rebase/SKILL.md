@@ -23,9 +23,7 @@ Run `git branch --show-current`. If the current branch IS the target branch, tel
 
 ### 3. Fetch the latest from origin
 
-```bash
-git fetch origin <target-branch>
-```
+Call the `git_fetch` tool with `branches: ["<target-branch>"]` (raw `git fetch` in the shell has no credentials).
 
 ### 4. Check rebase necessity
 

@@ -20,7 +20,7 @@ import {
   type Config,
   type RepositoryConfig,
 } from "../config.js";
-import { setAuthenticatedRemote } from "../repositories.js";
+import { setTokenFreeRemote } from "../repositories.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { clackSession, type ClackSessionRun, type ClackSessionParams } from "../claude/query.js";
 import { resolveInstructionFile } from "../instructions.js";
@@ -45,7 +45,7 @@ vi.mock("../config.js", async (importOriginal) => {
 });
 vi.mock("../repositories.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../repositories.js")>()),
-  setAuthenticatedRemote: vi.fn(async () => {}),
+  setTokenFreeRemote: vi.fn(async () => {}),
 }));
 vi.mock("../claude/query.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../claude/query.js")>()),
@@ -502,7 +502,7 @@ describe("runClaudeInWorktree — scoped remote", () => {
   beforeEach(() => {
     config = makeConfig({ repositories: [REPO] });
     vi.mocked(getConfig).mockReturnValue(config);
-    vi.mocked(setAuthenticatedRemote).mockReset().mockResolvedValue(undefined);
+    vi.mocked(setTokenFreeRemote).mockReset().mockResolvedValue(undefined);
   });
 
   function runInWorktree(): ReturnType<typeof runClaudeInWorktree> {
@@ -517,15 +517,16 @@ describe("runClaudeInWorktree — scoped remote", () => {
     });
   }
 
-  it("refreshes the worktree remote with a scoped token when the repo is found", async () => {
+  it("points the worktree remote at the token-free URL when the repo is found", async () => {
     vi.mocked(findRepoByName).mockReturnValue(REPO);
 
     await runInWorktree();
 
     expect(findRepoByName).toHaveBeenCalledWith("my-repo", config);
-    expect(setAuthenticatedRemote).toHaveBeenCalledWith("/data/worktrees/my-repo/w", REPO.url, {
-      scoped: true,
-    });
+    expect(setTokenFreeRemote).toHaveBeenCalledExactlyOnceWith(
+      "/data/worktrees/my-repo/w",
+      REPO.url,
+    );
   });
 
   it("does not touch the remote when the repo is not found", async () => {
@@ -533,7 +534,7 @@ describe("runClaudeInWorktree — scoped remote", () => {
 
     await runInWorktree();
 
-    expect(setAuthenticatedRemote).not.toHaveBeenCalled();
+    expect(setTokenFreeRemote).not.toHaveBeenCalled();
   });
 });
 

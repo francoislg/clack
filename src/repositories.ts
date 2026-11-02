@@ -2,8 +2,9 @@ import { simpleGit, SimpleGit, SimpleGitOptions } from "simple-git";
 import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { getConfig, getRepositoriesDir, type RepositoryConfig } from "./config.js";
-import { getAuthenticatedCloneUrl } from "./github.js";
+import { getGitAuthEnv, getTokenFreeCloneUrl } from "./github.js";
 import { logger } from "./logger.js";
+import { buildMcpServerEnv } from "./agentSandbox/agentEnv.js";
 
 // ============================================================================
 // Dependency Injection
@@ -15,7 +16,9 @@ export interface RepositoriesDeps {
   simpleGit: typeof simpleGit;
   getConfig: typeof getConfig;
   getRepositoriesDir: typeof getRepositoriesDir;
-  getAuthenticatedCloneUrl: typeof getAuthenticatedCloneUrl;
+  getTokenFreeCloneUrl: typeof getTokenFreeCloneUrl;
+  getGitAuthEnv: typeof getGitAuthEnv;
+  buildMcpServerEnv: typeof buildMcpServerEnv;
 }
 
 export const defaultRepositoriesDeps: RepositoriesDeps = {
@@ -24,7 +27,9 @@ export const defaultRepositoriesDeps: RepositoriesDeps = {
   simpleGit,
   getConfig,
   getRepositoriesDir,
-  getAuthenticatedCloneUrl,
+  getTokenFreeCloneUrl,
+  getGitAuthEnv,
+  buildMcpServerEnv,
 };
 
 let deps: RepositoriesDeps = defaultRepositoriesDeps;
@@ -48,17 +53,30 @@ export function getGitInstance(baseDir?: string): SimpleGit {
 }
 
 /**
- * Set the remote URL to an authenticated HTTPS URL with a fresh token.
- * Called before fetch/pull/push to ensure the token is current.
+ * Point `origin` at the repository's token-free HTTPS URL.
  */
-export async function setAuthenticatedRemote(
+export async function setTokenFreeRemote(repoPath: string, repoUrl: string): Promise<void> {
+  const git = getGitInstance(repoPath);
+  await git.remote(["set-url", "origin", deps.getTokenFreeCloneUrl(repoUrl)]);
+}
+
+/**
+ * A git instance whose commands authenticate against github.com through
+ * `GIT_CONFIG_*` environment variables carrying a fresh token (with
+ * `scoped: true`, a token scoped to this repository). `origin` is left
+ * token-free. simple-git refuses `GIT_CONFIG_COUNT` in the environment unless
+ * `allowUnsafeConfigEnvCount` is set, so only this instance sets it.
+ */
+export async function getAuthenticatedGit(
   repoPath: string,
   repoUrl: string,
   opts: { scoped?: boolean } = {},
-): Promise<void> {
-  const git = getGitInstance(repoPath);
-  const authenticatedUrl = await deps.getAuthenticatedCloneUrl(repoUrl, opts);
-  await git.remote(["set-url", "origin", authenticatedUrl]);
+): Promise<SimpleGit> {
+  await setTokenFreeRemote(repoPath, repoUrl);
+  const authEnv = await deps.getGitAuthEnv(repoUrl, opts);
+  return deps
+    .simpleGit({ baseDir: repoPath, unsafe: { allowUnsafeConfigEnvCount: true } })
+    .env(deps.buildMcpServerEnv(authEnv));
 }
 
 export async function cloneRepository(repo: RepositoryConfig): Promise<void> {
@@ -79,7 +97,10 @@ export async function cloneRepository(repo: RepositoryConfig): Promise<void> {
 
   logger.debug(`Cloning ${repo.name} from ${repo.url}...`);
 
-  const git = getGitInstance();
+  const authEnv = await deps.getGitAuthEnv(repo.url);
+  const git = deps
+    .simpleGit({ unsafe: { allowUnsafeConfigEnvCount: true } })
+    .env(deps.buildMcpServerEnv(authEnv));
   const cloneOptions: string[] = [];
 
   if (config.git.shallowClone) {
@@ -90,8 +111,7 @@ export async function cloneRepository(repo: RepositoryConfig): Promise<void> {
     cloneOptions.push("--branch", repo.branch);
   }
 
-  const authenticatedUrl = await deps.getAuthenticatedCloneUrl(repo.url);
-  await git.clone(authenticatedUrl, repoPath, cloneOptions);
+  await git.clone(deps.getTokenFreeCloneUrl(repo.url), repoPath, cloneOptions);
   logger.debug(`Successfully cloned ${repo.name}`);
 }
 
@@ -107,11 +127,10 @@ export async function syncRepository(repo: RepositoryConfig): Promise<void> {
   const branch = repo.branch || "main";
   logger.debug(`Syncing ${repo.name} to origin/${branch}...`);
 
-  // Refresh the remote URL with a fresh token before fetching
-  await setAuthenticatedRemote(repoPath, repo.url);
-  const repoGit = getGitInstance(repoPath);
+  const authGit = await getAuthenticatedGit(repoPath, repo.url);
+  await authGit.fetch("origin", branch);
 
-  await repoGit.fetch("origin", branch);
+  const repoGit = getGitInstance(repoPath);
   await repoGit.checkout(["-f", branch]);
   await repoGit.reset(["--hard", `origin/${branch}`]);
   logger.debug(`Successfully synced ${repo.name} to origin/${branch}`);

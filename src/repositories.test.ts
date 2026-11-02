@@ -2,7 +2,8 @@ import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   getGitInstance,
-  setAuthenticatedRemote,
+  setTokenFreeRemote,
+  getAuthenticatedGit,
   cloneRepository,
   syncRepository,
   syncAllRepositories,
@@ -27,17 +28,44 @@ const mockGitFetch = vi.fn<(remote: string, branch: string) => Promise<void>>();
 const mockGitCheckout = vi.fn<(opts: string[]) => Promise<void>>();
 const mockGitReset = vi.fn<(opts: string[]) => Promise<void>>();
 const mockGitRemote = vi.fn<(opts: string[]) => Promise<void>>();
+const mockGitEnv = vi.fn<(env: Record<string, string | undefined>) => unknown>();
 
-const mockGitInstance = {
+interface MockGitInstance {
+  clone: typeof mockGitClone;
+  fetch: typeof mockGitFetch;
+  checkout: typeof mockGitCheckout;
+  reset: typeof mockGitReset;
+  remote: typeof mockGitRemote;
+  env: typeof mockGitEnv;
+}
+
+const mockGitInstance: MockGitInstance = {
   clone: mockGitClone,
   fetch: mockGitFetch,
   checkout: mockGitCheckout,
   reset: mockGitReset,
   remote: mockGitRemote,
+  env: mockGitEnv,
 };
 
 interface SimpleGitOptions {
   baseDir?: string;
+  unsafe?: { allowUnsafeConfigEnvCount?: boolean };
+}
+
+const TOKEN = "ghs_SECRET_TOKEN";
+const AUTH_ENV = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+  GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${TOKEN}`,
+  GIT_TERMINAL_PROMPT: "0",
+};
+
+/** Every argument passed to any git method, flattened to strings. */
+function allGitArgs(): string[] {
+  return [mockGitClone, mockGitFetch, mockGitCheckout, mockGitReset, mockGitRemote].flatMap((fn) =>
+    fn.mock.calls.flatMap((call) => call.flat().map(String)),
+  );
 }
 
 // Mock config module
@@ -50,11 +78,12 @@ const mockGetConfig = vi.fn<
 const mockGetRepositoriesDir = vi.fn<() => string>();
 
 // Mock github module
-const mockGetAuthenticatedCloneUrl = vi.fn<RepositoriesDeps["getAuthenticatedCloneUrl"]>();
+const mockGetTokenFreeCloneUrl = vi.fn<RepositoriesDeps["getTokenFreeCloneUrl"]>();
+const mockGetGitAuthEnv = vi.fn<RepositoriesDeps["getGitAuthEnv"]>();
+const mockBuildMcpServerEnv = vi.fn<RepositoriesDeps["buildMcpServerEnv"]>();
+const SUBPROCESS_ENV = { PATH: "/usr/bin", ...AUTH_ENV };
 
-const mockSimpleGit = vi.fn<(opts?: SimpleGitOptions) => typeof mockGitInstance>(
-  () => mockGitInstance,
-);
+const mockSimpleGit = vi.fn<(opts?: SimpleGitOptions) => MockGitInstance>(() => mockGitInstance);
 
 function makeDeps(): RepositoriesDeps {
   return {
@@ -63,7 +92,9 @@ function makeDeps(): RepositoriesDeps {
     simpleGit: mockSimpleGit as Function as RepositoriesDeps["simpleGit"],
     getConfig: mockGetConfig as () => void as RepositoriesDeps["getConfig"],
     getRepositoriesDir: mockGetRepositoriesDir,
-    getAuthenticatedCloneUrl: mockGetAuthenticatedCloneUrl,
+    getTokenFreeCloneUrl: mockGetTokenFreeCloneUrl,
+    getGitAuthEnv: mockGetGitAuthEnv,
+    buildMcpServerEnv: mockBuildMcpServerEnv,
   };
 }
 
@@ -111,16 +142,20 @@ function resetAllMocks(): void {
   mockSimpleGit.mockClear();
   mockGetConfig.mockClear();
   mockGetRepositoriesDir.mockClear();
-  mockGetAuthenticatedCloneUrl.mockClear();
+  mockGitEnv.mockClear();
+  mockGetTokenFreeCloneUrl.mockClear();
+  mockGetGitAuthEnv.mockClear();
+  mockBuildMcpServerEnv.mockClear();
 
   // Defaults
   mockExistsSync.mockImplementation(() => false);
   mockMkdirSync.mockImplementation(() => {});
   mockGetRepositoriesDir.mockImplementation(() => "/data/repositories");
   mockGetConfig.mockImplementation(() => defaultConfig());
-  mockGetAuthenticatedCloneUrl.mockImplementation(
-    async (_url: string) => `https://x-access-token:TOKEN@github.com/org/test-repo.git`,
-  );
+  mockGetTokenFreeCloneUrl.mockImplementation(() => "https://github.com/org/test-repo.git");
+  mockGetGitAuthEnv.mockImplementation(async () => AUTH_ENV);
+  mockBuildMcpServerEnv.mockImplementation(() => SUBPROCESS_ENV);
+  mockGitEnv.mockImplementation(() => mockGitInstance);
   mockGitClone.mockImplementation(async () => {});
   mockGitFetch.mockImplementation(async () => {});
   mockGitCheckout.mockImplementation(async () => {});
@@ -155,61 +190,58 @@ describe("getGitInstance", () => {
 });
 
 // ---------------------------------------------------------------------------
-// setAuthenticatedRemote
+// setTokenFreeRemote
 // ---------------------------------------------------------------------------
 
-describe("setAuthenticatedRemote", () => {
+describe("setTokenFreeRemote", () => {
   beforeEach(resetAllMocks);
 
-  it("sets the remote URL to an authenticated URL", async () => {
-    mockGetAuthenticatedCloneUrl.mockImplementation(
-      async () => "https://x-access-token:FRESH@github.com/org/repo.git",
-    );
+  it("sets origin to the token-free URL in the repo", async () => {
     setRepositoriesDeps(makeDeps());
 
-    await setAuthenticatedRemote("/repo/path", "https://github.com/org/repo.git");
+    await setTokenFreeRemote("/repo/path", "https://github.com/org/repo.git");
 
-    assert.equal(mockGetAuthenticatedCloneUrl.mock.calls.length, 1);
-    assert.equal(mockGetAuthenticatedCloneUrl.mock.calls[0][0], "https://github.com/org/repo.git");
-
-    assert.equal(mockGitRemote.mock.calls.length, 1);
-    const remoteArgs = mockGitRemote.mock.calls[0][0];
-    assert.deepEqual(remoteArgs, [
-      "set-url",
-      "origin",
-      "https://x-access-token:FRESH@github.com/org/repo.git",
+    assert.deepEqual(mockGetTokenFreeCloneUrl.mock.calls, [["https://github.com/org/repo.git"]]);
+    assert.deepEqual(mockGitRemote.mock.calls, [
+      [["set-url", "origin", "https://github.com/org/test-repo.git"]],
     ]);
+    assert.deepEqual(mockSimpleGit.mock.calls, [[{ baseDir: "/repo/path" }]]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getAuthenticatedGit
+// ---------------------------------------------------------------------------
+
+describe("getAuthenticatedGit", () => {
+  beforeEach(resetAllMocks);
+
+  it("leaves origin token-free and returns an instance carrying the auth env", async () => {
+    setRepositoriesDeps(makeDeps());
+
+    const git = await getAuthenticatedGit("/repo/path", "https://github.com/org/repo.git");
+
+    assert.equal(git, mockGitInstance);
+    assert.deepEqual(mockGitRemote.mock.calls, [
+      [["set-url", "origin", "https://github.com/org/test-repo.git"]],
+    ]);
+    assert.deepEqual(mockGetGitAuthEnv.mock.calls, [["https://github.com/org/repo.git", {}]]);
+    assert.deepEqual(mockSimpleGit.mock.calls.at(-1), [
+      { baseDir: "/repo/path", unsafe: { allowUnsafeConfigEnvCount: true } },
+    ]);
+    assert.deepEqual(mockBuildMcpServerEnv.mock.calls, [[AUTH_ENV]]);
+    assert.deepEqual(mockGitEnv.mock.calls, [[SUBPROCESS_ENV]]);
+    assert.ok(!allGitArgs().some((arg) => arg.includes(TOKEN)));
   });
 
-  it("passes the scoped option to getAuthenticatedCloneUrl", async () => {
-    mockGetAuthenticatedCloneUrl.mockImplementation(
-      async () => "https://x-access-token:SCOPED@github.com/org/repo.git",
-    );
+  it("passes the scoped option to getGitAuthEnv", async () => {
     setRepositoriesDeps(makeDeps());
 
-    await setAuthenticatedRemote("/repo/path", "https://github.com/org/repo.git", {
-      scoped: true,
-    });
+    await getAuthenticatedGit("/repo/path", "https://github.com/org/repo.git", { scoped: true });
 
-    assert.deepEqual(mockGetAuthenticatedCloneUrl.mock.calls, [
+    assert.deepEqual(mockGetGitAuthEnv.mock.calls, [
       ["https://github.com/org/repo.git", { scoped: true }],
     ]);
-    assert.deepEqual(mockGitRemote.mock.calls[0][0], [
-      "set-url",
-      "origin",
-      "https://x-access-token:SCOPED@github.com/org/repo.git",
-    ]);
-  });
-
-  it("creates a git instance with the repo path as baseDir", async () => {
-    setRepositoriesDeps(makeDeps());
-    await setAuthenticatedRemote("/my/repo", "https://github.com/org/repo.git");
-
-    // simpleGit should be called with baseDir = /my/repo
-    const call = mockSimpleGit.mock.calls.find(
-      (c) => (c[0] as SimpleGitOptions)?.baseDir === "/my/repo",
-    );
-    assert.ok(call, "Expected simpleGit to be called with baseDir /my/repo");
   });
 });
 
@@ -293,17 +325,17 @@ describe("cloneRepository", () => {
     assert.ok(!options.includes("--branch"));
   });
 
-  it("uses the authenticated clone URL", async () => {
-    mockGetAuthenticatedCloneUrl.mockImplementation(
-      async () => "https://x-access-token:SECRET@github.com/org/test-repo.git",
-    );
+  it("clones the token-free URL with the installation auth env", async () => {
     setRepositoriesDeps(makeDeps());
 
     await cloneRepository(makeRepo());
 
     assert.equal(mockGitClone.mock.calls.length, 1);
-    const url = mockGitClone.mock.calls[0][0];
-    assert.equal(url, "https://x-access-token:SECRET@github.com/org/test-repo.git");
+    assert.equal(mockGitClone.mock.calls[0][0], "https://github.com/org/test-repo.git");
+    assert.deepEqual(mockGetGitAuthEnv.mock.calls, [["https://github.com/org/test-repo.git"]]);
+    assert.deepEqual(mockSimpleGit.mock.calls, [[{ unsafe: { allowUnsafeConfigEnvCount: true } }]]);
+    assert.equal(mockGitEnv.mock.calls[0][0].GIT_CONFIG_VALUE_0, AUTH_ENV.GIT_CONFIG_VALUE_0);
+    assert.ok(!allGitArgs().some((arg) => arg.includes(TOKEN)));
   });
 
   it("clones to the correct repo path", async () => {
@@ -382,15 +414,22 @@ describe("syncRepository", () => {
     assert.equal(fetchArgs[1], "main");
   });
 
-  it("refreshes the authenticated remote before fetching", async () => {
+  it("fetches through the authenticated instance with a token-free origin", async () => {
     mockExistsSync.mockImplementation(() => true);
     setRepositoriesDeps(makeDeps());
 
     await syncRepository(makeRepo());
 
-    // setAuthenticatedRemote calls getAuthenticatedCloneUrl and git.remote
-    assert.equal(mockGetAuthenticatedCloneUrl.mock.calls.length, 1);
-    assert.equal(mockGitRemote.mock.calls.length, 1);
+    assert.deepEqual(mockGitRemote.mock.calls, [
+      [["set-url", "origin", "https://github.com/org/test-repo.git"]],
+    ]);
+    assert.deepEqual(mockGetGitAuthEnv.mock.calls, [["https://github.com/org/test-repo.git", {}]]);
+    assert.equal(mockGitEnv.mock.calls.length, 1);
+    assert.ok(
+      mockGitEnv.mock.invocationCallOrder[0] < mockGitFetch.mock.invocationCallOrder[0],
+      "auth env is set before the fetch",
+    );
+    assert.ok(!allGitArgs().some((arg) => arg.includes(TOKEN)));
   });
 });
 

@@ -310,6 +310,12 @@
         "fr": "Vérification et envoi vers le dépôt distant"
       }
     },
+    "git_fetch": {
+      "label": {
+        "en": "Fetching from remote",
+        "fr": "Récupération depuis le dépôt distant"
+      }
+    },
     "ensure_pr": {
       "label": {
         "en": "Creating pull request {title}",

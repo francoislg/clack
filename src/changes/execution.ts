@@ -23,7 +23,7 @@ import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { errorMessage } from "../errors.js";
 import { resolveInstructionFile } from "../instructions.js";
 import { logger } from "../logger.js";
-import { setAuthenticatedRemote } from "../repositories.js";
+import { setTokenFreeRemote } from "../repositories.js";
 import type { WorktreeInfo } from "../worktrees.js";
 import type { ChangePlan, ChangeRequest, ExecutionResult } from "./types.js";
 import type { SpinoffIntentData } from "./spinoff.js";
@@ -388,7 +388,7 @@ export async function runClaude(options: {
 }
 
 /**
- * Run Claude in a worktree context with automatic git auth refresh.
+ * Run Claude in a worktree context with a token-free `origin` remote.
  * All Claude invocations targeting a worktree MUST use this instead of runClaude() directly.
  */
 export async function runClaudeInWorktree(
@@ -398,7 +398,7 @@ export async function runClaudeInWorktree(
   const config = getConfig();
   const repo = findRepoByName(repoName, config);
   if (repo) {
-    await setAuthenticatedRemote(options.cwd, repo.url, { scoped: true });
+    await setTokenFreeRemote(options.cwd, repo.url);
   }
   return runClaude(options);
 }
@@ -438,6 +438,7 @@ Important:
 - If a self-contained slice of your work clearly belongs in its OWN pull request — e.g. an unrelated refactor surfaced while you worked, or a reviewer asked you to split it out — use the propose_spinoff tool to carve just that slice into a separate sibling change. Never spin off the whole change (that is just this PR), and keep the remaining work in this PR as normal.
 - If you encounter issues, report them via report_status
 - Never run \`git push\` directly via Bash — it is blocked in worker mode. Always push with the git_push tool, which enforces the protected-branch and force-with-lease rules
+- To update remote refs (before a rebase, or to compare with the base branch), call the git_fetch tool — raw \`git fetch\` in the shell has no credentials
 - If git_push fails, report the error via report_status — do not retry unless you can fix the issue
 - For the PR title, use a concise description (max 72 chars) — do NOT put "Requested by" or the requester's name in the title. The title should capture what the PR FULLY does as a whole, not just the latest edit. When ensure_pr updates an EXISTING PR, keep its current title unless the PR's overall purpose actually changed — a follow-up commit that refines or extends the same work should reuse the existing title; only rewrite it when the scope has genuinely shifted (pass the existing title through unchanged in that case)
 - For the PR summary, describe what was changed and why. If the prompt provides a "Requested by:" line, include it verbatim at the top of the PR body (never in the title)`;

@@ -166,7 +166,7 @@ Transient output files live only in **managed roots** — `data/downloads/` (alw
 
 ### Credentials and the agent sandbox
 
-Credentials live only in `CLACK_SECURE_DIR` (default `./secure`), never under `data/`; code reaches them through `src/secureDir.ts`, and a `data/auth` literal in `src/` or `scripts/` fails `src/credentialPaths.guard.test.ts`. Every Agent SDK run goes through `clackQuery` / `clackSession` (`src/claude/query.ts`), which installs the credential guard, passes an explicit `tools` list and an allowlisted env (`buildAgentEnv`, never `process.env`). Credential values are scrubbed (`src/secretRedaction.ts`) before anything leaves the process. Relocation, each run's `DataAccess`, MCP startup checks, scoped worker tokens and VM hardening: [`docs/credentials-and-sandbox.md`](docs/credentials-and-sandbox.md).
+Credentials live only in `CLACK_SECURE_DIR` (default `./secure`), never under `data/`; code reaches them through `src/secureDir.ts`, and a `data/auth` literal in `src/` or `scripts/` fails `src/credentialPaths.guard.test.ts`. Every Agent SDK run goes through `clackQuery` / `clackSession` (`src/claude/query.ts`), which installs the credential guard, passes an explicit `tools` list and an allowlisted env (`buildAgentEnv`, never `process.env`). Credential values are scrubbed (`src/secretRedaction.ts`) before anything leaves the process. Git remotes hold no token: git network commands authenticate per command (`getGitAuthEnv`, `src/github.ts`), and workers fetch through `git_fetch`. Relocation, each run's `DataAccess`, MCP startup checks, scoped worker tokens and VM hardening: [`docs/credentials-and-sandbox.md`](docs/credentials-and-sandbox.md).
 
 ### User connections (`src/connections/`)
 

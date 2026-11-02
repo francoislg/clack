@@ -5,9 +5,10 @@ import { resolve } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import {
   clearGitHubTokenCache,
-  getAuthenticatedCloneUrl,
+  getGitAuthEnv,
   getInstallationToken,
   getRepoScopedToken,
+  getTokenFreeCloneUrl,
   gitHubCredentialsExist,
   loadGitHubCredentials,
   parseRepoUrl,
@@ -253,8 +254,28 @@ describe("getRepoScopedToken", () => {
   });
 });
 
-describe("getAuthenticatedCloneUrl", () => {
-  it("embeds the repo-scoped token when scoped", async () => {
+describe("getTokenFreeCloneUrl", () => {
+  it("builds the HTTPS clone URL with no credential", () => {
+    assert.equal(getTokenFreeCloneUrl("org/repo"), "https://github.com/org/repo.git");
+    assert.equal(
+      getTokenFreeCloneUrl("https://github.com/org/repo.git"),
+      "https://github.com/org/repo.git",
+    );
+  });
+});
+
+describe("getGitAuthEnv", () => {
+  function authEnvFor(token: string): Record<string, string> {
+    const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+    return {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+      GIT_TERMINAL_PROMPT: "0",
+    };
+  }
+
+  it("carries the repo-scoped token when scoped, the installation token otherwise", async () => {
     withFiles({
       "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
       "/secure/auth/github-app.pem": "pem",
@@ -268,14 +289,28 @@ describe("getAuthenticatedCloneUrl", () => {
     }));
     vi.mocked(createAppAuth).mockReturnValue(stub<ReturnType<typeof createAppAuth>>(auth));
 
-    assert.equal(
-      await getAuthenticatedCloneUrl("org/repo", { scoped: true }),
-      "https://x-access-token:ghs_scoped@github.com/org/repo.git",
-    );
-    assert.equal(
-      await getAuthenticatedCloneUrl("org/repo"),
-      "https://x-access-token:ghs_installation@github.com/org/repo.git",
-    );
+    assert.deepEqual(await getGitAuthEnv("org/repo", { scoped: true }), authEnvFor("ghs_scoped"));
+    assert.deepEqual(await getGitAuthEnv("org/repo"), authEnvFor("ghs_installation"));
+  });
+
+  it("registers the base64 header credential as a secret", async () => {
+    withFiles({
+      "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
+      "/secure/auth/github-app.pem": "pem",
+    });
+    loadGitHubCredentials();
+    clearGitHubTokenCache();
+    const auth = vi.fn(async () => ({
+      token: "ghs_installation",
+      expiresAt: "2099-01-01T00:00:00Z",
+      permissions: { contents: "write" },
+    }));
+    vi.mocked(createAppAuth).mockReturnValue(stub<ReturnType<typeof createAppAuth>>(auth));
+
+    await getGitAuthEnv("org/repo");
+
+    const basic = Buffer.from("x-access-token:ghs_installation").toString("base64");
+    assert.ok(vi.mocked(registerSecret).mock.calls.some(([value]) => value === basic));
   });
 });
 

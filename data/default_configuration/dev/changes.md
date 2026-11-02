@@ -13,7 +13,7 @@ When uncertain whether the user is asking a question or requesting a change, def
 
 ### Pushing and CI verification
 
-`git_push` pushes the worktree branch through the bot's GitHub App. It refuses to push to a protected branch (the repo's default branch, plus `main`/`master`) and supports `force: true` for a force-push-with-lease — use that only when a rebase made the branch diverge and a normal push is rejected as non-fast-forward. Raw `git push` via the shell is blocked in worker mode; always push through `git_push`.
+`git_push` pushes the worktree branch through the bot's GitHub App. It refuses to push to a protected branch (the repo's default branch, plus `main`/`master`) and supports `force: true` for a force-push-with-lease — use that only when a rebase made the branch diverge and a normal push is rejected as non-fast-forward. Raw `git push` via the shell is blocked in worker mode; always push through `git_push`. `git_fetch` fetches named branches from origin the same way; raw `git fetch` in the shell has no credentials, so fetch through `git_fetch` and then rebase or compare against `origin/<branch>` in the shell.
 
 There is no local pre-push test gate. Verification happens against real CI: after `ensure_pr`, call `await_ci` to wait for the pull request's GitHub checks to resolve, and only report the change as successful when it returns `"passed"`. On `"failed"`, fix the failing checks (then push and `await_ci` again); on `"timed_out"`/`"pending"`, report that CI did not conclusively pass rather than claiming success. Run the repo's tests before committing regardless.
 

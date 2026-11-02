@@ -11,13 +11,15 @@ import {
   type WorktreeInfo,
 } from "./worktrees.js";
 import type { RepositoryConfig } from "./config.js";
-import { getGitInstance, setAuthenticatedRemote } from "./repositories.js";
+import { getAuthenticatedGit, getGitInstance, setTokenFreeRemote } from "./repositories.js";
 import { stub } from "./testStubs.js";
+import { logger } from "./logger.js";
 
 vi.mock("./repositories.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./repositories.js")>()),
   getGitInstance: vi.fn(),
-  setAuthenticatedRemote: vi.fn(async () => {}),
+  getAuthenticatedGit: vi.fn(),
+  setTokenFreeRemote: vi.fn(async () => {}),
 }));
 
 type GitInstance = ReturnType<typeof getGitInstance>;
@@ -274,17 +276,22 @@ describe("createWorktree branch invariant", () => {
   });
 });
 
-describe("scoped authenticated remote", () => {
+describe("scoped authenticated git", () => {
   const originalCwd = process.cwd();
   const mainRepoPath = join(tmpDataDir, "repositories", "test-repo");
+  let localGit: ReturnType<typeof makeGit>;
+  let authGit: ReturnType<typeof makeGit>;
 
   beforeEach(() => {
     rmSync(tmpBase, { recursive: true, force: true });
     mkdirSync(tmpWorktreesDir, { recursive: true });
     mkdirSync(mainRepoPath, { recursive: true });
     process.chdir(tmpBase);
-    vi.mocked(getGitInstance).mockReturnValue(stub<GitInstance>(makeGit()));
-    vi.mocked(setAuthenticatedRemote).mockReset().mockResolvedValue(undefined);
+    localGit = makeGit();
+    authGit = makeGit();
+    vi.mocked(getGitInstance).mockReturnValue(stub<GitInstance>(localGit));
+    vi.mocked(getAuthenticatedGit).mockReset().mockResolvedValue(stub<GitInstance>(authGit));
+    vi.mocked(setTokenFreeRemote).mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -292,29 +299,47 @@ describe("scoped authenticated remote", () => {
     rmSync(tmpBase, { recursive: true, force: true });
   });
 
-  it("createWorktree sets a scoped remote on the main clone and on the new worktree", async () => {
+  it("createWorktree fetches through scoped auth and leaves the worktree remote token-free", async () => {
     const repo = makeRepo();
 
     const info = await createWorktree(repo, "clack/feat/x");
 
-    expect(setAuthenticatedRemote).toHaveBeenCalledTimes(2);
-    expect(setAuthenticatedRemote).toHaveBeenNthCalledWith(1, mainRepoPath, repo.url, {
+    expect(getAuthenticatedGit).toHaveBeenCalledExactlyOnceWith(mainRepoPath, repo.url, {
       scoped: true,
     });
-    expect(setAuthenticatedRemote).toHaveBeenNthCalledWith(2, info.worktreePath, repo.url, {
-      scoped: true,
-    });
+    expect(authGit.fetch).toHaveBeenCalledExactlyOnceWith(["--all"]);
+    expect(setTokenFreeRemote).toHaveBeenCalledExactlyOnceWith(info.worktreePath, repo.url);
   });
 
-  it("deleteBranch sets a scoped remote on the main clone before deleting the remote branch", async () => {
+  it("deleteBranch pushes the remote deletion through scoped auth", async () => {
     const repo = makeRepo();
     mockGetConfig.mockReturnValue({ repositories: [repo] });
 
     await deleteBranch(repo.name, "clack/feat/x", true);
 
-    expect(setAuthenticatedRemote).toHaveBeenCalledExactlyOnceWith(mainRepoPath, repo.url, {
+    expect(getAuthenticatedGit).toHaveBeenCalledExactlyOnceWith(mainRepoPath, repo.url, {
       scoped: true,
     });
+    expect(authGit.raw).toHaveBeenCalledExactlyOnceWith([
+      "push",
+      "origin",
+      "--delete",
+      "clack/feat/x",
+    ]);
+    expect(localGit.raw).not.toHaveBeenCalledWith(["push", "origin", "--delete", "clack/feat/x"]);
+  });
+
+  it("deleteBranch skips the remote deletion when the repository is not in config", async () => {
+    mockGetConfig.mockReturnValue({ repositories: [] });
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await deleteBranch("test-repo", "clack/feat/x", true);
+
+    expect(getAuthenticatedGit).not.toHaveBeenCalled();
+    expect(localGit.raw).not.toHaveBeenCalledWith(["push", "origin", "--delete", "clack/feat/x"]);
+    expect(warn).toHaveBeenCalledWith(
+      'Skipping remote branch delete for clack/feat/x: repository "test-repo" is not in config',
+    );
   });
 });
 

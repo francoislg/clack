@@ -8,7 +8,7 @@ import { textResult, errorResult } from "../helpers.js";
 import { getVisibleRepos } from "../../repoAccess.js";
 import type { RepositoryConfig } from "../../config.js";
 import { getRepositoriesDir } from "../../config.js";
-import { setAuthenticatedRemote } from "../../repositories.js";
+import { getAuthenticatedGit } from "../../repositories.js";
 import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
 import type { UserRole } from "../../roles.js";
@@ -22,7 +22,7 @@ export interface DeepenHistoryDeps {
   getRepositoriesDir: () => string;
   existsSync: (path: string) => boolean;
   simpleGit: (opts: { baseDir: string }) => MinimalGit;
-  setAuthenticatedRemote: (repoPath: string, repoUrl: string) => Promise<void>;
+  getAuthenticatedGit: (repoPath: string, repoUrl: string) => Promise<MinimalGit>;
 }
 
 export const defaultDeps: DeepenHistoryDeps = {
@@ -30,7 +30,7 @@ export const defaultDeps: DeepenHistoryDeps = {
   getRepositoriesDir,
   existsSync,
   simpleGit,
-  setAuthenticatedRemote,
+  getAuthenticatedGit,
 };
 
 const DEFAULT_DEEPEN_COMMITS = 100;
@@ -85,15 +85,13 @@ export function createDeepenHistoryTool(
           });
         }
 
-        // Refresh authenticated remote before fetching
-        await deps.setAuthenticatedRemote(repoPath, repo.url);
-
-        // Deepen or unshallow
+        // Deepen or unshallow; the fetch authenticates through the instance's environment
+        const authGit = await deps.getAuthenticatedGit(repoPath, repo.url);
         if (input.full) {
-          await git.raw(["fetch", "--unshallow"]);
+          await authGit.raw(["fetch", "--unshallow"]);
         } else {
           const depth = input.commits ?? DEFAULT_DEEPEN_COMMITS;
-          await git.raw(["fetch", `--deepen=${depth}`]);
+          await authGit.raw(["fetch", `--deepen=${depth}`]);
         }
 
         // Get updated metadata

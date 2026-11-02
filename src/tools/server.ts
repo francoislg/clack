@@ -156,6 +156,7 @@ import { createSwitchDeliveryContextTool } from "./query/switchDeliveryContext.j
 
 // Worker tools
 import { createGitPushTool } from "./worker/gitPush.js";
+import { createGitFetchTool } from "./worker/gitFetch.js";
 import { createAwaitCiTool } from "./worker/awaitCi.js";
 import { createEnsurePRTool } from "./worker/ensurePR.js";
 import { createMergePRTool } from "./worker/mergePR.js";
@@ -1366,6 +1367,7 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createReportStatusTool(ctx));
 
   tools.push(createGitPushTool(ctx));
+  tools.push(createGitFetchTool(ctx));
   tools.push(createAwaitCiTool(ctx));
   tools.push(createEnsurePRTool(ctx));
   tools.push(createMergePRTool(ctx));

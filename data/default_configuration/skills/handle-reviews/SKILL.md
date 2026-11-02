@@ -19,7 +19,7 @@ Follow these steps carefully.
 - If no PR is found, inform the user and stop.
 - Store the PR number, owner/repo (from the URL), and branch info for later use.
 - **Confirm you're on the PR branch**: run `git branch --show-current` and compare it to the PR's `headRefName`. If they don't match, switch to the PR branch (`git checkout <headRefName>`).
-- **Check if branch is behind base**: run `git fetch origin <baseRefName>` then `git rev-list --count HEAD..origin/<baseRefName>` to see how many commits behind. If the count is > 0, rebase onto the base branch (`git rebase origin/<baseRefName>`) before continuing.
+- **Check if branch is behind base**: call the `git_fetch` tool with `branches: ["<baseRefName>"]`, then run `git rev-list --count HEAD..origin/<baseRefName>` to see how many commits behind. If the count is > 0, rebase onto the base branch (`git rebase origin/<baseRefName>`) before continuing.
 
 ---
 

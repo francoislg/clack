@@ -1,7 +1,7 @@
 import type { RepositoryConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
-import { getGitInstance, setAuthenticatedRemote } from "../repositories.js";
+import { getAuthenticatedGit, type getGitInstance } from "../repositories.js";
 import type { Worker } from "./types.js";
 import { DirtyWorkerQuarantined, RemoteBranchNotFound, RemoteBranchUnreachable } from "./errors.js";
 import { getDirtyTrackedFiles, writeQuarantineRecord } from "./quarantine.js";
@@ -37,8 +37,7 @@ export async function switchBranch(
     throw new DirtyWorkerQuarantined(worker.id, dirtyFiles);
   }
 
-  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
-  const git = getGitInstance(worker.worktreePath);
+  const git = await getAuthenticatedGit(worker.worktreePath, repo.url, { scoped: true });
   const defaultBranch = repo.branch || "main";
 
   try {
@@ -118,8 +117,7 @@ export async function forceResetBranch(
   repo: RepositoryConfig,
   branch: string,
 ): Promise<void> {
-  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
-  const git = getGitInstance(worker.worktreePath);
+  const git = await getAuthenticatedGit(worker.worktreePath, repo.url, { scoped: true });
   const defaultBranch = repo.branch || "main";
 
   try {
@@ -149,8 +147,7 @@ export async function switchToDefault(worker: Worker, repo: RepositoryConfig): P
     throw new DirtyWorkerQuarantined(worker.id, dirtyFiles);
   }
 
-  await setAuthenticatedRemote(worker.worktreePath, repo.url, { scoped: true });
-  const git = getGitInstance(worker.worktreePath);
+  const git = await getAuthenticatedGit(worker.worktreePath, repo.url, { scoped: true });
 
   try {
     await git.fetch(["--all"]);

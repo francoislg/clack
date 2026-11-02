@@ -4,7 +4,7 @@ import type { RepositoryConfig } from "../config.js";
 import type { Worker } from "./types.js";
 import { RemoteBranchNotFound, RemoteBranchUnreachable } from "./errors.js";
 import { forceResetBranch, switchBranch, switchToDefault } from "./branchSwitch.js";
-import { setAuthenticatedRemote } from "../repositories.js";
+import { getAuthenticatedGit } from "../repositories.js";
 
 // Per-test knobs for the fake git boundary: which remote branches exist, the captured
 // `checkout -B <branch> <base>` base, and an optional error the targeted fetch throws.
@@ -37,8 +37,7 @@ vi.mock("../repositories.js", () => {
     },
   });
   return {
-    getGitInstance: () => makeFakeGit(),
-    setAuthenticatedRemote: vi.fn(async () => {}),
+    getAuthenticatedGit: vi.fn(async () => makeFakeGit()),
   };
 });
 
@@ -118,25 +117,25 @@ describe("switchBranch resume-from-remote-branch", () => {
   });
 });
 
-describe("branch switches authenticate with a repo-scoped token", () => {
+describe("branch switches run git through a repo-scoped authenticated instance", () => {
   const scopedCall = [["/tmp/worker-1", "https://github.com/org/test-repo.git", { scoped: true }]];
 
   beforeEach(() => {
-    vi.mocked(setAuthenticatedRemote).mockClear();
+    vi.mocked(getAuthenticatedGit).mockClear();
   });
 
   it("switchBranch", async () => {
     await switchBranch(makeWorker(), repo, "clack/feat/new");
-    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
+    assert.deepEqual(vi.mocked(getAuthenticatedGit).mock.calls, scopedCall);
   });
 
   it("forceResetBranch", async () => {
     await forceResetBranch(makeWorker(), repo, "clack/feat/new");
-    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
+    assert.deepEqual(vi.mocked(getAuthenticatedGit).mock.calls, scopedCall);
   });
 
   it("switchToDefault", async () => {
     await switchToDefault({ ...makeWorker(), currentBranch: "clack/feat/new" }, repo);
-    assert.deepEqual(vi.mocked(setAuthenticatedRemote).mock.calls, scopedCall);
+    assert.deepEqual(vi.mocked(getAuthenticatedGit).mock.calls, scopedCall);
   });
 });

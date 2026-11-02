@@ -27,7 +27,8 @@ Action tools:
 
 Worker tools (in worktree context):
 
-- `git_push`, `ensure_pr`, `merge_pr`, `close_pr`, `resolve_review_thread`, `report_status`
+- `git_fetch`, `git_push`, `ensure_pr`, `merge_pr`, `close_pr`, `resolve_review_thread`, `report_status`
+- `git_fetch` and `git_push` authenticate through the GitHub App per command; the worktree's `origin` holds no token, so raw `git fetch` in the shell works only on public repositories
 
 **Loading buckets.** Every query tool, core or plugin, belongs to exactly one bucket, set by how it is registered; role, config and connection gates apply inside every bucket:
 

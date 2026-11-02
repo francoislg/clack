@@ -17,6 +17,6 @@ describe("built-in rebase skill", () => {
     const res = readWorkerSkillBody("any-repo", "rebase");
     assert.ok(res.ok);
     expect(res.body).toContain("git rebase");
-    expect(res.body).toContain("git fetch origin");
+    expect(res.body).toContain("git_fetch");
   });
 });

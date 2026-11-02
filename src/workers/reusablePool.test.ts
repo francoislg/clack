@@ -6,7 +6,7 @@ import { resolve, join } from "node:path";
 import { ReusablePool } from "./reusablePool.js";
 import type { SetupRunner } from "./reusablePool.js";
 import type { RepositoryConfig } from "../config.js";
-import { setAuthenticatedRemote } from "../repositories.js";
+import { getAuthenticatedGit, setTokenFreeRemote } from "../repositories.js";
 
 // Per-test knobs for the fake git boundary: what `diff` (dirty-check) and
 // `rev-list` (unpushed-check) report.
@@ -42,7 +42,8 @@ vi.mock("../repositories.js", () => {
   });
   return {
     getGitInstance: () => makeFakeGit(),
-    setAuthenticatedRemote: vi.fn(async () => {}),
+    getAuthenticatedGit: vi.fn(async () => makeFakeGit()),
+    setTokenFreeRemote: vi.fn(async () => {}),
   };
 });
 
@@ -115,19 +116,22 @@ describe("ReusablePool.acquire self-heal on missing worker folder", () => {
     assert.equal(pool.list("test-repo").length, 1, "no duplicate/leaked workers");
   });
 
-  it("authenticates the new worker's remotes with a repo-scoped token", async () => {
+  it("fetches for the new worker through repo-scoped auth and leaves its remote token-free", async () => {
     const { pool, workerPath } = await poolWithMissingIdleWorker();
-    vi.mocked(setAuthenticatedRemote).mockClear();
+    vi.mocked(getAuthenticatedGit).mockClear();
+    vi.mocked(setTokenFreeRemote).mockClear();
 
     await pool.acquire(makeRepo(), "clack/fix/x", "session-1");
 
-    const calls = vi.mocked(setAuthenticatedRemote).mock.calls;
+    const calls = vi.mocked(getAuthenticatedGit).mock.calls;
     const url = "https://github.com/org/test-repo.git";
-    assert.deepEqual(calls.slice(0, 2), [
-      [join(tmpDataDir, "repositories", "test-repo"), url, { scoped: true }],
-      [workerPath, url, { scoped: true }],
+    assert.deepEqual(calls[0], [
+      join(tmpDataDir, "repositories", "test-repo"),
+      url,
+      { scoped: true },
     ]);
     assert.ok(calls.every(([, , opts]) => opts?.scoped === true));
+    assert.deepEqual(vi.mocked(setTokenFreeRemote).mock.calls, [[workerPath, url]]);
   });
 
   it("recovered worker is usable on the requested branch with no simple-git error", async () => {

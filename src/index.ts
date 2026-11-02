@@ -12,6 +12,7 @@ import { loadConfig, getConfig } from "./config.js";
 import { loadGitHubCredentials, validateGitHubApp, gitHubCredentialsExist } from "./github.js";
 import { logger } from "./logger.js";
 import { initializeRepositories, syncAllRepositories } from "./repositories.js";
+import { rewriteCredentialedOrigins } from "./gitRemoteRewrite.js";
 import { createSlackApp, startSlackApp, stopSlackApp } from "./slack/app.js";
 import { getSlackClient } from "./slack/slackClient.js";
 import { loadInvestigationsState } from "./investigations/state.js";
@@ -264,6 +265,12 @@ async function main(): Promise<void> {
       .join(", ");
     if (eager) logger.info(`Skill plugins always-on: ${eager}`);
     if (lazy) logger.info(`Skill plugins lazy (load on demand): ${lazy}`);
+  }
+
+  try {
+    await rewriteCredentialedOrigins();
+  } catch (error) {
+    logger.warn("Failed to rewrite credentialed git remotes:", error);
   }
 
   // Step 3: Initialize and sync repositories
