@@ -2,7 +2,9 @@
 
 ## Purpose
 Tester mode lets dev+ users ask Clack to test a PR or branch: a reduced-privilege worker acquires a worktree, boots and seeds the app, drives it through the Playwright MCP, and uploads a recording to the Slack thread. It covers the opt-in config, the `run_test` intent, the read-only toolbelt, teardown, timeouts, concurrency, and the deliverable gate.
+
 ## Requirements
+
 ### Requirement: Tester feature is opt-in and inert by default
 
 The tester feature SHALL be disabled unless `config.tester.enabled` is `true`. When disabled or absent, the `run_test` action tool, the tester toolbelt, and any tester Home Tab surface SHALL NOT be registered, and no tester behavior SHALL be observable. The tester config block SHALL be validated with a zod schema like all other config.
@@ -223,7 +225,7 @@ A tester run whose SDK query ends successfully WITHOUT having called `record_and
 
 ### Requirement: Corrective resume, then loud failure
 
-On a tripped deliverable gate, the harness SHALL resume the same SDK session once (via the existing `resumeSessionId` mechanism), with the same toolbelt and MCP servers, a reduced timeout (the smaller of 15 minutes and the configured tester timeout), and a corrective prompt instructing Claude to finish now — close the browser session, deliver the recording that exists via `record_and_upload`, and narrate via `report_status`.
+On a tripped deliverable gate, the harness SHALL resume the same SDK session once (via the existing `resumeSessionId` mechanism), with the same toolbelt and MCP servers, a reduced timeout (the smaller of 15 minutes and the configured tester timeout), and a corrective prompt instructing Claude to finish now — close the browser session, deliver each finished flow clip not yet delivered via `record_and_upload`, and narrate via `report_status`.
 
 #### Scenario: App stays up between the initial run and the resume
 
@@ -234,6 +236,11 @@ On a tripped deliverable gate, the harness SHALL resume the same SDK session onc
 
 - **WHEN** the gate trips and the resumed session calls `record_and_upload` and/or `report_status`
 - **THEN** the run completes successfully and the thread receives the deliverables
+
+#### Scenario: Corrective prompt covers every finished flow
+
+- **WHEN** the corrective prompt is built
+- **THEN** it tells Claude to deliver each finished flow's clip that was not yet delivered, one `record_and_upload` call per clip, and to skip delivery and say so when no usable clip exists
 
 #### Scenario: Corrective resume also fails to deliver
 
@@ -260,4 +267,3 @@ If the corrective resume cannot restore the original session, or the resumed tur
 - **THEN** the harness detects it from the SDK wrapper's explicit fallback signal, not by session-id comparison, which is unreliable because a successful resume may mint a new id
 - **AND** the harness aborts the fresh-session run rather than let the context-free corrective prompt execute
 - **AND** the run fails with the error message posted to the thread
-

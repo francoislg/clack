@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
+import type { WebClient } from "@slack/web-api";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
@@ -62,22 +63,8 @@ async function transcodeToMp4(webmPath: string, mp4Path: string): Promise<void> 
   await execFileAsync("ffmpeg", buildTranscodeArgs(webmPath, mp4Path));
 }
 
-/** The one Slack surface this tool touches — lets tests stub uploads without a full client. */
-export interface RecordingUploader {
-  filesUploadV2(options: {
-    channel_id: string;
-    thread_ts: string;
-    file: Buffer;
-    filename: string;
-    title?: string;
-  }): Promise<{
-    ok?: boolean;
-    files?: Array<{ files?: Array<{ id?: string; permalink?: string }> }>;
-  }>;
-}
-
 export interface RecordAndUploadDeps {
-  getSlackClient: () => RecordingUploader | null;
+  getSlackClient: () => WebClient | null;
   findLatestRecording: (dir: string) => string | null;
   transcodeToMp4: (webmPath: string, mp4Path: string) => Promise<void>;
   reservePath: (opts: { root: "recordings"; owner: string; name: string }) => Promise<string>;
@@ -92,22 +79,52 @@ export const defaultRecordAndUploadDeps: RecordAndUploadDeps = {
   markUploaded: (absPath, info) => markUploaded(absPath, info),
 };
 
+const CLIP_SLUG_MAX = 60;
+
+/** Slack filename for a flow clip: branch plus a slug of the title, suffixed `-2`, `-3`, …
+ * when the name is already in `used`. Does not mutate `used`. */
+export function clipFilename(branchName: string, title: string, used: ReadonlySet<string>): string {
+  const branch = branchName.replace(/\//g, "-");
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, CLIP_SLUG_MAX)
+      .replace(/-+$/, "") || "clip";
+  let candidate = `test-${branch}-${slug}.mp4`;
+  for (let n = 2; used.has(candidate); n++) {
+    candidate = `test-${branch}-${slug}-${n}.mp4`;
+  }
+  return candidate;
+}
+
 export function createRecordAndUploadTool(
   ctx: WorkerToolContext,
   deps: RecordAndUploadDeps = defaultRecordAndUploadDeps,
 ) {
+  const deliveredRecordings = new Set<string>();
+  const usedFilenames = new Set<string>();
   return tool(
     "record_and_upload",
-    "Deliver the test-session recording: locates the video the Playwright sidecar recorded, " +
-      "transcodes it to mp4, and uploads it to the Slack thread. Call this once, after the " +
-      "browser session is closed (the video file is finalized on close).",
+    "Deliver one flow clip: transcodes a browser-session recording from the Playwright sidecar " +
+      "to mp4 and uploads it to the Slack thread under the given title. Call it once per " +
+      "finished flow, right after closing that flow's browser session (closing finalizes the " +
+      "video). Without video_file it uses the newest recording; a recording already delivered " +
+      "in this run is refused.",
     {
-      title: z.string().optional().describe("Title shown on the uploaded video in Slack"),
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .describe(
+          'Title shown on the clip in Slack: the flow and its outcome, e.g. "Case B: unknown country, button disabled"',
+        ),
       video_file: z
         .string()
         .optional()
         .describe(
-          "Path of a specific .webm inside the recordings directory. Omit to use the most recent recording.",
+          "Path of a specific .webm inside the recordings directory, e.g. an older take. Omit to use the most recent recording (the session closed last).",
         ),
       target: z
         .enum(["slack", "github"])
@@ -144,6 +161,25 @@ export function createRecordAndUploadTool(
         );
       }
 
+      const recordingKey = resolve(webmPath);
+      const recording = relative(resolve(tester.recordingsDir), recordingKey);
+      if (deliveredRecordings.has(recordingKey)) {
+        return errorResult(
+          `This recording (${recording}) was already delivered (or is being delivered) in this run. Close the current browser session to finalize the next clip, or pass video_file to name a different recording.`,
+        );
+      }
+
+      // Claim the recording and filename before the first await, so an overlapping call
+      // for the same recording is refused; a failed delivery releases both for a retry.
+      const filename = clipFilename(ctx.branchName, args.title, usedFilenames);
+      deliveredRecordings.add(recordingKey);
+      usedFilenames.add(filename);
+      const fail = (message: string) => {
+        deliveredRecordings.delete(recordingKey);
+        usedFilenames.delete(filename);
+        return errorResult(message);
+      };
+
       let mp4Path: string;
       try {
         mp4Path = await deps.reservePath({
@@ -152,23 +188,20 @@ export function createRecordAndUploadTool(
           name: basename(webmPath).replace(/\.webm$/, ".mp4"),
         });
       } catch (error) {
-        return errorResult(`Could not reserve the recording output path: ${errorMessage(error)}`);
+        return fail(`Could not reserve the recording output path: ${errorMessage(error)}`);
       }
 
       try {
         await deps.transcodeToMp4(webmPath, mp4Path);
       } catch (error) {
-        return errorResult(
-          `webm→mp4 transcode failed (nothing was uploaded): ${errorMessage(error)}`,
-        );
+        return fail(`webm→mp4 transcode failed (nothing was uploaded): ${errorMessage(error)}`);
       }
 
       const client = deps.getSlackClient();
       if (!client) {
-        return errorResult("Slack client not available");
+        return fail("Slack client not available");
       }
 
-      const filename = `test-recording-${ctx.branchName.replace(/\//g, "-")}.mp4`;
       let uploaded: { id?: string; permalink?: string } | undefined;
       try {
         const result = await client.filesUploadV2({
@@ -176,11 +209,11 @@ export function createRecordAndUploadTool(
           thread_ts: ctx.threadTs,
           file: readFileSync(mp4Path),
           filename,
-          ...(args.title && { title: args.title }),
+          title: args.title,
         });
         uploaded = result.files?.[0]?.files?.[0];
       } catch (error) {
-        return errorResult(
+        return fail(
           `Slack upload failed — the recording was NOT delivered (local file kept at ${mp4Path}): ${errorMessage(error)}`,
         );
       }
@@ -201,6 +234,7 @@ export function createRecordAndUploadTool(
         success: true,
         uploaded: "slack",
         file: filename,
+        recording,
         ...(args.target === "github" && { note: GITHUB_DECLINE_NOTE }),
       });
     },

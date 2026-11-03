@@ -26,42 +26,6 @@ The tester SHALL drive a headless browser via the official Playwright MCP server
 - **WHEN** the tester feature is enabled but the sidecar is unreachable
 - **THEN** the run aborts at startup with a clear status message (before booting the app), no partial/broken artifact is produced, and worker/query modes are unaffected
 
-### Requirement: Delivered recording is a verified demo take
-
-The tester SHALL verify the change in a throwaway browser session BEFORE recording the deliverable: the run first explores and confirms the behavior under test (gathering evidence from page snapshots, console, and network), closes that browser session, then reopens the browser for a deliberate demo walkthrough of exactly what was verified.
-
-#### Scenario: Uploaded video covers only the demo
-
-- **WHEN** the sidecar records the run, per browser context
-- **THEN** the uploaded video covers only the demo session — not the exploration
-- **AND** when verification shows the feature broken, the demo take is a clean, minimal reproduction of the failure
-
-#### Scenario: Verify-phase evidence and leftover take
-
-- **WHEN** the verify phase completes
-- **THEN** its evidence is narrated via `report_status`
-- **AND** the verify session's recording file is left on the shared volume by the run, and is removed later only by the managed-files retention sweep (the recordings root's never-uploaded window)
-
-#### Scenario: Feature verified working
-
-- **WHEN** the verify session confirms the change behaves as intended
-- **THEN** the tester closes the verify session, records a focused demo walkthrough in a fresh browser session, and uploads only that demo recording
-
-#### Scenario: Feature verified broken
-
-- **WHEN** the verify session shows the change failing
-- **THEN** the demo take is a minimal reproduction of the failure, the recording is still uploaded, and the narration states clearly what is broken
-
-#### Scenario: Verify take is not the uploaded video
-
-- **WHEN** both the verify session and the demo session have produced recordings on the shared volume
-- **THEN** `record_and_upload` delivers the demo take — selected as the most recently modified recording on the shared volume, which is the most recently closed context — and the verify take remains on disk, not uploaded, until the retention sweep removes it
-
-#### Scenario: Demo session produces no recording
-
-- **WHEN** the verify session recorded but the demo session fails to produce a recording (run error, timeout, or the demo browser was never closed)
-- **THEN** `record_and_upload` degrades to delivering the newest recording available (the verify take — pre-change whole-session behavior), and the narration reports what happened rather than failing the run
-
 ### Requirement: Recording is produced as an mp4
 
 The recording SHALL be captured headlessly (no display server) by the MCP's own browser session and written to a volume shared by the sidecar and main containers — the `recordings` managed root. Playwright's native `webm` output SHALL be transcoded to `mp4` via ffmpeg in the main container (reading from the shared volume) before upload, so the artifact plays inline reliably in Slack.
@@ -97,22 +61,48 @@ The recording SHALL be captured headlessly (no display server) by the MCP's own 
 
 ### Requirement: Recording is delivered to the Slack thread
 
-The `record_and_upload` tool SHALL upload the finished `mp4` to the originating Slack thread via the existing `filesUploadV2` path. GitHub delivery is NOT part of this capability (deferred to a follow-up change) — a request to deliver the video to GitHub SHALL be declined with an explanation (noting that the REST API cannot attach video to a PR/issue comment, and branch-commit/release-asset delivery is planned as a follow-up), while the Slack upload still proceeds.
+The `record_and_upload` tool SHALL upload one finished clip per call as an `mp4` to the originating Slack thread via the existing `filesUploadV2` path, under a required title and a filename unique to that clip. It SHALL refuse a recording it already delivered in the same run. GitHub delivery is NOT part of this capability: a request for it SHALL be declined with an explanation while the Slack upload still proceeds.
 
 #### Scenario: Upload to Slack thread
 
 - **WHEN** the request targets Slack
-- **THEN** the `mp4` is uploaded to the originating thread via `filesUploadV2`
+- **THEN** the `mp4` is uploaded to the originating thread via `filesUploadV2`, titled with the call's `title`
+
+#### Scenario: Title is required
+
+- **WHEN** `record_and_upload` is called without a `title`
+- **THEN** the call is rejected and nothing is transcoded or uploaded
+
+#### Scenario: Clips get distinct filenames
+
+- **WHEN** a run delivers several clips to the same thread
+- **THEN** each uploaded file has a filename derived from its own title, and no two clips of the run share a filename
+
+#### Scenario: Newest recording is used when no file is named
+
+- **WHEN** `record_and_upload` is called without `video_file`
+- **THEN** it delivers the most recently modified recording on the shared volume, which is the most recently closed session
+
+#### Scenario: Recording already delivered
+
+- **WHEN** the selected recording (named or newest) was already delivered earlier in the same run, for example because the next flow's session was not closed
+- **THEN** the call fails with an error telling the tester to close the current session or name the recording, and nothing is uploaded
+
+#### Scenario: Delivered recording is reported
+
+- **WHEN** a clip is uploaded
+- **THEN** the tool result names the recording it delivered, so the tester can tell which takes remain undelivered
 
 #### Scenario: Slack upload fails
 
 - **WHEN** `filesUploadV2` fails (network error, file-size limit)
-- **THEN** the error is narrated via `report_status` and the run reports the recording as not delivered
+- **THEN** the error is narrated via `report_status` and the run reports that clip as not delivered
+- **AND** the recording is not counted as delivered, so a retry can send it
 
 #### Scenario: GitHub delivery requested
 
 - **WHEN** the request asks for the video to be delivered to GitHub
-- **THEN** the tool declines with an explanation that v1 delivery is Slack-only, and the video is still uploaded to the Slack thread
+- **THEN** the tool declines with an explanation that delivery is Slack-only (the REST API cannot attach video to a PR/issue comment), and the clip is still uploaded to the Slack thread
 
 ### Requirement: Sidecar misconfiguration surfaces as a configuration error
 
@@ -141,3 +131,49 @@ Recordings on the shared volume (`webm` takes and `mp4` transcodes) SHALL be del
 
 - **WHEN** a tester run holds the tester slot during a sweep
 - **THEN** no recording is deleted in that sweep
+
+### Requirement: Each verified flow is delivered as its own clip
+
+The tester SHALL verify and record each flow named in the test focus in its own browser session, so closing that session finalizes the flow's clip. Verification and recording happen in the same session: a flow is never replayed only to be recorded. A clean take SHALL be delivered as soon as its flow is done; a messy take SHALL be redone by re-running only that flow in a fresh session, and the messy take SHALL NOT be delivered.
+
+#### Scenario: One clip per flow
+
+- **WHEN** the test focus names three flows and each one is verified cleanly on its first take
+- **THEN** the run records three browser sessions, one per flow, and delivers three clips
+- **AND** no session replays a flow that was already verified
+
+#### Scenario: Messy take is redone alone
+
+- **WHEN** the take for the second of three flows contains wrong turns or long detours
+- **THEN** the tester re-runs only the second flow in a fresh session and delivers that take
+- **AND** the first and third flows' takes are not re-recorded, and the messy take is not delivered
+
+#### Scenario: Scouting session is never delivered
+
+- **WHEN** the tester opens a session only to find a navigation path before recording a flow
+- **THEN** that session's recording is not delivered and the flow is recorded in its own fresh session
+
+#### Scenario: Feature verified working
+
+- **WHEN** a flow's session confirms the change behaves as intended
+- **THEN** that flow's clip is a focused walkthrough of the working behavior
+
+#### Scenario: Feature verified broken
+
+- **WHEN** a flow's session shows the change failing
+- **THEN** that flow's clip is still delivered, and the final narration states clearly what is broken
+
+#### Scenario: Later flow hangs
+
+- **WHEN** the first two flows were delivered and the third flow's session hangs until the run ends
+- **THEN** the first two clips are already in the Slack thread, and the narration reports that the third flow was not completed
+
+#### Scenario: Verdict narrated per flow
+
+- **WHEN** the tester finishes the run
+- **THEN** its `report_status` narration gives the verdict and evidence for each flow and refers to each delivered clip by its title
+
+#### Scenario: Undelivered takes stay on disk
+
+- **WHEN** a messy take or a scouting session's recording is left undelivered
+- **THEN** the run leaves the file on the shared volume, and only the managed-files retention sweep removes it (the recordings root's never-uploaded window)

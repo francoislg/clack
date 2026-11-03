@@ -102,19 +102,30 @@ describe("buildTesterSystemPrompt", () => {
     assert.ok(prompt.includes("OVERRIDES any app named in the test focus or the setup notes"));
   });
 
-  it("splits driving into a verify phase and a recorded demo take", () => {
+  it("records one browser session per flow while verifying it", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("VERIFY — throwaway browser session"));
-    assert.ok(prompt.includes("RECORD — the demo take"));
-    assert.ok(prompt.includes("Reopening the browser starts a fresh recording"));
-    assert.ok(prompt.includes("do NOT restart it between phases"));
-    assert.ok(!prompt.includes("the session is being recorded"));
+    assert.ok(prompt.includes("VERIFY AND RECORD — one browser session per flow"));
+    assert.ok(prompt.includes("Open a fresh browser session"));
+    assert.ok(prompt.includes("re-run ONLY this flow"));
+    assert.ok(prompt.includes("Never re-record a flow whose take was clean"));
+    assert.ok(prompt.includes("a scouting recording is never delivered"));
+    assert.ok(prompt.includes("do NOT restart it between flows"));
+    assert.ok(!prompt.includes("RECORD — the demo take"));
+    assert.ok(!prompt.includes("throwaway browser session"));
   });
 
-  it("tells Claude the newest recording is the demo and video_file is the override", () => {
+  it("delivers each clean clip with a title as soon as its flow is done", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(prompt.includes("Deliver each clean clip as soon as its flow is done"));
+    assert.ok(prompt.includes("with a title naming the flow"));
     assert.ok(prompt.includes("It picks the newest recording"));
     assert.ok(prompt.includes("video_file"));
+  });
+
+  it("reports the verdict per flow by clip title", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(prompt.includes("for each flow, its verdict"));
+    assert.ok(prompt.includes("the title of its clip"));
   });
 
   it("injects learned notes and the tester-keyed rewrite directive when provided", () => {
@@ -201,6 +212,8 @@ describe("buildTesterCorrectivePrompt", () => {
     assert.ok(prompt.includes("report_status"));
     assert.ok(prompt.includes("Close the browser session"));
     assert.ok(prompt.includes("Nothing will wake you"));
+    assert.ok(prompt.includes("Deliver each finished flow's clip that was not delivered yet"));
+    assert.ok(prompt.includes("one record_and_upload call per clip"));
   });
 
   it("includes the setup rewrite step when the entry was not rewritten", () => {
@@ -223,5 +236,6 @@ describe("buildTesterUserPrompt", () => {
     assert.ok(prompt.includes("exercise the login flow"));
     assert.ok(prompt.includes("Fiona"));
     assert.ok(prompt.includes("feature/login"));
+    assert.ok(prompt.includes("Deliver each flow's clip with record_and_upload"));
   });
 });
