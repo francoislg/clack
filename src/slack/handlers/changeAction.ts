@@ -52,6 +52,7 @@ export interface ChangeActionDeps {
     threadTs: string;
     userId: string;
     thinkingTitle: string;
+    openOnStart?: boolean;
   }) => Pick<StreamerLike, "start" | "stop" | "handleEvent" | "hasFailed" | "isUncommitted">;
   finalizeStreamedWorkflow: (
     streamer: ReturnType<ChangeActionDeps["createStreamer"]>,
@@ -152,6 +153,7 @@ async function runChangeWorkflow(
           intent.kind === "test"
             ? t("streamer.testing", { branch: intent.branch })
             : t("streamer.working_on", { branch: intent.branch }),
+        openOnStart: intent.kind === "test",
       });
   await streamer.start();
 

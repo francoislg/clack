@@ -125,6 +125,48 @@ describe("SlackStreamer.start", () => {
     assert.equal(chunks[0].status, "in_progress");
   });
 
+  it("with openOnStart, opens the card on start() with no tool call and no timer advance", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const mockStreamer = makeMockChatStreamer();
+    const client = makeClient({ chatStreamer: mockStreamer });
+    const streamer = new SlackStreamer({
+      client,
+      channel: "C_CHAN",
+      threadTs: "1234.5678",
+      teamId: "T_TEAM",
+      logger: mockLogger.logger,
+      openOnStart: true,
+    });
+
+    assert.equal(await streamer.start(), true);
+    await setImmediate();
+
+    const chunks = getAppendedChunks(mockStreamer);
+    assert.equal(chunks.length, 1);
+    assert.equal(chunks[0].id, "__thinking__");
+    assert.equal(chunks[0].title, t("streamer.acknowledged"));
+    assert.equal(streamer.isUncommitted, false);
+  });
+
+  it("without openOnStart, appends nothing after start()", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const mockStreamer = makeMockChatStreamer();
+    const client = makeClient({ chatStreamer: mockStreamer });
+    const streamer = new SlackStreamer({
+      client,
+      channel: "C_CHAN",
+      threadTs: "1234.5678",
+      teamId: "T_TEAM",
+      logger: mockLogger.logger,
+    });
+
+    assert.equal(await streamer.start(), true);
+    await setImmediate();
+
+    assert.equal(mockStreamer.append.mock.calls.length, 0);
+    assert.equal(streamer.isUncommitted, true);
+  });
+
   it("returns false and marks failed when chatStream throws", async () => {
     const client = makeClient({ throwOnChatStream: true });
     const streamer = new SlackStreamer({

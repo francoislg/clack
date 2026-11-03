@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach, type Mock } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import type { App } from "@slack/bolt";
@@ -608,6 +608,43 @@ describe("triggerChangeWorkflow", () => {
     assert.equal(mockStreamerStart.mock.calls.length, 1);
     assert.equal(mockStartChangeWorkflow.mock.calls.length, 1);
     assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 1);
+  });
+
+  it("opens the task card on start for a test run", async () => {
+    const intent: StagedChangeIntent = {
+      type: "change",
+      kind: "test",
+      branch: "feat/tested",
+      description: "Test it",
+      repo: "org/repo",
+    };
+
+    await triggerChangeWorkflow(
+      intent,
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    expect(mockCreateStreamer).toHaveBeenCalledWith(expect.objectContaining({ openOnStart: true }));
+  });
+
+  it("waits for the task card thresholds for a regular change run", async () => {
+    const intent: StagedChangeIntent = {
+      type: "change",
+      branch: "feat/regular",
+      description: "Change it",
+      repo: "org/repo",
+    };
+
+    await triggerChangeWorkflow(
+      intent,
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    expect(mockCreateStreamer).toHaveBeenCalledWith(
+      expect.objectContaining({ openOnStart: false }),
+    );
   });
 
   it("does NOT provision spinoff siblings when the result carries none", async () => {

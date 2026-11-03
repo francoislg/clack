@@ -53,6 +53,8 @@ export interface SlackStreamerOptions {
   thinkingTitle?: string;
   /** When the card opens: on the `minToolCalls`-th qualifying tool call or `openAfterSeconds` after `start()`, whichever comes first. */
   taskCard?: TaskCardThresholds;
+  /** Commit the task card as soon as the stream starts instead of waiting for the `taskCard` thresholds. */
+  openOnStart?: boolean;
   /**
    * How the task card reaches Slack (default `"stream"`). `"stream"` streams it for the whole
    * run. `"streamThenUpdate"` streams it, then after `HANDOVER_AFTER_MS` (or when the stream
@@ -100,6 +102,7 @@ export class SlackStreamer {
   private committed = false;
   private readonly minToolCalls: number;
   private readonly openAfterMs: number;
+  private readonly openOnStart: boolean;
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
   /** Tool events received while uncommitted, replayed in order by `commit()`. */
   private pendingEvents: Array<{ event: ToolStartEvent | ToolEndEvent; at: number }> = [];
@@ -170,6 +173,7 @@ export class SlackStreamer {
     this.minToolCalls = opts.taskCard?.minToolCalls ?? TASK_CARD_MIN_TOOL_CALLS.default;
     this.openAfterMs =
       (opts.taskCard?.openAfterSeconds ?? TASK_CARD_OPEN_AFTER_SECONDS.default) * 1000;
+    this.openOnStart = opts.openOnStart ?? false;
     this.logger = opts.logger ?? defaultLogger;
     this.updater =
       opts.taskCardTransport === "streamThenUpdate"
@@ -185,14 +189,16 @@ export class SlackStreamer {
   /**
    * Start the chat stream. Call this before handling any events.
    * Opens the stream handle but posts nothing (no thinking task, no keepalive) until the stream
-   * commits — see `commit()` — and arms the `openAfterSeconds` commit timer.
+   * commits — see `commit()` — and arms the `openAfterSeconds` commit timer, unless `openOnStart`
+   * commits immediately.
    * Returns false if the stream failed to start (caller should use fallback).
    */
   async start(): Promise<boolean> {
     try {
       this.chatStreamer = await this.openChatStream();
       this.generation++;
-      this.armCommitTimer();
+      if (this.openOnStart) this.commit();
+      else this.armCommitTimer();
       return true;
     } catch (error) {
       this.logger.error("Failed to start chat stream:", error);

@@ -9,19 +9,19 @@
       "label": { "en": "Going back", "fr": "Retour en arrière" }
     },
     "browser_click": {
-      "label": { "en": "Clicking {element}", "fr": "Clic sur {element}" }
+      "label": { "en": "Clicking {element|target}", "fr": "Clic sur {element|target}" }
     },
     "browser_type": {
-      "label": { "en": "Typing into {element}", "fr": "Saisie dans {element}" }
+      "label": { "en": "Typing into {element|target}", "fr": "Saisie dans {element|target}" }
     },
     "browser_fill_form": {
       "label": { "en": "Filling a form", "fr": "Remplissage d'un formulaire" }
     },
     "browser_select_option": {
-      "label": { "en": "Selecting {element}", "fr": "Sélection de {element}" }
+      "label": { "en": "Selecting {element|target}", "fr": "Sélection de {element|target}" }
     },
     "browser_hover": {
-      "label": { "en": "Hovering {element}", "fr": "Survol de {element}" }
+      "label": { "en": "Hovering {element|target}", "fr": "Survol de {element|target}" }
     },
     "browser_press_key": {
       "label": { "en": "Pressing {key}", "fr": "Appui sur {key}" }
@@ -52,6 +52,45 @@
     },
     "browser_evaluate": {
       "label": { "en": "Evaluating script on the page", "fr": "Évaluation d'un script sur la page" }
+    },
+    "browser_run_code_unsafe": {
+      "label": { "en": "Running a Playwright script", "fr": "Exécution d'un script Playwright" }
+    },
+    "browser_drag": {
+      "label": {
+        "en": "Dragging {startElement|startTarget} to {endElement|endTarget}",
+        "fr": "Glisser {startElement|startTarget} vers {endElement|endTarget}"
+      }
+    },
+    "browser_drop": {
+      "label": { "en": "Dropping onto {element|target}", "fr": "Dépôt sur {element|target}" }
+    },
+    "browser_file_upload": {
+      "label": { "en": "Uploading files", "fr": "Téléversement de fichiers" }
+    },
+    "browser_handle_dialog": {
+      "label": { "en": "Handling a dialog", "fr": "Gestion d'une boîte de dialogue" }
+    },
+    "browser_find": {
+      "label": {
+        "en": "Searching the page for {text|regex|text}",
+        "fr": "Recherche de {text|regex|texte} dans la page"
+      }
+    },
+    "browser_network_request": {
+      "label": {
+        "en": "Reading network request #{index|…}",
+        "fr": "Lecture de la requête réseau n°{index|…}"
+      }
+    },
+    "browser_resize": {
+      "label": {
+        "en": "Resizing the browser to {width}×{height}",
+        "fr": "Redimensionnement du navigateur à {width}×{height}"
+      }
+    },
+    "browser_emulate_media": {
+      "label": { "en": "Emulating media settings", "fr": "Émulation des paramètres média" }
     }
   }
 }
