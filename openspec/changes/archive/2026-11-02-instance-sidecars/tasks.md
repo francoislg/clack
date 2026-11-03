@@ -65,7 +65,7 @@
 
 ## 8. Live verification
 
-- [ ] 8.1 On the VM (pause for the coordinator's clear and the user's go):
+- [x] 8.1 On the VM (pause for the coordinator's clear and the user's go):
   - move the instance's Metabase proxy to a `googleIap` entry following `docs/sidecars.md`;
   - deploy, and confirm `/api/health` through `${CLACK_SIDECAR_URL_METABASE_IAP}` returns 200;
   - confirm a request to the sidecar by container name returns 401, and that a Metabase-backed scheduled job succeeds;

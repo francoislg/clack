@@ -558,9 +558,14 @@ gce_ssh --command="
     # repositories/ and worktrees/ are skipped: they're huge trees and only
     # ever written by the app itself. Listed with sudo: the data dir is closed to
     # the SSH user.
-    sudo find '$REMOTE_DATA_DIR' -mindepth 1 -maxdepth 1 \
-        ! -name repositories ! -name worktrees \
-        -exec chown -R $CONTAINER_UID_GID {} +
+    # The running app creates and removes transient files (locks) under data/, so a
+    # first pass can fail on a file that vanished mid-walk; a second failure is real.
+    reclaim_data() {
+        sudo find '$REMOTE_DATA_DIR' -mindepth 1 -maxdepth 1 \
+            ! -name repositories ! -name worktrees \
+            -exec chown -R $CONTAINER_UID_GID {} +
+    }
+    reclaim_data 2>/dev/null || reclaim_data
 
     # The mount and the data dir belong to the container user, closed to other users.
     sudo chown $CONTAINER_UID_GID '$DATA_MOUNT_POINT' '$REMOTE_DATA_DIR'

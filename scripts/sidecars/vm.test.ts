@@ -193,12 +193,18 @@ describe("applyScript", () => {
     expect(script).toContain(
       "docker image inspect 'nginx:1.27' >/dev/null 2>&1 || docker pull 'nginx:1.27'",
     );
-    expect(script).toContain("install -d -m 0700 -o '1001' -g '1001' '/secure/sidecar-tokens'");
-    expect(script).toContain("install -d -m 0755 '/sc/.entries'");
+    expect(script).toContain(
+      "sudo install -d -m 0700 -o '1001' -g '1001' '/secure/sidecar-tokens'",
+    );
+    expect(script).toContain("sudo install -d -m 0755 '/sc/.entries'");
+    expect(lines.filter((line) => line.includes("sudo docker"))).toEqual([]);
 
     const tokenLines = lines.filter((line) => line.includes(TOKEN));
     expect(tokenLines).toHaveLength(2);
-    expect(tokenLines[0]).toContain("printf '%s\\n'");
+    expect(tokenLines[0]).toBe(
+      `(umask 077; printf '%s\\n' '${TOKEN}' | sudo tee '/secure/sidecar-tokens/metabase' >/dev/null)`,
+    );
+    expect(script).toContain("sudo chmod 0600 '/secure/sidecar-tokens/metabase'");
     expect(tokenLines[1]).toContain(`'--network-alias' 'sc-metabase-${TOKEN}'`);
 
     const runLine = lines.find((line) => line.startsWith("docker 'run'"));
@@ -208,9 +214,11 @@ describe("applyScript", () => {
     const entry = Buffer.from(JSON.stringify({ name: "metabase", entry: iapEntry })).toString(
       "base64",
     );
-    expect(script).toContain(`base64 -d > '/sc/.entries/metabase.json' <<'EOF'\n${entry}\nEOF`);
-    expect(script).toContain("chown -R '1001:1001' '/sc/metabase'");
-    expect(script).toContain("chmod 0700 '/sc/metabase'");
+    expect(script).toContain(
+      `base64 -d <<'EOF' | sudo tee '/sc/.entries/metabase.json' >/dev/null\n${entry}\nEOF`,
+    );
+    expect(script).toContain("sudo chown -R '1001:1001' '/sc/metabase'");
+    expect(script).toContain("sudo chmod 0700 '/sc/metabase'");
     expect(script).toContain("exit 3");
     expect(script).toContain("echo '✓ 2 sidecar(s) running'");
     expect(script).toContain("echo 'sidecar unchanged — left running: web'");
@@ -282,7 +290,7 @@ describe("runVmSidecars", () => {
     h.ssh.mockResolvedValue(`${createHash("sha256").update("content").digest("hex")}\n`);
     expect(await runVmSidecars("check", h.deps)).toBe(0);
     expect(h.ssh).toHaveBeenCalledWith(
-      "sha256sum '/mnt/clack/data/sidecars.json' 2>/dev/null | cut -d' ' -f1 || true",
+      "sudo sha256sum '/mnt/clack/data/sidecars.json' 2>/dev/null | cut -d' ' -f1 || true",
     );
   });
 
@@ -336,7 +344,7 @@ describe("runVmSidecars", () => {
       images: [ref],
     });
     expect(h.log).toHaveBeenCalledWith(`building ${ref}`);
-    expect(h.ssh).toHaveBeenLastCalledWith("sudo bash -s", expect.stringContaining(TOKEN));
+    expect(h.ssh).toHaveBeenLastCalledWith("bash -s", expect.stringContaining(TOKEN));
     expect(h.log).toHaveBeenCalledWith("✓ 1 sidecar(s) running");
     expect(h.log.mock.calls.flat().join("\n")).not.toContain(TOKEN);
   });
@@ -380,7 +388,7 @@ describe("runVmSidecars", () => {
     expect(await runVmSidecars("apply", h.deps)).toBe(0);
 
     expect(h.gcloud).not.toHaveBeenCalled();
-    expect(h.ssh).toHaveBeenLastCalledWith("sudo bash -s", expect.stringContaining("set -euo"));
+    expect(h.ssh).toHaveBeenLastCalledWith("bash -s", expect.stringContaining("set -euo"));
   });
 
   it("apply returns 1 when the apply ssh rejects", async () => {

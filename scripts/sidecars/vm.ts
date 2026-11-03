@@ -211,23 +211,29 @@ export function applyScript(input: ApplyScriptInput): string {
     lines.push(`docker image inspect ${quoted} >/dev/null 2>&1 || docker pull ${quoted}`);
   }
   lines.push(
-    `install -d -m 0700 -o ${shellQuote(uid)} -g ${shellQuote(gid ?? uid)} ${shellQuote(tokenDir)}`,
-    `install -d -m 0755 ${shellQuote(entryDir)}`,
+    `sudo install -d -m 0700 -o ${shellQuote(uid)} -g ${shellQuote(gid ?? uid)} ${shellQuote(tokenDir)}`,
+    `sudo install -d -m 0755 ${shellQuote(entryDir)}`,
   );
   for (const name of input.newTokens) {
     const path = shellQuote(`${tokenDir}/${name}`);
     lines.push(
-      `(umask 077; printf '%s\\n' ${shellQuote(tokenOf(name))} > ${path})`,
-      `chown ${shellQuote(runAs)} ${path}`,
+      `(umask 077; printf '%s\\n' ${shellQuote(tokenOf(name))} | sudo tee ${path} >/dev/null)`,
+      `sudo chmod 0600 ${path}`,
+      `sudo chown ${shellQuote(runAs)} ${path}`,
     );
   }
   for (const action of recreates) {
     const path = shellQuote(`${entryDir}/${action.name}.json`);
     const content = Buffer.from(entryFileContent(action.name, action.entry)).toString("base64");
-    lines.push(`base64 -d > ${path} <<'EOF'`, content, "EOF", `chmod 0644 ${path}`);
+    lines.push(
+      `base64 -d <<'EOF' | sudo tee ${path} >/dev/null`,
+      content,
+      "EOF",
+      `sudo chmod 0644 ${path}`,
+    );
     if (action.entry.credential !== undefined) {
       const dir = shellQuote(`${secretsDir}/${action.name}`);
-      lines.push(`chown -R ${shellQuote(runAs)} ${dir}`, `chmod 0700 ${dir}`);
+      lines.push(`sudo chown -R ${shellQuote(runAs)} ${dir}`, `sudo chmod 0700 ${dir}`);
     }
   }
   for (const action of input.actions) {
@@ -281,7 +287,7 @@ async function runCheck(deps: VmRunnerDeps): Promise<number> {
   const local = deps.exists(localPath) ? sha256(deps.readFile(localPath)) : "absent";
   const remotePath = `${vmTargetFromEnv(deps.env).mount}/data/sidecars.json`;
   const output = await deps.ssh(
-    `sha256sum ${shellQuote(remotePath)} 2>/dev/null | cut -d' ' -f1 || true`,
+    `sudo sha256sum ${shellQuote(remotePath)} 2>/dev/null | cut -d' ' -f1 || true`,
   );
   const remote = output.trim() === "" ? "absent" : output.trim();
   if (local === remote) return 0;
@@ -422,7 +428,8 @@ async function runApply(deps: VmRunnerDeps, sidecars: SidecarsFile): Promise<num
   });
   let output: string;
   try {
-    output = await deps.ssh("sudo bash -s", script);
+    // As the SSH user: its docker config holds the Artifact Registry credential helper.
+    output = await deps.ssh("bash -s", script);
   } catch (error) {
     deps.log(errorMessage(error));
     return 1;
