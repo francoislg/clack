@@ -122,8 +122,23 @@ describe("buildSetupMemoryPromptSections", () => {
   it("places the recipe in what per the directive, warning off why/nextSteps", () => {
     const sections = buildSetupMemoryPromptSections("tester", "acme", null);
     expect(sections).toContain("REPO SETUP MEMORY");
-    expect(sections).toContain("The full recipe body goes in `what`");
+    expect(sections).toContain("the full body goes in `what`");
     expect(sections).toContain("never in `why` or `nextSteps`");
+  });
+
+  it("asks for changed sections only, with the full recipe reserved for first writes", () => {
+    const sections = buildSetupMemoryPromptSections("tester", "acme", null);
+    expect(sections).toContain("`sections`");
+    expect(sections).toContain("`removeSections`");
+    expect(sections).toContain("only the sections that changed");
+    expect(sections).toContain("COMPLETE current section");
+    expect(sections).toContain("Only when no entry exists yet");
+    expect(sections).toContain("Never append deltas");
+    expect(sections).toContain("## Services");
+    expect(sections).toContain("## Prerequisites");
+    expect(sections).toContain("## Doc sources");
+    expect(sections).toContain("## Quirks");
+    expect(sections).toContain("Do not set staleAfter");
   });
 
   it("prefixes the notes section when notes exist", () => {

@@ -5,6 +5,7 @@ import type { MemoryEntry } from "../../memoryRegistry.js";
 
 interface ToolResult {
   content: { type: string; text?: string }[];
+  isError?: boolean;
 }
 
 const rememberPayloadSchema: z.ZodType<RememberToolResult> = z.object({
@@ -13,7 +14,12 @@ const rememberPayloadSchema: z.ZodType<RememberToolResult> = z.object({
   updatedAt: z.string(),
   replaced: z.object({ previousWhatLength: z.number(), newWhatLength: z.number() }).optional(),
   warning: z.string().optional(),
+  sections: z
+    .array(z.object({ name: z.string(), action: z.enum(["replaced", "appended", "removed"]) }))
+    .optional(),
 });
+
+const errorPayloadSchema = z.object({ error: z.string() });
 
 async function invoke<A>(
   tool: { handler: (args: A, extra?: never) => Promise<ToolResult> },
@@ -43,11 +49,18 @@ function baseArgs(what: string | undefined) {
     nextSteps: undefined,
     references: undefined,
     linkedMemories: undefined,
+    sections: undefined,
+    removeSections: undefined,
   };
 }
 
 function payloadOf(result: ToolResult): z.infer<typeof rememberPayloadSchema> {
   return rememberPayloadSchema.parse(JSON.parse(result.content[0].text ?? "{}"));
+}
+
+function errorOf(result: ToolResult): string {
+  expect(result.isError).toBe(true);
+  return errorPayloadSchema.parse(JSON.parse(result.content[0].text ?? "{}")).error;
 }
 
 describe("remember tool", () => {
@@ -153,6 +166,139 @@ describe("remember tool", () => {
     const result = await invoke(createRememberTool({ rememberCore }), {
       ...baseArgs(undefined),
       nextSteps: "follow up",
+    });
+    const payload = payloadOf(result);
+    expect(payload.replaced).toBeUndefined();
+    expect(payload.warning).toBeUndefined();
+  });
+
+  it("forwards sections and removeSections to rememberCore", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      sections: [{ name: "Quirks", body: "- a" }],
+      removeSections: ["Legacy"],
+    });
+    expect(rememberCore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sections: [{ name: "Quirks", body: "- a" }],
+        removeSections: ["Legacy"],
+      }),
+    );
+  });
+
+  it("rejects what combined with sections", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs("a"),
+      sections: [{ name: "Quirks", body: "- a" }],
+    });
+    expect(errorOf(result)).toMatch(/not both/);
+    expect(rememberCore).not.toHaveBeenCalled();
+  });
+
+  it("rejects what combined with removeSections", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs("a"),
+      removeSections: ["X"],
+    });
+    expect(errorOf(result)).toMatch(/not both/);
+    expect(rememberCore).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a blank section name", { sections: [{ name: "  ", body: "b" }] }],
+    ["a section name with a newline", { sections: [{ name: "Quirks\n## Ports", body: "b" }] }],
+    ["a blank removeSections name", { removeSections: [" "] }],
+  ])("rejects %s", async (_label, updates) => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      ...updates,
+    });
+    expect(errorOf(result)).toMatch(/Section name/);
+    expect(rememberCore).not.toHaveBeenCalled();
+  });
+
+  it("rejects a section body that contains another top-level heading", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      sections: [{ name: "Quirks", body: "- a\n## Ports\n- 3000" }],
+    });
+    expect(errorOf(result)).toContain("## Ports");
+    expect(rememberCore).not.toHaveBeenCalled();
+  });
+
+  it("accepts a body that leads with the section's own heading and forwards it unchanged", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      sections: [{ name: "Quirks", body: "## quirks\n- a" }],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(rememberCore).toHaveBeenCalledWith(
+      expect.objectContaining({ sections: [{ name: "Quirks", body: "## quirks\n- a" }] }),
+    );
+  });
+
+  it("ignores a top-level heading inside a code fence", async () => {
+    const rememberCore = vi.fn(async () => ({ entry: makeEntry("a"), previous: undefined }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      sections: [{ name: "Quirks", body: "- a\n```\n## Ports\n```\n- b" }],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(rememberCore).toHaveBeenCalled();
+  });
+
+  it("reports the section actions without a warning", async () => {
+    const actions = [
+      { name: "Quirks", action: "replaced" as const },
+      { name: "Docs", action: "appended" as const },
+      { name: "Legacy", action: "removed" as const },
+    ];
+    const rememberCore = vi.fn(async () => ({
+      entry: makeEntry("a"),
+      previous: makeEntry("b"),
+      sectionUpdate: { actions, missing: [] },
+    }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      sections: [
+        { name: "Quirks", body: "- a" },
+        { name: "Docs", body: "- d" },
+      ],
+      removeSections: ["Legacy"],
+    });
+    const payload = payloadOf(result);
+    expect(payload.sections).toEqual(actions);
+    expect(payload.warning).toBeUndefined();
+  });
+
+  it("warns about sections that were not found to remove", async () => {
+    const rememberCore = vi.fn(async () => ({
+      entry: makeEntry("a"),
+      previous: makeEntry("a"),
+      sectionUpdate: { actions: [], missing: ["Legacy"] },
+    }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      removeSections: ["Legacy"],
+    });
+    expect(payloadOf(result).warning).toContain("Legacy");
+  });
+
+  it("reports no replaced info or shrink warning for a section removal", async () => {
+    const rememberCore = vi.fn(async () => ({
+      entry: makeEntry("x".repeat(100)),
+      previous: makeEntry("y".repeat(3000)),
+      sectionUpdate: { actions: [{ name: "Big", action: "removed" as const }], missing: [] },
+    }));
+    const result = await invoke(createRememberTool({ rememberCore }), {
+      ...baseArgs(undefined),
+      removeSections: ["Big"],
     });
     const payload = payloadOf(result);
     expect(payload.replaced).toBeUndefined();

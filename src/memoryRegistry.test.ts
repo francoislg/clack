@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { applySectionUpdates } from "./memory/markdownSections.js";
 import {
   setMemoryRegistryDeps,
   resetMemoryRegistryDeps,
@@ -15,31 +16,10 @@ import {
   searchMemory,
   archive,
   MemoryEntryNotFoundError,
-  type MemoryRegistryDeps,
 } from "./memoryRegistry.js";
+import { inMemoryDeps } from "./memoryRegistry.testHelpers.js";
 
-/** In-memory file backing so the registry never touches disk and stays isolated per test. */
-function inMemoryDeps(now: () => Date): { deps: MemoryRegistryDeps; files: Map<string, string> } {
-  const files = new Map<string, string>();
-  const deps: MemoryRegistryDeps = {
-    async readFile(path) {
-      const content = files.get(path);
-      if (content === undefined) throw new Error("ENOENT");
-      return content;
-    },
-    async writeFile(path, data) {
-      files.set(path, data);
-    },
-    async mkdir() {
-      return undefined;
-    },
-    async fileExists(path) {
-      return files.has(path);
-    },
-    now,
-  };
-  return { deps, files };
-}
+vi.mock("./memory/markdownSections.js", () => ({ applySectionUpdates: vi.fn() }));
 
 let fixedNow = new Date("2026-06-16T12:00:00.000Z");
 
@@ -370,5 +350,72 @@ describe("memoryRegistry expiry", () => {
     await forgetMemory("extend");
     const entry = await getMemory("extend");
     expect(entry?.staleAfter?.date).toBe("2030-01-01T00:00:00.000Z");
+  });
+});
+
+describe("memoryRegistry section updates", () => {
+  beforeEach(() => {
+    vi.mocked(applySectionUpdates).mockReset();
+  });
+
+  it("merges sections against the stored what and keeps the other fields", async () => {
+    await rememberCore({ id: "x", what: "stored body", why: "w", nextSteps: "n" });
+    const actions = [{ name: "Quirks", action: "replaced" as const }];
+    vi.mocked(applySectionUpdates).mockReturnValue({
+      what: "merged body",
+      actions,
+      missing: ["Legacy"],
+    });
+
+    const result = await rememberCore({
+      id: "x",
+      sections: [{ name: "Quirks", body: "b" }],
+      removeSections: ["Legacy"],
+    });
+
+    expect(applySectionUpdates).toHaveBeenCalledTimes(1);
+    expect(applySectionUpdates).toHaveBeenCalledWith("stored body", {
+      sections: [{ name: "Quirks", body: "b" }],
+      removeSections: ["Legacy"],
+    });
+    expect(result.entry.what).toBe("merged body");
+    const stored = await getMemory("x");
+    expect(stored?.what).toBe("merged body");
+    expect(stored?.why).toBe("w");
+    expect(stored?.nextSteps).toBe("n");
+    expect(result.sectionUpdate).toEqual({ actions, missing: ["Legacy"] });
+  });
+
+  it("merges against an empty what when the entry does not exist", async () => {
+    vi.mocked(applySectionUpdates).mockReturnValue({ what: "merged", actions: [], missing: [] });
+
+    await rememberCore({ id: "x", sections: [{ name: "Q", body: "b" }] });
+
+    expect(applySectionUpdates).toHaveBeenCalledWith("", {
+      sections: [{ name: "Q", body: "b" }],
+      removeSections: undefined,
+    });
+  });
+
+  it("rejects what combined with sections before any write", async () => {
+    await expect(
+      rememberCore({ id: "x", what: "a", sections: [{ name: "Q", body: "b" }] }),
+    ).rejects.toThrow(/cannot be combined/);
+    expect(applySectionUpdates).not.toHaveBeenCalled();
+    expect(await getMemory("x")).toBeNull();
+  });
+
+  it("rejects what combined with removeSections before any write", async () => {
+    await expect(rememberCore({ id: "x", what: "a", removeSections: [] })).rejects.toThrow(
+      /cannot be combined/,
+    );
+    expect(applySectionUpdates).not.toHaveBeenCalled();
+    expect(await getMemory("x")).toBeNull();
+  });
+
+  it("returns no sectionUpdate for a plain what write", async () => {
+    const result = await rememberCore({ id: "x", what: "plain" });
+    expect(result).not.toHaveProperty("sectionUpdate");
+    expect(applySectionUpdates).not.toHaveBeenCalled();
   });
 });

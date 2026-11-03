@@ -3,9 +3,9 @@ import { logger } from "../logger.js";
 
 /**
  * Learned repo-setup memory: one living entry per repo per run kind, keyed
- * `worker-setup:<repo>` / `tester-setup:<repo>`. Runs rewrite the entry via the
- * `remember` tool (replace semantics — the entry always holds the current full
- * recipe); prompt assembly injects it as advisory notes through this module.
+ * `worker-setup:<repo>` / `tester-setup:<repo>`. Runs keep the entry current via the
+ * `remember` tool, sending only the sections that changed (the entry always reads as
+ * the current full recipe); prompt assembly injects it as advisory notes through this module.
  */
 
 export type SetupRunKind = "worker" | "tester";
@@ -91,8 +91,8 @@ function buildSetupNotesSection(notes: string): string {
 
 /**
  * The record/verify/rewrite directive that keeps the setup entry a living document:
- * start from the notes, trust the repo over them on conflict, and rewrite the whole
- * entry at end of run when anything changed.
+ * start from the notes, trust the repo over them on conflict, and update only the
+ * changed sections at end of run (the full recipe only on a first write or a restructure).
  */
 function buildSetupMemoryDirective(kind: SetupRunKind, repoName: string): string {
   const id = setupMemoryId(kind, repoName);
@@ -101,5 +101,5 @@ function buildSetupMemoryDirective(kind: SetupRunKind, repoName: string): string
 
 REPO SETUP MEMORY:
 Clack keeps one living memory entry describing how to set this repo's workspace up, keyed "${id}". If a NOTES FROM PREVIOUS RUNS section appears above, start from it — but the notes describe the repo as it was LAST SEEN, and operator-provided instruction sections always take precedence over them. When a noted step fails or conflicts with the repository's actual state, trust the repository: re-read the doc sources the notes cite (README, CONTRIBUTING, docs/, manifests), repair the step, and update the doc pointers alongside it.
-At the end of the run, if you learned anything a fresh run would need — setup steps, prerequisites, quirks — or corrected anything, rewrite the entry with the remember tool: id "${id}", what = the CURRENT full recipe as markdown with sections "## Services" (name → boot command, port, depends-on), "## Prerequisites" (env files, docker deps, build-first packages), "## Doc sources" (files the steps were derived from — re-check these on failure), "## Quirks". The full recipe body goes in \`what\` — even though the remember schema's usual convention is a one-line statement — never in \`why\` or \`nextSteps\`, and never split across fields; one call carries the complete entry. Do not set staleAfter. Rewrite the whole recipe, never append deltas — corrections and removals matter as much as additions; the entry must always read as the clean recipe as of today. Optionally cross-link the sibling view via linkedMemories: [{ id: "${sibling}", reason: "same repo, other run kind" }]. If nothing changed, skip the rewrite.`;
+At the end of the run, if you learned anything a fresh run would need — setup steps, prerequisites, quirks — or corrected anything, update the entry with the remember tool, id "${id}". The entry's \`what\` is markdown with the sections "## Services" (name → boot command, port, depends-on), "## Prerequisites" (env files, docker deps, build-first packages), "## Doc sources" (files the steps were derived from — re-check these on failure), "## Quirks". When the entry already exists, send only the sections that changed, in \`sections\` ([{ name, body }]), each body being the COMPLETE current section without its "## " heading line, and list sections that no longer apply in \`removeSections\`; sections you don't send are kept as stored, so do not re-send unchanged ones. Never append deltas, inside a section or anywhere else — corrections and removals matter as much as additions, and each section must read as the clean current state. Only when no entry exists yet, or the sections themselves need restructuring, send the full recipe in \`what\` instead (never together with \`sections\` or \`removeSections\`): the full body goes in \`what\` — even though the remember schema's usual convention is a one-line statement — never in \`why\` or \`nextSteps\`, and never split across fields; one call carries the complete entry. Do not set staleAfter. Optionally cross-link the sibling view via linkedMemories: [{ id: "${sibling}", reason: "same repo, other run kind" }]. If nothing changed, skip the update.`;
 }

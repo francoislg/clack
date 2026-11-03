@@ -6,6 +6,11 @@ import { fileExists } from "./fs.js";
 import type { JsonObject, JsonValue } from "./config.js";
 import { createRecordStore } from "./state/resilientStore.js";
 import { createWriteChain } from "./state/writeChain.js";
+import {
+  applySectionUpdates,
+  type SectionActionRecord,
+  type SectionUpdate,
+} from "./memory/markdownSections.js";
 
 // ============================================================================
 // Dependency Injection
@@ -115,6 +120,10 @@ export interface MemorySearchResult {
 export interface RememberInput {
   id: string;
   what?: string;
+  /** Replace or append `## <name>` sections of the stored `what`. Cannot be combined with `what`. */
+  sections?: SectionUpdate[];
+  /** Drop `## <name>` sections from the stored `what`. Cannot be combined with `what`. */
+  removeSections?: string[];
   why?: string;
   staleAfter?: StaleAfter;
   nextSteps?: string;
@@ -415,17 +424,38 @@ export async function searchMemory(args: SearchMemoryArgs): Promise<MemorySearch
  * their prior value (or sensible defaults on first create). Returns the saved entry together
  * with the entry it replaced (`previous` is `undefined` on first create) so callers can surface
  * overwrite feedback.
+ *
+ * `sections` / `removeSections` are merged against the entry's `what` as stored at write time
+ * (inside the serialized write), so concurrent section updates never lose each other; the result
+ * then carries `sectionUpdate` with the applied actions and the removal names that matched nothing.
+ * Combining them with `what` rejects before any write.
  */
-export function rememberCore(
-  input: RememberInput,
-): Promise<{ entry: MemoryEntry; previous: MemoryEntry | undefined }> {
+export function rememberCore(input: RememberInput): Promise<{
+  entry: MemoryEntry;
+  previous: MemoryEntry | undefined;
+  sectionUpdate?: { actions: SectionActionRecord[]; missing: string[] };
+}> {
+  const hasSectionUpdate = input.sections !== undefined || input.removeSections !== undefined;
+  if (input.what !== undefined && hasSectionUpdate) {
+    return Promise.reject(
+      new Error(
+        `rememberCore: "what" cannot be combined with "sections" or "removeSections" (id "${input.id}")`,
+      ),
+    );
+  }
   return serialize(async () => {
     const store = await loadMemoryStore();
     const existing = store[input.id];
+    const merged = hasSectionUpdate
+      ? applySectionUpdates(existing?.what ?? "", {
+          sections: input.sections,
+          removeSections: input.removeSections,
+        })
+      : undefined;
     const ts = nowIso();
     const entry: MemoryEntry = {
       id: input.id,
-      what: input.what ?? existing?.what ?? "",
+      what: merged ? merged.what : (input.what ?? existing?.what ?? ""),
       why: input.why ?? existing?.why ?? "",
       staleAfter: input.staleAfter ?? existing?.staleAfter,
       nextSteps: input.nextSteps ?? existing?.nextSteps,
@@ -437,6 +467,13 @@ export function rememberCore(
     };
     const next: MemoryStore = { ...store, [input.id]: entry };
     await persist(next);
+    if (merged) {
+      return {
+        entry,
+        previous: existing,
+        sectionUpdate: { actions: merged.actions, missing: merged.missing },
+      };
+    }
     return { entry, previous: existing };
   });
 }
