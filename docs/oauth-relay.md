@@ -64,7 +64,7 @@ A compromised relay can't:
 
 ## Hardening
 
-- **Fixed routes:** `GET /callback`, `POST /states`, `POST /claim` and `GET /healthz`. Any other path or method gets a 404 with an empty body.
+- **Fixed routes:** `GET /callback`, `POST /states`, `POST /claim` and `GET /health` (not `/healthz`: Cloud Run reserves paths ending in `z`). Any other path or method gets a 404 with an empty body.
 - **Input limits:** `/callback` reads only `code` (`[A-Za-z0-9._~/+=-]`, at most 2048 characters), `state` (base64url, 43 characters) and `error` (one of RFC 6749's error codes). Every other parameter, `error_description` included, is ignored. Request bodies are at most 4 KB and parsed with strict schemas that reject unknown fields; `/claim` takes 1 to 50 hashes.
 - **Registered states only:** a callback is stored only for a state whose hash Clack registered within the last 10 minutes, and only the first callback for a state counts. Registrations are capped at 1000, oldest dropped first. A raw `state` is never stored.
 - **Static pages:** each page is one of a few bodies pre-rendered at start (connected, cancelled, error, expired, invalid), in English or French by `Accept-Language`. No request input appears in a page, and the code is never displayed.
@@ -86,7 +86,7 @@ A compromised relay can't:
 | `GET /callback` | none              | Query `state` and `code`, or `state` and `error`    | `200` page (connected, cancelled or error) for a registered state; `410` expired page for an unknown, expired or already-used state; `400` invalid page for malformed input |
 | `POST /states`  | `Bearer <secret>` | `{ "hash": "<64 lowercase hex>" }`                  | `204` empty; `401` empty without the secret; `400` empty for a bad body                                                                                                     |
 | `POST /claim`   | `Bearer <secret>` | `{ "hashes": ["<64 lowercase hex>", …] }` (1 to 50) | `200` `{ "results": [{ "hash", "code" } \| { "hash", "error" }] }`, only hashes holding a result; `401` / `400` empty                                                       |
-| `GET /healthz`  | none              | none                                                | `200` `ok` (`text/plain`)                                                                                                                                                   |
+| `GET /health`   | none              | none                                                | `200` `ok` (`text/plain`)                                                                                                                                                   |
 
 Any other path or method: `404`, empty body.
 
@@ -201,7 +201,7 @@ curl -i https://<relay-host>/nope
 `404` with an empty body.
 
 ```bash
-curl -i https://<relay-host>/healthz
+curl -i https://<relay-host>/health
 ```
 
 `200` `ok`, with the `content-security-policy`, `cache-control: no-store`, `referrer-policy: no-referrer`, `x-frame-options: DENY` and `x-content-type-options: nosniff` headers.

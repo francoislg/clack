@@ -5,7 +5,7 @@ The OAuth relay is a single-purpose public https service that receives connectio
 ## ADDED Requirements
 
 ### Requirement: Fixed surface
-The relay SHALL serve only `GET /callback`, `POST /states`, `POST /claim` and `GET /healthz`. Any other path or method SHALL get a 404 with an empty body. A request body SHALL be at most 4 KB and SHALL match a strict schema that rejects unknown fields.
+The relay SHALL serve only `GET /callback`, `POST /states`, `POST /claim` and `GET /health`. Any other path or method SHALL get a 404 with an empty body. A request body SHALL be at most 4 KB and SHALL match a strict schema that rejects unknown fields.
 
 #### Scenario: Unknown path
 - **WHEN** a request is sent to `/admin` or `POST /callback`

@@ -63,8 +63,8 @@ describe("createRouter", () => {
     });
   });
 
-  it("answers healthz", () => {
-    const res = request({ path: "/healthz" });
+  it("answers health", () => {
+    const res = request({ path: "/health" });
     expect(res.status).toBe(200);
     expect(res.body).toBe("ok");
     expect(res.headers["content-type"]).toBe("text/plain");
@@ -201,7 +201,7 @@ describe("createRouter", () => {
   it("carries every security header on every response", () => {
     register(STATE_1);
     const responses = [
-      request({ path: "/healthz" }),
+      request({ path: "/health" }),
       request({ path: "/nope" }),
       callback(`code=${CODE}&state=${STATE_1}`),
       callback("code=bad"),

@@ -132,9 +132,9 @@ export function createRouter(deps: RouterDeps): (req: RelayRequest) => RelayResp
   };
 
   const dispatch = (req: RelayRequest): Routed => {
-    if (req.method === "GET" && req.path === "/healthz") {
+    if (req.method === "GET" && req.path === "/health") {
       return {
-        route: "/healthz",
+        route: "/health",
         outcome: "ok",
         response: {
           status: 200,
