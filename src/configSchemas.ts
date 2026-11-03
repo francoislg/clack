@@ -1057,6 +1057,59 @@ export const warmPoolZod = z
   )
   .prefault({});
 
+const RELAY_URL_ERROR =
+  "Config 'connections.relay.url' must be an https origin on the default port, with no path (e.g. https://relay.example.com)";
+const RELAY_PROVIDERS_ERROR =
+  "Config 'connections.relay.providers' must be a non-empty list of provider keys";
+
+function relayOrigin(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const isBareOrigin =
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.pathname === "/" &&
+    url.search === "" &&
+    url.hash === "" &&
+    url.username === "" &&
+    url.password === "";
+  return isBareOrigin ? url.origin : null;
+}
+
+/** The optional `connections` block: the OAuth redirect relay. */
+export const connectionsZod = z
+  .strictObject(
+    {
+      relay: z
+        .strictObject(
+          {
+            url: z.string({ error: RELAY_URL_ERROR }).transform((raw, ctx) => {
+              const origin = relayOrigin(raw);
+              if (origin === null) {
+                ctx.addIssue({ code: "custom", message: RELAY_URL_ERROR });
+                return z.NEVER;
+              }
+              return origin;
+            }),
+            providers: z
+              .array(z.string({ error: RELAY_PROVIDERS_ERROR }).min(1, RELAY_PROVIDERS_ERROR), {
+                error: RELAY_PROVIDERS_ERROR,
+              })
+              .min(1, RELAY_PROVIDERS_ERROR)
+              .transform((keys) => [...new Set(keys)]),
+          },
+          { error: "Config 'connections.relay' must be an object" },
+        )
+        .optional(),
+    },
+    { error: "Config 'connections' must be an object" },
+  )
+  .optional();
+
 // ---------------------------------------------------------------------------
 // Manifest config schema
 // ---------------------------------------------------------------------------

@@ -406,6 +406,17 @@ export interface TesterConfig {
   serviceImageAllowlist?: string[];
 }
 
+export interface OAuthRelayConfig {
+  /** The relay's origin, https on the default port, no trailing slash. */
+  url: string;
+  /** Provider keys whose redirect goes through the relay. */
+  providers: string[];
+}
+
+export interface ConnectionsConfig {
+  relay?: OAuthRelayConfig;
+}
+
 export interface InvestigationsConfig {
   enabled: boolean;
   /** Reaction emoji name (no colons) that starts an investigation. Default "mag". */
@@ -517,6 +528,11 @@ export interface Config {
    * operator note as `allowPublicSearch`.
    */
   investigations?: InvestigationsConfig;
+  /**
+   * User connections. `relay` routes the OAuth redirect of the listed providers through an
+   * external relay; it requires `CLACK_OAUTH_RELAY_SECRET` in the secure `auth/.env`.
+   */
+  connections?: ConnectionsConfig;
   /**
    * Slack canvases. `mode: "read"` requests the `canvases:read` bot scope and registers
    * `read_canvas`; `"write"` also requests `canvases:write` and registers `create_canvas` /

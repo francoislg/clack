@@ -817,6 +817,31 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
         },
       },
     },
+    connections: {
+      type: "object",
+      description: "User connections settings.",
+      required: false,
+      fields: {
+        relay: {
+          type: "object",
+          description:
+            "OAuth redirect relay for the listed providers. Requires CLACK_OAUTH_RELAY_SECRET in the secure auth/.env.",
+          required: false,
+          fields: {
+            url: {
+              type: "string",
+              description:
+                "The relay's https origin on the default port, with no path (e.g. https://relay.example.com).",
+            },
+            providers: {
+              type: "array",
+              description: "Provider keys whose OAuth redirect goes through the relay.",
+              items: { type: "string", description: "Provider key." },
+            },
+          },
+        },
+      },
+    },
     canvases: {
       type: "object",
       description:

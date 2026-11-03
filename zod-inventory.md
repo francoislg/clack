@@ -29,6 +29,7 @@ The sweep is sequenced into coherent changes by layer/philosophy:
 | `src/workers/persistence.ts` (`loadPoolState`) | Change 3 | `persisted-state-loaders-onto-zod` |
 | `src/roles.ts` (`loadRoles`) | Change 3 | |
 | `src/userPreferences.ts` (`loadPreferences`) | Change 3 | |
+| `src/configSchemas.ts` `connectionsZod` (`connections.relay`) | — | fail-fast boot config, parsed in `validateConfig`; strict, `url` normalized to an https origin, `providers` deduplicated |
 
 Already on zod via other work (not part of this sweep): `casual-talk/config.ts`,
 `changes/verification/config.ts`, `repoInstructionFiles.ts`, `slack/blockSchema.ts`,

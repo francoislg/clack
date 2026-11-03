@@ -1,16 +1,23 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getConfig, type Config, type OAuthRelayConfig } from "../config.js";
+import { stub } from "../testStubs.js";
 import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
 import { checkIdTokenAccount } from "./idToken.js";
 import {
+  completeClaimed,
   completeConnect,
   matchesRedirectUri,
   parseRedirect,
+  pendingRelayHashes,
   redirectUri,
   resetPendingConnectsForTesting,
   revokeConnection,
+  setRelayCompletionListener,
   startConnect,
+  type RelayCompletion,
 } from "./oauth.js";
+import { registerRelayState } from "./relayClient.js";
 import {
   getFeature,
   getProvider,
@@ -56,6 +63,14 @@ vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
 }));
 vi.mock("./tokens.js", () => ({ forgetConnectionTokens: vi.fn() }));
 vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
+vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
+vi.mock("./relayClient.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./relayClient.js")>()),
+  registerRelayState: vi.fn(),
+  claimRelayResults: vi.fn(),
+}));
+const relayPoller = vi.hoisted(() => ({ ensureRunning: vi.fn(), stop: vi.fn() }));
+vi.mock("./relayPoller.js", () => ({ createRelayPoller: vi.fn(() => relayPoller) }));
 
 const KEY = Buffer.alloc(32, 1);
 const AAD = "aad-U1-google";
@@ -176,6 +191,8 @@ describe("oauth", () => {
     vi.mocked(clientCredentials).mockReturnValue({ clientId: "cid", clientSecret: "csecret" });
     vi.mocked(postTokenEndpoint).mockResolvedValue(tokenResponse());
     vi.mocked(checkIdTokenAccount).mockReturnValue("u1@example.com");
+    vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
+    vi.mocked(registerRelayState).mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -583,6 +600,134 @@ describe("oauth", () => {
       expect(url).toBe("https://oauth.example.com/revoke");
       expect(new URLSearchParams(String(init?.body)).get("token")).toBe("access-1");
       expect(upsertConnection).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("relay", () => {
+    const RELAY: OAuthRelayConfig = { url: "https://relay.example.com", providers: ["google"] };
+    let listener: ReturnType<typeof vi.fn<(completion: RelayCompletion) => void>>;
+
+    function sha256(state: string): string {
+      return createHash("sha256").update(state).digest("hex");
+    }
+
+    beforeEach(() => {
+      vi.mocked(getConfig).mockReturnValue(stub<Config>({ connections: { relay: RELAY } }));
+      listener = vi.fn<(completion: RelayCompletion) => void>();
+      setRelayCompletionListener(listener);
+    });
+
+    it("sends the relay callback and registers the state hash", async () => {
+      const result = await startConnect("U1", "google", ["google:docs"]);
+      const url = new URL(result.url);
+      const state = url.searchParams.get("state") ?? "";
+      expect(url.searchParams.get("redirect_uri")).toBe("https://relay.example.com/callback");
+      expect(result.relay).toBe("registered");
+      expect(registerRelayState).toHaveBeenCalledWith(RELAY, sha256(state), expect.anything());
+      expect(relayPoller.ensureRunning).toHaveBeenCalledTimes(1);
+      expect(pendingRelayHashes()).toEqual([sha256(state)]);
+    });
+
+    it("keeps the loopback for a provider the relay does not list", async () => {
+      vi.mocked(getConfig).mockReturnValue(
+        stub<Config>({ connections: { relay: { ...RELAY, providers: ["github"] } } }),
+      );
+      const result = await startConnect("U1", "google", ["google:docs"]);
+      expect(new URL(result.url).searchParams.get("redirect_uri")).toBe("http://127.0.0.1");
+      expect(result.relay).toBe("none");
+      expect(registerRelayState).not.toHaveBeenCalled();
+      expect(relayPoller.ensureRunning).not.toHaveBeenCalled();
+    });
+
+    it("still returns the link when the registration fails", async () => {
+      vi.mocked(registerRelayState).mockRejectedValue(new Error("relay down"));
+      const result = await startConnect("U1", "google", ["google:docs"]);
+      expect(result.relay).toBe("unavailable");
+      expect(new URL(result.url).searchParams.get("redirect_uri")).toBe(
+        "https://relay.example.com/callback",
+      );
+      expect(pendingRelayHashes()).toEqual([]);
+      expect(relayPoller.ensureRunning).not.toHaveBeenCalled();
+    });
+
+    it("completes a pasted relay URL", async () => {
+      const { state } = await start();
+      await expect(
+        completeConnect("U1", `https://relay.example.com/callback?state=${state}&code=c`, {
+          fetch: fetchMock,
+        }),
+      ).resolves.toMatchObject({ ok: true });
+    });
+
+    it("exchanges a claimed code with the relay redirect and the verifier", async () => {
+      const { url, state } = await start();
+      await completeClaimed({ hash: sha256(state), code: "the-code" }, { fetch: fetchMock });
+      const params = vi.mocked(postTokenEndpoint).mock.calls[0]?.[1];
+      expect(params?.get("code")).toBe("the-code");
+      expect(params?.get("redirect_uri")).toBe("https://relay.example.com/callback");
+      expect(url.searchParams.get("code_challenge")).toBe(
+        createHash("sha256")
+          .update(params?.get("code_verifier") ?? "")
+          .digest("base64url"),
+      );
+      expect(listener).toHaveBeenCalledWith({
+        userId: "U1",
+        providerKey: "google",
+        featureIds: ["google:docs"],
+        result: expect.objectContaining({ ok: true }),
+      });
+    });
+
+    it("reports a provider error and consumes the state", async () => {
+      const { state } = await start();
+      await completeClaimed({ hash: sha256(state), error: "access_denied" }, { fetch: fetchMock });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({ result: { ok: false, reason: "provider_error" } }),
+      );
+      await expect(
+        completeConnect("U1", `https://relay.example.com/callback?state=${state}&code=c`, {
+          fetch: fetchMock,
+        }),
+      ).resolves.toEqual({ ok: false, reason: "unknown_state" });
+    });
+
+    it("ignores an unknown hash", async () => {
+      await start();
+      await completeClaimed({ hash: "f".repeat(64), code: "c" }, { fetch: fetchMock });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("ignores a claim after the redirect was pasted", async () => {
+      const { state } = await start();
+      await completeConnect("U1", `https://relay.example.com/callback?state=${state}&code=c`, {
+        fetch: fetchMock,
+      });
+      vi.mocked(postTokenEndpoint).mockClear();
+      await completeClaimed({ hash: sha256(state), code: "c" }, { fetch: fetchMock });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("reports an expired state", async () => {
+      const { state } = await start();
+      vi.advanceTimersByTime(10 * 60_000 + 1);
+      expect(pendingRelayHashes()).toEqual([]);
+      await completeClaimed({ hash: sha256(state), code: "c" }, { fetch: fetchMock });
+      expect(postTokenEndpoint).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({ result: { ok: false, reason: "expired_state" } }),
+      );
+    });
+
+    it("reports exchange_failed when the exchange throws", async () => {
+      const { state } = await start();
+      vi.mocked(upsertConnection).mockResolvedValue(false);
+      await completeClaimed({ hash: sha256(state), code: "c" }, { fetch: fetchMock });
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({ result: { ok: false, reason: "exchange_failed" } }),
+      );
     });
   });
 

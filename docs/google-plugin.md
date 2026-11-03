@@ -8,7 +8,9 @@ The bundled `google` plugin lets each user connect their own Google account so C
 2. Enable the Google Drive API and the Google Docs API, the Google Calendar API when a Calendar feature is on, and the Gmail API when the Gmail feature is on.
 3. Configure the OAuth consent screen as **Internal**. An internal app needs no Google verification for the restricted `drive.readonly` scope.
 4. Add the scopes `openid`, `email` and `https://www.googleapis.com/auth/drive.readonly`. For Calendar, add the read scopes `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.freebusy`, and the edit scope `https://www.googleapis.com/auth/calendar.events`. For Gmail, add `https://www.googleapis.com/auth/gmail.readonly`. `gmail.readonly` is a Google restricted scope: an Internal app (Workspace users only) needs no verification, while an External app needs Google's security assessment.
-5. Create an OAuth client of type **Desktop app**. A Desktop app client accepts the `http://127.0.0.1` loopback redirect Clack uses.
+5. Create the OAuth client. Its type depends on whether `google` is listed in `connections.relay.providers` (see [OAuth relay](oauth-relay.md)):
+   - Without the relay: type **Desktop app**. A Desktop app client accepts the `http://127.0.0.1` loopback redirect, and users paste back the address their browser lands on.
+   - With the relay: type **Web application**, with `https://<relay-host>/callback` as an authorized redirect URI, exactly as `scripts/oauth-relay-deploy.sh` prints it. Optionally add `http://127.0.0.1` too, so the same client keeps the paste working if the relay is removed.
 
 ## Workspace admin
 
@@ -49,7 +51,7 @@ Where each feature can be used, and the minimum Clack role it needs, are admin s
 
 ## Using it
 
-A user opens the Home Tab → Connected accounts → Connect Google, approves "Google Docs (read)", and pastes back the `http://127.0.0.1/…` URL the browser lands on. Edit, in the same row, changes which features Clack uses: ticking one goes through Google's consent page, unticking one saves at once (Google keeps that permission until you disconnect and reconnect).
+A user opens the Home Tab → Connected accounts → Connect Google, and approves "Google Docs (read)". With the [OAuth relay](oauth-relay.md), the relay page sends the user back to Slack and the modal finishes on its own. Without it, the user pastes back the `http://127.0.0.1/…` URL the browser lands on. Edit, in the same row, changes which features Clack uses: ticking one goes through Google's consent page, unticking one saves at once (Google keeps that permission until you disconnect and reconnect).
 
 Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thread reply Clack takes up), in any conversation:
 
@@ -118,7 +120,7 @@ A Doc read with `read_doc` stays readable in that thread: later turns, whoever a
 
 ## Troubleshooting
 
-- "redirect_uri_mismatch": the OAuth client isn't a Desktop app.
+- "redirect_uri_mismatch": the OAuth client type doesn't match the redirect. Without the relay it must be a Desktop app (loopback); with the relay it must be a Web application listing `https://<relay-host>/callback` exactly (see [Google Cloud setup](#google-cloud-setup), step 5).
 - "access blocked" or an admin policy error: allow the client in the Admin console (see [Workspace admin](#workspace-admin)).
 - "not found or you don't have access": the user can't open that Doc.
 - "The Google Docs API is not enabled for this deployment's Google Cloud project": enable the Google Docs API in the project that owns the OAuth client (see [Google Cloud setup](#google-cloud-setup), step 2).

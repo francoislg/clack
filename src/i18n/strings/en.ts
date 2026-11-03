@@ -594,6 +594,10 @@ export const en = {
   "connections.modal.open_consent_button": "Open consent page",
   "connections.modal.consent_hint":
     "After you approve, your browser opens a page that does not load. Copy that page's full address and paste it below.",
+  "connections.modal.relay_hint":
+    "After you approve, go back to Slack: this window updates on its own. If it doesn't, copy the address of the page you land on and paste it below.",
+  "connections.modal.relay_unavailable":
+    "Automatic return is unavailable right now. After you approve, copy the address of the page you land on and paste it below.",
   "connections.modal.link_failed":
     "Could not build the consent link. Close this window and try again.",
   "connections.modal.url_label": "Redirected URL",
@@ -625,6 +629,8 @@ export const en = {
   "connections.errors.account_changed":
     "This is a different account from the one already connected. Disconnect first, then connect the other account.",
   "connections.errors.no_key": "Connections are disabled on this Clack.",
+  "connections.errors.provider_error":
+    "The connection was cancelled or refused. Open the consent page to try again.",
   "connections.errors.failed": "The connection failed. Try again.",
   "connections.errors.not_active":
     "This connection is no longer active. Reconnect it to change its features.",

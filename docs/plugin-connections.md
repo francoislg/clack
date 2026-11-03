@@ -6,7 +6,7 @@ A plugin can act with a user's own account at an external service (for example t
 
 - `CLACK_SECRETS_KEY` in `<secure>/auth/.env`: 32 random bytes, base64 (`openssl rand -base64 32`). Without it, connections stay off and the owner gets one DM per boot.
 - The provider's OAuth client id, and its secret unless it is a public client, in the plugin's own secrets file, `<secure>/plugins/<plugin>/.env`, under the key names the provider declares.
-- An OAuth client whose redirect URI accepts `http://127.0.0.1`, followed by the provider's `redirectPath` when it declares one. The user's browser lands on that unreachable address after consent, and they paste the URL back into Clack.
+- An OAuth client whose redirect URI accepts `http://127.0.0.1`, followed by the provider's `redirectPath` when it declares one. The user's browser lands on that unreachable address after consent, and they paste the URL back into Clack. With the OAuth relay, the redirect URI is the relay's callback instead (see [Use the OAuth relay](#use-the-oauth-relay)).
 
 ## Declare a provider and its features
 
@@ -66,6 +66,16 @@ sdk.registerConnectionProvider({
 - `redirectPath` (starting with `/`) is appended to the loopback redirect in both the consent link and the code exchange.
 - `tokenParams` are added to the code exchange and every refresh request, for example an RFC 8707 `resource`. They can't name a field the flow sets (`grant_type`, `code`, `code_verifier`, `redirect_uri`, `refresh_token`, `client_id`, `client_secret`).
 - When a refresh rotates the refresh token, core uses the new one for the next refresh even if saving it failed, so a provider that revokes on replay keeps the grant.
+
+### Use the OAuth relay
+
+A deployment running the [OAuth relay](oauth-relay.md) can complete a provider's connects without a paste. For a provider to use it:
+
+- The operator lists the provider's key in `connections.relay.providers` in `data/config.json`.
+- The provider must accept `https://<relay-host>/callback` as an exact redirect URI on Clack's client. Clack sends it in both the consent link and the code exchange.
+- `redirectPath` is ignored for a relay provider; it still applies when the provider isn't listed.
+
+Nothing in plugin code changes: the same `registerConnectionProvider` declaration works with and without the relay.
 
 ## Permissions
 

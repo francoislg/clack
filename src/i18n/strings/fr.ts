@@ -617,6 +617,10 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.modal.open_consent_button": "Ouvrir la page de consentement",
   "connections.modal.consent_hint":
     "Après votre approbation, votre navigateur ouvre une page qui ne se charge pas. Copiez l'adresse complète de cette page et collez-la ci-dessous.",
+  "connections.modal.relay_hint":
+    "Après avoir accepté, revenez dans Slack : cette fenêtre se met à jour toute seule. Sinon, copiez l'adresse de la page affichée et collez-la ci-dessous.",
+  "connections.modal.relay_unavailable":
+    "Le retour automatique est indisponible pour le moment. Après avoir accepté, copiez l'adresse de la page affichée et collez-la ci-dessous.",
   "connections.modal.link_failed":
     "Impossible de créer le lien de consentement. Fermez cette fenêtre et réessayez.",
   "connections.modal.url_label": "URL de redirection",
@@ -651,6 +655,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.errors.account_changed":
     "Ce compte est différent de celui déjà connecté. Déconnectez-vous d'abord, puis connectez l'autre compte.",
   "connections.errors.no_key": "Les connexions sont désactivées sur ce Clack.",
+  "connections.errors.provider_error":
+    "La connexion a été annulée ou refusée. Ouvrez la page de consentement pour réessayer.",
   "connections.errors.failed": "La connexion a échoué. Réessayez.",
   "connections.errors.not_active":
     "Cette connexion n'est plus active. Reconnectez-la pour modifier ses fonctionnalités.",

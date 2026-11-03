@@ -15,6 +15,7 @@ import {
   allowPublicSearchZod,
   slackAccessModeZod,
   investigationsZod,
+  connectionsZod,
   canvasesZod,
   listsZod,
   mcpServersZod,
@@ -31,6 +32,7 @@ import {
   backupZod,
   managedFilesZod,
 } from "./configSchemas.js";
+import { OAUTH_RELAY_SECRET_ENV, readRelaySecret } from "./connections/relaySecret.js";
 
 const DEFAULT_TASK_CARD_MAX_DETAILS = 5;
 const DEFAULT_SCHEDULED_MESSAGES_MAX_RUN_HISTORY = 50;
@@ -78,7 +80,11 @@ function parseGracefulInteger(
   return val;
 }
 
-export function validateConfig(config: unknown, slackAuth: SlackAuthConfig): Config {
+export function validateConfig(
+  config: unknown,
+  slackAuth: SlackAuthConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Config {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     throw new Error("Config must be an object");
   }
@@ -285,10 +291,17 @@ export function validateConfig(config: unknown, slackAuth: SlackAuthConfig): Con
     streaming: parseOrThrow(streamingZod, c.streaming),
     toolLoading: parseOrThrow(toolLoadingZod, c.toolLoading),
     investigations: parseOrThrow(investigationsZod, c.investigations),
+    connections: parseOrThrow(connectionsZod, c.connections),
     canvases: parseOrThrow(canvasesZod.optional(), c.canvases),
     lists: parseOrThrow(listsZod.optional(), c.lists),
     language: isSupportedLanguage(c.language) ? c.language : undefined,
   };
+
+  if (merged.connections?.relay && readRelaySecret(env) === null) {
+    throw new Error(
+      `Config 'connections.relay' is set but ${OAUTH_RELAY_SECRET_ENV} is missing from <secure>/auth/.env`,
+    );
+  }
 
   if (merged.slackAccessMode === "bot") {
     logger.warn(

@@ -14,6 +14,7 @@ import {
   createViewSubmitArgs,
   type MockSlackApp,
 } from "../testBoltApp.js";
+import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
 import {
   ACTION_CONNECTIONS_CONNECT,
   ACTION_CONNECTIONS_EDIT,
@@ -40,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   completeConnect: vi.fn<typeof oauthModule.completeConnect>(),
   parseRedirect: vi.fn<typeof oauthModule.parseRedirect>(),
   revokeConnection: vi.fn<typeof oauthModule.revokeConnection>(),
+  setRelayCompletionListener: vi.fn<typeof oauthModule.setRelayCompletionListener>(),
   publishHomeView: vi.fn<typeof homeTabHandlersModule.publishHomeView>(),
   purgePrivateConversations: vi.fn<typeof privateTranscriptsModule.purgePrivateConversations>(),
 }));
@@ -59,6 +61,7 @@ vi.mock("../../connections/oauth.js", () => ({
   completeConnect: mocks.completeConnect,
   parseRedirect: mocks.parseRedirect,
   revokeConnection: mocks.revokeConnection,
+  setRelayCompletionListener: mocks.setRelayCompletionListener,
 }));
 vi.mock("../../connections/privateTranscripts.js", () => ({
   purgePrivateConversations: mocks.purgePrivateConversations,
@@ -95,6 +98,11 @@ const features: registryModule.RegisteredFeature[] = [
 ];
 const BOTH = { features: ["google:drive", "google:mail"] };
 const CONSENT_URL = "https://accounts.example.com/auth?state=s";
+const HINT_KEYS = [
+  "connections.modal.relay_hint",
+  "connections.modal.relay_unavailable",
+  "connections.modal.consent_hint",
+] as const;
 
 type Mode = "consent" | "save" | "none";
 type Grant = storeModule.ConnectionGrant;
@@ -115,6 +123,19 @@ function grant(userId: string, overrides: Partial<Grant> = {}): Grant {
 }
 
 let app: MockSlackApp;
+let client: MockSlackClient;
+
+type ViewsOpenResponse = Awaited<ReturnType<MockSlackClient["views"]["open"]>>;
+type ViewsUpdateResponse = Awaited<ReturnType<MockSlackClient["views"]["update"]>>;
+const OPENED_VIEW_ID = "V_OPENED";
+const UPDATED_VIEW_ID = "V_UPDATED";
+
+function programViews(target: MockSlackClient): void {
+  const opened: ViewsOpenResponse = { ok: true, view: { id: OPENED_VIEW_ID } };
+  const updated: ViewsUpdateResponse = { ok: true, view: { id: UPDATED_VIEW_ID } };
+  target.views.open.mockResolvedValue(opened);
+  target.views.update.mockResolvedValue(updated);
+}
 
 function actionHandler(id: string) {
   const handler = app.action.mock.calls.find(([constraint]) => constraint === id)?.[1];
@@ -214,14 +235,20 @@ function featureValues(selected: string[]) {
 
 /** Block-action args from inside a connect modal with the given mode and ticked features. */
 function modalActionArgs(actionId: string, userId: string, mode: Mode, selected: string[] = []) {
-  const args = createBlockActionArgs({ actionId, value: "google", userId });
+  const args = createBlockActionArgs({ actionId, value: "google", userId, client });
   const values = featureValues(selected);
-  args.body.view = createViewSubmitArgs({ privateMetadata: meta(mode), values }).view;
+  args.body.view = createViewSubmitArgs({ privateMetadata: meta(mode), values, client }).view;
   return args;
 }
 
 async function openWith(actionId: string, userId = "U_A") {
-  const args = createBlockActionArgs({ actionId, value: "google", userId, triggerId: "trig-9" });
+  const args = createBlockActionArgs({
+    actionId,
+    value: "google",
+    userId,
+    triggerId: "trig-9",
+    client,
+  });
   await actionHandler(actionId)(args);
   return { args, view: openedModal(args) };
 }
@@ -239,12 +266,15 @@ beforeEach(() => {
   mocks.listFeatures.mockImplementation((key) => (key === "google" ? features : []));
   mocks.getConnection.mockResolvedValue(null);
   mocks.setConnectionFeatures.mockResolvedValue(true);
-  mocks.startConnect.mockResolvedValue({ url: CONSENT_URL });
+  mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay: "none" });
   mocks.parseRedirect.mockReturnValue({ code: "c", state: "s" });
   mocks.revokeConnection.mockResolvedValue(undefined);
   mocks.publishHomeView.mockResolvedValue(undefined);
   mocks.purgePrivateConversations.mockResolvedValue(0);
+  client = createSlackClientMock();
+  programViews(client);
   app = createSlackAppMock();
+  programViews(app.client);
   registerConnectionHandlers(app);
 });
 
@@ -379,6 +409,21 @@ describe("connect modal", () => {
     expect(hasUrlInput(view)).toBe(true);
   });
 
+  it.each([
+    ["registered", "connections.modal.relay_hint", true],
+    ["unavailable", "connections.modal.relay_unavailable", false],
+    ["none", "connections.modal.consent_hint", false],
+  ] as const)("with relay %s shows %s and an optional input: %s", async (relay, key, optional) => {
+    mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay });
+    const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
+    const text = blocksText(view);
+    const shown = HINT_KEYS.filter((hint) => text.includes(t(hint)));
+    expect(shown).toEqual([key]);
+    const input = view.blocks.find((b) => b.block_id === BLOCK_CONNECTIONS_URL);
+    if (!input || !isInputBlock(input)) throw new Error("no URL input");
+    expect(input.optional === true).toBe(optional);
+  });
+
   it("only acknowledges a click on the consent button", async () => {
     const args = modalActionArgs(ACTION_CONNECTIONS_OPEN_CONSENT, "U_A", "consent");
     await actionHandler(ACTION_CONNECTIONS_OPEN_CONSENT)(args);
@@ -396,6 +441,7 @@ describe("connect submission", () => {
       callbackId: CALLBACK_CONNECTIONS_SUBMIT,
       privateMetadata: opts.metadata ?? meta("consent"),
       userId,
+      client,
       values: {
         ...featureValues(["google:drive"]),
         [BLOCK_CONNECTIONS_URL]: {
@@ -540,6 +586,17 @@ describe("connect submission", () => {
     expect(mocks.forgetAccessToken).not.toHaveBeenCalled();
   });
 
+  it("acks an empty paste with the Connecting modal when the relay is registered", async () => {
+    mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay: "registered" });
+    const { view: opened } = await openWith(ACTION_CONNECTIONS_CONNECT);
+    const args = submitArgs("U_A", { pasted: "", metadata: opened.private_metadata });
+    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
+    const view = ackedModal(args);
+    expect(blocksText(view)).toContain(t("connections.modal.connecting", { provider: "Google" }));
+    expect(mocks.completeConnect).not.toHaveBeenCalled();
+    expect(args.client.views.update).not.toHaveBeenCalled();
+  });
+
   it("acks a no-change submission without touching the store", async () => {
     const args = submitArgs("U_A", { metadata: meta("none") });
     await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
@@ -569,5 +626,117 @@ describe("connect submission", () => {
     const disconnected = t("connections.modal.disconnected", { provider: "Google" });
     expect(blocksText(updatedModal(args))).toContain(disconnected);
     expect(mocks.publishHomeView).toHaveBeenCalledWith(args.client, "U_B");
+  });
+});
+
+describe("relay completion", () => {
+  function listener() {
+    const registered = mocks.setRelayCompletionListener.mock.calls[0]?.[0];
+    if (!registered) throw new Error("no relay completion listener registered");
+    return registered;
+  }
+
+  /** Opens the connect modal for `userId` and records `viewId` as its view. */
+  async function openModal(userId: string, viewId: string) {
+    const args = createBlockActionArgs({
+      actionId: ACTION_CONNECTIONS_CONNECT,
+      value: "google",
+      userId,
+      client,
+    });
+    client.views.open.mockResolvedValue({ ok: true, view: { id: viewId } });
+    await actionHandler(ACTION_CONNECTIONS_CONNECT)(args);
+  }
+
+  function relayUpdate() {
+    const call = app.client.views.update.mock.calls.at(-1)?.[0];
+    const view = call?.view;
+    if (!call || !view || view.type !== "modal") throw new Error("no relay modal update");
+    return { call, view };
+  }
+
+  it("updates the view id returned by views.open", async () => {
+    await openWith(ACTION_CONNECTIONS_CONNECT, "U_R4");
+    await listener()({
+      userId: "U_R4",
+      providerKey: "google",
+      featureIds: ["google:drive"],
+      result: { ok: true, grant: grant("U_R4") },
+    });
+    expect(relayUpdate().call).toMatchObject({ view_id: OPENED_VIEW_ID });
+  });
+
+  it("updates the view id returned by the last views.update after a features change", async () => {
+    await openWith(ACTION_CONNECTIONS_CONNECT, "U_R5");
+    await selectFeatures(["google:mail"], "U_R5");
+    await listener()({
+      userId: "U_R5",
+      providerKey: "google",
+      featureIds: ["google:mail"],
+      result: { ok: true, grant: grant("U_R5") },
+    });
+    expect(relayUpdate().call).toMatchObject({ view_id: UPDATED_VIEW_ID });
+  });
+
+  it("shows the confirmation in the open modal without a hash, then refreshes the Home Tab", async () => {
+    await openModal("U_R1", "V_R1");
+    await listener()({
+      userId: "U_R1",
+      providerKey: "google",
+      featureIds: ["google:drive"],
+      result: { ok: true, grant: grant("U_R1") },
+    });
+    const { call, view } = relayUpdate();
+    expect(call).toMatchObject({ view_id: "V_R1" });
+    expect(call).not.toHaveProperty("hash");
+    const connected = { provider: "Google", account: "U_R1@example.com" };
+    expect(blocksText(view)).toContain(t("connections.modal.connected", connected));
+    expect(mocks.publishHomeView).toHaveBeenCalledWith(app.client, "U_R1");
+    expect(app.client.views.update.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.publishHomeView.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("puts the consent modal back with the provider error and a fresh link", async () => {
+    await openModal("U_R2", "V_R2");
+    mocks.startConnect.mockClear();
+    await listener()({
+      userId: "U_R2",
+      providerKey: "google",
+      featureIds: ["google:mail"],
+      result: { ok: false, reason: "provider_error" },
+    });
+    const { call, view } = relayUpdate();
+    expect(call).toMatchObject({ view_id: "V_R2" });
+    expect(blocksText(view)).toContain(t("connections.errors.provider_error"));
+    expect(mocks.startConnect).toHaveBeenCalledWith("U_R2", "google", ["google:mail"]);
+    expect(consentButton(view)?.url).toBe(CONSENT_URL);
+    expect(mocks.publishHomeView).toHaveBeenCalledWith(app.client, "U_R2");
+  });
+
+  it("only refreshes the Home Tab when no modal is recorded for the user", async () => {
+    await listener()({
+      userId: "U_NO_MODAL",
+      providerKey: "google",
+      featureIds: ["google:drive"],
+      result: { ok: true, grant: grant("U_NO_MODAL") },
+    });
+    expect(app.client.views.update).not.toHaveBeenCalled();
+    expect(mocks.publishHomeView).toHaveBeenCalledWith(app.client, "U_NO_MODAL");
+  });
+
+  it("still refreshes the Home Tab when updating the modal fails", async () => {
+    await openModal("U_R3", "V_R3");
+    app.client.views.update.mockRejectedValue(new Error("view_not_found"));
+    await listener()({
+      userId: "U_R3",
+      providerKey: "google",
+      featureIds: ["google:drive"],
+      result: { ok: true, grant: grant("U_R3") },
+    });
+    expect(app.client.views.update).toHaveBeenCalledWith(
+      expect.objectContaining({ view_id: "V_R3" }),
+    );
+    expect(mocks.publishHomeView).toHaveBeenCalledWith(app.client, "U_R3");
   });
 });

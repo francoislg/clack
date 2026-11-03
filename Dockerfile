@@ -30,6 +30,18 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:'+JSON.parse(require('fs').readFileSync('/run/clack/entry.json','utf8')).entry.port+'/__healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "dist/sidecarProxy/main.js"]
 
+# OAuth relay (docs/oauth-relay.md): the relay and zod, nothing else from the app.
+FROM node:22-alpine AS oauth-relay
+WORKDIR /app
+COPY --from=builder /app/dist/oauthRelay ./dist/oauthRelay
+COPY --from=builder /app/node_modules/zod ./node_modules/zod
+COPY --from=builder /app/package.json ./package.json
+ARG BUILD_SHA=unknown
+LABEL clack.build-sha=$BUILD_SHA
+USER node
+ENV PORT=8080
+CMD ["node", "dist/oauthRelay/main.js"]
+
 # Production stage — bases on the pinned tools image (system deps + corepack +
 # github-mcp-server live there; see Dockerfile.tools). TOOLS_IMAGE is supplied by
 # the deploy as the AR-qualified ref; it defaults to a bare tag for local builds.

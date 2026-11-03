@@ -17,8 +17,10 @@ import {
   completeConnect,
   parseRedirect,
   revokeConnection,
+  setRelayCompletionListener,
   startConnect,
   type CompleteConnectResult,
+  type RelayStatus,
 } from "../../connections/oauth.js";
 import {
   ACTION_CONNECTIONS_CONNECT,
@@ -47,6 +49,7 @@ const FAILURE_MESSAGE_KEYS = {
   account_check_failed: "connections.errors.account_check_failed",
   account_changed: "connections.errors.account_changed",
   no_key: "connections.errors.no_key",
+  provider_error: "connections.errors.provider_error",
 } as const satisfies Record<FailureReason, StringKey>;
 
 type ErrorMessageKey =
@@ -58,13 +61,24 @@ type ViewValues = Record<string, Record<string, ViewStateValue>>;
 
 const modalModeZod = z.enum(["consent", "save", "none"]);
 type ModalMode = z.infer<typeof modalModeZod>;
-const modalMetadataZod = z.object({ provider: z.string(), mode: modalModeZod });
+const modalMetadataZod = z.object({
+  provider: z.string(),
+  mode: modalModeZod,
+  relay: z.boolean().optional(),
+});
+type ModalMetadata = z.infer<typeof modalMetadataZod>;
 
 const SUBMIT_KEYS = {
   consent: "connections.modal.submit",
   save: "connections.modal.save",
   none: null,
 } as const satisfies Record<ModalMode, StringKey | null>;
+
+const CONSENT_HINT_KEYS = {
+  registered: "connections.modal.relay_hint",
+  unavailable: "connections.modal.relay_unavailable",
+  none: "connections.modal.consent_hint",
+} as const satisfies Record<RelayStatus, StringKey>;
 
 type GrantStatus = "none" | "active" | "expired";
 
@@ -76,7 +90,15 @@ interface ConnectModalState {
   pastedUrl?: string;
   consentUrl?: string;
   linkFailed?: boolean;
+  relayStatus?: RelayStatus;
   errorKey?: ErrorMessageKey;
+}
+
+/** The view id of each user's open connect modal, keyed by `${userId}:${providerKey}`. */
+const openModalViews = new Map<string, string>();
+
+function openModalKey(userId: string, providerKey: string): string {
+  return `${userId}:${providerKey}`;
 }
 
 export function registerConnectionHandlers(app: App): void {
@@ -89,10 +111,13 @@ export function registerConnectionHandlers(app: App): void {
       await ack();
       const providerKey = actionValue(body);
       if (!providerKey || !getProvider(providerKey)) return;
-      const state = await loadModalState(body.user.id, providerKey);
-      const view = buildConnectModal(await withConsentLink(body.user.id, state));
+      const userId = body.user.id;
+      const state = await loadModalState(userId, providerKey);
+      const view = buildConnectModal(await withConsentLink(userId, state));
       try {
-        await client.views.open({ trigger_id: body.trigger_id, view });
+        const response = await client.views.open({ trigger_id: body.trigger_id, view });
+        const viewId = response.view?.id;
+        if (viewId) openModalViews.set(openModalKey(userId, providerKey), viewId);
       } catch (err) {
         logger.warn(`Failed to open the connect modal for ${providerKey}: ${errorMessage(err)}`);
       }
@@ -111,7 +136,7 @@ export function registerConnectionHandlers(app: App): void {
       pastedUrl: readUrl(values) ?? undefined,
     };
     const updated = buildConnectModal(await withConsentLink(body.user.id, state));
-    await updateModal(client, view.id, meta.provider, updated, view.hash);
+    await updateModal(client, body.user.id, view.id, meta.provider, updated, view.hash);
   });
 
   // The consent button opens its URL in the browser; Slack still sends the click to acknowledge.
@@ -167,6 +192,13 @@ export function registerConnectionHandlers(app: App): void {
     }
 
     const pastedUrl = readUrl(values) ?? "";
+    const provider = providerLabel(providerKey);
+    const connecting = t("connections.modal.connecting", { provider });
+    // With a registered relay, the relay completion updates the modal instead of a paste.
+    if (!pastedUrl && meta.relay) {
+      await ack({ response_action: "update", view: buildMessageModal(providerKey, connecting) });
+      return;
+    }
     if (!parseRedirect(pastedUrl)) {
       await ack({
         response_action: "errors",
@@ -176,32 +208,21 @@ export function registerConnectionHandlers(app: App): void {
     }
     // The code exchange can outlast Slack's 3-second ack window, so the modal switches to a
     // "Connecting…" state first and is updated with the outcome.
-    const provider = providerLabel(providerKey);
-    const connecting = t("connections.modal.connecting", { provider });
     await ack({ response_action: "update", view: buildMessageModal(providerKey, connecting) });
 
-    let errorKey: ErrorMessageKey;
+    const selected = selectedProviderFeatures(values, providerKey);
+    let view: ModalView;
+    let connected = false;
     try {
       const result = await completeConnect(userId, pastedUrl);
-      if (result.ok) {
-        const { account } = result.grant;
-        const text =
-          account === undefined
-            ? t("connections.modal.connected_no_account", { provider })
-            : t("connections.modal.connected", { provider, account });
-        await updateModal(client, body.view.id, providerKey, buildMessageModal(providerKey, text));
-        await refreshHomeView(client, userId);
-        return;
-      }
-      errorKey = FAILURE_MESSAGE_KEYS[result.reason];
+      view = await connectOutcomeModal(userId, providerKey, selected, result);
+      connected = result.ok;
     } catch (err) {
       logger.warn(`Connect completion failed for ${userId}: ${errorMessage(err)}`);
-      errorKey = "connections.errors.failed";
+      view = await retryModal(userId, providerKey, selected, "connections.errors.failed");
     }
-    const selected = selectedProviderFeatures(values, providerKey);
-    const state = await loadModalState(userId, providerKey, selected);
-    const view = buildConnectModal(await withConsentLink(userId, { ...state, errorKey }));
-    await updateModal(client, body.view.id, providerKey, view);
+    await updateModal(client, userId, body.view.id, providerKey, view);
+    if (connected) await refreshHomeView(client, userId);
   });
 
   app.action<BlockAction>(ACTION_CONNECTIONS_MODAL_DISCONNECT, async ({ ack, body, client }) => {
@@ -217,10 +238,50 @@ export function registerConnectionHandlers(app: App): void {
     }
     if (body.view) {
       const text = t("connections.modal.disconnected", { provider: providerLabel(providerKey) });
-      await updateModal(client, body.view.id, providerKey, buildMessageModal(providerKey, text));
+      const view = buildMessageModal(providerKey, text);
+      await updateModal(client, userId, body.view.id, providerKey, view);
     }
     await refreshHomeView(client, userId);
   });
+
+  setRelayCompletionListener(async ({ userId, providerKey, featureIds, result }) => {
+    const viewId = openModalViews.get(openModalKey(userId, providerKey));
+    if (viewId) {
+      const view = await connectOutcomeModal(userId, providerKey, featureIds, result);
+      await updateModal(app.client, userId, viewId, providerKey, view);
+    }
+    await refreshHomeView(app.client, userId);
+  });
+}
+
+/** The modal after a connect completes: the confirmation, or the consent modal with the error. */
+async function connectOutcomeModal(
+  userId: string,
+  providerKey: string,
+  featureIds: string[],
+  result: CompleteConnectResult,
+): Promise<ModalView> {
+  if (!result.ok) {
+    return retryModal(userId, providerKey, featureIds, FAILURE_MESSAGE_KEYS[result.reason]);
+  }
+  const provider = providerLabel(providerKey);
+  const { account } = result.grant;
+  const text =
+    account === undefined
+      ? t("connections.modal.connected_no_account", { provider })
+      : t("connections.modal.connected", { provider, account });
+  return buildMessageModal(providerKey, text);
+}
+
+/** The consent modal for `featureIds` with `errorKey` and a fresh consent link. */
+async function retryModal(
+  userId: string,
+  providerKey: string,
+  featureIds: string[],
+  errorKey: ErrorMessageKey,
+): Promise<ModalView> {
+  const state = await loadModalState(userId, providerKey, featureIds);
+  return buildConnectModal(await withConsentLink(userId, { ...state, errorKey }));
 }
 
 function providerFeatureIds(providerKey: string): string[] {
@@ -240,12 +301,13 @@ function featureLabels(providerKey: string, ids: string[]): string {
     .join(", ");
 }
 
-function encodeMetadata(provider: string, mode: ModalMode): string {
-  return JSON.stringify({ provider, mode });
+function encodeMetadata(provider: string, mode: ModalMode, relay = false): string {
+  const metadata: ModalMetadata = relay ? { provider, mode, relay } : { provider, mode };
+  return JSON.stringify(metadata);
 }
 
-/** The modal's provider and mode, or null when the metadata is unreadable or names no provider. */
-function parseMetadata(raw: string): { provider: string; mode: ModalMode } | null {
+/** The modal's metadata, or null when it is unreadable or names no provider. */
+function parseMetadata(raw: string): ModalMetadata | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -292,8 +354,8 @@ async function withConsentLink(
 ): Promise<ConnectModalState> {
   if (modalMode(state) !== "consent") return state;
   try {
-    const { url } = await startConnect(userId, state.providerKey, state.selectedFeatureIds);
-    return { ...state, consentUrl: url };
+    const { url, relay } = await startConnect(userId, state.providerKey, state.selectedFeatureIds);
+    return { ...state, consentUrl: url, relayStatus: relay };
   } catch (err) {
     logger.warn(`Failed to build the consent link for ${state.providerKey}: ${errorMessage(err)}`);
     return { ...state, linkFailed: true };
@@ -380,6 +442,7 @@ function buildConnectModal(state: ConnectModalState): ModalView {
       ),
     );
   }
+  const relayRegistered = state.relayStatus === "registered";
   const removed = removedFeatureIds(state);
   if (removed.length > 0) {
     const features = featureLabels(state.providerKey, removed);
@@ -399,7 +462,7 @@ function buildConnectModal(state: ConnectModalState): ModalView {
         },
       ],
     });
-    blocks.push(textSection(t("connections.modal.consent_hint")));
+    blocks.push(textSection(t(CONSENT_HINT_KEYS[state.relayStatus ?? "none"])));
   } else if (mode === "consent" && state.linkFailed) {
     blocks.push(textSection(t("connections.modal.link_failed")));
   }
@@ -408,6 +471,7 @@ function buildConnectModal(state: ConnectModalState): ModalView {
     blocks.push({
       type: "input",
       block_id: BLOCK_CONNECTIONS_URL,
+      optional: relayRegistered,
       label: plainText(t("connections.modal.url_label")),
       element: {
         type: "plain_text_input",
@@ -424,7 +488,11 @@ function buildConnectModal(state: ConnectModalState): ModalView {
   return {
     type: "modal",
     callback_id: CALLBACK_CONNECTIONS_SUBMIT,
-    private_metadata: encodeMetadata(state.providerKey, mode),
+    private_metadata: encodeMetadata(
+      state.providerKey,
+      mode,
+      mode === "consent" && relayRegistered,
+    ),
     title: plainText(t(titleKey)),
     ...(submitKey ? { submit: plainText(t(submitKey)) } : {}),
     close: plainText(t(submitKey ? "common.cancel" : "common.close")),
@@ -450,13 +518,19 @@ function buildMessageModal(providerKey: string, text: string): ModalView {
 
 async function updateModal(
   client: App["client"],
+  userId: string,
   viewId: string,
   providerKey: string,
   view: ModalView,
   hash?: string,
 ): Promise<void> {
   try {
-    await client.views.update({ view_id: viewId, view, ...(hash ? { hash } : {}) });
+    const response = await client.views.update({
+      view_id: viewId,
+      view,
+      ...(hash ? { hash } : {}),
+    });
+    openModalViews.set(openModalKey(userId, providerKey), response.view?.id ?? viewId);
   } catch (err) {
     logger.warn(`Failed to update the connect modal for ${providerKey}: ${errorMessage(err)}`);
   }

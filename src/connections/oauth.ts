@@ -1,15 +1,28 @@
 /**
- * The generic OAuth authorization-code flow (PKCE S256, loopback redirect pasted back by the user)
- * for every declared connection provider, plus disconnect.
+ * The generic OAuth authorization-code flow (PKCE S256) for every declared connection provider,
+ * plus disconnect. A provider listed in `connections.relay.providers` redirects to the OAuth
+ * relay's `/callback`: its state hash is registered with the relay, and a poller claims the
+ * redirect result and completes the connect without a paste (a pasted relay URL still works).
+ * Every other provider redirects to the loopback, and the user pastes the redirect URL back.
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { getConfig, type OAuthRelayConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { registerSecret } from "../secretRedaction.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { checkIdTokenAccount } from "./idToken.js";
 import { getFeature, getProvider, type ConnectionProviderSpec } from "./registry.js";
+import {
+  claimRelayResults,
+  defaultRelayClientDeps,
+  registerRelayState,
+  stateHash,
+  type RelayClientDeps,
+  type RelayResult,
+} from "./relayClient.js";
+import { createRelayPoller, type RelayPoller } from "./relayPoller.js";
 import { readSecretsKey } from "./secretsKey.js";
 import {
   connectionKey,
@@ -39,9 +52,55 @@ interface PendingConnect {
   scopes: string[];
   verifier: string;
   createdAt: number;
+  relayHash?: string;
 }
 
 const pending = new Map<string, PendingConnect>();
+
+export type RelayStatus = "none" | "registered" | "unavailable";
+
+export interface RelayCompletion {
+  userId: string;
+  providerKey: string;
+  featureIds: string[];
+  result: CompleteConnectResult;
+}
+
+type RelayCompletionListener = (completion: RelayCompletion) => void | Promise<void>;
+
+let relayCompletionListener: RelayCompletionListener | null = null;
+
+/** Sets the one listener told about every connect the relay poller completes. */
+export function setRelayCompletionListener(listener: RelayCompletionListener | null): void {
+  relayCompletionListener = listener;
+}
+
+let relayPoller: RelayPoller | null = null;
+
+function currentRelay(): OAuthRelayConfig {
+  const relay = getConfig().connections?.relay;
+  if (!relay) throw new Error("OAuth relay is no longer configured");
+  return relay;
+}
+
+function getRelayPoller(): RelayPoller {
+  relayPoller ??= createRelayPoller({
+    claim: (hashes) => claimRelayResults(currentRelay(), hashes),
+    complete: (result) => completeClaimed(result),
+    pendingHashes: () => pendingRelayHashes(),
+    log: logger,
+  });
+  return relayPoller;
+}
+
+function relayFor(spec: ConnectionProviderSpec): OAuthRelayConfig | null {
+  const relay = getConfig().connections?.relay;
+  return relay && relay.providers.includes(spec.key) ? relay : null;
+}
+
+function isExpired(entry: PendingConnect, now: number): boolean {
+  return now - entry.createdAt > STATE_TTL_MS;
+}
 
 export type CompleteConnectResult =
   | { ok: true; grant: ConnectionGrant }
@@ -55,6 +114,7 @@ export type CompleteConnectResult =
         | "exchange_failed"
         | "account_check_failed"
         | "account_changed"
+        | "provider_error"
         | "no_key";
     };
 
@@ -68,8 +128,10 @@ function requireSpec(providerKey: string): ConnectionProviderSpec {
   return provider.spec;
 }
 
-/** The loopback redirect the consent link and the code exchange both send. */
+/** The redirect the consent link and the code exchange both send: the relay's or the loopback. */
 export function redirectUri(spec: ConnectionProviderSpec): string {
+  const relay = relayFor(spec);
+  if (relay) return `${relay.url}/callback`;
   return LOOPBACK_ORIGIN + (spec.redirectPath ?? "");
 }
 
@@ -98,7 +160,8 @@ export async function startConnect(
   providerKey: string,
   featureIds: string[],
   now: number = Date.now(),
-): Promise<{ url: string }> {
+  relayDeps: RelayClientDeps = defaultRelayClientDeps,
+): Promise<{ url: string; relay: RelayStatus }> {
   const spec = requireSpec(providerKey);
   for (const id of featureIds) {
     if (getFeature(id)?.provider !== providerKey) {
@@ -112,7 +175,15 @@ export async function startConnect(
   const state = base64url(randomBytes(32));
   const { clientId } = clientCredentials(providerKey);
   prunePending(now, userId, providerKey);
-  pending.set(state, { userId, providerKey, featureIds, scopes, verifier, createdAt: now });
+  const entry: PendingConnect = {
+    userId,
+    providerKey,
+    featureIds,
+    scopes,
+    verifier,
+    createdAt: now,
+  };
+  pending.set(state, entry);
 
   const url = new URL(spec.authorizeUrl);
   url.searchParams.set("response_type", "code");
@@ -123,7 +194,19 @@ export async function startConnect(
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
   for (const [name, value] of spec.authorizeParams ?? []) url.searchParams.set(name, value);
-  return { url: url.toString() };
+
+  const relay = relayFor(spec);
+  if (!relay) return { url: url.toString(), relay: "none" };
+  const hash = stateHash(state);
+  try {
+    await registerRelayState(relay, hash, relayDeps);
+  } catch (error) {
+    logger.warn(`OAuth relay registration failed for ${providerKey}: ${errorMessage(error)}`);
+    return { url: url.toString(), relay: "unavailable" };
+  }
+  entry.relayHash = hash;
+  getRelayPoller().ensureRunning();
+  return { url: url.toString(), relay: "registered" };
 }
 
 function parsePastedUrl(pastedText: string): URL | null {
@@ -192,9 +275,20 @@ export async function completeConnect(
   pending.delete(redirect.state);
   if (now - entry.createdAt > STATE_TTL_MS) return { ok: false, reason: "expired_state" };
 
-  const { providerKey } = entry;
-  const spec = requireSpec(providerKey);
+  const spec = requireSpec(entry.providerKey);
   if (!matchesRedirectUri(pastedText, spec)) return { ok: false, reason: "not_redirect" };
+  return exchangeAndStore(entry, redirect.code, deps, now);
+}
+
+/** Exchange an authorization code for the pending connect `entry` and store the grant. */
+async function exchangeAndStore(
+  entry: PendingConnect,
+  code: string,
+  deps: ConnectionHttpDeps,
+  now: number,
+): Promise<CompleteConnectResult> {
+  const { userId, providerKey } = entry;
+  const spec = requireSpec(providerKey);
   const key = readSecretsKey();
   if (!key) return { ok: false, reason: "no_key" };
 
@@ -204,7 +298,7 @@ export async function completeConnect(
       providerKey,
       new URLSearchParams({
         grant_type: "authorization_code",
-        code: redirect.code,
+        code,
         code_verifier: entry.verifier,
         redirect_uri: redirectUri(spec),
       }),
@@ -272,6 +366,48 @@ export async function completeConnect(
   return { ok: true, grant };
 }
 
+/** The relay state hashes of the unexpired pending connects. */
+export function pendingRelayHashes(now: number = Date.now()): string[] {
+  const hashes: string[] = [];
+  for (const entry of pending.values()) {
+    if (entry.relayHash !== undefined && !isExpired(entry, now)) hashes.push(entry.relayHash);
+  }
+  return hashes;
+}
+
+/**
+ * Finish a connect from a result the relay poller claimed, then tell the relay completion
+ * listener. A result whose state is no longer pending (pasted, superseded or pruned) is ignored.
+ */
+export async function completeClaimed(
+  claimed: RelayResult,
+  deps: ConnectionHttpDeps = defaultConnectionHttpDeps,
+  now: number = Date.now(),
+): Promise<void> {
+  const found = [...pending].find(([, entry]) => entry.relayHash === claimed.hash);
+  if (!found) return;
+  const [state, entry] = found;
+  pending.delete(state);
+
+  let result: CompleteConnectResult;
+  if (isExpired(entry, now)) {
+    result = { ok: false, reason: "expired_state" };
+  } else if ("error" in claimed) {
+    result = { ok: false, reason: "provider_error" };
+  } else {
+    try {
+      result = await exchangeAndStore(entry, claimed.code, deps, now);
+    } catch (error) {
+      logger.warn(
+        `[connections] Relay connect for "${entry.providerKey}" failed: ${errorMessage(error)}`,
+      );
+      result = { ok: false, reason: "exchange_failed" };
+    }
+  }
+  const { userId, providerKey, featureIds } = entry;
+  await relayCompletionListener?.({ userId, providerKey, featureIds, result });
+}
+
 /** Revoke at the provider when it declares a revoke endpoint (best effort), then remove the grant. */
 export async function revokeConnection(
   userId: string,
@@ -298,4 +434,6 @@ export async function revokeConnection(
 
 export function resetPendingConnectsForTesting(): void {
   pending.clear();
+  relayPoller?.stop();
+  relayCompletionListener = null;
 }
