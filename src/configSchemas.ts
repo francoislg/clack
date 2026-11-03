@@ -102,6 +102,13 @@ export const repositoryZod: z.ZodType<RepositoryConfig> = z
     mergeStrategy: z.unknown().optional(),
   })
   .superRefine((repo, ctx) => {
+    if (repo.name === "shared") {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Repository name 'shared' is reserved (tester shared services use the clack-svc-shared-* container namespace)",
+      });
+    }
     const read = repo.access?.read;
     if (read !== undefined && (typeof read !== "string" || !isValidRole(read))) {
       ctx.addIssue({

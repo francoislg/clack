@@ -1,6 +1,8 @@
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
+  loadResolvedTesterServices,
+  loadSharedTesterServices,
   loadTesterServices,
   type LoadTesterServicesDeps,
   type TesterServiceSpec,
@@ -116,5 +118,191 @@ describe("loadTesterServices", () => {
   it("accepts an empty services array as ok with zero services", () => {
     const result = loadTesterServices("repo", depsFor(JSON.stringify({ services: [] })));
     assert.deepEqual(result, { ok: true, services: [] });
+  });
+
+  it("parses both run services and shared references", () => {
+    const file = {
+      services: [
+        { name: "redis", image: "redis:7", memoryMb: 64, port: 6379 },
+        { name: "mysql", shared: "shared-mysql" },
+      ],
+    };
+    const result = loadTesterServices("repo", depsFor(JSON.stringify(file)));
+    assert.deepEqual(result, { ok: true, services: file.services });
+  });
+
+  it("rejects an entry mixing run fields and a shared reference", () => {
+    const file = {
+      services: [{ name: "mysql", shared: "shared-mysql", image: "mysql:8" }],
+    };
+    const result = loadTesterServices("repo", depsFor(JSON.stringify(file)));
+    assert.equal(result.ok, false);
+  });
+
+  it("rejects a duplicate name across a run service and a reference", () => {
+    const file = {
+      services: [
+        { name: "mysql", image: "mysql:8", memoryMb: 384, port: 3306 },
+        { name: "mysql", shared: "shared-mysql" },
+      ],
+    };
+    const result = loadTesterServices("repo", depsFor(JSON.stringify(file)));
+    assert.match(errorOf(result), /duplicate service name 'mysql'/);
+  });
+});
+
+function errorOf(result: { ok: true } | { ok: false; error: string }): string {
+  if (result.ok) {
+    assert.fail("expected a failed result");
+  }
+  return result.error;
+}
+
+const SHARED_PATH = "cfg/tester_shared_services.json";
+const REPO_PATH = "cfg/repo/tester_services.json";
+
+function multiFileDeps(files: { repo?: unknown; shared?: unknown }) {
+  const paths: Record<string, string> = {};
+  const contents: Record<string, string> = {};
+  if (files.repo !== undefined) {
+    paths["repo/tester_services.json"] = REPO_PATH;
+    contents[REPO_PATH] = JSON.stringify(files.repo);
+  }
+  if (files.shared !== undefined) {
+    paths["tester_shared_services.json"] = SHARED_PATH;
+    contents[SHARED_PATH] = JSON.stringify(files.shared);
+  }
+  const resolveInstructionFile = vi.fn<LoadTesterServicesDeps["resolveInstructionFile"]>(
+    (name) => paths[name] ?? null,
+  );
+  const readTextFile = vi.fn<LoadTesterServicesDeps["readTextFile"]>((path) => {
+    const content = contents[path];
+    if (content === undefined) throw new Error(`unexpected read ${path}`);
+    return content;
+  });
+  return { resolveInstructionFile, readTextFile };
+}
+
+function wasResolved(deps: ReturnType<typeof multiFileDeps>, name: string): boolean {
+  return deps.resolveInstructionFile.mock.calls.some(([requested]) => requested === name);
+}
+
+const SHARED_MYSQL = {
+  name: "shared-mysql",
+  image: "mysql:8",
+  memoryMb: 512,
+  port: 3306,
+  slotIsolation: "mysql",
+};
+const SHARED_REDIS = {
+  name: "shared-redis",
+  image: "redis:7",
+  memoryMb: 64,
+  port: 6379,
+  slotIsolation: "redis",
+};
+
+describe("loadSharedTesterServices", () => {
+  it("returns no services when the shared file is absent", () => {
+    const deps = multiFileDeps({});
+    assert.deepEqual(loadSharedTesterServices(deps), { ok: true, services: [] });
+    assert.ok(wasResolved(deps, "tester_shared_services.json"));
+    assert.equal(deps.readTextFile.mock.calls.length, 0);
+  });
+
+  it("parses a valid shared file", () => {
+    const deps = multiFileDeps({ shared: { services: [SHARED_MYSQL, SHARED_REDIS] } });
+    assert.deepEqual(loadSharedTesterServices(deps), {
+      ok: true,
+      services: [SHARED_MYSQL, SHARED_REDIS],
+    });
+  });
+
+  it("rejects a duplicate shared service name", () => {
+    const deps = multiFileDeps({
+      shared: { services: [SHARED_MYSQL, { ...SHARED_REDIS, name: "shared-mysql" }] },
+    });
+    assert.match(errorOf(loadSharedTesterServices(deps)), /duplicate service name 'shared-mysql'/);
+  });
+
+  it("rejects a name reserved for per-slot Redis containers", () => {
+    const deps = multiFileDeps({ shared: { services: [{ ...SHARED_REDIS, name: "redis-s3" }] } });
+    assert.match(errorOf(loadSharedTesterServices(deps)), /reserved for per-slot Redis/);
+  });
+
+  it("rejects MYSQL_ROOT_PASSWORD and MYSQL_DATABASE on a mysql-isolated service", () => {
+    for (const key of ["MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE"]) {
+      const deps = multiFileDeps({
+        shared: { services: [{ ...SHARED_MYSQL, env: { [key]: "x" } }] },
+      });
+      assert.match(errorOf(loadSharedTesterServices(deps)), /Clack generates the root password/);
+    }
+  });
+
+  it("rejects two services with the same slotIsolation kind", () => {
+    const deps = multiFileDeps({
+      shared: { services: [SHARED_MYSQL, { ...SHARED_MYSQL, name: "other-mysql" }] },
+    });
+    assert.match(errorOf(loadSharedTesterServices(deps)), /slotIsolation 'mysql'/);
+  });
+});
+
+describe("loadResolvedTesterServices", () => {
+  it("returns empty arrays without reading the shared file when the repo file is absent", () => {
+    const deps = multiFileDeps({ shared: { services: [SHARED_MYSQL] } });
+    assert.deepEqual(loadResolvedTesterServices("repo", deps), {
+      ok: true,
+      services: { run: [], shared: [], sharedDeclared: [] },
+    });
+    assert.equal(wasResolved(deps, "tester_shared_services.json"), false);
+    assert.equal(deps.readTextFile.mock.calls.length, 0);
+  });
+
+  it("ignores an invalid shared file when the repo has only run services", () => {
+    const runService = { name: "redis", image: "redis:7", memoryMb: 64, port: 6379 };
+    const deps = multiFileDeps({
+      repo: { services: [runService] },
+      shared: { services: [{ ...SHARED_REDIS, name: "redis-s1" }] },
+    });
+    assert.deepEqual(loadResolvedTesterServices("repo", deps), {
+      ok: true,
+      services: { run: [runService], shared: [], sharedDeclared: [] },
+    });
+    assert.equal(wasResolved(deps, "tester_shared_services.json"), false);
+  });
+
+  it("fails on a reference to an unknown shared service", () => {
+    const deps = multiFileDeps({
+      repo: { services: [{ name: "mysql", shared: "missing" }] },
+      shared: { services: [SHARED_MYSQL] },
+    });
+    assert.deepEqual(loadResolvedTesterServices("repo", deps), {
+      ok: false,
+      error: "tester_services: entry 'mysql' references unknown shared service 'missing'",
+    });
+  });
+
+  it("propagates a shared-file error", () => {
+    const deps = multiFileDeps({
+      repo: { services: [{ name: "mysql", shared: "shared-mysql" }] },
+      shared: { services: [{ ...SHARED_REDIS, name: "redis-s1" }] },
+    });
+    assert.match(errorOf(loadResolvedTesterServices("repo", deps)), /reserved for per-slot Redis/);
+  });
+
+  it("splits run services and resolves references under their entry names", () => {
+    const runService = { name: "redis", image: "redis:7", memoryMb: 64, port: 6379 };
+    const deps = multiFileDeps({
+      repo: { services: [runService, { name: "mysql", shared: "shared-mysql" }] },
+      shared: { services: [SHARED_MYSQL, SHARED_REDIS] },
+    });
+    assert.deepEqual(loadResolvedTesterServices("repo", deps), {
+      ok: true,
+      services: {
+        run: [runService],
+        shared: [{ entryName: "mysql", spec: SHARED_MYSQL }],
+        sharedDeclared: [SHARED_MYSQL, SHARED_REDIS],
+      },
+    });
   });
 });

@@ -2,9 +2,11 @@
 
 Tester runs ("test this PR") execute inside the main Clack container, which has no
 database and no Docker CLI. This feature lets a repository declare the service
-containers its tester runs need (MySQL, Redis, …); Clack provisions them for the run
-and tears them down when it ends, so full-stack PRs can be tested against a real
-backend instead of a hand-mocked API surface.
+containers its tester runs need (MySQL, Redis, …), so full-stack PRs can be tested
+against a real backend instead of a hand-mocked API surface. A **run service** is
+provisioned for one run and torn down when it ends; a **shared service** (see
+[Shared services](#shared-services)) lives for the whole process and serves every run
+that references it, each run isolated in its own slot.
 
 Fully inert until BOTH an operator configures the control plane (config keys below)
 AND a repo declares services.
@@ -42,34 +44,111 @@ is acquired — a tester silently missing its database wastes the whole run.
 - `tmpfs` — absolute container paths mounted as tmpfs (in-memory, wiped on stop). Use
   it for data dirs so every run starts empty and teardown is free.
 
+An entry can instead reference a shared service (below) with only `name` and `shared`.
+
+## Shared services
+
+Shared services are declared once, workspace-wide, in
+`data/configuration/tester_shared_services.json` (two-tier resolution, validated
+fail-fast). Each entry takes the run-service fields plus an optional
+`slotIsolation: "mysql" | "redis"`:
+
+```json
+{
+  "services": [
+    {
+      "name": "mysql",
+      "image": "mysql:8",
+      "memoryMb": 768,
+      "port": 3306,
+      "slotIsolation": "mysql",
+      "args": ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"],
+      "tmpfs": ["/var/lib/mysql"]
+    },
+    { "name": "redis", "image": "redis:7", "memoryMb": 64, "port": 6379, "slotIsolation": "redis" }
+  ]
+}
+```
+
+A repo uses one through a reference entry in its `tester_services.json`; the service
+appears to that repo's runs under the entry name. An unknown reference aborts the run.
+
+```json
+{ "services": [{ "name": "db", "shared": "mysql" }, { "name": "cache", "shared": "redis" }] }
+```
+
+- **Containers**: `clack-svc-shared-<name>`, or `clack-svc-shared-<name>-s<N>` for a
+  redis-isolated service (one container per slot `1..maxConcurrent`). The repo name
+  `shared` is reserved, so `clack-svc-<repo>-*` never overlaps this namespace, and a
+  shared service name may not end in `-s<digits>`.
+- **Lifetime is per process**: the boot sweep removes every `clack-svc-shared-*`
+  container, then a background warm-up ensures every declared shared service (every slot
+  instance for redis-isolated ones) without blocking boot; a warm-up failure is logged.
+  Each run start ensures the shared services it references again. Run teardown never
+  touches shared containers.
+- **Reuse or recreate**: each container carries a `clack.settings` label, the sha256 of
+  its declared settings. Ensure reuses a container that is running, has a matching label
+  and accepts TCP. Otherwise it recreates it only when no other tester run is active;
+  while another run is active, a settings mismatch reuses the container with a warning,
+  and a stopped or unreachable container fails the run.
+- **Slots**: every run holds the lowest free slot number in `1..maxConcurrent`, global
+  across repos, so two repos sharing one MySQL never share a slot. A repo that declares
+  any run service runs one at a time (its container names are per repo); a repo that
+  only references shared services has no per-repo limit beyond the slot cap.
+- **MySQL isolation** (`slotIsolation: "mysql"`): Clack generates the root password
+  when it creates the container and keeps it only in memory; it never reaches the
+  tester. At run start it connects as root, drops and recreates database `tester_s<N>`,
+  and sets user `tester_s<N>` to a fresh random password with privileges on
+  `tester_s<N>.*` only. A mysql-isolated service must not set `MYSQL_ROOT_PASSWORD` or
+  `MYSQL_DATABASE` in `env`.
+- **Redis isolation** (`slotIsolation: "redis"`): at run start Clack runs `FLUSHALL` on
+  the slot's own container, `clack-svc-shared-<name>-s<N>`.
+- **Budget**: `servicesBudgetMb` covers the run's run services plus every declared shared
+  service, since shared services stay resident; a redis-isolated service counts
+  `maxConcurrent` times.
+- **Prompt**: the TEST SERVICES section marks run services as fresh and torn down when
+  the run ends, and shared services as shared with other runs with the slot's data reset
+  for this run, plus the slot's MySQL database, user and password or the slot's Redis
+  host.
+- **Launcher**: shared containers are created with `Labels`, which the service launcher
+  accepts only once it is redeployed; until then shared creates are refused and run
+  services are unaffected.
+
 ## Config keys (`config.tester`)
 
 | Key | Meaning |
 |---|---|
 | `dockerProxyUrl` | URL of the service launcher: `http://clack-svc-launcher:2375` on the VM, `http://localhost:2375` locally. Workspace-wide. Required only when a repo declares services. |
-| `servicesBudgetMb` | Ceiling on Σ `memoryMb` per run. Runs declaring more abort before provisioning. The deploy scripts reserve this amount out of the clack container's memory cap and pass it to the launcher as `LAUNCHER_BUDGET_MB`, so budget, reserve and launcher limit always match. |
+| `servicesBudgetMb` | Ceiling on Σ `memoryMb` of a run's run services plus every shared service. Runs declaring more abort before provisioning. The deploy scripts reserve this amount out of the clack container's memory cap and pass it to the launcher as `LAUNCHER_BUDGET_MB`, so budget, reserve and launcher limit always match. |
 | `serviceImageAllowlist` | Exact-match list of images services may run (e.g. `["mysql:8", "redis:7"]`). The deploy passes it to the launcher as `LAUNCHER_IMAGE_ALLOWLIST`; the launcher enforces its own copy, so an image runs only once a deploy has carried it there. |
 
 ## Run lifecycle
 
-1. Tester gate claims the run slot (serializes runs — services never race).
-2. `tester_services.json` is loaded; guards run (allowlist, budget, launcher configured).
-3. Provisioning (all-or-nothing): stale `clack-svc-<repo>-*` containers removed → image
-   pulled if missing → container created (memory caps, tmpfs, `clack-svc` network) → started
-   → TCP-probed until ready (60 s per service). Any failure tears down everything
-   provisioned and aborts the run with a clear thread error; nothing was acquired yet.
+1. `tester_services.json` (and the shared file, when the repo references it) is loaded
+   and resolved.
+2. Tester gate claims a numbered slot (refused when every slot is held, or when the repo
+   declares run services and already has an active run).
+3. Guards run (allowlist, budget, launcher configured).
+4. Provisioning (all-or-nothing): for run services, stale `clack-svc-<repo>-*`
+   containers removed → image pulled if missing → container created (memory caps, tmpfs,
+   `clack-svc` network) → started → TCP-probed until ready (60 s per service). Shared
+   services are ensured, then the slot's data is reset. Any failure removes the run
+   services and the shared container whose creation failed (shared containers already
+   ensured stay) and aborts the run with a clear thread error; nothing was acquired yet.
    The workspace owner is also DMed (`tester.services_owner_alert`, best-effort) — the
    requester may not be the operator, so an infra failure (e.g. a service OOM-killed for
    an under-provisioned `memoryMb`) shouldn't go unnoticed.
-4. The tester prompt gains a TEST SERVICES section (name, host, port, image) and the
-   repo's `test_instructions.md` tells the tester how to wire the app (env overrides,
-   migrations, seeds — seeding stays repo-side).
-5. Teardown runs in the same `finally` as the slot release, on every exit path
-   (success, failure, timeout, cancellation). Teardown errors are logged, never thrown.
-   A graceful shutdown waits for this teardown before exiting.
-6. At boot, before Slack connects, every configured repo's `clack-svc-<repo>-*` containers
-   are removed (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is
-   live at boot, so any such container is left over from a killed process. The launcher's
+5. The tester prompt gains a TEST SERVICES section (name, host, port, image, slot
+   credentials) and the repo's `test_instructions.md` tells the tester how to wire the
+   app (env overrides, migrations, seeds — seeding stays repo-side).
+6. Teardown of the run services runs in the same `finally` as the slot release, on every
+   exit path (success, failure, timeout, cancellation); shared containers keep running.
+   Teardown errors are logged, never thrown. A graceful shutdown waits for this teardown
+   before exiting.
+7. At boot, before Slack connects, every `clack-svc-shared-*` container and every
+   configured repo's `clack-svc-<repo>-*` containers are removed
+   (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at
+   boot, so any such container is left over from a killed process. The launcher's
    own container, `clack-svc-launcher`, is outside every repo's namespace and is never
    touched; containers of a repo no longer in the config are left in place. The next run's
    stale cleanup still catches anything the boot sweep missed.
@@ -88,10 +167,10 @@ true, recreates it when the app image, the allowlist or the budget changes (labe
   containers. Everything else (inspecting `clack`, exec, volumes, …) is refused with
   403 before it reaches the daemon, and the container list it returns holds only
   `clack-svc-*` containers.
-- Every create is validated against the request body: name `clack-svc-<repo>-<name>`,
+- Every create is validated against the request body: name in the `clack-svc-` namespace,
   image in the launcher's own allowlist, `Memory` and `MemorySwap` set, equal, and within
   its own budget alongside the existing service containers, network `clack-svc`,
-  `SecurityOpt` exactly `["no-new-privileges"]`. Only `Image`, `Env`, `Cmd` and
+  `SecurityOpt` exactly `["no-new-privileges"]`. Only `Image`, `Env`, `Cmd`, `Labels` and
   `HostConfig.{Memory, MemorySwap, NetworkMode, Tmpfs, SecurityOpt}` are accepted;
   binds, mounts, privileged mode, capabilities, devices, ports and namespace modes are
   refused with the field named.

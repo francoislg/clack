@@ -50,8 +50,22 @@ import {
 } from "./execution.js";
 import { buildWorkerContext } from "../tools/context.js";
 import { checkSidecarReachable } from "../tester/sidecar.js";
-import { tryAcquireTesterSlot, releaseTesterSlot } from "../tester/concurrency.js";
-import { loadTesterServices } from "../tester/servicesConfig.js";
+import {
+  tryAcquireTesterSlot,
+  releaseTesterSlot,
+  getActiveTesterRuns,
+} from "../tester/concurrency.js";
+import {
+  loadResolvedTesterServices,
+  type ResolvedTesterServices,
+  type SharedTesterServiceSpec,
+} from "../tester/servicesConfig.js";
+import {
+  ensureSharedServices,
+  sharedInstancesFor,
+  type EnsuredSharedService,
+} from "../tester/sharedServices.js";
+import { resetMysqlSlot, resetRedisSlot } from "../tester/slotIsolation.js";
 import {
   ensureServices,
   stopServices,
@@ -145,8 +159,11 @@ export interface WorkflowDeps {
   forceResetBranch: (worker: Worker, repo: RepositoryConfig, branch: string) => Promise<void>;
   applySlicePatch: (worktreePath: string, patchPath: string) => Promise<void>;
   getUserRecord: typeof getUserRecord;
-  loadTesterServices: typeof loadTesterServices;
+  loadResolvedTesterServices: typeof loadResolvedTesterServices;
   ensureTesterServices: typeof ensureServices;
+  ensureSharedTesterServices: typeof ensureSharedServices;
+  resetMysqlSlot: typeof resetMysqlSlot;
+  resetRedisSlot: typeof resetRedisSlot;
   stopTesterServices: typeof stopServices;
   getOwnerUserId: () => Promise<string | null>;
   sendOwnerDm: (
@@ -186,8 +203,11 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   forceResetBranch,
   applySlicePatch: defaultSpinoffGitOps.applySlicePatch,
   getUserRecord,
-  loadTesterServices,
+  loadResolvedTesterServices,
   ensureTesterServices: ensureServices,
+  ensureSharedTesterServices: ensureSharedServices,
+  resetMysqlSlot,
+  resetRedisSlot,
   stopTesterServices: stopServices,
   getOwnerUserId,
   sendOwnerDm,
@@ -406,7 +426,11 @@ export async function startChangeWorkflow(
 
   // Tester gates: sidecar reachability is checked BEFORE any workspace is acquired or app
   // booted (fail fast, nothing to tear down), and the tester slot bounds concurrent runs
-  // (each adds a browser + the app dev server on top of the worker and Claude).
+  // (each adds a browser + the app dev server on top of the worker and Claude). The
+  // service declaration is loaded BEFORE the slot claim because it decides whether the
+  // repo is exclusive (a repo with run services gets at most one active run).
+  let testerSlot: number | undefined;
+  let resolvedServices: ResolvedTesterServices | undefined;
   if (isTest) {
     const tester = config.tester;
     if (!tester?.enabled || !tester.sidecarUrl) {
@@ -415,15 +439,24 @@ export async function startChangeWorkflow(
     if (!(await checkSidecarReachable(tester.sidecarUrl))) {
       return { success: false, error: t("tester.sidecar_unreachable", { url: tester.sidecarUrl }) };
     }
-    if (
-      !tryAcquireTesterSlot({
-        sessionId,
-        repo: plan.targetRepo,
-        branch: plan.branchName,
-      })
-    ) {
+    const loaded = deps.loadResolvedTesterServices(plan.targetRepo);
+    if (!loaded.ok) {
+      const error = t("tester.services_invalid", { detail: loaded.error });
+      await notifyOwnerTesterServicesFailed(plan, request.userId, error, deps);
+      return { success: false, error };
+    }
+    const slot = tryAcquireTesterSlot({
+      sessionId,
+      repo: plan.targetRepo,
+      branch: plan.branchName,
+      exclusiveRepo: loaded.services.run.length > 0,
+    });
+    if (slot === null) {
       return { success: false, error: t("tester.busy") };
     }
+    testerSlot = slot;
+    resolvedServices = loaded.services;
+    deps.appendExecutionLog(plan.branchName, `Tester slot ${slot}`);
   }
 
   // The finally is the ONLY tester-slot/service release site — every exit path (early
@@ -432,7 +465,16 @@ export async function startChangeWorkflow(
   try {
     let testerServices: StartedService[] | undefined;
     if (isTest) {
-      const provisioned = await provisionTesterServices(plan, config, deps);
+      if (resolvedServices === undefined || testerSlot === undefined) {
+        throw new Error("Tester run reached provisioning without a slot or service declaration");
+      }
+      const provisioned = await provisionTesterServices(
+        plan,
+        config,
+        resolvedServices,
+        testerSlot,
+        deps,
+      );
       if (!provisioned.ok) {
         // The owner may not be the requester — DM them so an infra failure (e.g. a
         // service OOM-killed on boot) doesn't go unnoticed. Skipped when the owner IS
@@ -441,7 +483,7 @@ export async function startChangeWorkflow(
         return { success: false, error: provisioned.error };
       }
       testerServices = provisioned.services;
-      testerServicesStarted = provisioned.services.length > 0;
+      testerServicesStarted = provisioned.runServicesStarted;
     }
     return await runAcquiredChangeWorkflow(
       request,
@@ -456,10 +498,12 @@ export async function startChangeWorkflow(
     );
   } finally {
     if (isTest) {
-      // Teardown BEFORE the slot release: the slot is what serializes runs, so freeing
-      // it first would let a new run's ensureServices race this run's stopServices on
-      // the same containers. The catch keeps a teardown/log failure from masking the
-      // try's outcome; the nested finally makes the release unconditional.
+      // Teardown covers run services only: shared containers outlive runs. It still
+      // precedes the slot release because a repo with run services is exclusive per
+      // repo, so freeing the slot first would let a new run's ensureServices race this
+      // run's stopServices on the same containers. The catch keeps a teardown/log
+      // failure from masking the try's outcome; the nested finally makes the release
+      // unconditional.
       try {
         if (testerServicesStarted) {
           await deps.stopTesterServices(plan.targetRepo, config.tester ?? { enabled: false });
@@ -612,39 +656,117 @@ const TESTER_SERVICE_ERROR_KEYS: Record<
   provision_failed: "tester.services_provision_failed",
 };
 
+/** Match each shared entry to its ensured instance and reset the slot's data. */
+async function startSharedEntries(
+  entries: ResolvedTesterServices["shared"],
+  ensured: EnsuredSharedService[],
+  slot: number,
+  deps: Pick<WorkflowDeps, "resetMysqlSlot" | "resetRedisSlot">,
+): Promise<StartedService[]> {
+  const sharedStarted: StartedService[] = [];
+  for (const { entryName, spec } of entries) {
+    const instance = ensured.find(
+      (candidate) =>
+        candidate.name === spec.name && (spec.slotIsolation !== "redis" || candidate.slot === slot),
+    );
+    if (!instance) {
+      throw new TesterServiceError(
+        "provision_failed",
+        `Shared service ${spec.name} was not provisioned`,
+        spec.name,
+      );
+    }
+    const started: StartedService = {
+      name: entryName,
+      host: instance.host,
+      port: instance.port,
+      image: instance.image,
+      tmpfs: instance.tmpfs,
+      kind: "shared",
+    };
+    if (instance.slotIsolation === "mysql") {
+      if (!instance.rootPassword) {
+        throw new TesterServiceError(
+          "provision_failed",
+          `No root password known for shared service ${spec.name}`,
+          spec.name,
+        );
+      }
+      started.slotCredentials = await deps.resetMysqlSlot({
+        host: instance.host,
+        port: instance.port,
+        rootPassword: instance.rootPassword,
+        slot,
+      });
+    } else if (instance.slotIsolation === "redis") {
+      await deps.resetRedisSlot({ host: instance.host, port: instance.port });
+    }
+    sharedStarted.push(started);
+  }
+  return sharedStarted;
+}
+
 /**
- * Load the repo's tester service declarations and provision them. Runs AFTER the tester
- * slot is claimed (the slot serializes runs, so services never race) and BEFORE any
- * workspace is acquired (a failed provision leaves nothing to tear down upstream —
- * `ensureServices` is itself all-or-nothing).
+ * Provision the run's tester services. Runs AFTER the tester slot is claimed and BEFORE
+ * any workspace is acquired. Shared services are ensured and their slot data reset
+ * first, then run services are provisioned (`ensureServices` is all-or-nothing). A
+ * failure leaves shared containers in place.
  */
 async function provisionTesterServices(
   plan: ChangePlan,
   config: AppConfig,
-  deps: Pick<WorkflowDeps, "loadTesterServices" | "ensureTesterServices" | "appendExecutionLog">,
-): Promise<{ ok: true; services: StartedService[] } | { ok: false; error: string }> {
-  const loaded = deps.loadTesterServices(plan.targetRepo);
-  if (!loaded.ok) {
-    return { ok: false, error: t("tester.services_invalid", { detail: loaded.error }) };
+  resolved: ResolvedTesterServices,
+  slot: number,
+  deps: Pick<
+    WorkflowDeps,
+    | "ensureTesterServices"
+    | "ensureSharedTesterServices"
+    | "resetMysqlSlot"
+    | "resetRedisSlot"
+    | "appendExecutionLog"
+  >,
+): Promise<
+  | { ok: true; services: StartedService[]; runServicesStarted: boolean }
+  | { ok: false; error: string }
+> {
+  if (resolved.run.length === 0 && resolved.shared.length === 0) {
+    return { ok: true, services: [], runServicesStarted: false };
   }
-  if (!loaded.services || loaded.services.length === 0) {
-    return { ok: true, services: [] };
-  }
-  deps.appendExecutionLog(
-    plan.branchName,
-    `Tester services: provisioning ${loaded.services.map((s) => s.name).join(", ")}`,
-  );
+  const names = [
+    ...resolved.run.map((s) => s.name),
+    ...resolved.shared.map((entry) => entry.entryName),
+  ];
+  deps.appendExecutionLog(plan.branchName, `Tester services: provisioning ${names.join(", ")}`);
+  const tester = config.tester ?? { enabled: false };
   try {
-    const services = await deps.ensureTesterServices({
+    const uniqueSpecs = new Map<string, SharedTesterServiceSpec>();
+    for (const entry of resolved.shared) {
+      if (!uniqueSpecs.has(entry.spec.name)) uniqueSpecs.set(entry.spec.name, entry.spec);
+    }
+    const ensured =
+      uniqueSpecs.size > 0
+        ? await deps.ensureSharedTesterServices({
+            instances: sharedInstancesFor([...uniqueSpecs.values()], [slot]),
+            declared: resolved.sharedDeclared,
+            tester,
+            canRecreate: () => getActiveTesterRuns().length <= 1,
+          })
+        : [];
+
+    const sharedStarted = await startSharedEntries(resolved.shared, ensured, slot, deps);
+
+    const runStarted = await deps.ensureTesterServices({
       repoName: plan.targetRepo,
-      services: loaded.services,
-      tester: config.tester ?? { enabled: false },
+      services: resolved.run,
+      sharedServices: resolved.sharedDeclared,
+      tester,
     });
+    const services = [...runStarted, ...sharedStarted];
     deps.appendExecutionLog(
       plan.branchName,
       `Tester services: ready (${services.map((s) => `${s.host}:${s.port}`).join(", ")})`,
     );
-    return { ok: true, services };
+    return { ok: true, services, runServicesStarted: runStarted.length > 0 };
   } catch (err) {
     if (err instanceof TesterServiceError) {
       return {

@@ -251,5 +251,7 @@ describe("runTest tool", () => {
     const parsed = parseToolResult(result);
     assert.equal(parsed.applied, false);
     assert.ok(String(parsed.instruction).includes("STAGED"));
+    assert.ok(String(parsed.instruction).includes("With `auto: true`"));
+    assert.ok(String(parsed.instruction).includes("do NOT tell the user to click"));
   });
 });

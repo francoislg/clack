@@ -165,6 +165,22 @@ describe("validateCreateBody", () => {
     expect(reasonOf(validBody({ Volumes: { "/data": {} } }))).toContain("Volumes is not allowed");
   });
 
+  it("accepts string Labels", () => {
+    expect(validateCreateBody(validBody({ Labels: { "clack.settings": "abc" } }), LIMITS)).toEqual({
+      ok: true,
+    });
+  });
+
+  it("still refuses another unknown top-level field alongside Labels", () => {
+    expect(
+      reasonOf(validBody({ Labels: { "clack.settings": "abc" }, Entrypoint: ["/bin/sh"] })),
+    ).toContain("Entrypoint is not allowed");
+  });
+
+  it("refuses Labels with a non-string value", () => {
+    expect(reasonOf(validBody({ Labels: { "clack.settings": 1 } }))).toContain("Labels");
+  });
+
   it("refuses an image outside the allowlist", () => {
     expect(reasonOf(validBody({ Image: "postgres:16" }))).toContain("Image");
   });

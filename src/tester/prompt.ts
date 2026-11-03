@@ -47,7 +47,9 @@ export interface TesterPromptOptions {
   learnedNotes?: string | null;
   /**
    * Services the workflow gate provisioned for this run (from the repo's
-   * `tester_services.json`). Empty/absent → no TEST SERVICES section, prompt unchanged.
+   * `tester_services.json`): run services (fresh, torn down when the run ends) and shared
+   * services (long-lived, with this slot's data reset). Empty/absent → no TEST SERVICES
+   * section, prompt unchanged.
    */
   services?: StartedService[];
 }
@@ -98,11 +100,22 @@ export function buildTesterSystemPrompt(opts: TesterPromptOptions): string {
 
 function buildTestServicesSection(services: StartedService[]): string {
   if (services.length === 0) return "";
-  const lines = services.map(
-    (service) =>
-      `- ${service.name} → host "${service.host}", port ${service.port} (${service.image}${service.tmpfs ? ", tmpfs" : ""})`,
-  );
-  return `\n\nTEST SERVICES (already running, fresh and empty, reachable from this workspace):\n${lines.join("\n")}\nWire the app under test to these per the repository test instructions. Do not start your own service containers — these are the only ones available, and they are torn down when the run ends.`;
+  const describe = (service: StartedService): string =>
+    `- ${service.name} → host "${service.host}", port ${service.port} (${service.image}${service.tmpfs ? ", tmpfs" : ""})`;
+  if (services.every((service) => service.kind === "run")) {
+    const lines = services.map(describe);
+    return `\n\nTEST SERVICES (already running, fresh and empty, reachable from this workspace):\n${lines.join("\n")}\nWire the app under test to these per the repository test instructions. Do not start your own service containers — these are the only ones available, and they are torn down when the run ends.`;
+  }
+  const lines = services.map((service) => {
+    if (service.kind === "run") {
+      return `${describe(service)} — fresh and empty, torn down when the run ends`;
+    }
+    const credentials = service.slotCredentials
+      ? `; database "${service.slotCredentials.database}", user "${service.slotCredentials.user}", password "${service.slotCredentials.password}"`
+      : "";
+    return `${describe(service)} — shared with other runs; your slot's data was reset for this run${credentials}`;
+  });
+  return `\n\nTEST SERVICES (already running, reachable from this workspace):\n${lines.join("\n")}\nWire the app under test to these per the repository test instructions. Do not start your own service containers — these are the only ones available. On a shared service use only the database and user given above: other databases belong to concurrent runs.`;
 }
 
 export interface TesterCorrectivePromptOptions {

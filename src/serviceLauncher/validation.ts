@@ -152,6 +152,7 @@ const createBodyZod = z
     Env: z.array(z.string()).optional(),
     Cmd: z.array(z.string()).optional(),
     HostConfig: hostConfigZod,
+    Labels: z.record(z.string(), z.string()).optional(),
   })
   .strict();
 

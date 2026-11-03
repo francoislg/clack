@@ -176,11 +176,19 @@ describe("buildWorkersSection (reusable mode)", () => {
   it("shows an active tester run as a testing line", () => {
     reusable();
     getActiveTesterRuns.mockReturnValue([
-      { sessionId: "s1", repo: "my-repo", branch: "feature/login", startedAt: new Date() },
+      {
+        sessionId: "s1",
+        repo: "my-repo",
+        branch: "feature/login",
+        slot: 2,
+        exclusiveRepo: false,
+        startedAt: new Date(),
+      },
     ]);
     const rendered = JSON.stringify(buildWorkersSection(deps));
     expect(rendered).toContain("1 testing");
     expect(rendered).toContain("feature/login");
+    expect(rendered).toContain("slot 2");
   });
 
   it("shows no testing line when no tester run is active", () => {

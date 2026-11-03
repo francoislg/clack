@@ -694,6 +694,7 @@ export const en = {
   "tester.services_owner_alert":
     ":test_tube: Tester services couldn't be provisioned for `{repo}` — the test run was aborted.\n{detail}",
   "homeTab.workers.testing_count": "{count} testing",
+  "homeTab.workers.tester_slot": "slot {slot}",
 
   // ─── Spinoff (split a slice into a separate sibling PR) ─────────────
   "changes.spinoff.patch_apply_failed":

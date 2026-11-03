@@ -117,10 +117,12 @@ export function createRunTestTool(
         description,
         applied: false,
         instruction:
-          "STAGED — no workspace has been acquired and no test has started yet. The user must " +
-          "click the action button to launch the test run. Attach a `change` action with this " +
-          "ref to your submit_response and set its label to a test-flavored one (e.g. " +
-          "'Start Test'). Use pending language in your prose — the test has NOT run.",
+          "STAGED — no workspace has been acquired and no test has started yet. Attach a " +
+          "`change` action with this ref to your submit_response and set its label to a " +
+          "test-flavored one (e.g. 'Start Test'). With `auto: true` on that action the test " +
+          "starts as soon as you respond: say it is starting, and do NOT tell the user to click " +
+          "anything. Without `auto`, the user must click the button to launch it: say so, and " +
+          "use pending language — the test has NOT run.",
       });
     },
   );

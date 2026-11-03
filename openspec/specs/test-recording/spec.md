@@ -39,9 +39,9 @@ The recording SHALL be captured headlessly (no display server) by the MCP's own 
 #### Scenario: Transcode condenses idle video
 
 - **WHEN** the transcode runs
-- **THEN** near-duplicate frames (frozen stretches between browser actions) are dropped and the remaining frames re-timed, bounded by a pace floor (a maximum consecutive-drop count) so held states remain briefly visible and the playback stays human-followable
-- **AND** the pace floor is a fixed, implementation-tuned constant — not user-configurable
-- **AND** the mp4's duration therefore tracks on-screen activity, not the session's wall-clock time
+- **THEN** a first ffmpeg pass (`freezedetect`) finds the stretches where the page does not visibly change for at least 4 seconds
+- **AND** the transcode keeps the first second of each such stretch and drops the rest; every remaining frame keeps its own timing, shifted back by the time cut before it, so playback is never sped up
+- **AND** both durations are fixed, implementation-tuned constants — not user-configurable
 
 #### Scenario: Session recorded and transcoded
 
@@ -51,8 +51,8 @@ The recording SHALL be captured headlessly (no display server) by the MCP's own 
 
 #### Scenario: Idle stretches are condensed
 
-- **WHEN** the recorded session contains stretches where the page does not visibly change
-- **THEN** the transcoded `mp4` compresses those stretches per the pace floor, and periods of real activity play at normal speed
+- **WHEN** the recorded session contains a stretch without visible change shorter than 4 seconds
+- **THEN** the transcoded `mp4` keeps it whole, and every stretch with activity plays at normal speed
 
 #### Scenario: Recording or transcode fails
 

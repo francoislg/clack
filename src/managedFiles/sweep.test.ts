@@ -337,7 +337,7 @@ describe("defaultSweepDeps().isOwnerLive", () => {
 
   it("is live for recordings while any tester run is active", async () => {
     vi.mocked(getActiveTesterRuns).mockReturnValue([
-      { sessionId: "s", repo: "r", branch: "b", startedAt: NOW },
+      { sessionId: "s", repo: "r", branch: "b", slot: 1, exclusiveRepo: false, startedAt: NOW },
     ]);
     await expect(defaultSweepDeps().isOwnerLive(recordings, "tester")).resolves.toBe(true);
     vi.mocked(getActiveTesterRuns).mockReturnValue([]);

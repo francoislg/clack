@@ -5,8 +5,11 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
 import {
+  buildCondenseFilter,
+  buildFreezeDetectArgs,
   buildTranscodeArgs,
   clipFilename,
+  parseFreezes,
   createRecordAndUploadTool,
   findLatestRecording,
   type RecordAndUploadDeps,
@@ -74,12 +77,103 @@ describe("findLatestRecording", () => {
 });
 
 describe("buildTranscodeArgs", () => {
-  it("condenses idle frames with a pace-floored mpdecimate/setpts chain", () => {
-    const args = buildTranscodeArgs("/rec/in.webm", "/rec/in.mp4");
+  it("applies the given filter after -vf", () => {
+    const filter = "select='not(between(t,3,10))',setpts='PTS-(7*gte(T,10))/TB'";
+    const args = buildTranscodeArgs("/rec/in.webm", "/rec/in.mp4", filter);
     assert.ok(args.includes("-y"));
     assert.equal(args[args.indexOf("-i") + 1], "/rec/in.webm");
-    assert.equal(args[args.indexOf("-vf") + 1], "mpdecimate=max=12,setpts=N/FRAME_RATE/TB");
+    assert.equal(args[args.indexOf("-vf") + 1], filter);
     assert.equal(args[args.length - 1], "/rec/in.mp4");
+  });
+
+  it("omits -vf when there is no filter", () => {
+    const args = buildTranscodeArgs("/rec/in.webm", "/rec/in.mp4", null);
+    assert.ok(!args.includes("-vf"));
+    assert.equal(args[args.indexOf("-i") + 1], "/rec/in.webm");
+    assert.equal(args[args.length - 1], "/rec/in.mp4");
+  });
+});
+
+describe("buildFreezeDetectArgs", () => {
+  it("runs freezedetect over the input into a null sink", () => {
+    const args = buildFreezeDetectArgs("/rec/in.webm");
+    assert.equal(args[args.indexOf("-i") + 1], "/rec/in.webm");
+    assert.equal(args[args.indexOf("-vf") + 1], "freezedetect=d=4");
+    assert.deepEqual(args.slice(-3), ["-f", "null", "-"]);
+  });
+});
+
+describe("parseFreezes", () => {
+  it("parses complete freezes in order, ignoring unrelated lines", () => {
+    const stderr = [
+      "Input #0, matroska,webm, from '/rec/in.webm':",
+      "  Duration: 00:00:40.00, start: 0.000000, bitrate: N/A",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_start: 2.04",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_duration: 8.2",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_end: 10.24",
+      "frame=  200 fps=0.0 q=-0.0 size=N/A time=00:00:12.00",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_start: 15.5",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_duration: 5",
+      "[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_end: 20.5",
+    ].join("\n");
+    assert.deepEqual(parseFreezes(stderr), [
+      { start: 2.04, end: 10.24 },
+      { start: 15.5, end: 20.5 },
+    ]);
+  });
+
+  it("gives a trailing start with no end a null end", () => {
+    const stderr = [
+      "[freezedetect @ 0x1] lavfi.freezedetect.freeze_start: 1",
+      "[freezedetect @ 0x1] lavfi.freezedetect.freeze_duration: 5",
+      "[freezedetect @ 0x1] lavfi.freezedetect.freeze_end: 6",
+      "[freezedetect @ 0x1] lavfi.freezedetect.freeze_start: 30.5",
+    ].join("\n");
+    assert.deepEqual(parseFreezes(stderr), [
+      { start: 1, end: 6 },
+      { start: 30.5, end: null },
+    ]);
+  });
+
+  it("returns no freezes for empty output", () => {
+    assert.deepEqual(parseFreezes(""), []);
+  });
+});
+
+describe("buildCondenseFilter", () => {
+  it("returns null when there are no freezes", () => {
+    assert.equal(buildCondenseFilter([]), null);
+  });
+
+  it("cuts a freeze past its first kept second", () => {
+    assert.equal(
+      buildCondenseFilter([{ start: 2, end: 10 }]),
+      "select='not(between(t,3,10))',setpts='PTS-(7*gte(T,10))/TB'",
+    );
+  });
+
+  it("cuts to the end of the video with no shift when the only freeze has no end", () => {
+    assert.equal(buildCondenseFilter([{ start: 20, end: null }]), "select='not(gte(t,21))'");
+  });
+
+  it("joins several cuts and their shifts with +", () => {
+    assert.equal(
+      buildCondenseFilter([
+        { start: 2, end: 10 },
+        { start: 15, end: 20 },
+      ]),
+      "select='not(between(t,3,10)+between(t,16,20))',setpts='PTS-(7*gte(T,10)+4*gte(T,20))/TB'",
+    );
+  });
+
+  it("shifts only for the middle freeze when a trailing freeze follows", () => {
+    assert.equal(
+      buildCondenseFilter([
+        { start: 2.04, end: 10.24 },
+        { start: 30.5, end: null },
+      ]),
+      "select='not(between(t,3.04,10.24)+gte(t,31.5))',setpts='PTS-(7.2*gte(T,10.24))/TB'",
+    );
   });
 });
 

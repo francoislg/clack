@@ -1,9 +1,9 @@
 import { Socket } from "node:net";
 import { z } from "zod";
-import type { TesterConfig } from "../config.js";
+import { DEFAULT_TESTER_MAX_CONCURRENT, type TesterConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
-import type { TesterServiceSpec } from "./servicesConfig.js";
+import type { SharedTesterServiceSpec, TesterServiceSpec } from "./servicesConfig.js";
 import {
   LAUNCHER_CONTAINER_NAME,
   SERVICE_CONTAINER_PREFIX,
@@ -20,6 +20,9 @@ import {
 
 const READINESS_TIMEOUT_MS = 60_000;
 const READINESS_POLL_INTERVAL_MS = 1_000;
+
+/** Namespace of the process-lifetime shared service containers (`clack-svc-shared-*`). */
+export const SHARED_CONTAINER_PREFIX = `${SERVICE_CONTAINER_PREFIX}shared-`;
 
 export function serviceContainerName(repoName: string, serviceName: string): string {
   return `${SERVICE_CONTAINER_PREFIX}${repoName}-${serviceName}`;
@@ -51,6 +54,8 @@ export interface StartedService {
   port: number;
   image: string;
   tmpfs: boolean;
+  kind: "run" | "shared";
+  slotCredentials?: { database: string; user: string; password: string };
 }
 
 /** The narrow slice of fetch the lifecycle uses — keeps test fakes cast-free. */
@@ -84,13 +89,19 @@ function probeTcp(host: string, port: number, timeoutMs: number): Promise<boolea
 }
 
 // Only the fields the lifecycle reads — the docker API returns far more.
-const containerListSchema = z.array(z.object({ Names: z.array(z.string()).optional() }));
+const containerListSchema = z.array(
+  z.object({
+    Names: z.array(z.string()).optional(),
+    Labels: z.record(z.string(), z.string()).nullable().optional(),
+    State: z.string().optional(),
+  }),
+);
 
-interface DockerApi {
+export interface DockerApi {
   request(method: string, path: string, body?: unknown): Promise<Response>;
 }
 
-function buildDockerApi(
+export function buildDockerApi(
   launcherUrl: string,
   deps: ServiceLifecycleDeps,
   signal?: AbortSignal,
@@ -127,6 +138,13 @@ function listRunContainers(api: DockerApi, repoName: string): Promise<string[]> 
 }
 
 async function listContainersByPrefix(api: DockerApi, prefix: string): Promise<string[]> {
+  return (await listContainerEntries(api, prefix)).map((entry) => entry.name);
+}
+
+export async function listContainerEntries(
+  api: DockerApi,
+  prefix: string,
+): Promise<Array<{ name: string; labels: Record<string, string>; state: string | undefined }>> {
   const filters = encodeURIComponent(JSON.stringify({ name: [prefix] }));
   const response = await api.request("GET", `/containers/json?all=1&filters=${filters}`);
   if (!response.ok) {
@@ -153,13 +171,15 @@ async function listContainersByPrefix(api: DockerApi, prefix: string): Promise<s
   }
   // The name filter is a substring match on the docker side — re-check the prefix so
   // nothing outside the run's namespace is ever acted on.
-  return parsed.data
-    .flatMap((entry) => entry.Names ?? [])
-    .map((name) => name.replace(/^\//, ""))
-    .filter((name) => name.startsWith(prefix));
+  return parsed.data.flatMap((entry) =>
+    (entry.Names ?? [])
+      .map((name) => name.replace(/^\//, ""))
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => ({ name, labels: entry.Labels ?? {}, state: entry.State })),
+  );
 }
 
-async function removeContainer(api: DockerApi, name: string): Promise<void> {
+export async function removeContainer(api: DockerApi, name: string): Promise<void> {
   if (!name.startsWith(SERVICE_CONTAINER_PREFIX)) {
     throw new TesterServiceError(
       "provision_failed",
@@ -181,7 +201,7 @@ async function removeContainer(api: DockerApi, name: string): Promise<void> {
   }
 }
 
-async function ensureImage(api: DockerApi, service: TesterServiceSpec): Promise<void> {
+export async function ensureImage(api: DockerApi, service: TesterServiceSpec): Promise<void> {
   const inspect = await api.request("GET", `/images/${encodeURIComponent(service.image)}/json`);
   if (inspect.ok) return;
   if (inspect.status !== 404) {
@@ -214,26 +234,32 @@ async function ensureImage(api: DockerApi, service: TesterServiceSpec): Promise<
   });
 }
 
-async function createAndStart(
+export async function createAndStart(
   api: DockerApi,
-  repoName: string,
+  containerName: string,
   service: TesterServiceSpec,
+  extra?: { env?: Record<string, string>; labels?: Record<string, string> },
 ): Promise<void> {
-  const name = serviceContainerName(repoName, service.name);
-  const create = await api.request("POST", `/containers/create?name=${encodeURIComponent(name)}`, {
-    Image: service.image,
-    ...(service.env && { Env: Object.entries(service.env).map(([key, val]) => `${key}=${val}`) }),
-    ...(service.args && { Cmd: service.args }),
-    HostConfig: {
-      Memory: service.memoryMb * 1024 * 1024,
-      MemorySwap: service.memoryMb * 1024 * 1024,
-      NetworkMode: SERVICE_NETWORK,
-      SecurityOpt: ["no-new-privileges"],
-      ...(service.tmpfs && {
-        Tmpfs: Object.fromEntries(service.tmpfs.map((path) => [path, ""])),
-      }),
+  const env = service.env || extra?.env ? { ...service.env, ...extra?.env } : undefined;
+  const create = await api.request(
+    "POST",
+    `/containers/create?name=${encodeURIComponent(containerName)}`,
+    {
+      Image: service.image,
+      ...(env && { Env: Object.entries(env).map(([key, val]) => `${key}=${val}`) }),
+      ...(service.args && { Cmd: service.args }),
+      ...(extra?.labels && { Labels: extra.labels }),
+      HostConfig: {
+        Memory: service.memoryMb * 1024 * 1024,
+        MemorySwap: service.memoryMb * 1024 * 1024,
+        NetworkMode: SERVICE_NETWORK,
+        SecurityOpt: ["no-new-privileges"],
+        ...(service.tmpfs && {
+          Tmpfs: Object.fromEntries(service.tmpfs.map((path) => [path, ""])),
+        }),
+      },
     },
-  });
+  );
   if (!create.ok) {
     throw new TesterServiceError(
       "provision_failed",
@@ -241,7 +267,7 @@ async function createAndStart(
       service.name,
     );
   }
-  const start = await api.request("POST", `/containers/${name}/start`);
+  const start = await api.request("POST", `/containers/${containerName}/start`);
   if (!start.ok) {
     throw new TesterServiceError(
       "provision_failed",
@@ -251,12 +277,11 @@ async function createAndStart(
   }
 }
 
-async function waitUntilReady(
-  repoName: string,
+export async function waitUntilReady(
+  host: string,
   service: TesterServiceSpec,
   deps: ServiceLifecycleDeps,
 ): Promise<void> {
-  const host = serviceContainerName(repoName, service.name);
   const deadlineAttempts = Math.ceil(READINESS_TIMEOUT_MS / READINESS_POLL_INTERVAL_MS);
   for (let attempt = 0; attempt < deadlineAttempts; attempt++) {
     if (await deps.probeTcp(host, service.port, READINESS_POLL_INTERVAL_MS)) return;
@@ -269,9 +294,53 @@ async function waitUntilReady(
   );
 }
 
+/**
+ * Pre-flight checks for run and shared services: the launcher is configured, every image
+ * (run and shared) is allowlisted, and the declared memory fits the budget. A
+ * Redis-isolated shared service runs one container per slot, so it counts once per slot.
+ */
+export function assertServiceGuards(
+  run: TesterServiceSpec[],
+  shared: SharedTesterServiceSpec[],
+  tester: TesterConfig,
+): void {
+  if (!tester.dockerProxyUrl) {
+    throw new TesterServiceError(
+      "launcher_missing",
+      "Repo declares tester services but 'tester.dockerProxyUrl' is not configured",
+    );
+  }
+  const allowlist = tester.serviceImageAllowlist ?? [];
+  for (const service of [...run, ...shared]) {
+    if (!allowlist.includes(service.image)) {
+      throw new TesterServiceError(
+        "image_not_allowlisted",
+        `Image '${service.image}' (service '${service.name}') is not in tester.serviceImageAllowlist`,
+        service.name,
+      );
+    }
+  }
+  const budget = tester.servicesBudgetMb ?? 0;
+  const slots = tester.maxConcurrent ?? DEFAULT_TESTER_MAX_CONCURRENT;
+  const runTotal = run.reduce((sum, service) => sum + service.memoryMb, 0);
+  const sharedTotal = shared.reduce(
+    (sum, service) =>
+      sum + (service.slotIsolation === "redis" ? service.memoryMb * slots : service.memoryMb),
+    0,
+  );
+  const declaredTotal = runTotal + sharedTotal;
+  if (declaredTotal > budget) {
+    throw new TesterServiceError(
+      "budget_exceeded",
+      `Declared services need ${declaredTotal} MB (run + shared) but tester.servicesBudgetMb is ${budget}`,
+    );
+  }
+}
+
 export interface EnsureServicesOptions {
   repoName: string;
   services: TesterServiceSpec[];
+  sharedServices?: SharedTesterServiceSpec[];
   tester: TesterConfig;
   deps?: ServiceLifecycleDeps;
 }
@@ -289,32 +358,12 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
 
   if (services.length === 0) return [];
 
-  if (!tester.dockerProxyUrl) {
-    throw new TesterServiceError(
-      "launcher_missing",
-      "Repo declares tester services but 'tester.dockerProxyUrl' is not configured",
-    );
-  }
-  const allowlist = tester.serviceImageAllowlist ?? [];
-  for (const service of services) {
-    if (!allowlist.includes(service.image)) {
-      throw new TesterServiceError(
-        "image_not_allowlisted",
-        `Image '${service.image}' (service '${service.name}') is not in tester.serviceImageAllowlist`,
-        service.name,
-      );
-    }
-  }
-  const budget = tester.servicesBudgetMb ?? 0;
-  const declaredTotal = services.reduce((sum, service) => sum + service.memoryMb, 0);
-  if (declaredTotal > budget) {
-    throw new TesterServiceError(
-      "budget_exceeded",
-      `Declared services need ${declaredTotal} MB but tester.servicesBudgetMb is ${budget}`,
-    );
-  }
+  assertServiceGuards(services, opts.sharedServices ?? [], tester);
+  // assertServiceGuards has already thrown launcher_missing when the URL is absent.
+  const launcherUrl = tester.dockerProxyUrl;
+  if (!launcherUrl) return [];
 
-  const api = buildDockerApi(tester.dockerProxyUrl, deps);
+  const api = buildDockerApi(launcherUrl, deps);
 
   for (const stale of await listRunContainers(api, repoName)) {
     await removeContainer(api, stale);
@@ -323,17 +372,23 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
   const started: StartedService[] = [];
   try {
     for (const service of services) {
+      const host = serviceContainerName(repoName, service.name);
       await ensureImage(api, service);
-      await createAndStart(api, repoName, service);
+      await createAndStart(api, host, service);
       started.push({
         name: service.name,
-        host: serviceContainerName(repoName, service.name),
+        host,
         port: service.port,
         image: service.image,
         tmpfs: (service.tmpfs?.length ?? 0) > 0,
+        kind: "run",
       });
     }
-    await Promise.all(services.map((service) => waitUntilReady(repoName, service, deps)));
+    await Promise.all(
+      services.map((service) =>
+        waitUntilReady(serviceContainerName(repoName, service.name), service, deps),
+      ),
+    );
   } catch (err) {
     await stopServices(repoName, tester, deps);
     throw err;
@@ -372,9 +427,11 @@ export async function stopServices(
 const ORPHAN_SWEEP_TIMEOUT_MS = 10_000;
 
 /**
- * Boot-time removal of every configured repo's service containers (`clack-svc-<repo>-*`, the
- * same namespace the run-start cleanup uses, so the launcher's own container is never in it):
- * no tester run is live at boot, so any such container is an orphan. Best effort and never
+ * Boot-time removal of the shared service containers (`clack-svc-shared-*`), then of every
+ * configured repo's service containers (`clack-svc-<repo>-*`, the same namespace the
+ * run-start cleanup uses; neither namespace holds the launcher's own container): no tester
+ * run is live at boot, so any such container is an orphan, and a shared container left by an
+ * earlier process holds a root password this process does not know. Best effort and never
  * throws — remnants are also recovered by the next run's stale-container cleanup. On timeout
  * the sweep is abandoned and its in-flight docker requests are aborted.
  */
@@ -390,14 +447,14 @@ export async function removeOrphanedServices(
   // tester run has just created.
   let abandoned = false;
 
-  const sweepRepo = async (repoName: string): Promise<void> => {
+  const sweepPrefix = async (prefix: string, label: string): Promise<void> => {
     let names: string[];
     try {
-      names = await listRunContainers(api, repoName);
+      names = await listContainersByPrefix(api, prefix);
     } catch (err) {
       if (abandoned) return;
       logger.warn(
-        `Tester services: could not list orphaned containers for ${repoName}: ${errorMessage(err)}`,
+        `Tester services: could not list orphaned containers for ${label}: ${errorMessage(err)}`,
       );
       return;
     }
@@ -416,9 +473,10 @@ export async function removeOrphanedServices(
   };
 
   const sweep = async (): Promise<"done"> => {
+    await sweepPrefix(SHARED_CONTAINER_PREFIX, "shared services");
     for (const repoName of repoNames) {
       if (abandoned) break;
-      await sweepRepo(repoName);
+      await sweepPrefix(`${SERVICE_CONTAINER_PREFIX}${repoName}-`, repoName);
     }
     return "done";
   };

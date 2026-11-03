@@ -721,6 +721,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "tester.services_owner_alert":
     ":test_tube: Les services de test n'ont pas pu être mis en place pour `{repo}` — le test a été abandonné.\n{detail}",
   "homeTab.workers.testing_count": "{count} en test",
+  "homeTab.workers.tester_slot": "emplacement {slot}",
 
   // ─── Spinoff (split a slice into a separate sibling PR) ─────────────
   "changes.spinoff.patch_apply_failed":

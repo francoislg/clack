@@ -2,17 +2,17 @@ import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import {
+  assertServiceGuards,
   ensureServices,
   stopServices,
   removeOrphanedServices,
   serviceContainerName,
   TesterServiceError,
-  type ServiceLifecycleDeps,
-  type StartedService,
 } from "./services.js";
-import type { TesterServiceSpec } from "./servicesConfig.js";
+import type { SharedTesterServiceSpec, TesterServiceSpec } from "./servicesConfig.js";
 import type { TesterConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { depsWith, expectServiceError, fakeDocker } from "./testDocker.js";
 
 vi.mock("../logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -38,120 +38,42 @@ const TESTER: TesterConfig = {
   serviceImageAllowlist: ["mysql:8", "redis:7"],
 };
 
-interface DockerCreateBody {
-  Image: string;
-  Env?: string[];
-  Cmd?: string[];
-  HostConfig: {
-    Memory: number;
-    MemorySwap: number;
-    NetworkMode: string;
-    Tmpfs?: Record<string, string>;
-    SecurityOpt: string[];
-  };
-}
-
-interface FakeDockerOptions {
-  /** Container names (without leading slash) that pre-exist. */
-  existing?: string[];
-  /** Image refs that are already present locally. */
-  images?: string[];
-  /** Fail the create call for this container name. */
-  failCreateFor?: string;
-  /** Fail (500) every DELETE for this container name. */
-  failRemoveFor?: string;
-  /** Fail (500) the pull for this image ref. */
-  failPullFor?: string;
-  /** Fail (500) the image inspect for this image ref. */
-  failInspectFor?: string;
-}
-
-/** Minimal in-memory docker engine behind a fetch signature, recording every call. */
-function fakeDocker(options: FakeDockerOptions = {}) {
-  const containers = new Set(options.existing ?? []);
-  const images = new Set(options.images ?? []);
-  const calls: string[] = [];
-  const removed: string[] = [];
-  const created: Array<{ name: string; body: DockerCreateBody }> = [];
-
-  const json = (status: number, body: object) => new Response(JSON.stringify(body), { status });
-
-  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
-    const url = new URL(input);
-    const method = init?.method ?? "GET";
-    const path = url.pathname;
-    calls.push(`${method} ${path}${url.search}`);
-
-    if (method === "GET" && path === "/containers/json") {
-      const names = [...containers].map((name) => ({ Names: [`/${name}`] }));
-      return json(200, names);
-    }
-    const removeMatch = method === "DELETE" ? path.match(/^\/containers\/([^/]+)$/) : null;
-    if (removeMatch) {
-      const name = decodeURIComponent(removeMatch[1]);
-      if (options.failRemoveFor === name) return json(500, { message: "boom" });
-      removed.push(name);
-      const knew = containers.delete(name);
-      return knew ? new Response(null, { status: 204 }) : json(404, {});
-    }
-    const imageMatch = method === "GET" ? path.match(/^\/images\/(.+)\/json$/) : null;
-    if (imageMatch) {
-      const ref = decodeURIComponent(imageMatch[1]);
-      if (options.failInspectFor === ref) return json(500, { message: "daemon error" });
-      return images.has(ref) ? json(200, {}) : json(404, {});
-    }
-    if (method === "POST" && path === "/images/create") {
-      const ref = `${url.searchParams.get("fromImage")}:${url.searchParams.get("tag")}`;
-      if (options.failPullFor === ref) return json(500, { message: "pull access denied" });
-      images.add(ref);
-      return new Response("pull stream", { status: 200 });
-    }
-    if (method === "POST" && path === "/containers/create") {
-      const name = url.searchParams.get("name") ?? "";
-      if (options.failCreateFor === name) return json(409, { message: "conflict" });
-      containers.add(name);
-      const body: DockerCreateBody = JSON.parse(String(init?.body));
-      created.push({ name, body });
-      return json(201, { Id: name });
-    }
-    if (method === "POST" && /^\/containers\/[^/]+\/start$/.test(path)) {
-      return new Response(null, { status: 204 });
-    }
-    return json(500, { message: `unhandled ${method} ${path}` });
-  });
-
-  return { fetch, calls, removed, created, containers };
-}
-
-function depsWith(
-  docker: ReturnType<typeof fakeDocker>,
-  overrides: Partial<ServiceLifecycleDeps> = {},
-): ServiceLifecycleDeps {
-  return {
-    fetch: docker.fetch,
-    probeTcp: vi.fn(async () => true),
-    sleep: vi.fn(async () => {}),
-    ...overrides,
-  };
-}
-
-async function expectServiceError(
-  promise: Promise<StartedService[]>,
-  kind: TesterServiceError["kind"],
-): Promise<TesterServiceError> {
-  try {
-    await promise;
-  } catch (err) {
-    assert.ok(err instanceof TesterServiceError, `expected TesterServiceError, got ${err}`);
-    assert.equal(err.kind, kind);
-    return err;
-  }
-  throw new Error(`expected a '${kind}' TesterServiceError, but nothing was thrown`);
-}
-
 describe("serviceContainerName", () => {
   it("derives the namespaced container name", () => {
     assert.equal(serviceContainerName("repo", "mysql"), "clack-svc-repo-mysql");
+  });
+});
+
+describe("assertServiceGuards", () => {
+  const SHARED_REDIS: SharedTesterServiceSpec = { ...REDIS, slotIsolation: "redis" };
+
+  it("counts a redis-isolated shared service once per slot", () => {
+    const tester: TesterConfig = { ...TESTER, maxConcurrent: 3, servicesBudgetMb: 400 };
+    assert.throws(
+      () => assertServiceGuards([MYSQL], [SHARED_REDIS], tester),
+      (err: Error) =>
+        err instanceof TesterServiceError &&
+        err.kind === "budget_exceeded" &&
+        /576 MB \(run \+ shared\)/.test(err.message),
+    );
+    assert.doesNotThrow(() =>
+      assertServiceGuards([MYSQL], [SHARED_REDIS], { ...tester, servicesBudgetMb: 576 }),
+    );
+  });
+
+  it("counts a shared service without redis isolation once", () => {
+    const tester: TesterConfig = { ...TESTER, maxConcurrent: 3, servicesBudgetMb: 448 };
+    assert.doesNotThrow(() => assertServiceGuards([MYSQL], [REDIS], tester));
+  });
+
+  it("rejects a shared image outside the allowlist", () => {
+    assert.throws(
+      () => assertServiceGuards([], [{ ...REDIS, image: "evil:latest" }], TESTER),
+      (err: Error) =>
+        err instanceof TesterServiceError &&
+        err.kind === "image_not_allowlisted" &&
+        /evil:latest/.test(err.message),
+    );
   });
 });
 
@@ -167,10 +89,16 @@ describe("ensureServices", () => {
     });
 
     assert.deepEqual(
-      started.map((s) => ({ name: s.name, host: s.host, port: s.port, tmpfs: s.tmpfs })),
+      started.map((s) => ({
+        name: s.name,
+        host: s.host,
+        port: s.port,
+        tmpfs: s.tmpfs,
+        kind: s.kind,
+      })),
       [
-        { name: "mysql", host: "clack-svc-repo-mysql", port: 3306, tmpfs: true },
-        { name: "redis", host: "clack-svc-repo-redis", port: 6379, tmpfs: false },
+        { name: "mysql", host: "clack-svc-repo-mysql", port: 3306, tmpfs: true, kind: "run" },
+        { name: "redis", host: "clack-svc-repo-redis", port: 6379, tmpfs: false, kind: "run" },
       ],
     );
     assert.ok(docker.calls.some((c) => c.startsWith("POST /images/create?fromImage=mysql")));
@@ -187,6 +115,7 @@ describe("ensureServices", () => {
         SecurityOpt: ["no-new-privileges"],
       },
     });
+    assert.equal(mysqlCreate?.body.Labels, undefined);
     expect(deps.probeTcp).toHaveBeenCalledWith("clack-svc-repo-mysql", 3306, expect.any(Number));
   });
 
@@ -295,6 +224,21 @@ describe("ensureServices", () => {
     assert.deepEqual(docker.calls, []);
   });
 
+  it("checks shared services in the guards before any docker call", async () => {
+    const docker = fakeDocker();
+    await expectServiceError(
+      ensureServices({
+        repoName: "repo",
+        services: [MYSQL],
+        sharedServices: [{ ...REDIS, image: "evil:latest" }],
+        tester: TESTER,
+        deps: depsWith(docker),
+      }),
+      "image_not_allowlisted",
+    );
+    assert.deepEqual(docker.calls, []);
+  });
+
   it("tears down everything provisioned when a later service fails to create", async () => {
     const docker = fakeDocker({ failCreateFor: "clack-svc-repo-redis" });
     await expectServiceError(
@@ -384,6 +328,14 @@ describe("stopServices", () => {
     assert.deepEqual(docker.removed.sort(), ["clack-svc-repo-mysql", "clack-svc-repo-redis"]);
   });
 
+  it("never removes a shared container, even when the list returns one", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-mysql", "clack-svc-shared-mysql", "clack-svc-shared-redis-s1"],
+    });
+    await stopServices("repo", TESTER, depsWith(docker));
+    assert.deepEqual(docker.removed, ["clack-svc-repo-mysql"]);
+  });
+
   it("continues past a failing removal and never throws", async () => {
     const docker = fakeDocker({
       existing: ["clack-svc-repo-mysql", "clack-svc-repo-redis"],
@@ -436,6 +388,18 @@ describe("removeOrphanedServices", () => {
     expect(logger.info).toHaveBeenCalledTimes(2);
   });
 
+  it("removes shared service containers before the per-repo ones", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-mysql", "clack-svc-shared-mysql", "clack-svc-shared-redis-s2"],
+    });
+    await removeOrphanedServices(TESTER, REPOS, depsWith(docker, { sleep: pendingSleep() }));
+    assert.deepEqual(docker.removed, [
+      "clack-svc-shared-mysql",
+      "clack-svc-shared-redis-s2",
+      "clack-svc-repo-mysql",
+    ]);
+  });
+
   it("logs a failed removal and still removes the next container", async () => {
     const docker = fakeDocker({
       existing: ["clack-svc-repo-mysql", "clack-svc-repo-redis"],
@@ -455,8 +419,9 @@ describe("removeOrphanedServices", () => {
       REPOS,
       depsWith(fakeDocker(), { fetch, sleep: pendingSleep() }),
     );
-    expect(fetch).toHaveBeenCalledTimes(REPOS.length);
-    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET"]);
+    // One list for the shared namespace, then one per repo.
+    expect(fetch).toHaveBeenCalledTimes(REPOS.length + 1);
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "GET"]);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("could not list"));
   });
 

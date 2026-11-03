@@ -155,6 +155,7 @@ describe("buildTesterSystemPrompt", () => {
           port: 3306,
           image: "mysql:8",
           tmpfs: true,
+          kind: "run",
         },
         {
           name: "redis",
@@ -162,6 +163,7 @@ describe("buildTesterSystemPrompt", () => {
           port: 6379,
           image: "redis:7",
           tmpfs: false,
+          kind: "run",
         },
       ],
     });
@@ -171,6 +173,40 @@ describe("buildTesterSystemPrompt", () => {
     );
     assert.ok(prompt.includes('- redis → host "clack-svc-my-repo-redis", port 6379 (redis:7)'));
     assert.ok(prompt.includes("Do not start your own service containers"));
+  });
+
+  it("describes shared services with their slot credentials beside run services", () => {
+    const prompt = buildTesterSystemPrompt({
+      ...makeOpts(),
+      services: [
+        {
+          name: "cache",
+          host: "clack-svc-my-repo-cache",
+          port: 6379,
+          image: "redis:7",
+          tmpfs: true,
+          kind: "run",
+        },
+        {
+          name: "db",
+          host: "clack-svc-shared-mysql",
+          port: 3306,
+          image: "mysql:8",
+          tmpfs: false,
+          kind: "shared",
+          slotCredentials: { database: "tester_s2", user: "tester_s2", password: "slot-pw-2" },
+        },
+      ],
+    });
+    assert.ok(prompt.includes("TEST SERVICES (already running, reachable from this workspace)"));
+    const runLine = prompt.split("\n").find((line) => line.startsWith("- cache "));
+    assert.ok(runLine?.includes("torn down"));
+    const sharedLine = prompt.split("\n").find((line) => line.startsWith("- db "));
+    assert.ok(sharedLine?.includes("reset"));
+    assert.ok(sharedLine?.includes('database "tester_s2"'));
+    assert.ok(sharedLine?.includes('user "tester_s2"'));
+    assert.ok(sharedLine?.includes('password "slot-pw-2"'));
+    assert.ok(prompt.includes("other databases belong to concurrent runs"));
   });
 
   it("is byte-identical to the no-services prompt when services are absent or empty", () => {

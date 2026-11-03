@@ -15,7 +15,9 @@ vi.mock("../tester/sidecar.js", async (importOriginal) => {
   return { ...original, checkSidecarReachable: checkSidecarReachableMock };
 });
 
-const tryAcquireTesterSlotMock = vi.hoisted(() => vi.fn(() => true));
+const tryAcquireTesterSlotMock = vi.hoisted(() =>
+  vi.fn<(typeof import("../tester/concurrency.js"))["tryAcquireTesterSlot"]>(() => 1),
+);
 const releaseTesterSlotMock = vi.hoisted(() => vi.fn());
 vi.mock("../tester/concurrency.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../tester/concurrency.js")>();
@@ -148,8 +150,18 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     forceResetBranch: vi.fn(async () => {}),
     applySlicePatch: vi.fn(async () => {}),
     getUserRecord: vi.fn(async () => null),
-    loadTesterServices: vi.fn(() => ({ ok: true as const, services: null })),
-    ensureTesterServices: vi.fn(async () => []),
+    loadResolvedTesterServices: vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
+      ok: true,
+      services: { run: [], shared: [], sharedDeclared: [] },
+    })),
+    ensureTesterServices: vi.fn<WorkflowDeps["ensureTesterServices"]>(async () => []),
+    ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
+    resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => ({
+      database: "tester_s1",
+      user: "tester_s1",
+      password: "slot-pw",
+    })),
+    resetRedisSlot: vi.fn<WorkflowDeps["resetRedisSlot"]>(async () => {}),
     stopTesterServices: vi.fn(async () => {}),
     getOwnerUserId: vi.fn(async () => "UOWNER"),
     sendOwnerDm: vi.fn(async () => true),
@@ -196,7 +208,7 @@ describe("startChangeWorkflow — tester runs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(1);
   });
 
   it("aborts before acquiring anything when the sidecar is unreachable", async () => {
@@ -222,7 +234,7 @@ describe("startChangeWorkflow — tester runs", () => {
   });
 
   it("rejects when the tester slot cap is reached", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(false);
+    tryAcquireTesterSlotMock.mockReturnValue(null);
     const deps = makeDeps();
 
     const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
@@ -313,7 +325,7 @@ describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(1);
   });
 
   /** An executeChange whose run ends `stopped` after the drain begins, optionally user-cancelled first. */
@@ -375,23 +387,35 @@ describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
 describe("startChangeWorkflow — tester services", () => {
   const MYSQL_SPEC = { name: "mysql", image: "mysql:8", memoryMb: 384, port: 3306 };
   const STARTED = [
-    { name: "mysql", host: "clack-svc-my-repo-mysql", port: 3306, image: "mysql:8", tmpfs: true },
+    {
+      name: "mysql",
+      host: "clack-svc-my-repo-mysql",
+      port: 3306,
+      image: "mysql:8",
+      tmpfs: true,
+      kind: "run" as const,
+    },
   ];
+  const runOnly = () =>
+    vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
+      ok: true,
+      services: { run: [MYSQL_SPEC], shared: [], sharedDeclared: [] },
+    }));
 
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(1);
   });
 
   it("provisions after the slot claim, before acquisition, and stops after the run", async () => {
     const order: string[] = [];
     tryAcquireTesterSlotMock.mockImplementation(() => {
       order.push("slot");
-      return true;
+      return 1;
     });
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => {
         order.push("ensure");
         return STARTED;
@@ -417,7 +441,7 @@ describe("startChangeWorkflow — tester services", () => {
 
   it("threads the started services into executeChange", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => STARTED),
     });
 
@@ -438,10 +462,10 @@ describe("startChangeWorkflow — tester services", () => {
     assert.equal("testerServices" in opts, false);
   });
 
-  it("aborts before acquisition on an invalid declaration file", async () => {
+  it("aborts before the slot claim on an invalid declaration file and DMs the owner", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({
-        ok: false as const,
+      loadResolvedTesterServices: vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
+        ok: false,
         error: "'tester_services.services[0].port' too big",
       })),
     });
@@ -452,7 +476,8 @@ describe("startChangeWorkflow — tester services", () => {
     assert.ok(result.error?.includes("tester_services.json` is invalid"));
     assert.ok(result.error?.includes("port' too big"));
     assert.equal(deps.poolCalls.acquired, 0);
-    assert.deepEqual(releaseTesterSlotMock.mock.calls[0], ["s1"]);
+    assert.equal(tryAcquireTesterSlotMock.mock.calls.length, 0);
+    assert.equal(releaseTesterSlotMock.mock.calls.length, 0);
     assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
     // Owner is alerted even for a config-class failure.
     const dmCall = vi.mocked(deps.sendOwnerDm).mock.calls[0];
@@ -462,7 +487,7 @@ describe("startChangeWorkflow — tester services", () => {
 
   it("aborts before acquisition when provisioning fails, without a teardown of its own", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => {
         throw new TesterServiceError("budget_exceeded", "need 384 MB but budget is 100");
       }),
@@ -483,7 +508,7 @@ describe("startChangeWorkflow — tester services", () => {
 
   it("does not DM the owner when provisioning succeeds", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => STARTED),
     });
 
@@ -494,7 +519,7 @@ describe("startChangeWorkflow — tester services", () => {
 
   it("skips the owner DM when the requester is the owner", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => {
         throw new TesterServiceError("readiness_timeout", "mysql never became ready");
       }),
@@ -509,7 +534,7 @@ describe("startChangeWorkflow — tester services", () => {
 
   it("stops services even when the execution fails", async () => {
     const deps = makeDeps({
-      loadTesterServices: vi.fn(() => ({ ok: true as const, services: [MYSQL_SPEC] })),
+      loadResolvedTesterServices: runOnly(),
       ensureTesterServices: vi.fn(async () => STARTED),
       executeChange: vi.fn(async (): Promise<ExecutionResult> => {
         throw new Error("boom");
@@ -534,8 +559,249 @@ describe("startChangeWorkflow — tester services", () => {
       deps,
     );
 
-    assert.equal(vi.mocked(deps.loadTesterServices).mock.calls.length, 0);
+    assert.equal(vi.mocked(deps.loadResolvedTesterServices).mock.calls.length, 0);
     assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
+  });
+});
+
+describe("startChangeWorkflow — shared tester services", () => {
+  const RUN_SPEC = { name: "api-db", image: "postgres:16", memoryMb: 256, port: 5432 };
+  const SHARED_MYSQL = {
+    name: "mysql",
+    image: "mysql:8",
+    memoryMb: 512,
+    port: 3306,
+    slotIsolation: "mysql" as const,
+  };
+  const SHARED_REDIS = {
+    name: "redis",
+    image: "redis:7",
+    memoryMb: 128,
+    port: 6379,
+    slotIsolation: "redis" as const,
+  };
+  const ENSURED_MYSQL = {
+    name: "mysql",
+    host: "clack-svc-shared-mysql",
+    port: 3306,
+    image: "mysql:8",
+    tmpfs: false,
+    slotIsolation: "mysql" as const,
+    rootPassword: "root-secret",
+  };
+  const ENSURED_REDIS = {
+    name: "redis",
+    slot: 2,
+    host: "clack-svc-shared-redis-s2",
+    port: 6379,
+    image: "redis:7",
+    tmpfs: false,
+    slotIsolation: "redis" as const,
+  };
+  const RUN_STARTED = {
+    name: "api-db",
+    host: "clack-svc-my-repo-api-db",
+    port: 5432,
+    image: "postgres:16",
+    tmpfs: true,
+    kind: "run" as const,
+  };
+
+  function loadResolved(
+    run: (typeof RUN_SPEC)[],
+    shared: Array<{ entryName: string; spec: typeof SHARED_MYSQL | typeof SHARED_REDIS }>,
+  ) {
+    return vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
+      ok: true,
+      services: { run, shared, sharedDeclared: shared.map((entry) => entry.spec) },
+    }));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSidecarReachableMock.mockResolvedValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(1);
+  });
+
+  it("claims an exclusive slot when the repo declares a run service", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([RUN_SPEC], []),
+      ensureTesterServices: vi.fn<WorkflowDeps["ensureTesterServices"]>(async () => [RUN_STARTED]),
+    });
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.deepEqual(tryAcquireTesterSlotMock.mock.calls[0][0], {
+      sessionId: "s1",
+      repo: "my-repo",
+      branch: "feature/login",
+      exclusiveRepo: true,
+    });
+  });
+
+  it("claims a non-exclusive slot for a shared-only repo", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_MYSQL,
+      ]),
+    });
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(tryAcquireTesterSlotMock.mock.calls[0][0].exclusiveRepo, false);
+  });
+
+  it("returns busy when no slot is available", async () => {
+    tryAcquireTesterSlotMock.mockReturnValue(null);
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("already in progress"));
+    assert.equal(vi.mocked(deps.ensureSharedTesterServices).mock.calls.length, 0);
+    assert.equal(deps.poolCalls.acquired, 0);
+  });
+
+  it("resets the slot's mysql database and hands its credentials to the run", async () => {
+    tryAcquireTesterSlotMock.mockReturnValue(3);
+    const credentials = { database: "tester_s3", user: "tester_s3", password: "pw-3" };
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_MYSQL,
+      ]),
+      resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => credentials),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, true);
+    const ensureOpts = vi.mocked(deps.ensureSharedTesterServices).mock.calls[0][0];
+    assert.deepEqual(ensureOpts.instances, [{ spec: SHARED_MYSQL }]);
+    assert.deepEqual(ensureOpts.declared, [SHARED_MYSQL]);
+    assert.deepEqual(vi.mocked(deps.resetMysqlSlot).mock.calls[0][0], {
+      host: "clack-svc-shared-mysql",
+      port: 3306,
+      rootPassword: "root-secret",
+      slot: 3,
+    });
+    const opts = vi.mocked(deps.executeChange).mock.calls[0][0];
+    assert.deepEqual(opts.testerServices, [
+      {
+        name: "db",
+        host: "clack-svc-shared-mysql",
+        port: 3306,
+        image: "mysql:8",
+        tmpfs: false,
+        kind: "shared",
+        slotCredentials: credentials,
+      },
+    ]);
+    assert.equal(JSON.stringify(opts.testerServices).includes("root-secret"), false);
+    assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
+  });
+
+  it("resets the slot's redis and tears down run services once in a mixed run", async () => {
+    tryAcquireTesterSlotMock.mockReturnValue(2);
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved(
+        [RUN_SPEC],
+        [{ entryName: "cache", spec: SHARED_REDIS }],
+      ),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_REDIS,
+      ]),
+      ensureTesterServices: vi.fn<WorkflowDeps["ensureTesterServices"]>(async () => [RUN_STARTED]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, true);
+    assert.deepEqual(vi.mocked(deps.ensureSharedTesterServices).mock.calls[0][0].instances, [
+      { spec: SHARED_REDIS, slot: 2 },
+    ]);
+    assert.deepEqual(vi.mocked(deps.resetRedisSlot).mock.calls[0][0], {
+      host: "clack-svc-shared-redis-s2",
+      port: 6379,
+    });
+    const ensureRun = vi.mocked(deps.ensureTesterServices).mock.calls[0][0];
+    assert.deepEqual(ensureRun.services, [RUN_SPEC]);
+    assert.deepEqual(ensureRun.sharedServices, [SHARED_REDIS]);
+    const opts = vi.mocked(deps.executeChange).mock.calls[0][0];
+    assert.deepEqual(
+      opts.testerServices?.map((s) => [s.name, s.kind]),
+      [
+        ["api-db", "run"],
+        ["cache", "shared"],
+      ],
+    );
+    assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 1);
+  });
+
+  it("fails provisioning when a slot reset fails, DMs the owner and starts no run services", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved(
+        [RUN_SPEC],
+        [{ entryName: "db", spec: SHARED_MYSQL }],
+      ),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_MYSQL,
+      ]),
+      resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => {
+        throw new Error("access denied for root");
+      }),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("access denied for root"));
+    assert.equal(vi.mocked(deps.ensureTesterServices).mock.calls.length, 0);
+    assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
+    assert.equal(deps.poolCalls.acquired, 0);
+    assert.deepEqual(releaseTesterSlotMock.mock.calls[0], ["s1"]);
+    const dmCall = vi.mocked(deps.sendOwnerDm).mock.calls[0];
+    assert.equal(dmCall?.[0], "UOWNER");
+    assert.ok(dmCall?.[1].includes("my-repo"));
+  });
+
+  it("fails provisioning when a shared entry has no ensured instance", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("was not provisioned"));
+    assert.equal(vi.mocked(deps.resetMysqlSlot).mock.calls.length, 0);
+  });
+
+  it("fails provisioning when a mysql-isolated instance has no root password", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        {
+          name: "mysql",
+          host: "clack-svc-shared-mysql",
+          port: 3306,
+          image: "mysql:8",
+          tmpfs: false,
+          slotIsolation: "mysql",
+        },
+      ]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("No root password known"));
+    assert.equal(vi.mocked(deps.resetMysqlSlot).mock.calls.length, 0);
   });
 });
 

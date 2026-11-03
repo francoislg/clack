@@ -294,7 +294,12 @@ export function buildWorkersSection(deps: WorkersSectionDeps): KnownBlock[] {
   // both pool modes, so an in-flight QA session is visible at a glance.
   const testerRuns = deps.getActiveTesterRuns();
   if (testerRuns.length > 0) {
-    const details = testerRuns.map((run) => `${run.repo} \`${run.branch}\``).join(", ");
+    const details = testerRuns
+      .map(
+        (run) =>
+          `${run.repo} \`${run.branch}\` · ${t("homeTab.workers.tester_slot", { slot: run.slot })}`,
+      )
+      .join(", ");
     blocks.push({
       type: "context",
       elements: [

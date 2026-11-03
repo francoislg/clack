@@ -42,25 +42,93 @@ export function findLatestRecording(dir: string): string | null {
   return newest?.path ?? null;
 }
 
-// Pace floor: mpdecimate drops at most this many consecutive duplicate frames, so a
-// frozen stretch plays at ~1/(N+1) of real time instead of vanishing entirely.
-const CONDENSE_MAX_CONSECUTIVE_DROPS = 12;
+// A stretch with no visible change at least this long (in seconds) is cut.
+const FREEZE_MIN_SECONDS = 4;
+// The first seconds of each cut stretch are kept so the pause stays visible.
+const FREEZE_KEPT_SECONDS = 1;
 
-/** Transcode args that also condense idle video: duplicate frames (the browser sitting
- * frozen between actions) are dropped and the survivors re-timed to a uniform rate. */
-export function buildTranscodeArgs(webmPath: string, mp4Path: string): string[] {
+export interface Freeze {
+  start: number;
+  end: number | null;
+}
+
+/** Reads ffmpeg `freezedetect` log lines into freezes, pairing each start with the
+ * following end; a final start with no end means the video ends frozen. */
+export function parseFreezes(ffmpegStderr: string): Freeze[] {
+  const freezes: Freeze[] = [];
+  let open: Freeze | null = null;
+  const pattern = /lavfi\.freezedetect\.freeze_(start|end):\s*([0-9.]+)/g;
+  for (const match of ffmpegStderr.matchAll(pattern)) {
+    const value = Number(match[2]);
+    if (match[1] === "start") {
+      if (open) freezes.push(open);
+      open = { start: value, end: null };
+    } else if (open) {
+      open.end = value;
+      freezes.push(open);
+      open = null;
+    }
+  }
+  if (open) freezes.push(open);
+  return freezes;
+}
+
+const fmt = (n: number) => String(Number(n.toFixed(3)));
+
+/** Builds the video filter that cuts each freeze past its first kept second; the
+ * survivors keep their timing, shifted back by the time cut before them (no
+ * speed-up). Null when nothing is cut. */
+export function buildCondenseFilter(freezes: Freeze[]): string | null {
+  const terms: string[] = [];
+  const shifts: string[] = [];
+  for (const { start, end } of freezes) {
+    const from = start + FREEZE_KEPT_SECONDS;
+    if (end === null) {
+      terms.push(`gte(t,${fmt(from)})`);
+    } else if (end > from) {
+      terms.push(`between(t,${fmt(from)},${fmt(end)})`);
+      shifts.push(`${fmt(end - from)}*gte(T,${fmt(end)})`);
+    }
+  }
+  if (terms.length === 0) return null;
+  const select = `select='not(${terms.join("+")})'`;
+  if (shifts.length === 0) return select;
+  return `${select},setpts='PTS-(${shifts.join("+")})/TB'`;
+}
+
+/** Transcode args; when a filter is given it drops the cut frames, and the survivors
+ * keep their timing, shifted back by the cut time (no speed-up). */
+export function buildTranscodeArgs(
+  webmPath: string,
+  mp4Path: string,
+  filter: string | null,
+): string[] {
+  return ["-y", "-i", webmPath, ...(filter ? ["-vf", filter] : []), mp4Path];
+}
+
+/** Args for an ffmpeg pass that only logs the video's freezes to stderr. */
+export function buildFreezeDetectArgs(webmPath: string): string[] {
   return [
-    "-y",
+    "-hide_banner",
+    "-nostats",
     "-i",
     webmPath,
+    "-map",
+    "0:v:0",
     "-vf",
-    `mpdecimate=max=${CONDENSE_MAX_CONSECUTIVE_DROPS},setpts=N/FRAME_RATE/TB`,
-    mp4Path,
+    `freezedetect=d=${FREEZE_MIN_SECONDS}`,
+    "-f",
+    "null",
+    "-",
   ];
 }
 
 async function transcodeToMp4(webmPath: string, mp4Path: string): Promise<void> {
-  await execFileAsync("ffmpeg", buildTranscodeArgs(webmPath, mp4Path));
+  const { stderr } = await execFileAsync("ffmpeg", buildFreezeDetectArgs(webmPath));
+  await execFileAsync(
+    "ffmpeg",
+    buildTranscodeArgs(webmPath, mp4Path, buildCondenseFilter(parseFreezes(stderr))),
+  );
 }
 
 export interface RecordAndUploadDeps {
