@@ -857,6 +857,7 @@ async function runAcquiredChangeWorkflow(
   }
 
   try {
+    const acquireStartedAt = Date.now();
     worker = await acquireWithStaleClaimFallback(repo, plan.branchName, sessionId, deps, {
       resumeRemoteBranch: plan.resumeRemoteBranch,
       onQueued: (position) => {
@@ -879,13 +880,22 @@ async function runAcquiredChangeWorkflow(
       },
     });
     activeChange.waiting = undefined;
+    deps.appendExecutionLog(
+      plan.branchName,
+      `Workspace acquired in ${((Date.now() - acquireStartedAt) / 1000).toFixed(1)}s`,
+    );
     worktree = workerToWorktreeInfo(worker);
     // For fresh worker without setup yet, run worktree setup. The pool's reusable
     // implementation runs setup internally (via injected setup runner); the disposable
     // implementation defers to the workflow.
     if (!worker.setupComplete) {
+      const setupStartedAt = Date.now();
       await deps.runWorktreeSetup(repo.name, worktree.worktreePath, plan.branchName, onEvent);
       worker.setupComplete = true;
+      deps.appendExecutionLog(
+        plan.branchName,
+        `Worktree setup finished in ${((Date.now() - setupStartedAt) / 1000).toFixed(1)}s`,
+      );
     }
   } catch (err) {
     deps.clearActiveChange(sessionId);

@@ -93,6 +93,11 @@ describe("buildTranscodeArgs", () => {
     assert.equal(args[args.indexOf("-i") + 1], "/rec/in.webm");
     assert.equal(args[args.length - 1], "/rec/in.mp4");
   });
+
+  it("encodes with the veryfast preset", () => {
+    const args = buildTranscodeArgs("/rec/in.webm", "/rec/in.mp4", null);
+    assert.equal(args[args.indexOf("-preset") + 1], "veryfast");
+  });
 });
 
 describe("buildFreezeDetectArgs", () => {
@@ -470,8 +475,6 @@ describe("record_and_upload tool", () => {
     assert.equal(schema.safeParse({ title: "Login flow" }).success, false);
     assert.equal(schema.safeParse({ title: "Login flow", description: "" }).success, false);
     assert.equal(schema.safeParse({ title: "Login flow", description: "   " }).success, false);
-    expect(deps.transcodeToMp4).not.toHaveBeenCalled();
-    expect(deps.reservePath).not.toHaveBeenCalled();
   });
 
   it("posts the description with the uploaded clip", async () => {

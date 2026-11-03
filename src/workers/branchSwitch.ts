@@ -30,6 +30,7 @@ export async function switchBranch(
     return;
   }
 
+  const startedAt = Date.now();
   const dirtyFiles = await getDirtyTrackedFiles(worker);
   if (dirtyFiles.length > 0) {
     writeQuarantineRecord(worker, dirtyFiles);
@@ -40,11 +41,13 @@ export async function switchBranch(
   const git = await getAuthenticatedGit(worker.worktreePath, repo.url, { scoped: true });
   const defaultBranch = repo.branch || "main";
 
+  const fetchStartedAt = Date.now();
   try {
     await git.fetch(["--all"]);
   } catch (err) {
     logger.warn(`fetch failed in ${worker.worktreePath}: ${errorMessage(err)}`);
   }
+  const checkoutStartedAt = Date.now();
 
   // Delete the local branch first if it exists from a prior unrelated session.
   try {
@@ -61,6 +64,13 @@ export async function switchBranch(
     : `origin/${defaultBranch}`;
   await git.raw(["checkout", "-B", newBranch, base]);
   worker.currentBranch = newBranch;
+  const seconds = (from: number, to: number) => `${((to - from) / 1000).toFixed(1)}s`;
+  const doneAt = Date.now();
+  logger.info(
+    `Switched ${worker.id} to ${newBranch}: dirty check ${seconds(startedAt, fetchStartedAt)}, ` +
+      `fetch --all ${seconds(fetchStartedAt, checkoutStartedAt)}, ` +
+      `resolve + checkout ${seconds(checkoutStartedAt, doneAt)}`,
+  );
 }
 
 /**

@@ -322,6 +322,13 @@ The system SHALL provide a `find_pull_requests` query tool that queries GitHub f
 - **THEN** the response includes `fetchCapped: true`, signaling that older matching PRs may exist beyond the fetched page and that `total`/pagination are bounded to that page
 - **AND** when the page is not full, `fetchCapped` is omitted
 
+#### Scenario: Look up one PR by number
+
+- **WHEN** Claude calls `find_pull_requests` with an optional `number` parameter
+- **THEN** the tool fetches that PR directly from GitHub, whatever its age, without listing
+- **AND** returns it as `pullRequest`, one lean summary with the same fields and no `body`
+- **AND** the `branch`, `since`, `offset` and `limit` parameters are ignored
+
 #### Scenario: Retrieving a single PR's body is delegated
 
 - **WHEN** Claude needs a single PR's full body, diff, or reviews

@@ -80,12 +80,13 @@ function makePR(overrides?: Partial<FakePR>): FakePR {
 
 function makeDeps(overrides: Partial<FindPullRequestsDeps> = {}): FindPullRequestsDeps {
   return {
-    getVisibleRepos: vi.fn(() => [makeRepo()]) as FindPullRequestsDeps["getVisibleRepos"],
-    parseRepoUrl: vi.fn(() => ({
+    getVisibleRepos: vi.fn<FindPullRequestsDeps["getVisibleRepos"]>(() => [makeRepo()]),
+    parseRepoUrl: vi.fn<FindPullRequestsDeps["parseRepoUrl"]>(() => ({
       owner: "org",
       repo: "my-repo",
-    })) as FindPullRequestsDeps["parseRepoUrl"],
-    listPulls: vi.fn(async () => ({ data: [] })) as FindPullRequestsDeps["listPulls"],
+    })),
+    listPulls: vi.fn<FindPullRequestsDeps["listPulls"]>(async () => ({ data: [] })),
+    getPull: vi.fn<FindPullRequestsDeps["getPull"]>(async () => ({ data: makePR() })),
     ...overrides,
   };
 }
@@ -96,6 +97,7 @@ function prInput(overrides: Partial<FindPRInput> = {}): FindPRInput {
   return {
     repo: "my-repo",
     state: "open",
+    number: undefined,
     branch: undefined,
     since: undefined,
     offset: undefined,
@@ -468,6 +470,40 @@ describe("findPullRequests tool", () => {
 
     const parsed = parseToolResult(result);
     assert.equal(parsed.pullRequests[0].state, "merged");
+  });
+
+  it("fetches one PR by number without listing", async () => {
+    const pr = makePR({ number: 5626, head: { ref: "fix/quote" }, body: "long body" });
+    const getPull = vi.fn<FindPullRequestsDeps["getPull"]>(async () => ({ data: pr }));
+    const deps = makeDeps({ getPull });
+
+    const result = await createFindPullRequestsTool(makeCtx(), deps).handler(
+      prInput({ number: 5626, state: "all", branch: "ignored" }),
+      { sessionId: "test" },
+    );
+
+    assert.deepEqual(getPull.mock.calls, [[{ owner: "org", repo: "my-repo", pull_number: 5626 }]]);
+    assert.equal(vi.mocked(deps.listPulls).mock.calls.length, 0);
+    const parsed = parseToolResult(result);
+    assert.equal(parsed.pullRequest.number, 5626);
+    assert.equal(parsed.pullRequest.branch, "fix/quote");
+    assert.ok(!("body" in parsed.pullRequest));
+  });
+
+  it("returns an error when the numbered PR cannot be fetched", async () => {
+    const deps = makeDeps({
+      getPull: vi.fn<FindPullRequestsDeps["getPull"]>(async () => {
+        throw new Error("Not Found");
+      }),
+    });
+
+    const result = await createFindPullRequestsTool(makeCtx(), deps).handler(
+      prInput({ number: 99999 }),
+      { sessionId: "test" },
+    );
+
+    assert.equal(result.isError, true);
+    assert.ok(parseToolResult(result).error.includes("Not Found"));
   });
 
   it("lists available repos in the error message", async () => {

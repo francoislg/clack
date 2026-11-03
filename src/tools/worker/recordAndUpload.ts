@@ -98,13 +98,14 @@ export function buildCondenseFilter(freezes: Freeze[]): string | null {
 }
 
 /** Transcode args; when a filter is given it drops the cut frames, and the survivors
- * keep their timing, shifted back by the cut time (no speed-up). */
+ * keep their timing, shifted back by the cut time (no speed-up). The fast x264 preset
+ * suits screen recordings: mostly static frames, where the slower presets gain little. */
 export function buildTranscodeArgs(
   webmPath: string,
   mp4Path: string,
   filter: string | null,
 ): string[] {
-  return ["-y", "-i", webmPath, ...(filter ? ["-vf", filter] : []), mp4Path];
+  return ["-y", "-i", webmPath, ...(filter ? ["-vf", filter] : []), "-preset", "veryfast", mp4Path];
 }
 
 /** Args for an ffmpeg pass that only logs the video's freezes to stderr. */
@@ -285,7 +286,7 @@ export function createRecordAndUploadTool(
           thread_ts: ctx.threadTs,
           file: readFileSync(mp4Path),
           filename,
-          title: args.title,
+          title: scrub(args.title),
           initial_comment: scrub(args.description),
         });
         uploaded = result.files?.[0]?.files?.[0];

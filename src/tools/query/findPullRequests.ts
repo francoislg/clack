@@ -31,10 +31,17 @@ export interface ListPullsParams {
   per_page: number;
 }
 
+export interface GetPullParams {
+  owner: string;
+  repo: string;
+  pull_number: number;
+}
+
 export interface FindPullRequestsDeps {
   getVisibleRepos: (role: UserRole, repositories: RepositoryConfig[]) => RepositoryConfig[];
   parseRepoUrl: (url: string) => { owner: string; repo: string };
   listPulls: (params: ListPullsParams) => Promise<{ data: PullRequestData[] }>;
+  getPull: (params: GetPullParams) => Promise<{ data: PullRequestData }>;
 }
 
 async function defaultListPulls(params: ListPullsParams): Promise<{ data: PullRequestData[] }> {
@@ -47,11 +54,31 @@ async function defaultListPulls(params: ListPullsParams): Promise<{ data: PullRe
   });
 }
 
+async function defaultGetPull(params: GetPullParams): Promise<{ data: PullRequestData }> {
+  const octokit = await getOctokit();
+  return octokit.pulls.get({ ...params });
+}
+
 export const defaultFindPullRequestsDeps: FindPullRequestsDeps = {
   getVisibleRepos,
   parseRepoUrl,
   listPulls: defaultListPulls,
+  getPull: defaultGetPull,
 };
+
+function toLeanPullRequest(pr: PullRequestData) {
+  return {
+    url: pr.html_url,
+    number: pr.number,
+    title: pr.title,
+    branch: pr.head.ref,
+    state: pr.merged_at ? "merged" : pr.state,
+    author: pr.user?.login,
+    createdAt: pr.created_at,
+    updatedAt: pr.updated_at,
+    ...(pr.merged_at && { mergedAt: pr.merged_at }),
+  };
+}
 
 const DEFAULT_PR_LIMIT = 20;
 const MAX_PR_LIMIT = 50;
@@ -71,7 +98,7 @@ export function createFindPullRequestsTool(
 ) {
   return tool(
     "find_pull_requests",
-    "Find pull requests on a repository via GitHub, filtered by state (open, closed, merged, all), branch, and date. Returns a lean, paginated list (no PR bodies) — number, title, state, branch, author, createdAt, mergedAt, url. Only the 100 most-recently-updated PRs are fetched; when the response has `fetchCapped: true`, older matching PRs exist beyond the fetched page — narrow with `since`/`branch`/`state` to reach them rather than paging past it. To read a single PR's full body, diff, or reviews, attach the `github` integration and fetch it by number.",
+    "Find pull requests on a repository via GitHub, filtered by state (open, closed, merged, all), branch, and date. Returns a lean, paginated list (no PR bodies) — number, title, state, branch, author, createdAt, mergedAt, url. Only the 100 most-recently-updated PRs are fetched; when the response has `fetchCapped: true`, older matching PRs exist beyond the fetched page — narrow with `since`/`branch`/`state` to reach them rather than paging past it. When you know the PR number, pass `number` to get that one PR (its head branch included) directly, whatever its age. To read a single PR's full body, diff, or reviews, attach the `github` integration and fetch it by number.",
     {
       repo: z
         .string()
@@ -79,6 +106,14 @@ export function createFindPullRequestsTool(
           "Repository name (e.g. 'my-repo') or URL. Use list_repositories to discover available names.",
         ),
       state: STATE_ENUM,
+      number: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe(
+          "PR number. Returns that single PR as `pullRequest`; the other filters are ignored.",
+        ),
       branch: z.string().optional().describe("Filter by head branch name (partial match)"),
       since: z
         .string()
@@ -117,6 +152,15 @@ export function createFindPullRequestsTool(
 
       try {
         const { owner, repo: repoName } = deps.parseRepoUrl(repo.url);
+
+        if (args.number !== undefined) {
+          const { data: pr } = await deps.getPull({
+            owner,
+            repo: repoName,
+            pull_number: args.number,
+          });
+          return textResult({ pullRequest: toLeanPullRequest(pr) });
+        }
 
         // "merged" is a client-side filter on closed PRs
         const apiState = args.state === "merged" ? "closed" : args.state;
@@ -158,17 +202,7 @@ export function createFindPullRequestsTool(
         const offset = args.offset ?? 0;
         const limit = args.limit ?? DEFAULT_PR_LIMIT;
 
-        const pullRequests = filtered.slice(offset, offset + limit).map((pr) => ({
-          url: pr.html_url,
-          number: pr.number,
-          title: pr.title,
-          branch: pr.head.ref,
-          state: pr.merged_at ? "merged" : pr.state,
-          author: pr.user?.login,
-          createdAt: pr.created_at,
-          updatedAt: pr.updated_at,
-          ...(pr.merged_at && { mergedAt: pr.merged_at }),
-        }));
+        const pullRequests = filtered.slice(offset, offset + limit).map(toLeanPullRequest);
 
         return textResult({
           pullRequests,
