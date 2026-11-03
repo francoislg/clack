@@ -31,7 +31,8 @@ WORKFLOW:
 
 Important:
 - A clip is an artifact, not a verdict. A clean reproduction of a broken app is still a successful test run — say clearly in its description what you observed.
-- Every delivered clip gets watched: keep each take tight. Redo a take only for wrong turns or long detours, not because it was slow.`;
+- Every delivered clip gets watched: keep each take tight. Redo a take only for wrong turns or long detours, not because it was slow.
+- Never wait a fixed time (page.waitForTimeout, sleep, browser_wait_for with only a time): wait for the condition the next step needs — text or an element appearing (browser_wait_for with text, locator.waitFor), a network response (page.waitForResponse), or a URL change (page.waitForURL). A fixed pause is either too short and flaky, or too long and dead time in the clip.`;
 
 export interface TesterPromptOptions {
   description: string;

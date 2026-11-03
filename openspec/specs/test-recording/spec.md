@@ -158,6 +158,12 @@ The tester SHALL verify and record each flow named in the test focus in its own 
 - **WHEN** the tester opens a session only to find a navigation path before recording a flow
 - **THEN** that session's recording is not delivered and the flow is recorded in its own fresh session
 
+#### Scenario: Waits follow the page, not the clock
+
+- **WHEN** a flow's next step depends on the page reacting (a search result, a response, a navigation)
+- **THEN** the tester waits for that condition (the text or element, the network response, the URL)
+- **AND** it does not pause for a fixed time
+
 #### Scenario: Feature verified working
 
 - **WHEN** a flow's session confirms the change behaves as intended

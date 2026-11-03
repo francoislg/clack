@@ -128,6 +128,12 @@ describe("buildTesterSystemPrompt", () => {
     assert.ok(prompt.includes("Do not repeat the per-flow verdicts"));
   });
 
+  it("waits for conditions instead of fixed times", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(prompt.includes("Never wait a fixed time"));
+    assert.ok(prompt.includes("page.waitForResponse"));
+  });
+
   it("injects learned notes and the tester-keyed rewrite directive when provided", () => {
     const prompt = buildTesterSystemPrompt({
       ...makeOpts(),
