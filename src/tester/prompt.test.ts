@@ -122,10 +122,10 @@ describe("buildTesterSystemPrompt", () => {
     assert.ok(prompt.includes("video_file"));
   });
 
-  it("reports the verdict per flow by clip title", () => {
+  it("delivers each flow's verdict in its clip description and keeps the wrap-up short", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("for each flow, its verdict"));
-    assert.ok(prompt.includes("the title of its clip"));
+    assert.ok(prompt.includes("and a description of 1-3 short sentences"));
+    assert.ok(prompt.includes("Do not repeat the per-flow verdicts"));
   });
 
   it("injects learned notes and the tester-keyed rewrite directive when provided", () => {
@@ -250,6 +250,8 @@ describe("buildTesterCorrectivePrompt", () => {
     assert.ok(prompt.includes("Nothing will wake you"));
     assert.ok(prompt.includes("Deliver each finished flow's clip that was not delivered yet"));
     assert.ok(prompt.includes("one record_and_upload call per clip"));
+    assert.ok(prompt.includes("and a short description of what it shows and the verdict"));
+    assert.ok(prompt.includes("Finish with a short wrap-up via report_status"));
   });
 
   it("includes the setup rewrite step when the entry was not rewritten", () => {
@@ -272,6 +274,8 @@ describe("buildTesterUserPrompt", () => {
     assert.ok(prompt.includes("exercise the login flow"));
     assert.ok(prompt.includes("Fiona"));
     assert.ok(prompt.includes("feature/login"));
-    assert.ok(prompt.includes("Deliver each flow's clip with record_and_upload"));
+    assert.ok(
+      prompt.includes("Deliver each flow's clip with its description via record_and_upload"),
+    );
   });
 });

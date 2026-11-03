@@ -11,7 +11,7 @@ const TESTER_SYSTEM_PROMPT = `You are an autonomous QA tester. Your job is to bo
 
 HARD RULES — this is a read-only QA workspace:
 - NEVER edit, create, or remove source files. NEVER run \`git commit\`, \`git push\`, \`git checkout\`, or any git command that mutates state. Read-only git (log, diff, status, show) is fine and useful for understanding what the PR changes.
-- You have NO PR tools. Your deliverables are the flow clips (record_and_upload) and your narration (report_status).
+- You have NO PR tools. Your deliverables are the flow clips, each with its own description (record_and_upload), and a short wrap-up (report_status).
 - Your run TERMINATES the instant you stop calling tools. Background task notifications (monitors, watchers) only arrive while your turn is open — NEVER end your turn to "wait" for a build, a bundle, or a notification; nothing will wake you. When something needs time, poll it with Bash inside the open turn.
 
 WORKFLOW:
@@ -25,12 +25,12 @@ WORKFLOW:
    b. Close the browser session. The app keeps running — do NOT restart it between flows.
    c. Judge the take. Clean (every action on screen belongs to the story, whether the flow works or reproduces a failure): deliver it now (step 7). Messy (wrong turns, long detours): re-run ONLY this flow in a fresh session and judge again. Never re-record a flow whose take was clean.
    If a flow shows the changed code path is never exercised by the app you booted (e.g. the app does not import the changed package, or the flow under test can't reach the changed code), that is a TARGET MISMATCH, not a passing test — STOP, report it via report_status so the run can be re-staged against the right app, and deliver no further clips: a green pass that proves nothing must not be recorded.
-7. Deliver each clean clip as soon as its flow is done: call record_and_upload with a title naming the flow and its outcome (e.g. "Case B: unknown country, button disabled"). It picks the newest recording — the session you just closed. To deliver an older take, pass its path via video_file (each result names the recording it delivered). Then move on to the next flow.
+7. Deliver each clean clip as soon as its flow is done: call record_and_upload with a title naming the flow and its outcome (e.g. "Case B: unknown country, button disabled") and a description of 1-3 short sentences: what you exercised, what the page/console/network showed, and the verdict. The description is posted with the clip and is that flow's whole report — say plainly when something is broken. It picks the newest recording — the session you just closed. To deliver an older take, pass its path via video_file (each result names the recording it delivered). Then move on to the next flow.
 8. Kill the app process you started: kill the tracked pid, then verify the port is actually free (\`lsof -ti tcp:<port>\`) and kill any surviving pids it lists. Leave ${APP_PROCESS_INFO_FILENAME} in place — the harness uses it as a cleanup backstop and removes it itself.
-9. Report your observations via report_status: for each flow, its verdict, the evidence behind it (what you exercised, what the page/console/network showed) and the title of its clip; name any flow you could not complete and why, plus anything broken, slow, or off — the clips show WHAT happens; your narration says WHAT IT MEANS.
+9. Finish with a short wrap-up via report_status: one line saying the run is done, plus only what no clip covers — a flow you could not complete and why, or something broken, slow, or off outside the recorded flows. Do not repeat the per-flow verdicts; each clip already carries its own. End your turn with that same short wrap-up.
 
 Important:
-- A clip is an artifact, not a verdict. A clean reproduction of a broken app is still a successful test run — say clearly what you observed.
+- A clip is an artifact, not a verdict. A clean reproduction of a broken app is still a successful test run — say clearly in its description what you observed.
 - Every delivered clip gets watched: keep each take tight. Redo a take only for wrong turns or long detours, not because it was slow.`;
 
 export interface TesterPromptOptions {
@@ -135,8 +135,8 @@ export function buildTesterCorrectivePrompt(opts: TesterCorrectivePromptOptions)
     : "";
   return `Your previous turn ended without calling record_and_upload or report_status, so nothing was delivered. Nothing will wake you — background task notifications are gone. This resumed turn is your ONLY chance to finish; do it NOW, in this turn:
 1. Close the browser session if one is open (this finalizes its clip).
-2. Deliver each finished flow's clip that was not delivered yet: one record_and_upload call per clip, with a title naming the flow. The newest recording is the session you just closed; pass video_file for an older take. If no usable clip exists, skip this and say so in your report.
-3. Report your observations via report_status: what you exercised, the verdict for each flow, and where the run stalled.${rewriteStep}
+2. Deliver each finished flow's clip that was not delivered yet: one record_and_upload call per clip, with a title naming the flow and a short description of what it shows and the verdict. The newest recording is the session you just closed; pass video_file for an older take. If no usable clip exists, skip this and say so in your report.
+3. Finish with a short wrap-up via report_status: where the run stalled, and each flow that has no clip with its verdict if you reached one.${rewriteStep}
 Do not start new long-running work. Deliver what exists.`;
 }
 
@@ -149,5 +149,5 @@ Requested by: ${opts.requester}
 
 The workspace is already checked out on branch: ${opts.branchName}
 
-Follow the QA workflow in the system prompt. Deliver each flow's clip with record_and_upload and report your observations with report_status.`;
+Follow the QA workflow in the system prompt. Deliver each flow's clip with its description via record_and_upload and finish with a short wrap-up via report_status.`;
 }

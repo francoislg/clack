@@ -21,6 +21,7 @@ import type { WorkerToolContext } from "../types.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
 
 const tmpBase = resolve(tmpdir(), `record-upload-${process.pid}`);
+const DESCRIPTION = "Logged in with valid credentials; the dashboard loaded. Works.";
 
 function makeTesterCtx(overrides?: Partial<WorkerToolContext>): WorkerToolContext {
   const config = makeWorkerConfig();
@@ -194,7 +195,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -216,7 +217,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: "github" },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: "github" },
       { sessionId: "t" },
     );
 
@@ -231,7 +232,12 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: "../record-upload-sibling/evil.webm", target: undefined },
+      {
+        title: "Login flow",
+        description: DESCRIPTION,
+        video_file: "../record-upload-sibling/evil.webm",
+        target: undefined,
+      },
       { sessionId: "t" },
     );
 
@@ -246,7 +252,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: ".", target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: ".", target: undefined },
       { sessionId: "t" },
     );
 
@@ -262,7 +268,12 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: "session-1/run.webm", target: undefined },
+      {
+        title: "Login flow",
+        description: DESCRIPTION,
+        video_file: "session-1/run.webm",
+        target: undefined,
+      },
       { sessionId: "t" },
     );
 
@@ -280,7 +291,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -300,7 +311,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -316,7 +327,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -331,7 +342,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -355,7 +366,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -375,7 +386,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -394,7 +405,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -413,7 +424,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -434,7 +445,7 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(ctx, deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow", video_file: undefined, target: undefined },
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -451,12 +462,39 @@ describe("record_and_upload tool", () => {
     assert.equal(schema.safeParse({ title: "   " }).success, false);
   });
 
+  it("requires a non-empty description", () => {
+    const { deps } = makeDeps();
+    const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
+    const schema = z.object(toolDef.inputSchema);
+
+    assert.equal(schema.safeParse({ title: "Login flow" }).success, false);
+    assert.equal(schema.safeParse({ title: "Login flow", description: "" }).success, false);
+    assert.equal(schema.safeParse({ title: "Login flow", description: "   " }).success, false);
+    expect(deps.transcodeToMp4).not.toHaveBeenCalled();
+    expect(deps.reservePath).not.toHaveBeenCalled();
+  });
+
+  it("posts the description with the uploaded clip", async () => {
+    const { deps, client } = makeDeps();
+    const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
+
+    const result = await toolDef.handler(
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
+      { sessionId: "t" },
+    );
+
+    assert.equal(parseToolResult(result).success, true);
+    expect(client.filesUploadV2).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Login flow", initial_comment: DESCRIPTION }),
+    );
+  });
+
   it("names the uploaded clip after the branch and the title", async () => {
     const { deps, client } = makeDeps();
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const result = await toolDef.handler(
-      { title: "Login flow!", video_file: undefined, target: undefined },
+      { title: "Login flow!", description: DESCRIPTION, video_file: undefined, target: undefined },
       { sessionId: "t" },
     );
 
@@ -470,7 +508,12 @@ describe("record_and_upload tool", () => {
   it("refuses a recording already delivered in this run", async () => {
     const { deps, client } = makeDeps();
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
-    const args = { title: "Login flow", video_file: undefined, target: undefined };
+    const args = {
+      title: "Login flow",
+      description: DESCRIPTION,
+      video_file: undefined,
+      target: undefined,
+    };
 
     await toolDef.handler(args, { sessionId: "t" });
     const second = await toolDef.handler(args, { sessionId: "t" });
@@ -485,7 +528,12 @@ describe("record_and_upload tool", () => {
   it("refuses an overlapping call for a recording that is still being delivered", async () => {
     const { deps, client } = makeDeps();
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
-    const args = { title: "Login flow", video_file: undefined, target: undefined };
+    const args = {
+      title: "Login flow",
+      description: DESCRIPTION,
+      video_file: undefined,
+      target: undefined,
+    };
 
     const [first, second] = await Promise.all([
       toolDef.handler(args, { sessionId: "t" }),
@@ -502,7 +550,12 @@ describe("record_and_upload tool", () => {
     transcodeToMp4.mockRejectedValueOnce(new Error("ffmpeg exited 1"));
     const { deps, client } = makeDeps({ transcodeToMp4 });
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
-    const args = { title: "Login flow", video_file: undefined, target: undefined };
+    const args = {
+      title: "Login flow",
+      description: DESCRIPTION,
+      video_file: undefined,
+      target: undefined,
+    };
 
     const first = await toolDef.handler(args, { sessionId: "t" });
     const second = await toolDef.handler(args, { sessionId: "t" });
@@ -522,11 +575,21 @@ describe("record_and_upload tool", () => {
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
     const first = await toolDef.handler(
-      { title: "Login flow", video_file: "session.webm", target: undefined },
+      {
+        title: "Login flow",
+        description: DESCRIPTION,
+        video_file: "session.webm",
+        target: undefined,
+      },
       { sessionId: "t" },
     );
     const second = await toolDef.handler(
-      { title: "Login flow", video_file: "other.webm", target: undefined },
+      {
+        title: "Login flow",
+        description: DESCRIPTION,
+        video_file: "other.webm",
+        target: undefined,
+      },
       { sessionId: "t" },
     );
 
@@ -542,7 +605,12 @@ describe("record_and_upload tool", () => {
     const { deps, client } = makeDeps();
     client.filesUploadV2.mockRejectedValueOnce(new Error("upload_error"));
     const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
-    const args = { title: "Login flow", video_file: undefined, target: undefined };
+    const args = {
+      title: "Login flow",
+      description: DESCRIPTION,
+      video_file: undefined,
+      target: undefined,
+    };
 
     const first = await toolDef.handler(args, { sessionId: "t" });
     const second = await toolDef.handler(args, { sessionId: "t" });

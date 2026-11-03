@@ -10,6 +10,7 @@ import { textResult, errorResult } from "../helpers.js";
 import { getSlackClient } from "../../slack/slackClient.js";
 import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
+import { scrub } from "../../secretRedaction.js";
 import { markUploaded, reservePath, type UploadedFileInfo } from "../../managedFiles/files.js";
 import { TESTER_OWNER } from "../../managedFiles/roots.js";
 
@@ -176,7 +177,7 @@ export function createRecordAndUploadTool(
   return tool(
     "record_and_upload",
     "Deliver one flow clip: transcodes a browser-session recording from the Playwright sidecar " +
-      "to mp4 and uploads it to the Slack thread under the given title. Call it once per " +
+      "to mp4 and uploads it to the Slack thread under the given title, with the description posted alongside it. Call it once per " +
       "finished flow, right after closing that flow's browser session (closing finalizes the " +
       "video). Without video_file it uses the newest recording; a recording already delivered " +
       "in this run is refused.",
@@ -187,6 +188,13 @@ export function createRecordAndUploadTool(
         .min(1)
         .describe(
           'Title shown on the clip in Slack: the flow and its outcome, e.g. "Case B: unknown country, button disabled"',
+        ),
+      description: z
+        .string()
+        .trim()
+        .min(1)
+        .describe(
+          "Posted with the clip in Slack as that flow's report, 1-3 short sentences: what was exercised, what the page/console/network showed, and the verdict. Say plainly when something is broken.",
         ),
       video_file: z
         .string()
@@ -278,6 +286,7 @@ export function createRecordAndUploadTool(
           file: readFileSync(mp4Path),
           filename,
           title: args.title,
+          initial_comment: scrub(args.description),
         });
         uploaded = result.files?.[0]?.files?.[0];
       } catch (error) {

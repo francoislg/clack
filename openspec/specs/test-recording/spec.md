@@ -61,16 +61,21 @@ The recording SHALL be captured headlessly (no display server) by the MCP's own 
 
 ### Requirement: Recording is delivered to the Slack thread
 
-The `record_and_upload` tool SHALL upload one finished clip per call as an `mp4` to the originating Slack thread via the existing `filesUploadV2` path, under a required title and a filename unique to that clip. It SHALL refuse a recording it already delivered in the same run. GitHub delivery is NOT part of this capability: a request for it SHALL be declined with an explanation while the Slack upload still proceeds.
+The `record_and_upload` tool SHALL upload one finished clip per call as an `mp4` to the originating Slack thread via the existing `filesUploadV2` path, under a required title, with a required description posted alongside it, and a filename unique to that clip. It SHALL refuse a recording it already delivered in the same run. GitHub delivery is NOT part of this capability: a request for it SHALL be declined with an explanation while the Slack upload still proceeds.
 
 #### Scenario: Upload to Slack thread
 
 - **WHEN** the request targets Slack
-- **THEN** the `mp4` is uploaded to the originating thread via `filesUploadV2`, titled with the call's `title`
+- **THEN** the `mp4` is uploaded to the originating thread via `filesUploadV2`, titled with the call's `title`, with the call's `description` as the message posted with the file
 
 #### Scenario: Title is required
 
 - **WHEN** `record_and_upload` is called without a `title`
+- **THEN** the call is rejected and nothing is transcoded or uploaded
+
+#### Scenario: Description is required
+
+- **WHEN** `record_and_upload` is called without a `description`
 - **THEN** the call is rejected and nothing is transcoded or uploaded
 
 #### Scenario: Clips get distinct filenames
@@ -161,17 +166,18 @@ The tester SHALL verify and record each flow named in the test focus in its own 
 #### Scenario: Feature verified broken
 
 - **WHEN** a flow's session shows the change failing
-- **THEN** that flow's clip is still delivered, and the final narration states clearly what is broken
+- **THEN** that flow's clip is still delivered, and its description states clearly what is broken
 
 #### Scenario: Later flow hangs
 
 - **WHEN** the first two flows were delivered and the third flow's session hangs until the run ends
 - **THEN** the first two clips are already in the Slack thread, and the narration reports that the third flow was not completed
 
-#### Scenario: Verdict narrated per flow
+#### Scenario: Verdict delivered with each clip
 
-- **WHEN** the tester finishes the run
-- **THEN** its `report_status` narration gives the verdict and evidence for each flow and refers to each delivered clip by its title
+- **WHEN** the tester delivers a flow's clip
+- **THEN** the clip's description gives that flow's verdict and evidence
+- **AND** the final `report_status` wrap-up says the run is done and adds only what no clip covers, without repeating per-flow verdicts
 
 #### Scenario: Undelivered takes stay on disk
 
