@@ -437,7 +437,7 @@ The system SHALL support sessions with a synthetic user identity for auto-respon
 
 ### Requirement: Private Claude conversations for connected requesters
 
-A turn whose requester can use a connection feature in full, a scheduled run that can use a feature with its job creator's grant (which runs in the creator's private conversation), and every later turn by that user in the thread, SHALL run in that user's private conversation for the thread, never in the shared one. A private conversation SHALL be resumed only by its owner's turns.
+An addressed turn whose requester can use a connection feature in full, a scheduled run that can use a feature with its job creator's grant, and every later addressed turn by that user in the thread, SHALL run in that user's private conversation for the thread, never in the shared one. Any other unaddressed turn SHALL use the shared conversation even when its requester owns one. A private conversation SHALL be resumed only by its owner's addressed turns and scheduled runs.
 
 #### Scenario: First connected turn in a thread with history
 
@@ -453,14 +453,20 @@ A turn whose requester can use a connection feature in full, a scheduled run tha
 
 #### Scenario: First connected turn in a new thread
 
-- **WHEN** a granted user's turn creates the session
+- **WHEN** a granted user's addressed turn creates the session
 - **THEN** the turn runs in a new private conversation for that user with the full thread context
 - **AND** the session has no shared conversation yet
 
 #### Scenario: Owner continues
 
-- **WHEN** the owner of a private conversation takes another turn in the thread, with or without a usable connection
+- **WHEN** the owner of a private conversation takes another addressed turn in the thread, with or without a usable connection
 - **THEN** that turn resumes the owner's private conversation
+
+#### Scenario: Owner's unaddressed turn
+
+- **WHEN** an auto-respond rule or a channel-conversation reply makes Clack answer a message by the owner of a private conversation that did not address Clack
+- **THEN** the turn uses the shared conversation, or starts it with the full thread context when none exists
+- **AND** the turn sees what Clack posted in Slack but none of the owner's private tool results
 
 #### Scenario: Another user's turn
 
@@ -475,7 +481,7 @@ A turn whose requester can use a connection feature in full, a scheduled run tha
 
 #### Scenario: Turn without a requester
 
-- **WHEN** a turn with no requester (a job with no creator, a plugin turn) runs in a thread with private conversations
+- **WHEN** a turn with no requester (a system scheduled job, a plugin turn) runs in a thread with private conversations
 - **THEN** the turn uses the shared conversation
 
 #### Scenario: Private conversation no longer found
@@ -510,6 +516,7 @@ A turn whose requester can use a connection feature in full, a scheduled run tha
 - **THEN** the run uses the shared conversation
 
 #### Scenario: Scheduled run without a usable feature, creator has a private conversation
+
 - **WHEN** a user-created job's run can use no feature with its creator's grant, and the creator already has a private conversation in the thread
 - **THEN** the run resumes the creator's private conversation, as the owner's own turns do
 

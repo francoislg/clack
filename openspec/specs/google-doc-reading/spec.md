@@ -117,3 +117,12 @@ When the file `read_doc` is given is a Drive shortcut, `read_doc` SHALL read its
 #### Scenario: Shortcut to another file type
 - **WHEN** the shortcut's target is not a Google Doc
 - **THEN** the tool returns that only Google Docs are supported, naming the target's type
+
+### Requirement: Docs are read without pending suggestions
+
+`read_doc` SHALL read a Doc as it reads with every pending suggestion rejected, so no suggested insertion, deletion or suggester appears in its output.
+
+#### Scenario: Doc with a pending suggestion
+
+- **WHEN** a Doc holds a paragraph with another user's unaccepted suggested insertion
+- **THEN** `read_doc` returns the paragraph without the suggested text

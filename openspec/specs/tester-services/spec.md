@@ -32,15 +32,15 @@ A repository MAY declare service containers its tester runs need in `data/config
 - **THEN** the run aborts before any workspace is acquired, with an error naming the file and the validation failure
 - **AND** the run is NOT silently executed without services
 
-### Requirement: Docker control plane is a restricted socket proxy used by core code only
+### Requirement: Docker control plane is the service launcher used by core code only
 
-Service containers SHALL be managed through a `docker-socket-proxy` sidecar that exposes only container and image endpoints (`CONTAINERS=1`, `POST=1`, `IMAGES=1`; exec, volumes, and host endpoints denied), reachable only via `tester.dockerProxyUrl`. No Claude-facing tool (query, worker, or tester toolbelt) SHALL expose docker operations; only core lifecycle code calls the proxy.
+Service containers SHALL be managed through the Clack service launcher (see `tester-service-launcher`), reachable only via `tester.dockerProxyUrl` on a docker network shared by the launcher and the app container alone. No Claude-facing tool (query, worker, or tester toolbelt) SHALL expose docker operations; only core lifecycle code calls the launcher.
 
 #### Scenario: Proxy network placement
 
-- **WHEN** the proxy sidecar runs
-- **THEN** it joins the `clack` docker network and is NOT port-mapped to the host
-- **AND** `tester.dockerProxyUrl` is a single workspace-wide key — one proxy serves all repos
+- **WHEN** the launcher runs
+- **THEN** it is on the `clack-ctl` network with the app container only, and is NOT port-mapped to the host
+- **AND** `tester.dockerProxyUrl` is a single workspace-wide key — one launcher serves all repos
 
 #### Scenario: Proxy required when services are declared
 
@@ -49,8 +49,8 @@ Service containers SHALL be managed through a `docker-socket-proxy` sidecar that
 
 #### Scenario: Proxy unreachable
 
-- **WHEN** the proxy does not respond at `tester.dockerProxyUrl`
-- **THEN** the run aborts with an error naming the proxy URL, before any workspace is acquired
+- **WHEN** the launcher does not respond at `tester.dockerProxyUrl`
+- **THEN** the run aborts with an error naming the URL, before any workspace is acquired
 
 #### Scenario: No docker capability for Claude
 
@@ -59,8 +59,13 @@ Service containers SHALL be managed through a `docker-socket-proxy` sidecar that
 
 #### Scenario: Bash access to the control plane is denied
 
-- **WHEN** a worker or tester Bash command references the proxy container name, the docker API port, or the docker socket
+- **WHEN** a worker or tester Bash command references the launcher container name, the docker API port, or the docker socket
 - **THEN** the built-in bash guard denies the command with a reason pointing at the provisioned TEST SERVICES
+
+#### Scenario: Browser cannot reach the control plane
+
+- **WHEN** a page loaded in the Playwright sidecar requests `http://clack-svc-launcher:2375/`
+- **THEN** the name does not resolve and no request reaches the launcher
 
 ### Requirement: Guard rails bound what services can run
 
@@ -104,17 +109,22 @@ After the tester slot is claimed and before any worktree is acquired, the system
 
 ### Requirement: Service provisioning steps
 
-For each declared service the system SHALL remove any stale `clack-svc-<repo>-*` container, pull the image if absent, create the container with a hard memory cap (`memoryMb` as both memory and memory-swap), declared tmpfs mounts, env, args, and `NetworkMode: "clack"`, start it, and probe readiness — ready when a TCP connection to `clack-svc-<repo>-<name>:<port>` is accepted — within a 60-second bounded wait per service.
+For each declared service the system SHALL remove any stale `clack-svc-<repo>-*` container, pull the image if absent, create the container with a hard memory cap (`memoryMb` as both memory and memory-swap), declared tmpfs mounts, env, args, and `NetworkMode: "clack-svc"`, start it, and probe readiness — ready when a TCP connection to `clack-svc-<repo>-<name>:<port>` is accepted — within a 60-second bounded wait per service.
 
 #### Scenario: Cold start
 
 - **WHEN** a tester run starts for a repo declaring MySQL and Redis and no service containers exist
-- **THEN** both containers are created on the `clack` network with their declared memory caps and are TCP-reachable before the worktree is acquired
+- **THEN** both containers are created on the `clack-svc` network with their declared memory caps and are TCP-reachable from the app container before the worktree is acquired
 
 #### Scenario: Stale container from a crashed prior run
 
 - **WHEN** a `clack-svc-<repo>-<name>` container already exists at provisioning time
 - **THEN** it is removed and recreated fresh, so the run starts from a clean (empty) service state
+
+#### Scenario: Browser cannot reach services
+
+- **WHEN** a page in the Playwright sidecar requests a service host
+- **THEN** the name does not resolve
 
 ### Requirement: Services are torn down on every run exit path
 
@@ -149,24 +159,39 @@ When services were provisioned, the tester system prompt SHALL include a TEST SE
 - **WHEN** the prompt is assembled for a repo with no declaration file
 - **THEN** no TEST SERVICES section appears and the prompt is byte-identical to pre-feature output
 
-### Requirement: Deploy provisions the proxy and reserves the services budget
+### Requirement: Deploy provisions the service launcher and reserves the services budget
 
-`scripts/gce-deploy.sh` SHALL, when `tester.enabled` is true in the local config, ensure the `docker-socket-proxy` sidecar (fixed memory cap, socket mounted read-only, `clack` network, no host port) runs alongside the Playwright sidecar, creating it only when it is missing, and SHALL remove it when the tester is disabled. The clack container's memory cap formula SHALL subtract the proxy reserve and `tester.servicesBudgetMb` in addition to the existing host and Playwright reserves.
+`scripts/gce-deploy.sh` SHALL, when `tester.enabled` is true in the local config, ensure the service launcher (fixed memory cap, `clack-ctl` network, no host port, image allowlist and budget from the local config) runs alongside the Playwright sidecar, recreating it when missing or when the app image, its allowlist or its budget changed. The clack container's memory cap SHALL subtract the launcher reserve and `tester.servicesBudgetMb` in addition to the host and Playwright reserves.
 
 #### Scenario: Tester enabled with a budget
 
 - **WHEN** the deploy runs with `tester.enabled: true` and `tester.servicesBudgetMb: 512`
-- **THEN** the proxy container is running with its cap, and the clack container's cap equals total − host reserve − Playwright reserve − proxy reserve − 512
+- **THEN** the launcher is running with its cap, and the clack container's cap equals total − host reserve − Playwright reserve − launcher reserve − 512
+
+#### Scenario: Tester disabled
+
+- **WHEN** the deploy runs with `tester.enabled: false` and a launcher is running
+- **THEN** the launcher is removed
 
 #### Scenario: Proxy already running
 
-- **WHEN** the deploy runs with the tester enabled and the proxy container is already running
-- **THEN** the proxy container is left running and its image is not re-pulled
+- **WHEN** the deploy runs with the tester enabled and the launcher is running from the current app image with the current allowlist and budget
+- **THEN** it is left running
+
+#### Scenario: App image changed
+
+- **WHEN** the deploy ships a new app image
+- **THEN** the launcher is recreated from it
+
+#### Scenario: Allowlist changed
+
+- **WHEN** the deploy runs after `tester.serviceImageAllowlist` changed
+- **THEN** the launcher is recreated with the new allowlist
 
 #### Scenario: Tester disabled
 
 - **WHEN** the deploy runs with the tester disabled
-- **THEN** any existing proxy container is removed and no proxy or budget reserve is subtracted
+- **THEN** any existing launcher, `clack-ctl` and `clack-svc` networks are removed and no launcher or budget reserve is subtracted
 
 ### Requirement: Feature is inert without declarations or config
 

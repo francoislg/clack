@@ -2,7 +2,9 @@
 
 ## Purpose
 MCP tools available to Claude during worker invocations. These tools provide Claude with the ability to push code, manage PRs, and communicate progress back to Slack threads. All worker tools are registered unconditionally in worker mode and return structured responses instead of throwing exceptions.
+
 ## Requirements
+
 ### Requirement: git_push Tool
 
 The system SHALL provide a `git_push` MCP tool that pushes the current branch to the remote origin. The tool refreshes the remote URL with a fresh installation token, refuses to push to a protected branch, and supports an optional lease-only force push. It does NOT run any local verification gate.
@@ -231,3 +233,21 @@ The system SHALL register a `PreToolUse` hook on every worker SDK invocation tha
 - **THEN** the hook — which matches only the `Bash` tool — does not intercept it
 - **AND** the push proceeds through the tool's own protected-branch and force-with-lease logic
 
+### Requirement: git_fetch Tool
+
+Worker runs that implement changes SHALL have a `git_fetch` tool that fetches one or more refs from `origin` into the worktree with core's authentication, taking an optional list of refs (default: the repository's default branch and the current branch). It SHALL return the fetched refs and their new heads, or a structured error, and never throw.
+
+#### Scenario: Fetch the base branch before a rebase
+
+- **WHEN** a worker calls `git_fetch` with `["main"]`
+- **THEN** `origin/main` is updated in the worktree and the result names its new head
+
+#### Scenario: Unknown ref
+
+- **WHEN** a worker calls `git_fetch` with a ref that does not exist on `origin`
+- **THEN** the result is an error naming the ref, and other requested refs are still fetched
+
+#### Scenario: Raw fetch from Bash
+
+- **WHEN** a worker runs `git fetch origin main` in Bash on a private repository
+- **THEN** the fetch fails for lack of credentials, and the worker prompt and shipped skills direct it to `git_fetch`

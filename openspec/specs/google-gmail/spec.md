@@ -160,3 +160,10 @@ A 403 or 404 for a message or thread SHALL be reported as "not found or you don'
 #### Scenario: Upstream failure
 - **WHEN** Gmail answers with another non-2xx status, or core refuses the request
 - **THEN** the tool returns an error naming the HTTP status or core's reason, without the response body
+
+### Requirement: Gmail labels name no mail content
+Task-card labels of Gmail tools SHALL not include queries, senders, subjects, message ids or thread ids.
+
+#### Scenario: Search in a public thread
+- **WHEN** a requester searches their mail from a sender in a channel thread
+- **THEN** the task card reads "Searching Gmail" without the query or sender
