@@ -592,7 +592,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.permissions.close": "Annuler",
   "connections.permissions.where_label": "Où l'utiliser",
   "connections.permissions.where.custom": "Personnalisé",
-  "connections.permissions.where.dm_always": "MP : toujours permis",
+  "connections.permissions.where.dm_always": "Les MP sont toujours permis.",
   "connections.permissions.where.places_label": "Aussi permis dans (avec Personnalisé)",
   "connections.permissions.place.dm": "MP",
   "connections.permissions.place.group": "MP de groupe",
@@ -609,6 +609,13 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.permissions.not_admin":
     "Seuls les admins peuvent modifier les permissions des fonctionnalités.",
   "connections.permissions.save_failed": "Impossible d'enregistrer les permissions. Réessayez.",
+  "connections.permissions.show": "Afficher",
+  "connections.permissions.hide": "Masquer",
+  "connections.permissions.customized": "Personnalisé",
+  "connections.permissions.summary_item": "{label} : {value}",
+  "connections.permissions.summary_default": "{value} (par défaut)",
+  "connections.permissions.invalid_hidden_value":
+    "Une valeur de {feature} n'est plus valide. Affichez {feature} pour la corriger.",
   "connections.modal.title": "Connecter un compte",
   "connections.modal.submit": "Terminer",
   "connections.modal.intro":

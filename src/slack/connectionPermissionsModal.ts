@@ -21,14 +21,19 @@ import {
 } from "../connections/permissions.js";
 import type { PermissionChange } from "../connections/permissionStore.js";
 import { t } from "../i18n/t.js";
+import { logger } from "../logger.js";
 import { plainText } from "./blocks.js";
 import type { StringKey } from "../i18n/strings/en.js";
 
 export const CALLBACK_CONNECTION_PERMISSIONS = "connection_permissions_submit";
+export const ACTION_CONNECTION_PERMISSIONS_TOGGLE = "connection_permissions_toggle";
 export const USE_DEFAULT = "__default__";
 export const CUSTOM = "__custom__";
 
 const VALUE_ACTION = "value";
+
+/** Slack's limit on a view's private_metadata length. */
+const METADATA_MAX_LENGTH = 3000;
 
 export interface PermissionRow {
   permission: RegisteredPermission;
@@ -36,6 +41,7 @@ export interface PermissionRow {
 }
 
 export interface FeatureSection {
+  id: string;
   label: string;
   rows: PermissionRow[];
 }
@@ -66,6 +72,10 @@ export function placesBlockId(permissionId: string): string {
   return `permplaces:${permissionId}`;
 }
 
+function featureBlockId(featureId: string): string {
+  return `permfeature:${featureId}`;
+}
+
 function option(value: string, text: string): PlainTextOption {
   return { value, text: plainText(text) };
 }
@@ -87,9 +97,35 @@ function placesText(value: PermissionValue): string {
     .join(", ");
 }
 
-function whereBlocks(row: PermissionRow): KnownBlock[] {
+function roleText(value: PermissionValue): string {
+  const role = ASSIGNABLE_ROLES.find((entry) => entry === value);
+  return role === undefined ? String(value) : t(ROLE_KEYS[role]);
+}
+
+const pendingEntryZod = z.union([
+  z.object({ useDefault: z.literal(true) }),
+  z.object({ value: z.json() }),
+]);
+export type PendingEntry = z.infer<typeof pendingEntryZod>;
+
+/** A row's value as the modal shows it: the pending edit when there is one, else the stored value. */
+function effectiveValue(
+  row: PermissionRow,
+  pending: Record<string, PendingEntry>,
+): PermissionValue | null {
   const { permission } = row;
-  const stored = validStored(permission, row.stored);
+  const entry = pending[permission.id];
+  if (entry !== undefined) {
+    if ("useDefault" in entry) return null;
+    return validStored(permission, entry.value) ?? validStored(permission, row.stored);
+  }
+  return validStored(permission, row.stored);
+}
+
+function whereBlocks(
+  permission: Extract<RegisteredPermission, { type: "conversation" }>,
+  value: PermissionValue | null,
+): KnownBlock[] {
   const useDefault = option(
     USE_DEFAULT,
     t("connections.permissions.use_default", { value: placesText(permission.defaultValue) }),
@@ -99,11 +135,11 @@ function whereBlocks(row: PermissionRow): KnownBlock[] {
     type: "radio_buttons",
     action_id: VALUE_ACTION,
     options: [useDefault, custom],
-    initial_option: stored === null ? useDefault : custom,
+    initial_option: value === null ? useDefault : custom,
   };
   const placeOptions = TICKABLE_PLACES.map((place) => option(place, t(PLACE_KEYS[place])));
   // Unset, the boxes show the default, so choosing Custom starts from it.
-  const ticked = new Set(asPlaces(stored ?? permission.defaultValue));
+  const ticked = new Set(asPlaces(value ?? permission.defaultValue));
   const initial = placeOptions.filter((entry) => entry.value && ticked.has(entry.value));
   const checkboxes: Checkboxes = {
     type: "checkboxes",
@@ -119,24 +155,21 @@ function whereBlocks(row: PermissionRow): KnownBlock[] {
       element: radio,
     },
     {
-      type: "context",
-      elements: [plainText(t("connections.permissions.where.dm_always"))],
-    },
-    {
       type: "input",
       block_id: placesBlockId(permission.id),
       optional: true,
       label: plainText(t("connections.permissions.where.places_label")),
+      hint: plainText(t("connections.permissions.where.dm_always")),
       element: checkboxes,
     },
   ];
 }
 
 function roleInput(
-  row: PermissionRow,
   permission: Extract<RegisteredPermission, { type: "role" }>,
+  value: PermissionValue | null,
 ): InputBlock {
-  const options = ASSIGNABLE_ROLES.map((value) => option(value, t(ROLE_KEYS[value])));
+  const options = ASSIGNABLE_ROLES.map((entry) => option(entry, t(ROLE_KEYS[entry])));
   const defaultLabel =
     options.find((entry) => entry.value === permission.defaultValue)?.text.text ??
     permission.defaultValue;
@@ -144,11 +177,10 @@ function roleInput(
     USE_DEFAULT,
     t("connections.permissions.use_default", { value: defaultLabel }),
   );
-  const stored = validStored(permission, row.stored);
   const initial =
-    stored === null
+    value === null
       ? useDefault
-      : (options.find((entry) => entry.value === String(stored)) ?? useDefault);
+      : (options.find((entry) => entry.value === String(value)) ?? useDefault);
   const element: StaticSelect = {
     type: "static_select",
     action_id: VALUE_ACTION,
@@ -163,18 +195,77 @@ function roleInput(
   };
 }
 
+function rowInputs(row: PermissionRow, value: PermissionValue | null): KnownBlock[] {
+  const { permission } = row;
+  switch (permission.type) {
+    case "conversation":
+      return whereBlocks(permission, value);
+    case "role":
+      return [roleInput(permission, value)];
+  }
+}
+
+function summaryParts(
+  permission: RegisteredPermission,
+): [label: string, text: (value: PermissionValue) => string] {
+  switch (permission.type) {
+    case "conversation":
+      return [t("connections.permissions.where_label"), placesText];
+    case "role":
+      return [t("connections.permissions.min_role_label"), roleText];
+  }
+}
+
+function rowSummary(row: PermissionRow, value: PermissionValue | null): string {
+  const { permission } = row;
+  const [label, text] = summaryParts(permission);
+  const shown =
+    value === null
+      ? t("connections.permissions.summary_default", { value: text(permission.defaultValue) })
+      : text(value);
+  return t("connections.permissions.summary_item", { label, value: shown });
+}
+
+function isCustomized(section: FeatureSection): boolean {
+  return section.rows.some((row) => validStored(row.permission, row.stored) !== null);
+}
+
+/** The first feature with a stored value, which the modal opens on; null when none has one. */
+export function initialOpenFeature(sections: FeatureSection[]): string | null {
+  return sections.find(isCustomized)?.id ?? null;
+}
+
 const openedValueZod = z.json();
 type OpenedValue = z.infer<typeof openedValueZod>;
+
+const pendingZod = z
+  .record(z.string(), z.unknown())
+  .transform((entries) => {
+    const kept: Record<string, PendingEntry> = {};
+    for (const [id, entry] of Object.entries(entries)) {
+      const parsed = pendingEntryZod.safeParse(entry);
+      if (parsed.success) kept[id] = parsed.data;
+    }
+    return kept;
+  })
+  .optional()
+  .catch({});
 
 const permissionsMetadataZod = z.object({
   provider: z.string().min(1),
   opened: z.record(z.string(), openedValueZod),
+  open: z.string().min(1).nullable().optional().catch(null),
+  pending: pendingZod,
 });
 
 export interface PermissionsMetadata {
   provider: string;
   /** Permission id → the stored value the modal was opened with (absent when unset). */
   opened: { [permissionId: string]: OpenedValue };
+  /** The feature whose inputs are shown; null when every feature is collapsed. */
+  open: string | null;
+  /** Permission id → the edit read from a feature's inputs when it was hidden. */
+  pending: Record<string, PendingEntry>;
 }
 
 /** Parses the modal's private_metadata; anything malformed is null. */
@@ -186,7 +277,9 @@ export function readPermissionsMetadata(raw: string): PermissionsMetadata | null
     return null;
   }
   const parsed = permissionsMetadataZod.safeParse(json);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  const { provider, opened, open, pending } = parsed.data;
+  return { provider, opened, open: open ?? null, pending: pending ?? {} };
 }
 
 function openedValues(sections: FeatureSection[]): PermissionsMetadata["opened"] {
@@ -200,10 +293,40 @@ function openedValues(sections: FeatureSection[]): PermissionsMetadata["opened"]
   return opened;
 }
 
+function buildMetadata(
+  providerKey: string,
+  sections: FeatureSection[],
+  state: { open: string | null; pending: Record<string, PendingEntry> },
+): string {
+  const opened = openedValues(sections);
+  const full = JSON.stringify({
+    provider: providerKey,
+    opened,
+    open: state.open,
+    pending: state.pending,
+  });
+  if (full.length <= METADATA_MAX_LENGTH) return full;
+  const openIds = new Set(
+    sections.find((section) => section.id === state.open)?.rows.map((row) => row.permission.id) ??
+      [],
+  );
+  const kept: Record<string, PendingEntry> = {};
+  let dropped = 0;
+  for (const [id, entry] of Object.entries(state.pending)) {
+    if (openIds.has(id)) kept[id] = entry;
+    else dropped += 1;
+  }
+  logger.warn(
+    `[connections] Permissions modal metadata for "${providerKey}" is too long; dropped ${dropped} pending edit(s) of hidden features`,
+  );
+  return JSON.stringify({ provider: providerKey, opened, open: state.open, pending: kept });
+}
+
 export function buildPermissionsModal(
   providerKey: string,
   providerLabel: string,
   sections: FeatureSection[],
+  state: { open: string | null; pending: Record<string, PendingEntry> },
 ): ModalView {
   const blocks: KnownBlock[] = [
     {
@@ -214,23 +337,43 @@ export function buildPermissionsModal(
       },
     },
   ];
-  for (const section of sections) {
-    blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${section.label}*` } });
-    for (const row of section.rows) {
-      switch (row.permission.type) {
-        case "conversation":
-          blocks.push(...whereBlocks(row));
-          break;
-        case "role":
-          blocks.push(roleInput(row, row.permission));
-          break;
+  sections.forEach((section, index) => {
+    if (index > 0) blocks.push({ type: "divider" });
+    const open = section.id === state.open;
+    const marker = isCustomized(section) ? `   _${t("connections.permissions.customized")}_` : "";
+    blocks.push({
+      type: "section",
+      block_id: featureBlockId(section.id),
+      text: { type: "mrkdwn", text: `*${section.label}*${marker}` },
+      accessory: {
+        type: "button",
+        action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+        value: section.id,
+        text: plainText(t(open ? "connections.permissions.hide" : "connections.permissions.show")),
+      },
+    });
+    if (open) {
+      for (const row of section.rows) {
+        blocks.push(...rowInputs(row, effectiveValue(row, state.pending)));
       }
+    } else {
+      blocks.push({
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: section.rows
+              .map((row) => rowSummary(row, effectiveValue(row, state.pending)))
+              .join("  ·  "),
+          },
+        ],
+      });
     }
-  }
+  });
   return {
     type: "modal",
     callback_id: CALLBACK_CONNECTION_PERMISSIONS,
-    private_metadata: JSON.stringify({ provider: providerKey, opened: openedValues(sections) }),
+    private_metadata: buildMetadata(providerKey, sections, state),
     title: plainText(t("connections.permissions.title")),
     submit: plainText(t("connections.permissions.submit")),
     close: plainText(t("connections.permissions.close")),
@@ -240,13 +383,14 @@ export function buildPermissionsModal(
 
 type ViewValues = ViewOutput["state"]["values"];
 
-type Submitted =
-  | { useDefault: true }
-  | { useDefault: false; raw: string | string[]; errorBlockId: string };
+type Submitted = { useDefault: true } | { useDefault: false; raw: string | string[] };
 
-function readSubmitted(values: ViewValues, row: PermissionRow): Submitted {
+/** The row's submitted input; null when its input block isn't in the view (feature hidden). */
+function readSubmitted(values: ViewValues, row: PermissionRow): Submitted | null {
   const { id, type } = row.permission;
-  const selected = values[permissionBlockId(id)]?.[VALUE_ACTION]?.selected_option?.value;
+  const blockId = permissionBlockId(id);
+  if (!Object.hasOwn(values, blockId)) return null;
+  const selected = values[blockId]?.[VALUE_ACTION]?.selected_option?.value;
   if (selected === undefined || selected === USE_DEFAULT) return { useDefault: true };
   switch (type) {
     case "conversation": {
@@ -254,11 +398,36 @@ function readSubmitted(values: ViewValues, row: PermissionRow): Submitted {
       const ticked = (values[placesBlockId(id)]?.[VALUE_ACTION]?.selected_options ?? []).map(
         (entry) => entry.value,
       );
-      return { useDefault: false, raw: ["dm", ...ticked], errorBlockId: placesBlockId(id) };
+      return { useDefault: false, raw: ["dm", ...ticked] };
     }
     case "role":
-      return { useDefault: false, raw: selected, errorBlockId: permissionBlockId(id) };
+      return { useDefault: false, raw: selected };
   }
+}
+
+/** The entries read from the inputs present in `values`, keyed by permission id. */
+export function readFeatureInputs(
+  values: ViewValues,
+  rows: PermissionRow[],
+): Record<string, PendingEntry> {
+  const entries: Record<string, PendingEntry> = {};
+  for (const row of rows) {
+    const submitted = readSubmitted(values, row);
+    if (submitted === null) continue;
+    entries[row.permission.id] = submitted.useDefault
+      ? { useDefault: true }
+      : { value: submitted.raw };
+  }
+  return entries;
+}
+
+/** Pending edits with the shown inputs on top; a permission in neither is absent (unchanged). */
+export function mergeSubmitted(
+  pending: Record<string, PendingEntry>,
+  values: ViewValues,
+  rows: PermissionRow[],
+): Record<string, PendingEntry> {
+  return { ...pending, ...readFeatureInputs(values, rows) };
 }
 
 function sameValue(a: PermissionValue, b: PermissionValue | null): boolean {
@@ -268,26 +437,46 @@ function sameValue(a: PermissionValue, b: PermissionValue | null): boolean {
   return a === b;
 }
 
+function rowErrorBlockId(permission: RegisteredPermission): string {
+  switch (permission.type) {
+    case "conversation":
+      return placesBlockId(permission.id);
+    case "role":
+      return permissionBlockId(permission.id);
+  }
+}
+
 export function parsePermissionsSubmission(
-  values: ViewValues,
-  rows: PermissionRow[],
+  submitted: Record<string, PendingEntry>,
+  sections: FeatureSection[],
+  view: { open: string | null; firstInputBlockId: string | undefined },
 ): { ok: true; changes: PermissionChange[] } | { ok: false; errors: Record<string, string> } {
   const changes: PermissionChange[] = [];
   const errors: Record<string, string> = {};
-  for (const row of rows) {
-    const { id } = row.permission;
-    const submitted = readSubmitted(values, row);
-    if (submitted.useDefault) {
-      if (row.stored !== undefined) changes.push({ id, value: undefined });
-      continue;
-    }
-    const parsed = permissionValueZod(row.permission).safeParse(submitted.raw);
-    if (!parsed.success) {
-      errors[submitted.errorBlockId] = t("connections.permissions.invalid_value");
-      continue;
-    }
-    if (!sameValue(parsed.data, validStored(row.permission, row.stored))) {
-      changes.push({ id, value: parsed.data });
+  for (const section of sections) {
+    for (const row of section.rows) {
+      const { id } = row.permission;
+      const entry = submitted[id];
+      if (entry === undefined) continue;
+      if ("useDefault" in entry) {
+        if (row.stored !== undefined) changes.push({ id, value: undefined });
+        continue;
+      }
+      const parsed = permissionValueZod(row.permission).safeParse(entry.value);
+      if (!parsed.success) {
+        if (section.id === view.open) {
+          errors[rowErrorBlockId(row.permission)] = t("connections.permissions.invalid_value");
+        } else {
+          const key = view.firstInputBlockId ?? permissionBlockId(id);
+          errors[key] ??= t("connections.permissions.invalid_hidden_value", {
+            feature: section.label,
+          });
+        }
+        continue;
+      }
+      if (!sameValue(parsed.data, validStored(row.permission, row.stored))) {
+        changes.push({ id, value: parsed.data });
+      }
     }
   }
   if (Object.keys(errors).length > 0) return { ok: false, errors };

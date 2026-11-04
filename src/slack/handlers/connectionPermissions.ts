@@ -1,10 +1,13 @@
 /**
  * Admin-only Home Tab handlers for connection feature permissions: the Manage permissions
- * button opens the modal, and its submission stores the changed values.
+ * button opens the modal, each feature's Show / Hide button swaps which feature's inputs the
+ * modal shows (carrying edits of hidden features in its metadata), and the submission stores
+ * the changed values.
  */
-import type { App, BlockAction, ViewSubmitAction } from "@slack/bolt";
+import type { App, BlockAction, ViewOutput, ViewSubmitAction } from "@slack/bolt";
 import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
+import { slackErrorCode } from "../../slackErrors.js";
 import { isAdmin } from "../../roles.js";
 import { t } from "../../i18n/t.js";
 import { getProvider, listFeatures } from "../../connections/registry.js";
@@ -12,12 +15,16 @@ import { permissionsForFeature } from "../../connections/permissions.js";
 import { loadPermissionValues, savePermissionChanges } from "../../connections/permissionStore.js";
 import { ACTION_CONNECTIONS_PERMISSIONS } from "../homeTab.js";
 import {
+  ACTION_CONNECTION_PERMISSIONS_TOGGLE,
   CALLBACK_CONNECTION_PERMISSIONS,
   buildPermissionsModal,
+  initialOpenFeature,
+  mergeSubmitted,
   parsePermissionsSubmission,
   readPermissionsMetadata,
   type FeatureSection,
   type PermissionRow,
+  type PermissionsMetadata,
 } from "../connectionPermissionsModal.js";
 import { publishHomeView } from "./homeTab.js";
 
@@ -45,21 +52,48 @@ export const defaultConnectionPermissionsDeps: ConnectionPermissionsDeps = {
 async function buildSections(
   providerKey: string,
   deps: ConnectionPermissionsDeps,
-): Promise<{ sections: FeatureSection[]; rows: PermissionRow[] }> {
+): Promise<FeatureSection[]> {
   const features = deps.listFeatures(providerKey);
   const stored = await deps.loadPermissionValues();
-  const sections: FeatureSection[] = [];
-  const rows: PermissionRow[] = [];
-  for (const feature of features) {
-    const sectionRows: PermissionRow[] = [];
-    for (const permission of deps.permissionsForFeature(feature.id)) {
-      const row: PermissionRow = { permission, stored: stored[permission.id]?.value };
-      sectionRows.push(row);
-      rows.push(row);
-    }
-    sections.push({ label: feature.label, rows: sectionRows });
-  }
-  return { sections, rows };
+  return features.map((feature) => ({
+    id: feature.id,
+    label: feature.label,
+    rows: deps
+      .permissionsForFeature(feature.id)
+      .map((permission): PermissionRow => ({ permission, stored: stored[permission.id]?.value })),
+  }));
+}
+
+/**
+ * The sections with each row's stored value replaced by the one the modal opened with, so an
+ * untouched field never overwrites a concurrent edit.
+ */
+function asOpened(
+  sections: FeatureSection[],
+  opened: PermissionsMetadata["opened"],
+): FeatureSection[] {
+  return sections.map((section) => ({
+    ...section,
+    rows: section.rows.map((row) => ({ ...row, stored: opened[row.permission.id] })),
+  }));
+}
+
+/**
+ * The provider's sections as the admin opened them, and each permission's submitted value:
+ * the shown feature's inputs over the pending edits of hidden features.
+ */
+async function resolveSubmitted(
+  metadata: PermissionsMetadata,
+  values: ViewOutput["state"]["values"],
+  deps: ConnectionPermissionsDeps,
+): Promise<{ sections: FeatureSection[]; submitted: PermissionsMetadata["pending"] }> {
+  const sections = asOpened(await buildSections(metadata.provider, deps), metadata.opened);
+  const submitted = mergeSubmitted(
+    metadata.pending,
+    values,
+    sections.flatMap((section) => section.rows),
+  );
+  return { sections, submitted };
 }
 
 function actionValue(body: BlockAction): string | null {
@@ -85,13 +119,56 @@ export function registerConnectionPermissionHandlers(
       }
       const provider = providerKey ? deps.getProvider(providerKey) : undefined;
       if (!providerKey || !provider) return;
-      const { sections } = await buildSections(providerKey, deps);
+      const sections = await buildSections(providerKey, deps);
       await client.views.open({
         trigger_id: body.trigger_id,
-        view: buildPermissionsModal(providerKey, provider.spec.label, sections),
+        view: buildPermissionsModal(providerKey, provider.spec.label, sections, {
+          open: initialOpenFeature(sections),
+          pending: {},
+        }),
       });
     } catch (error) {
       logger.error(`Error opening the connection permissions modal: ${errorMessage(error)}`);
+    }
+  });
+
+  app.action<BlockAction>(ACTION_CONNECTION_PERMISSIONS_TOGGLE, async ({ ack, body, client }) => {
+    await ack();
+    try {
+      const featureId = actionValue(body);
+      const view = body.view;
+      if (!featureId || !view) return;
+      const metadata = readPermissionsMetadata(view.private_metadata);
+      if (!metadata) {
+        logger.warn("connections: permissions modal toggled with unreadable metadata");
+        return;
+      }
+      const provider = deps.getProvider(metadata.provider);
+      if (!provider) return;
+      const { sections, submitted: pending } = await resolveSubmitted(
+        metadata,
+        view.state.values,
+        deps,
+      );
+      const open = featureId === metadata.open ? null : featureId;
+      await client.views.update({
+        view_id: view.id,
+        hash: view.hash,
+        view: buildPermissionsModal(metadata.provider, provider.spec.label, sections, {
+          open,
+          pending,
+        }),
+      });
+    } catch (error) {
+      if (error instanceof Error && slackErrorCode(error) === "hash_conflict") {
+        logger.debug(
+          "connections: a newer update of the permissions modal won; dropped this toggle",
+        );
+        return;
+      }
+      logger.error(
+        `Error toggling a feature in the connection permissions modal: ${errorMessage(error)}`,
+      );
     }
   });
 
@@ -103,10 +180,16 @@ export function registerConnectionPermissionHandlers(
     };
     // Slack shows a submission error only on a block of the submitted view.
     const errorBlockId = body.view.blocks.find((block) => block.type === "input")?.block_id;
-    const failWith = (message: string) =>
-      errorBlockId
-        ? ackOnce({ response_action: "errors", errors: { [errorBlockId]: message } })
-        : ackOnce();
+    const failWith = async (message: string): Promise<void> => {
+      if (errorBlockId) {
+        await ackOnce({ response_action: "errors", errors: { [errorBlockId]: message } });
+        return;
+      }
+      logger.warn(
+        `connections: permissions modal closed without showing "${message}": it shows no input`,
+      );
+      await ackOnce();
+    };
     try {
       const userId = body.user.id;
       const metadata = readPermissionsMetadata(body.view.private_metadata);
@@ -115,20 +198,29 @@ export function registerConnectionPermissionHandlers(
         await failWith(t("connections.permissions.save_failed"));
         return;
       }
-      const { rows: freshRows } = await buildSections(metadata.provider, deps);
-      // Diff against what the admin saw, so an untouched field never overwrites a concurrent edit.
-      const rows = freshRows.map((row) => ({
-        ...row,
-        stored: metadata.opened[row.permission.id],
-      }));
-
       if (!(await deps.isAdmin(userId))) {
         logger.warn(`connections: ${userId} attempted to save permissions without admin rights`);
         await failWith(t("connections.permissions.not_admin"));
         return;
       }
-      const parsed = parsePermissionsSubmission(body.view.state.values, rows);
+      // Diff against what the admin saw, so an untouched field never overwrites a concurrent edit.
+      const { sections, submitted } = await resolveSubmitted(
+        metadata,
+        body.view.state.values,
+        deps,
+      );
+      const parsed = parsePermissionsSubmission(submitted, sections, {
+        open: metadata.open,
+        firstInputBlockId: errorBlockId,
+      });
       if (!parsed.ok) {
+        if (errorBlockId === undefined) {
+          logger.warn(
+            "connections: a hidden feature's permission value is invalid and the modal shows no input to report it on",
+          );
+          await ackOnce();
+          return;
+        }
         await ackOnce({ response_action: "errors", errors: parsed.errors });
         return;
       }

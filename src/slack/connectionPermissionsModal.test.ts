@@ -1,15 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ViewOutput, ViewStateValue } from "@slack/bolt";
-import type { AnyBlock, ContextBlock, InputBlock, Option, PlainTextOption } from "@slack/types";
+import type {
+  AnyBlock,
+  ContextBlock,
+  InputBlock,
+  Option,
+  PlainTextOption,
+  SectionBlock,
+} from "@slack/types";
 import type { RegisteredPermission } from "../connections/permissions.js";
 import { t } from "../i18n/t.js";
+import { logger } from "../logger.js";
 import {
+  ACTION_CONNECTION_PERMISSIONS_TOGGLE,
   CALLBACK_CONNECTION_PERMISSIONS,
   CUSTOM,
   USE_DEFAULT,
   buildPermissionsModal,
+  initialOpenFeature,
+  mergeSubmitted,
   parsePermissionsSubmission,
+  readFeatureInputs,
   readPermissionsMetadata,
+  type FeatureSection,
+  type PendingEntry,
   type PermissionRow,
 } from "./connectionPermissionsModal.js";
 
@@ -30,9 +44,9 @@ function where(overrides: Partial<WherePermission> = {}): WherePermission {
   };
 }
 
-function role(): RegisteredPermission {
+function role(id = ROLE_ID): RegisteredPermission {
   return {
-    id: ROLE_ID,
+    id,
     label: "Minimum role",
     type: "role",
     defaultValue: "member",
@@ -43,8 +57,32 @@ function row(permission: RegisteredPermission, stored?: unknown) {
   return { permission, stored } satisfies PermissionRow;
 }
 
+const FEATURE_ID = "google:calendar-edit";
+const OTHER_ID = "google:mail-send";
+const OTHER_ROLE_ID = "google:mail-send/minRole";
+
+function section(rows: PermissionRow[], id = FEATURE_ID, label = "Calendar"): FeatureSection {
+  return { id, label, rows };
+}
+
 function modalBlocks(rows: PermissionRow[]): AnyBlock[] {
-  return buildPermissionsModal("google", "Google", [{ label: "Calendar", rows }]).blocks;
+  return buildPermissionsModal("google", "Google", [section(rows)], {
+    open: FEATURE_ID,
+    pending: {},
+  }).blocks;
+}
+
+function submit(
+  values: Values,
+  sections: FeatureSection[],
+  open: string | null = FEATURE_ID,
+  pending: Record<string, PendingEntry> = {},
+) {
+  const rows = sections.flatMap((entry) => entry.rows);
+  return parsePermissionsSubmission(mergeSubmitted(pending, values, rows), sections, {
+    open,
+    firstInputBlockId: undefined,
+  });
 }
 
 function inputs(rows: PermissionRow[]): InputBlock[] {
@@ -102,14 +140,20 @@ function roleValues(value: string): Values {
 
 describe("buildPermissionsModal", () => {
   it("builds the modal frame with the provider key and opened values as metadata", () => {
-    const view = buildPermissionsModal("google", "Google", [
-      { label: "Calendar", rows: [row(where()), row(role(), "dev")] },
-    ]);
+    const pending: Record<string, PendingEntry> = { [WHERE_ID]: { value: ["dm"] } };
+    const view = buildPermissionsModal(
+      "google",
+      "Google",
+      [section([row(where()), row(role(), "dev")])],
+      { open: FEATURE_ID, pending },
+    );
 
     expect(view.callback_id).toBe(CALLBACK_CONNECTION_PERMISSIONS);
     expect(readPermissionsMetadata(view.private_metadata ?? "")).toEqual({
       provider: "google",
       opened: { [ROLE_ID]: "dev" },
+      open: FEATURE_ID,
+      pending,
     });
     expect(view.title.text).toBe(t("connections.permissions.title"));
     expect(view.blocks[0]).toEqual({
@@ -118,15 +162,24 @@ describe("buildPermissionsModal", () => {
     });
     expect(view.blocks[1]).toEqual({
       type: "section",
-      text: { type: "mrkdwn", text: "*Calendar*" },
+      block_id: `permfeature:${FEATURE_ID}`,
+      text: {
+        type: "mrkdwn",
+        text: `*Calendar*   _${t("connections.permissions.customized")}_`,
+      },
+      accessory: {
+        type: "button",
+        action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+        value: FEATURE_ID,
+        text: { type: "plain_text", text: t("connections.permissions.hide") },
+      },
     });
   });
 
-  it("renders Where as a radio, the DMs line, and checkboxes for the other places", () => {
+  it("renders Where as a radio and checkboxes for the other places, with the DMs hint", () => {
     const blocks = modalBlocks([row(where())]);
     const radio = asInput(blocks[2]);
-    const context = blocks[3];
-    const places = asInput(blocks[4]);
+    const places = asInput(blocks[3]);
 
     expect(radio).toMatchObject({
       type: "input",
@@ -146,13 +199,12 @@ describe("buildPermissionsModal", () => {
       ),
       option(CUSTOM, t("connections.permissions.where.custom")),
     ]);
-    expect((context as ContextBlock).elements).toEqual([
-      { type: "plain_text", text: t("connections.permissions.where.dm_always") },
-    ]);
+    expect(blocks.some((block) => block.type === "context")).toBe(false);
     expect(places).toMatchObject({
       type: "input",
       block_id: `permplaces:${WHERE_ID}`,
       optional: true,
+      hint: { type: "plain_text", text: t("connections.permissions.where.dm_always") },
     });
     expect(places.element.type === "checkboxes" && places.element.options).toEqual([
       option("group", t("connections.permissions.place.group")),
@@ -217,17 +269,70 @@ describe("readPermissionsMetadata", () => {
     expect(readPermissionsMetadata(JSON.stringify({ provider: "", opened: {} }))).toBeNull();
     expect(readPermissionsMetadata(JSON.stringify({ provider: "google" }))).toBeNull();
   });
+
+  it("reads metadata without open or pending as nothing open and nothing pending", () => {
+    expect(readPermissionsMetadata(JSON.stringify({ provider: "google", opened: {} }))).toEqual({
+      provider: "google",
+      opened: {},
+      open: null,
+      pending: {},
+    });
+  });
+
+  it("keeps the valid pending entries and drops the malformed ones", () => {
+    const raw = JSON.stringify({
+      provider: "google",
+      opened: {},
+      open: FEATURE_ID,
+      pending: { [WHERE_ID]: { value: ["dm"] }, [ROLE_ID]: { useDefault: false } },
+    });
+
+    expect(readPermissionsMetadata(raw)?.pending).toEqual({ [WHERE_ID]: { value: ["dm"] } });
+  });
+
+  it("reads a non-object pending as empty and a bad open as null", () => {
+    const raw = JSON.stringify({ provider: "google", opened: {}, open: 3, pending: "x" });
+
+    expect(readPermissionsMetadata(raw)).toMatchObject({ open: null, pending: {} });
+  });
+});
+
+describe("readFeatureInputs and mergeSubmitted", () => {
+  const rows = [row(where()), row(role())];
+
+  it("reads only the rows whose input block is in the view", () => {
+    expect(readFeatureInputs(roleValues("admin"), rows)).toEqual({ [ROLE_ID]: { value: "admin" } });
+    expect(readFeatureInputs(whereValues(USE_DEFAULT), rows)).toEqual({
+      [WHERE_ID]: { useDefault: true },
+    });
+  });
+
+  it("lets the shown inputs win over pending and keeps pending for absent inputs", () => {
+    const pending: Record<string, PendingEntry> = {
+      [ROLE_ID]: { value: "dev" },
+      [WHERE_ID]: { value: ["dm"] },
+    };
+
+    expect(mergeSubmitted(pending, roleValues("admin"), rows)).toEqual({
+      [ROLE_ID]: { value: "admin" },
+      [WHERE_ID]: { value: ["dm"] },
+    });
+  });
+
+  it("leaves out a permission in neither the inputs nor pending", () => {
+    expect(mergeSubmitted({}, roleValues("admin"), rows)).not.toHaveProperty(WHERE_ID);
+  });
 });
 
 describe("parsePermissionsSubmission", () => {
   it("stores the ticked places with DMs on Custom", () => {
     expect(
-      parsePermissionsSubmission(whereValues(CUSTOM, ["scheduled", "channel"]), [row(where())]),
+      submit(whereValues(CUSTOM, ["scheduled", "channel"]), [section([row(where())])]),
     ).toEqual({ ok: true, changes: [{ id: WHERE_ID, value: ["dm", "channel", "scheduled"] }] });
   });
 
   it("stores DMs only on Custom with no box ticked", () => {
-    expect(parsePermissionsSubmission(whereValues(CUSTOM), [row(where())])).toEqual({
+    expect(submit(whereValues(CUSTOM), [section([row(where())])])).toEqual({
       ok: true,
       changes: [{ id: WHERE_ID, value: ["dm"] }],
     });
@@ -235,12 +340,12 @@ describe("parsePermissionsSubmission", () => {
 
   it("ignores the boxes on Use default and removes the stored value", () => {
     expect(
-      parsePermissionsSubmission(whereValues(USE_DEFAULT, ["scheduled"]), [row(where(), ["dm"])]),
+      submit(whereValues(USE_DEFAULT, ["scheduled"]), [section([row(where(), ["dm"])])]),
     ).toEqual({ ok: true, changes: [{ id: WHERE_ID, value: undefined }] });
   });
 
   it("changes nothing on Use default without a stored value", () => {
-    expect(parsePermissionsSubmission(whereValues(USE_DEFAULT), [row(where())])).toEqual({
+    expect(submit(whereValues(USE_DEFAULT), [section([row(where())])])).toEqual({
       ok: true,
       changes: [],
     });
@@ -248,36 +353,33 @@ describe("parsePermissionsSubmission", () => {
 
   it("changes nothing for unchanged places, in any stored order", () => {
     expect(
-      parsePermissionsSubmission(whereValues(CUSTOM, ["channel"]), [
-        row(where(), ["channel", "dm"]),
-      ]),
+      submit(whereValues(CUSTOM, ["channel"]), [section([row(where(), ["channel", "dm"])])]),
     ).toEqual({ ok: true, changes: [] });
   });
 
   it("replaces an old string Where value", () => {
-    expect(
-      parsePermissionsSubmission(whereValues(CUSTOM, ["group"]), [row(where(), "private")]),
-    ).toEqual({ ok: true, changes: [{ id: WHERE_ID, value: ["dm", "group"] }] });
+    expect(submit(whereValues(CUSTOM, ["group"]), [section([row(where(), "private")])])).toEqual({
+      ok: true,
+      changes: [{ id: WHERE_ID, value: ["dm", "group"] }],
+    });
   });
 
   it("refuses an unknown place on the checkboxes", () => {
-    expect(parsePermissionsSubmission(whereValues(CUSTOM, ["everywhere"]), [row(where())])).toEqual(
-      {
-        ok: false,
-        errors: { [`permplaces:${WHERE_ID}`]: t("connections.permissions.invalid_value") },
-      },
-    );
+    expect(submit(whereValues(CUSTOM, ["everywhere"]), [section([row(where())])])).toEqual({
+      ok: false,
+      errors: { [`permplaces:${WHERE_ID}`]: t("connections.permissions.invalid_value") },
+    });
   });
 
   it("stores a chosen Minimum role", () => {
-    expect(parsePermissionsSubmission(roleValues("admin"), [row(role())])).toEqual({
+    expect(submit(roleValues("admin"), [section([row(role())])])).toEqual({
       ok: true,
       changes: [{ id: ROLE_ID, value: "admin" }],
     });
   });
 
   it("removes a stored Minimum role on Use default", () => {
-    expect(parsePermissionsSubmission(roleValues(USE_DEFAULT), [row(role(), "dev")])).toEqual({
+    expect(submit(roleValues(USE_DEFAULT), [section([row(role(), "dev")])])).toEqual({
       ok: true,
       changes: [{ id: ROLE_ID, value: undefined }],
     });
@@ -286,9 +388,245 @@ describe("parsePermissionsSubmission", () => {
   it("refuses an invalid Minimum role and stores nothing from the submission", () => {
     const values = { ...whereValues(CUSTOM, ["group"]), ...roleValues("system") };
 
-    expect(parsePermissionsSubmission(values, [row(where()), row(role())])).toEqual({
+    expect(submit(values, [section([row(where()), row(role())])])).toEqual({
       ok: false,
       errors: { [`perm:${ROLE_ID}`]: t("connections.permissions.invalid_value") },
     });
+  });
+
+  it("saves a pending value of a hidden feature", () => {
+    const sections = [section([row(where())]), section([row(role(OTHER_ROLE_ID))], OTHER_ID)];
+
+    expect(
+      submit(whereValues(USE_DEFAULT), sections, FEATURE_ID, {
+        [OTHER_ROLE_ID]: { value: "admin" },
+      }),
+    ).toEqual({ ok: true, changes: [{ id: OTHER_ROLE_ID, value: "admin" }] });
+  });
+
+  it("changes nothing for a feature with no entry, even with a stored value", () => {
+    const sections = [
+      section([row(where())]),
+      section([row(role(OTHER_ROLE_ID), "dev")], OTHER_ID, "Mail"),
+    ];
+
+    expect(submit(whereValues(USE_DEFAULT), sections)).toEqual({ ok: true, changes: [] });
+  });
+
+  it("reports an invalid pending value of a hidden feature on the first input", () => {
+    const sections = [
+      section([row(where())]),
+      section([row(role(OTHER_ROLE_ID))], OTHER_ID, "Mail"),
+    ];
+    const submitted = mergeSubmitted(
+      { [OTHER_ROLE_ID]: { value: "system" } },
+      whereValues(USE_DEFAULT),
+      sections.flatMap((entry) => entry.rows),
+    );
+
+    expect(
+      parsePermissionsSubmission(submitted, sections, {
+        open: FEATURE_ID,
+        firstInputBlockId: `perm:${WHERE_ID}`,
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`perm:${WHERE_ID}`]: t("connections.permissions.invalid_hidden_value", {
+          feature: "Mail",
+        }),
+      },
+    });
+  });
+
+  it("reports an invalid shown value on its own block", () => {
+    const sections = [section([row(where())])];
+    const submitted = mergeSubmitted({}, whereValues(CUSTOM, ["everywhere"]), sections[0]!.rows);
+
+    expect(
+      parsePermissionsSubmission(submitted, sections, {
+        open: FEATURE_ID,
+        firstInputBlockId: `perm:${WHERE_ID}`,
+      }),
+    ).toEqual({
+      ok: false,
+      errors: { [`permplaces:${WHERE_ID}`]: t("connections.permissions.invalid_value") },
+    });
+  });
+});
+
+describe("buildPermissionsModal layout", () => {
+  function build(
+    sections: FeatureSection[],
+    open: string | null,
+    pending: Record<string, PendingEntry> = {},
+  ) {
+    return buildPermissionsModal("google", "Google", sections, { open, pending });
+  }
+
+  function header(blocks: AnyBlock[], featureId: string): SectionBlock {
+    const block = blocks.find(
+      (entry): entry is SectionBlock =>
+        entry.type === "section" && entry.block_id === `permfeature:${featureId}`,
+    );
+    if (!block) throw new Error(`expected the header of ${featureId}`);
+    return block;
+  }
+
+  function headerText(blocks: AnyBlock[], featureId: string): string {
+    return header(blocks, featureId).text?.text ?? "";
+  }
+
+  function summaries(blocks: AnyBlock[]): string[] {
+    return blocks
+      .filter((block): block is ContextBlock => block.type === "context")
+      .flatMap((block) => block.elements)
+      .map((element) => ("text" in element ? element.text : ""));
+  }
+
+  function twoSections(stored?: unknown): FeatureSection[] {
+    return [section([row(where())]), section([row(role(OTHER_ROLE_ID), stored)], OTHER_ID, "Mail")];
+  }
+
+  it("separates the features with dividers", () => {
+    const sections = [...twoSections(), section([row(role("x/minRole"))], "x", "Third")];
+    const { blocks } = build(sections, null);
+
+    expect(blocks.filter((block) => block.type === "divider")).toHaveLength(2);
+  });
+
+  it("gives each header a Show or Hide toggle carrying the feature id", () => {
+    const { blocks } = build(twoSections(), FEATURE_ID);
+
+    expect(header(blocks, FEATURE_ID).accessory).toEqual({
+      type: "button",
+      action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+      value: FEATURE_ID,
+      text: { type: "plain_text", text: t("connections.permissions.hide") },
+    });
+    expect(header(blocks, OTHER_ID).accessory).toEqual({
+      type: "button",
+      action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+      value: OTHER_ID,
+      text: { type: "plain_text", text: t("connections.permissions.show") },
+    });
+  });
+
+  it("renders a hidden feature as a summary with no inputs", () => {
+    const { blocks } = build(twoSections(), FEATURE_ID);
+    const inputIds = blocks.filter(isInput).map((block) => block.block_id);
+
+    expect(inputIds).toEqual([`perm:${WHERE_ID}`, `permplaces:${WHERE_ID}`]);
+    expect(summaries(blocks)).toEqual([
+      t("connections.permissions.summary_item", {
+        label: t("connections.permissions.min_role_label"),
+        value: t("connections.permissions.summary_default", {
+          value: t("connections.permissions.role.member"),
+        }),
+      }),
+    ]);
+  });
+
+  it("joins a hidden feature's rows and shows a pending value in its summary", () => {
+    const sections = [section([row(where()), row(role())])];
+    const { blocks } = build(sections, null, { [WHERE_ID]: { value: ["dm", "channel"] } });
+
+    expect(summaries(blocks)).toEqual([
+      [
+        t("connections.permissions.summary_item", {
+          label: t("connections.permissions.where_label"),
+          value: [
+            t("connections.permissions.place.dm"),
+            t("connections.permissions.place.channel"),
+          ].join(", "),
+        }),
+        t("connections.permissions.summary_item", {
+          label: t("connections.permissions.min_role_label"),
+          value: t("connections.permissions.summary_default", {
+            value: t("connections.permissions.role.member"),
+          }),
+        }),
+      ].join("  ·  "),
+    ]);
+  });
+
+  it("marks a feature with a stored value as customized, shown or hidden", () => {
+    const marker = t("connections.permissions.customized");
+    const sections = [section([row(where(), ["dm"])]), ...twoSections("dev").slice(1)];
+    const { blocks } = build(sections, FEATURE_ID);
+
+    expect(headerText(blocks, FEATURE_ID)).toContain(marker);
+    expect(headerText(blocks, OTHER_ID)).toContain(marker);
+  });
+
+  it("does not mark a feature with only a pending value as customized", () => {
+    const { blocks } = build(twoSections(), FEATURE_ID, { [OTHER_ROLE_ID]: { value: "admin" } });
+
+    expect(headerText(blocks, OTHER_ID)).toBe("*Mail*");
+  });
+
+  it("presets the shown inputs from the pending value over the stored one", () => {
+    const sections = [section([row(role(), "dev")])];
+    const { blocks } = build(sections, FEATURE_ID, { [ROLE_ID]: { value: "admin" } });
+
+    expect(selectOption(blocks.filter(isInput)[0])?.value).toBe("admin");
+  });
+
+  it("presets the shown inputs from the stored value when the pending entry is invalid", () => {
+    const sections = [section([row(role(), "dev")])];
+    const { blocks } = build(sections, FEATURE_ID, { [ROLE_ID]: { value: "not-a-role" } });
+
+    expect(selectOption(blocks.filter(isInput)[0])?.value).toBe("dev");
+  });
+
+  it("shows the default Where value in a hidden feature's summary", () => {
+    const { blocks } = build([section([row(where())])], null);
+
+    expect(summaries(blocks)).toEqual([
+      t("connections.permissions.summary_item", {
+        label: t("connections.permissions.where_label"),
+        value: t("connections.permissions.summary_default", {
+          value: [
+            t("connections.permissions.place.dm"),
+            t("connections.permissions.place.group"),
+            t("connections.permissions.place.channel"),
+          ].join(", "),
+        }),
+      }),
+    ]);
+  });
+
+  it("caps the metadata by dropping the hidden features' pending edits", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => false);
+    const pending: Record<string, PendingEntry> = { [WHERE_ID]: { value: ["dm", "group"] } };
+    for (let index = 0; index < 100; index += 1) {
+      pending[`google:mail-send/permission-${index}`] = { value: ["dm", "group", "channel"] };
+    }
+    const view = build(twoSections(), FEATURE_ID, pending);
+    const raw = view.private_metadata ?? "";
+
+    expect(raw.length).toBeLessThanOrEqual(3000);
+    expect(readPermissionsMetadata(raw)?.pending).toEqual({
+      [WHERE_ID]: { value: ["dm", "group"] },
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("initialOpenFeature", () => {
+  it("opens the first feature with a stored value", () => {
+    const sections = [
+      section([row(where())]),
+      section([row(role(OTHER_ROLE_ID), "dev")], OTHER_ID),
+      section([row(role("x/minRole"), "admin")], "x"),
+    ];
+
+    expect(initialOpenFeature(sections)).toBe(OTHER_ID);
+  });
+
+  it("opens nothing when no feature has a stored value", () => {
+    expect(
+      initialOpenFeature([section([row(where())]), section([row(role("x"), "system")], "y")]),
+    ).toBeNull();
   });
 });

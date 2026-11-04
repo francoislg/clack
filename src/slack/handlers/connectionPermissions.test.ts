@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { AnyBlock, InputBlock, SectionBlock } from "@slack/types";
+import type { ViewOutput } from "@slack/bolt";
+import type { AnyBlock, InputBlock, ModalView, SectionBlock } from "@slack/types";
 import type { RegisteredFeature, RegisteredProvider } from "../../connections/registry.js";
 import type { RegisteredPermission } from "../../connections/permissions.js";
 import type { getProvider, listFeatures } from "../../connections/registry.js";
@@ -18,10 +19,15 @@ import {
   type MockSlackApp,
 } from "../testBoltApp.js";
 import { ACTION_CONNECTIONS_PERMISSIONS } from "../homeTab.js";
+import { slackError } from "../testCanvasApi.js";
 import {
+  ACTION_CONNECTION_PERMISSIONS_TOGGLE,
   CALLBACK_CONNECTION_PERMISSIONS,
   CUSTOM,
   USE_DEFAULT,
+  buildPermissionsModal,
+  type FeatureSection,
+  type PendingEntry,
 } from "../connectionPermissionsModal.js";
 import {
   registerConnectionPermissionHandlers,
@@ -109,6 +115,66 @@ function viewHandler(id: string = CALLBACK_CONNECTION_PERMISSIONS) {
 
 const OPENED_EMPTY = JSON.stringify({ provider: "google", opened: {} });
 
+/** The sections the handler builds from `features`, with `stored` as each row's stored value. */
+function sectionsWith(stored: Record<string, unknown> = {}): FeatureSection[] {
+  return features.map((feature) => ({
+    id: feature.id,
+    label: feature.label,
+    rows: [wherePermission(feature), minRolePermission(feature)].map((permission) => ({
+      permission,
+      stored: stored[permission.id],
+    })),
+  }));
+}
+
+interface ModalState {
+  open: string | null;
+  pending?: Record<string, PendingEntry>;
+  stored?: Record<string, unknown>;
+  values?: ViewOutput["state"]["values"];
+}
+
+/** A view as Slack returns it for the modal `buildPermissionsModal` renders for `state`. */
+function modalView({ open, pending = {}, stored = {}, values = {} }: ModalState): ViewOutput {
+  const modal = buildPermissionsModal("google", "Google", sectionsWith(stored), { open, pending });
+  return createViewSubmitArgs({
+    callbackId: CALLBACK_CONNECTION_PERMISSIONS,
+    privateMetadata: modal.private_metadata,
+    blocks: modal.blocks,
+    values,
+    userId: "U_ADMIN",
+  }).view;
+}
+
+function inputBlockIds(view: ModalView | ViewOutput): (string | undefined)[] {
+  return view.blocks.flatMap((block) => (block.type === "input" ? [block.block_id] : []));
+}
+
+function isSectionBlock(block: AnyBlock): block is SectionBlock {
+  return block.type === "section";
+}
+
+/** Feature id → the text of its Show / Hide button. */
+function toggleButtons(view: ModalView): Record<string, string> {
+  return Object.fromEntries(
+    view.blocks.flatMap((block): [string, string][] => {
+      if (!isSectionBlock(block) || block.accessory?.type !== "button") return [];
+      return [[block.accessory.value ?? "", block.accessory.text.text]];
+    }),
+  );
+}
+
+function rolePick(role: string) {
+  return { value: { type: "static_select", selected_option: plainOption(role) } };
+}
+
+function wherePick(where: string, ticked: string[] = []) {
+  return {
+    radio: { value: { type: "radio_buttons", selected_option: plainOption(where) } },
+    places: { value: { type: "checkboxes", selected_options: ticked.map(plainOption) } },
+  };
+}
+
 const SUBMITTED_BLOCKS = [
   "perm:google:calendar/where",
   "perm:google:calendar/minRole",
@@ -133,12 +199,19 @@ interface Submission {
   ticked?: string[];
   role?: string;
   blocks?: typeof SUBMITTED_BLOCKS;
+  privateMetadata?: string;
 }
 
-function submitArgs({ where, ticked = [], role, blocks = SUBMITTED_BLOCKS }: Submission) {
+function submitArgs({
+  where,
+  ticked = [],
+  role,
+  blocks = SUBMITTED_BLOCKS,
+  privateMetadata = OPENED_EMPTY,
+}: Submission) {
   return createViewSubmitArgs({
     callbackId: CALLBACK_CONNECTION_PERMISSIONS,
-    privateMetadata: OPENED_EMPTY,
+    privateMetadata,
     userId: "U_ADMIN",
     blocks,
     values: {
@@ -203,7 +276,7 @@ describe("Manage permissions button", () => {
     expect(args.client.views.open).not.toHaveBeenCalled();
   });
 
-  it("opens the modal with a section per feature for an admin", async () => {
+  it("opens the modal with a collapsed section per feature when none is customized", async () => {
     const args = createBlockActionArgs({ value: "google", triggerId: "trig-7" });
 
     await actionHandler()(args);
@@ -212,23 +285,43 @@ describe("Manage permissions button", () => {
     expect(call).toMatchObject({ trigger_id: "trig-7" });
     const view = call?.view;
     if (view?.type !== "modal") throw new Error("no modal opened");
-    expect(view.private_metadata).toBe(OPENED_EMPTY);
-    const blockIds = view.blocks.flatMap((block) =>
-      block.type === "input" ? [block.block_id] : [],
-    );
-    expect(blockIds).toEqual([
-      "perm:google:calendar/where",
-      "permplaces:google:calendar/where",
-      "perm:google:calendar/minRole",
-      "perm:google:calendar-edit/where",
-      "permplaces:google:calendar-edit/where",
-      "perm:google:calendar-edit/minRole",
-    ]);
+    expect(JSON.parse(view.private_metadata ?? "")).toEqual({
+      provider: "google",
+      opened: {},
+      open: null,
+      pending: {},
+    });
+    expect(inputBlockIds(view)).toEqual([]);
+    expect(toggleButtons(view)).toEqual({
+      "google:calendar": t("connections.permissions.show"),
+      "google:calendar-edit": t("connections.permissions.show"),
+    });
     const sectionTexts = view.blocks
       .filter((block): block is SectionBlock => block.type === "section")
       .flatMap((block) => (block.text ? [block.text.text] : []));
     expect(sectionTexts).toContain("*Calendar*");
     expect(sectionTexts).toContain("*Calendar edit*");
+  });
+
+  it("opens on the one customized feature, showing its inputs and the others' Show buttons", async () => {
+    deps.loadPermissionValues.mockResolvedValue({
+      "google:calendar-edit/minRole": { value: "admin" },
+    });
+    const args = createBlockActionArgs({ value: "google" });
+
+    await actionHandler()(args);
+
+    const view = args.client.views.open.mock.calls[0]?.[0]?.view;
+    if (view?.type !== "modal") throw new Error("no modal opened");
+    expect(inputBlockIds(view)).toEqual([
+      "perm:google:calendar-edit/where",
+      "permplaces:google:calendar-edit/where",
+      "perm:google:calendar-edit/minRole",
+    ]);
+    expect(toggleButtons(view)).toEqual({
+      "google:calendar": t("connections.permissions.show"),
+      "google:calendar-edit": t("connections.permissions.hide"),
+    });
   });
 
   it("presets each permission from its stored value, or Use default from its default", async () => {
@@ -260,9 +353,6 @@ describe("Manage permissions button", () => {
       "perm:google:calendar/where": CUSTOM,
       "permplaces:google:calendar/where": ["scheduled"],
       "perm:google:calendar/minRole": USE_DEFAULT,
-      "perm:google:calendar-edit/where": USE_DEFAULT,
-      "permplaces:google:calendar-edit/where": [],
-      "perm:google:calendar-edit/minRole": "admin",
     });
     expect(JSON.parse(view.private_metadata ?? "")).toEqual({
       provider: "google",
@@ -270,7 +360,132 @@ describe("Manage permissions button", () => {
         "google:calendar/where": ["dm", "scheduled"],
         "google:calendar-edit/minRole": "admin",
       },
+      open: "google:calendar",
+      pending: {},
     });
+  });
+});
+
+describe("Show / Hide toggle", () => {
+  function toggleArgs(featureId: string, view: ViewOutput) {
+    return createBlockActionArgs({
+      value: featureId,
+      actionId: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+      userId: "U_ADMIN",
+      view,
+    });
+  }
+
+  function updatedView(args: ReturnType<typeof toggleArgs>): ModalView {
+    const view = args.client.views.update.mock.calls[0]?.[0]?.view;
+    if (view?.type !== "modal") throw new Error("no modal update");
+    return view;
+  }
+
+  it("shows a hidden feature and carries the open feature's inputs as pending edits", async () => {
+    const calendarWhere = wherePick(USE_DEFAULT);
+    const view = modalView({
+      open: "google:calendar",
+      values: {
+        "perm:google:calendar/where": calendarWhere.radio,
+        "permplaces:google:calendar/where": calendarWhere.places,
+        "perm:google:calendar/minRole": rolePick("admin"),
+      },
+    });
+    const args = toggleArgs("google:calendar-edit", view);
+    args.client.views.update.mockResolvedValue({ ok: true });
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(args.ack).toHaveBeenCalled();
+    expect(args.client.views.update).toHaveBeenCalledWith(
+      expect.objectContaining({ view_id: "V_TEST", hash: "test-hash" }),
+    );
+    const next = updatedView(args);
+    expect(inputBlockIds(next)).toEqual([
+      "perm:google:calendar-edit/where",
+      "permplaces:google:calendar-edit/where",
+      "perm:google:calendar-edit/minRole",
+    ]);
+    expect(JSON.parse(next.private_metadata ?? "")).toEqual({
+      provider: "google",
+      opened: {},
+      open: "google:calendar-edit",
+      pending: {
+        "google:calendar/where": { useDefault: true },
+        "google:calendar/minRole": { value: "admin" },
+      },
+    });
+  });
+
+  it("closes the open feature when its own button is clicked", async () => {
+    const args = toggleArgs("google:calendar", modalView({ open: "google:calendar" }));
+    args.client.views.update.mockResolvedValue({ ok: true });
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    const next = updatedView(args);
+    expect(inputBlockIds(next)).toEqual([]);
+    expect(JSON.parse(next.private_metadata ?? "")).toMatchObject({ open: null });
+  });
+
+  it("logs a hash conflict at debug level, not as an error", async () => {
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+    const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const args = toggleArgs("google:calendar-edit", modalView({ open: null }));
+    args.client.views.update.mockRejectedValue(slackError("hash_conflict"));
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(debug).toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("logs any other update failure as an error", async () => {
+    const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const args = toggleArgs("google:calendar-edit", modalView({ open: null }));
+    args.client.views.update.mockRejectedValue(new Error("boom"));
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(error).toHaveBeenCalledWith(
+      "Error toggling a feature in the connection permissions modal: boom",
+    );
+  });
+
+  it("updates nothing when the view's metadata is unreadable", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const view = createViewSubmitArgs({ privateMetadata: "not json" }).view;
+    const args = toggleArgs("google:calendar", view);
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(args.ack).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    expect(args.client.views.update).not.toHaveBeenCalled();
+  });
+
+  it("updates nothing when the provider is no longer registered", async () => {
+    deps.getProvider.mockReturnValue(undefined);
+    const args = toggleArgs("google:calendar", modalView({ open: null }));
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(args.ack).toHaveBeenCalled();
+    expect(args.client.views.update).not.toHaveBeenCalled();
+  });
+
+  it("updates nothing when the click carries no view", async () => {
+    const args = createBlockActionArgs({
+      value: "google:calendar",
+      actionId: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+      userId: "U_ADMIN",
+    });
+
+    await actionHandler(ACTION_CONNECTION_PERMISSIONS_TOGGLE)(args);
+
+    expect(args.ack).toHaveBeenCalled();
+    expect(args.client.views.update).not.toHaveBeenCalled();
   });
 });
 
@@ -289,7 +504,16 @@ describe("permissions modal submission", () => {
   });
 
   it("refuses an invalid Minimum role and stores nothing from the submission", async () => {
-    const args = submitArgs({ where: CUSTOM, ticked: ["channel"], role: "system" });
+    const args = submitArgs({
+      where: CUSTOM,
+      ticked: ["channel"],
+      role: "system",
+      privateMetadata: JSON.stringify({
+        provider: "google",
+        opened: {},
+        open: "google:calendar-edit",
+      }),
+    });
 
     await viewHandler()(args);
 
@@ -476,5 +700,88 @@ describe("permissions modal submission", () => {
       "U_ADMIN",
     );
     expect(args.ack).toHaveBeenCalledWith();
+  });
+
+  it("saves pending edits of a hidden feature along with the open feature's inputs", async () => {
+    const editWhere = wherePick(CUSTOM, ["channel"]);
+    const view = modalView({
+      open: "google:calendar-edit",
+      pending: { "google:calendar/minRole": { value: "dev" } },
+      values: {
+        "perm:google:calendar-edit/where": editWhere.radio,
+        "permplaces:google:calendar-edit/where": editWhere.places,
+        "perm:google:calendar-edit/minRole": rolePick(USE_DEFAULT),
+      },
+    });
+    const args = createViewSubmitArgs({
+      callbackId: CALLBACK_CONNECTION_PERMISSIONS,
+      privateMetadata: view.private_metadata,
+      blocks: view.blocks,
+      values: view.state.values,
+      userId: "U_ADMIN",
+    });
+
+    await viewHandler()(args);
+
+    expect(deps.savePermissionChanges).toHaveBeenCalledWith(
+      [
+        { id: "google:calendar/minRole", value: "dev" },
+        { id: "google:calendar-edit/where", value: ["dm", "channel"] },
+      ],
+      "U_ADMIN",
+    );
+  });
+
+  it("leaves a never-shown feature's stored value unchanged", async () => {
+    const stored = { "google:calendar-edit/minRole": "admin" };
+    deps.loadPermissionValues.mockResolvedValue({
+      "google:calendar-edit/minRole": { value: "admin" },
+    });
+    const calendarWhere = wherePick(USE_DEFAULT);
+    const view = modalView({
+      open: "google:calendar",
+      stored,
+      values: {
+        "perm:google:calendar/where": calendarWhere.radio,
+        "permplaces:google:calendar/where": calendarWhere.places,
+        "perm:google:calendar/minRole": rolePick("dev"),
+      },
+    });
+    const args = createViewSubmitArgs({
+      callbackId: CALLBACK_CONNECTION_PERMISSIONS,
+      privateMetadata: view.private_metadata,
+      blocks: view.blocks,
+      values: view.state.values,
+      userId: "U_ADMIN",
+    });
+
+    await viewHandler()(args);
+
+    expect(deps.savePermissionChanges).toHaveBeenCalledWith(
+      [{ id: "google:calendar/minRole", value: "dev" }],
+      "U_ADMIN",
+    );
+  });
+
+  it("acks and saves nothing when a hidden feature's pending value is invalid and no input is shown", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const view = modalView({
+      open: null,
+      pending: { "google:calendar/minRole": { value: "system" } },
+    });
+    expect(inputBlockIds(view)).toEqual([]);
+    const args = createViewSubmitArgs({
+      callbackId: CALLBACK_CONNECTION_PERMISSIONS,
+      privateMetadata: view.private_metadata,
+      blocks: view.blocks,
+      userId: "U_ADMIN",
+    });
+
+    await viewHandler()(args);
+
+    expect(args.ack).toHaveBeenCalledTimes(1);
+    expect(args.ack).toHaveBeenCalledWith();
+    expect(deps.savePermissionChanges).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
   });
 });

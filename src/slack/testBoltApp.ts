@@ -59,6 +59,7 @@ export function createBlockActionArgs(
     channelId?: string;
     messageTs?: string;
     triggerId?: string;
+    view?: ViewOutput;
     client?: MockSlackClient;
   } = {},
 ) {
@@ -80,11 +81,14 @@ export function createBlockActionArgs(
     response_url: "https://slack.test/respond",
     trigger_id: opts.triggerId ?? "trigger-1",
     api_app_id: "A_TEST",
-    container: { type: "message", message_ts: opts.messageTs ?? "1700000000.000100" },
+    container: opts.view
+      ? { type: "view", view_id: opts.view.id }
+      : { type: "message", message_ts: opts.messageTs ?? "1700000000.000100" },
     channel: { id: opts.channelId ?? "C_TEST", name: "general" },
     message: { type: "message", ts: opts.messageTs ?? "1700000000.000100", text: "" },
     is_enterprise_install: false,
     state: { values: {} },
+    ...(opts.view ? { view: opts.view } : {}),
   };
 
   return {
