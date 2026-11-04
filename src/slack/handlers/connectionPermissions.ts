@@ -18,7 +18,6 @@ import {
   ACTION_CONNECTION_PERMISSIONS_TOGGLE,
   CALLBACK_CONNECTION_PERMISSIONS,
   buildPermissionsModal,
-  initialOpenFeature,
   mergeSubmitted,
   parsePermissionsSubmission,
   readPermissionsMetadata,
@@ -123,7 +122,7 @@ export function registerConnectionPermissionHandlers(
       await client.views.open({
         trigger_id: body.trigger_id,
         view: buildPermissionsModal(providerKey, provider.spec.label, sections, {
-          open: initialOpenFeature(sections),
+          open: null,
           pending: {},
         }),
       });

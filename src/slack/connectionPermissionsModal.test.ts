@@ -17,7 +17,6 @@ import {
   CUSTOM,
   USE_DEFAULT,
   buildPermissionsModal,
-  initialOpenFeature,
   mergeSubmitted,
   parsePermissionsSubmission,
   readFeatureInputs,
@@ -610,23 +609,5 @@ describe("buildPermissionsModal layout", () => {
       [WHERE_ID]: { value: ["dm", "group"] },
     });
     expect(warn).toHaveBeenCalled();
-  });
-});
-
-describe("initialOpenFeature", () => {
-  it("opens the first feature with a stored value", () => {
-    const sections = [
-      section([row(where())]),
-      section([row(role(OTHER_ROLE_ID), "dev")], OTHER_ID),
-      section([row(role("x/minRole"), "admin")], "x"),
-    ];
-
-    expect(initialOpenFeature(sections)).toBe(OTHER_ID);
-  });
-
-  it("opens nothing when no feature has a stored value", () => {
-    expect(
-      initialOpenFeature([section([row(where())]), section([row(role("x"), "system")], "y")]),
-    ).toBeNull();
   });
 });

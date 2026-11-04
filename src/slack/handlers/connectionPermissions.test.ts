@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { ViewOutput } from "@slack/bolt";
-import type { AnyBlock, InputBlock, ModalView, SectionBlock } from "@slack/types";
+import type { AnyBlock, ModalView, SectionBlock } from "@slack/types";
 import type { RegisteredFeature, RegisteredProvider } from "../../connections/registry.js";
 import type { RegisteredPermission } from "../../connections/permissions.js";
 import type { getProvider, listFeatures } from "../../connections/registry.js";
@@ -186,10 +186,6 @@ const SUBMITTED_BLOCKS = [
   element: { type: "static_select", action_id: "value" },
 }));
 
-function isInputBlock(block: AnyBlock): block is InputBlock {
-  return block.type === "input";
-}
-
 function plainOption(value: string) {
   return { value, text: { type: "plain_text" as const, text: value } };
 }
@@ -303,7 +299,7 @@ describe("Manage permissions button", () => {
     expect(sectionTexts).toContain("*Calendar edit*");
   });
 
-  it("opens on the one customized feature, showing its inputs and the others' Show buttons", async () => {
+  it("opens with every feature hidden, a customized one included", async () => {
     deps.loadPermissionValues.mockResolvedValue({
       "google:calendar-edit/minRole": { value: "admin" },
     });
@@ -313,18 +309,14 @@ describe("Manage permissions button", () => {
 
     const view = args.client.views.open.mock.calls[0]?.[0]?.view;
     if (view?.type !== "modal") throw new Error("no modal opened");
-    expect(inputBlockIds(view)).toEqual([
-      "perm:google:calendar-edit/where",
-      "permplaces:google:calendar-edit/where",
-      "perm:google:calendar-edit/minRole",
-    ]);
+    expect(inputBlockIds(view)).toEqual([]);
     expect(toggleButtons(view)).toEqual({
       "google:calendar": t("connections.permissions.show"),
-      "google:calendar-edit": t("connections.permissions.hide"),
+      "google:calendar-edit": t("connections.permissions.show"),
     });
   });
 
-  it("presets each permission from its stored value, or Use default from its default", async () => {
+  it("records the stored values the modal opened with", async () => {
     deps.loadPermissionValues.mockResolvedValue({
       "google:calendar/where": { value: ["dm", "scheduled"] },
       "google:calendar-edit/minRole": { value: "admin" },
@@ -335,32 +327,13 @@ describe("Manage permissions button", () => {
 
     const view = args.client.views.open.mock.calls[0]?.[0]?.view;
     if (view?.type !== "modal") throw new Error("no modal opened");
-    const presets = Object.fromEntries(
-      view.blocks.flatMap((block: AnyBlock): [string, string | string[] | undefined][] => {
-        if (!isInputBlock(block)) return [];
-        const { element } = block;
-        const blockId = block.block_id ?? "";
-        if (element.type === "radio_buttons" || element.type === "static_select") {
-          return [[blockId, element.initial_option?.value]];
-        }
-        if (element.type === "checkboxes") {
-          return [[blockId, (element.initial_options ?? []).map((entry) => entry.value ?? "")]];
-        }
-        return [];
-      }),
-    );
-    expect(presets).toEqual({
-      "perm:google:calendar/where": CUSTOM,
-      "permplaces:google:calendar/where": ["scheduled"],
-      "perm:google:calendar/minRole": USE_DEFAULT,
-    });
     expect(JSON.parse(view.private_metadata ?? "")).toEqual({
       provider: "google",
       opened: {
         "google:calendar/where": ["dm", "scheduled"],
         "google:calendar-edit/minRole": "admin",
       },
-      open: "google:calendar",
+      open: null,
       pending: {},
     });
   });

@@ -90,15 +90,11 @@ Submitting the modal SHALL re-check that the submitter is admin or owner, valida
 - **THEN** Docs' stored values are unchanged
 
 ### Requirement: One feature shown at a time
-The Manage permissions modal SHALL show the inputs of at most one feature; every other feature SHALL show a one-line summary of its current values. A feature with any stored value SHALL be marked as customized in its header. The modal SHALL open on the first customized feature, or with none shown. Showing a feature SHALL hide the open one, and a feature shown again SHALL carry its earlier edits.
+The Manage permissions modal SHALL show the inputs of at most one feature; every other feature SHALL show a one-line summary of its current values. A feature with any stored value SHALL be marked as customized in its header. The modal SHALL open with no feature shown. Showing a feature SHALL hide the open one, and a feature shown again SHALL carry its earlier edits.
 
-#### Scenario: Opens on the customized feature
+#### Scenario: Opens with every feature hidden
 - **WHEN** an admin opens the modal and only Calendar edit has stored values
-- **THEN** Calendar edit's inputs are shown, marked as customized, and Docs, Calendar and Gmail show summaries such as "Where: DMs (default) · Minimum role: Everyone (default)"
-
-#### Scenario: Nothing customized
-- **WHEN** an admin opens the modal and no Google permission has a stored value
-- **THEN** every feature shows its summary and none of their inputs
+- **THEN** no feature's inputs are shown, Calendar edit is marked as customized, and every feature shows a summary such as "Where: DMs (default) · Minimum role: Everyone (default)"
 
 #### Scenario: Switching features
 - **WHEN** Calendar edit is shown and the admin clicks Show on Gmail

@@ -230,11 +230,6 @@ function isCustomized(section: FeatureSection): boolean {
   return section.rows.some((row) => validStored(row.permission, row.stored) !== null);
 }
 
-/** The first feature with a stored value, which the modal opens on; null when none has one. */
-export function initialOpenFeature(sections: FeatureSection[]): string | null {
-  return sections.find(isCustomized)?.id ?? null;
-}
-
 const openedValueZod = z.json();
 type OpenedValue = z.infer<typeof openedValueZod>;
 
