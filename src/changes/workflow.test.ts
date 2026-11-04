@@ -16,6 +16,7 @@ import { AlreadyInFlight } from "../workers/errors.js";
 import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
+import { createBaselineRegistry } from "../tester/baseline/state.js";
 
 vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
@@ -215,7 +216,7 @@ function makeDeps(): WorkflowDeps {
     getUserRecord: mockGetUserRecord,
     loadResolvedTesterServices: vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
       ok: true,
-      services: { run: [], shared: [], sharedDeclared: [] },
+      services: { run: [], shared: [], sharedDeclared: [], baseline: null },
     })),
     ensureTesterServices: vi.fn(async () => []),
     ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
@@ -225,6 +226,11 @@ function makeDeps(): WorkflowDeps {
       password: "slot-pw",
     })),
     resetRedisSlot: vi.fn<WorkflowDeps["resetRedisSlot"]>(async () => {}),
+    resetTypesenseSlot: vi.fn<WorkflowDeps["resetTypesenseSlot"]>(async () => []),
+    runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(),
+    baselineRegistry: createBaselineRegistry(),
+    onTesterRunStart: vi.fn<WorkflowDeps["onTesterRunStart"]>(),
+    onTesterRunEnd: vi.fn<WorkflowDeps["onTesterRunEnd"]>(),
     stopTesterServices: vi.fn(async () => {}),
     getOwnerUserId: vi.fn(async () => null),
     sendOwnerDm: vi.fn(async () => true),

@@ -65,6 +65,24 @@ export async function sendOwnerDm(
   }
 }
 
+/**
+ * DM the owner one text, unless there is no owner or the owner is `exceptUserId` (who already
+ * saw it). Logs failures; never throws.
+ */
+export async function notifyOwnerBestEffort(
+  text: string,
+  deps: OwnerNotifierDeps,
+  options: { exceptUserId?: string } = {},
+): Promise<void> {
+  try {
+    const owner = await deps.getOwnerUserId();
+    if (!owner || owner === options.exceptUserId) return;
+    await deps.sendOwnerDm(owner, text, { suppressUnfurls: true });
+  } catch (err) {
+    logger.warn(`owner-dm: notification failed: ${errorMessage(err)}`);
+  }
+}
+
 // ============================================================================
 // Batched owner notices
 // ============================================================================

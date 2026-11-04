@@ -5,6 +5,7 @@ import {
   settingsFingerprint,
   sharedContainerName,
   sharedInstancesFor,
+  uniqueSharedSpecs,
 } from "./sharedServices.js";
 import type { SharedTesterServiceSpec } from "./servicesConfig.js";
 import type { TesterConfig } from "../config.js";
@@ -82,6 +83,17 @@ describe("sharedInstancesFor", () => {
       { spec: REDIS, slot: 1 },
       { spec: REDIS, slot: 2 },
     ]);
+  });
+});
+
+describe("uniqueSharedSpecs", () => {
+  it("keeps the first spec per name, in reference order", () => {
+    const db = mysqlSpec("db");
+    const other = plainSpec("pg");
+    assert.deepEqual(
+      uniqueSharedSpecs([{ spec: db }, { spec: other }, { spec: { ...db, memoryMb: 1 } }]),
+      [db, other],
+    );
   });
 });
 

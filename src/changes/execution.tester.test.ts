@@ -253,6 +253,20 @@ describe("executeChange — tester runs (kind: 'test')", () => {
     );
   });
 
+  it("hands the data step's mode and env to the tester system prompt", async () => {
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+      testerDataSetup: { mode: "clone", env: { MYSQL_DATABASE: "tester_s1" } },
+    });
+
+    const params = clackSessionMock.mock.calls[0][0];
+    assert.ok(params.options.systemPrompt.includes("TEST DATA"));
+    assert.ok(params.options.systemPrompt.includes("export MYSQL_DATABASE='tester_s1'"));
+  });
+
   it("logs the cold run when no setup notes exist", async () => {
     loadSetupNotesMock.mockResolvedValue(null);
 

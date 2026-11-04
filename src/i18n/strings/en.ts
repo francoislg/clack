@@ -693,6 +693,12 @@ export const en = {
     ":warning: Provisioning this repo's tester services failed — the test was not started. {detail}",
   "tester.services_owner_alert":
     ":test_tube: Tester services couldn't be provisioned for `{repo}` — the test run was aborted.\n{detail}",
+  "tester.data_step_failed":
+    ":test_tube: Test data couldn't be prepared for `{repo}`, so the test run was aborted.\n{detail}",
+  "tester.baseline_build_failed":
+    ":test_tube: The tester baseline for `{repo}` couldn't be built. Test runs use isolated data until the next rebuild.\n{detail}",
+  "tester.baseline_command_invalid":
+    ":test_tube: The tester baseline's `{command}` command for `{repo}` rejected its invocation (exit 2). Check `baseline` in `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} testing",
   "homeTab.workers.tester_slot": "slot {slot}",
 

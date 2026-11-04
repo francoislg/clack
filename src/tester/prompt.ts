@@ -4,6 +4,7 @@ import { buildSetupMemoryPromptSections, setupMemoryId } from "../memory/setupMe
 import { resolveInstructionFile } from "../instructions.js";
 import { logger } from "../logger.js";
 import type { StartedService } from "./services.js";
+import type { DataMode, TesterDataSetup } from "./baseline/types.js";
 
 export const APP_PROCESS_INFO_FILENAME = ".clack-tester-app.json";
 
@@ -53,6 +54,12 @@ export interface TesterPromptOptions {
    * section, prompt unchanged.
    */
   services?: StartedService[];
+  /**
+   * Test data Clack prepared before this run (data mode + the environment the app must
+   * start with). When set, the prompt carries a TEST DATA section and the repo's
+   * DATA SETUP instructions are left out.
+   */
+  dataSetup?: TesterDataSetup;
 }
 
 function readOptionalInstructionFile(relativePath: string): string | null {
@@ -84,19 +91,53 @@ export function buildTesterSystemPrompt(opts: TesterPromptOptions): string {
 
   systemPrompt += buildTestServicesSection(opts.services ?? []);
 
+  if (opts.dataSetup) {
+    systemPrompt += buildTestDataSection(opts.dataSetup);
+  }
+
   const testInstructions = readOptionalInstructionFile(`${opts.repoName}/test_instructions.md`);
   if (testInstructions) {
     systemPrompt += `\n\nRepository-Specific Test Instructions:\n${testInstructions}`;
   }
 
-  const dataSetup = readOptionalInstructionFile(
-    `${opts.repoName}/tester_data_setup_instructions.md`,
-  );
-  if (dataSetup) {
-    systemPrompt += `\n\nDATA SETUP (run after the app boots, before driving it):\n${dataSetup}`;
+  if (!opts.dataSetup) {
+    const dataSetup = readOptionalInstructionFile(
+      `${opts.repoName}/tester_data_setup_instructions.md`,
+    );
+    if (dataSetup) {
+      systemPrompt += `\n\nDATA SETUP (run after the app boots, before driving it):\n${dataSetup}`;
+    }
   }
 
   return systemPrompt;
+}
+
+const DATA_MODE_LINES: Record<DataMode, string> = {
+  shared:
+    "This run reads and writes the shared baseline database and search index. Other test runs use the same data, so rows you create may be visible to them.",
+  clone:
+    "This run has its own copy of the baseline database, with this branch's migrations and seed applied. The search index is the shared baseline: treat it as read-only.",
+  isolated: "This run has its own database and search index, built from this branch.",
+};
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** One `export KEY='value'` line per entry, sorted by key, values single-quoted for the shell. */
+export function formatExportBlock(env: Record<string, string>): string {
+  return Object.keys(env)
+    .sort()
+    .map((key) => `export ${key}=${shellSingleQuote(env[key] ?? "")}`)
+    .join("\n");
+}
+
+function buildTestDataSection(dataSetup: TesterDataSetup): string {
+  return `\n\nTEST DATA (prepared by Clack before this run)
+Data mode: ${dataSetup.mode}. ${DATA_MODE_LINES[dataSetup.mode]}
+The data is ready. Do NOT run migrations, seeds, fixture loaders or search-index ingest: Clack already did what this mode needs, and re-running them can break other runs.
+Start the app with exactly this environment. Export it in the shell that starts the app:
+${formatExportBlock(dataSetup.env)}`;
 }
 
 function buildTestServicesSection(services: StartedService[]): string {

@@ -647,6 +647,47 @@ describe("triggerChangeWorkflow", () => {
     );
   });
 
+  it("passes isolatedData: true into the plan when the intent sets it", async () => {
+    const intent: StagedChangeIntent = {
+      type: "change",
+      kind: "test",
+      branch: "feat/isolated",
+      description: "Test it isolated",
+      repo: "org/repo",
+      isolatedData: true,
+    };
+
+    await triggerChangeWorkflow(
+      intent,
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    expect(mockStartChangeWorkflow.mock.calls[0]![1]).toEqual(
+      expect.objectContaining({ isolatedData: true }),
+    );
+  });
+
+  it("leaves isolatedData out of the plan when the intent does not set it", async () => {
+    const intent: StagedChangeIntent = {
+      type: "change",
+      kind: "test",
+      branch: "feat/shared",
+      description: "Test it",
+      repo: "org/repo",
+    };
+
+    await triggerChangeWorkflow(
+      intent,
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client: makeClient() },
+      makeDeps(),
+    );
+
+    const plan = mockStartChangeWorkflow.mock.calls[0]![1];
+    assert.ok(plan && typeof plan === "object");
+    assert.equal("isolatedData" in plan, false);
+  });
+
   it("does NOT provision spinoff siblings when the result carries none", async () => {
     mockFindSessionByThread.mockImplementation(async () => makeSession());
     mockStartChangeWorkflow.mockImplementation(async () => ({ success: true }));

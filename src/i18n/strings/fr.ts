@@ -720,6 +720,12 @@ export const fr: Partial<Record<StringKey, string>> = {
     ":warning: La mise en place des services de test de ce dépôt a échoué — le test n'a pas démarré. {detail}",
   "tester.services_owner_alert":
     ":test_tube: Les services de test n'ont pas pu être mis en place pour `{repo}` — le test a été abandonné.\n{detail}",
+  "tester.data_step_failed":
+    ":test_tube: Les données de test n'ont pas pu être préparées pour `{repo}`, donc le test a été abandonné.\n{detail}",
+  "tester.baseline_build_failed":
+    ":test_tube: La base de test de référence de `{repo}` n'a pas pu être construite. Les tests utilisent des données isolées jusqu'à la prochaine reconstruction.\n{detail}",
+  "tester.baseline_command_invalid":
+    ":test_tube: La commande `{command}` de la base de test de référence de `{repo}` a refusé son invocation (code 2). Vérifiez `baseline` dans `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} en test",
   "homeTab.workers.tester_slot": "emplacement {slot}",
 

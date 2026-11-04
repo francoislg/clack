@@ -51,7 +51,7 @@ An entry can instead reference a shared service (below) with only `name` and `sh
 Shared services are declared once, workspace-wide, in
 `data/configuration/tester_shared_services.json` (two-tier resolution, validated
 fail-fast). Each entry takes the run-service fields plus an optional
-`slotIsolation: "mysql" | "redis"`:
+`slotIsolation: "mysql" | "redis" | "typesense"`:
 
 ```json
 {
@@ -103,6 +103,9 @@ appears to that repo's runs under the entry name. An unknown reference aborts th
   `MYSQL_DATABASE` in `env`.
 - **Redis isolation** (`slotIsolation: "redis"`): at run start Clack runs `FLUSHALL` on
   the slot's own container, `clack-svc-shared-<name>-s<N>`.
+- **Typesense isolation** (`slotIsolation: "typesense"`): one container for every slot;
+  at run start Clack deletes the collections prefixed `s<N>_`. The API key comes from
+  `env.TYPESENSE_API_KEY` or an `--api-key` arg; without one the run fails.
 - **Budget**: `servicesBudgetMb` covers the run's run services plus every declared shared
   service, since shared services stay resident; a redis-isolated service counts
   `maxConcurrent` times.
@@ -113,6 +116,66 @@ appears to that repo's runs under the entry name. An unknown reference aborts th
 - **Launcher**: shared containers are created with `Labels`, which the service launcher
   accepts only once it is redeployed; until then shared creates are refused and run
   services are unaffected.
+
+## Data baseline
+
+A repo whose test data is slow to build can declare a `baseline` in its
+`tester_services.json`. Clack builds the data once per process into a baseline database,
+and each run then decides how much of it to reuse. The repo owns the commands; core
+chooses the mode and runs them. A baseline requires a reference to a mysql-isolated
+shared service.
+
+```json
+{
+  "services": [{ "name": "db", "shared": "mysql" }, { "name": "search", "shared": "typesense" }],
+  "baseline": {
+    "prepare": ["npm ci"],
+    "build": "./scripts/test-data.sh --mode isolated",
+    "check": "./scripts/test-data.sh --mode check",
+    "clone": "./scripts/test-data.sh --mode clone",
+    "isolatedPaths": ["packages/search/**"],
+    "clonePaths": ["packages/db/migrations/**"],
+    "resetAfterIdleMinutes": 30,
+    "ports": { "APP_PORT": 3000 },
+    "prefixEnv": "SEARCH_COLLECTION_PREFIX"
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `prepare` | Commands run before every other command (dependencies, codegen). |
+| `build` | Builds the data from scratch into the database in `MYSQL_DATABASE`. |
+| `check` | Run before a shared run: exit 0 means the baseline fits the branch, 1 means it needs the branch's migrations, 2 means the command rejected its invocation. |
+| `clone` | Brings a copy of the baseline up to the branch (its migrations). Without it, a run that needs a clone is isolated. |
+| `isolatedPaths` / `clonePaths` | Globs over the branch's changed files (`origin/<default>...HEAD`) that force that mode. |
+| `resetAfterIdleMinutes` | Delay after the repo's last run before a dirtied baseline is rebuilt (default 30). |
+| `env`, `modeEnv.<mode>` | Extra app env, for every mode and per mode. |
+| `ports` | App ports, offset by `(slot - 1) * 10` so concurrent runs don't collide. |
+| `prefixEnv` | Env var receiving the search collection prefix; requires a typesense-isolated shared service. |
+
+- **Modes** (`shared < clone < isolated`, the highest that applies wins): `isolated` when
+  the requester asked for it (`run_test` `isolated`), the baseline isn't ready, the
+  changed files can't be listed or one matches `isolatedPaths`; `clone` when one matches
+  `clonePaths`; otherwise `shared`, then `check` may raise it (exit 1 → clone, 2 →
+  isolated plus an owner DM).
+- **Databases**: the baseline lives in `tester_base_<repo>`. Shared runs use it directly
+  (the slot user gets DML on it, and the baseline is marked dirty); clone runs copy it
+  into the slot database `tester_s<N>` then run `clone`; isolated runs recreate
+  `tester_s<N>` and run `build`. Search collections use prefix `base` for shared and
+  clone runs, `s<N>` for isolated ones.
+- **Commands** run in the run's worktree (the baseline build runs in a detached checkout
+  at `data/tester-baselines/<repo>`) with an allowlisted env plus the app env:
+  `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE`, `BASELINE_MYSQL_DATABASE`, the Typesense and
+  Redis hosts, and the prefix. Output is redacted and appended to the execution log;
+  lines of `.worktree/results.tsv` are logged too. Timeouts: prepare and clone 300 s,
+  check 120 s, build 900 s.
+- **Lifecycle**: every configured baseline builds in the background at boot; runs are
+  isolated until it is ready. A failed build DMs the owner (`tester.baseline_build_failed`).
+  When a repo's last run ends, a dirtied baseline is rebuilt after `resetAfterIdleMinutes`,
+  unless a run starts first. A failed data step aborts the run and DMs the owner
+  (`tester.data_step_failed`).
+- **Prompt**: the TEST DATA section tells the tester the chosen mode and the env to export.
 
 ## Config keys (`config.tester`)
 
@@ -138,14 +201,16 @@ appears to that repo's runs under the entry name. An unknown reference aborts th
    The workspace owner is also DMed (`tester.services_owner_alert`, best-effort) — the
    requester may not be the operator, so an infra failure (e.g. a service OOM-killed for
    an under-provisioned `memoryMb`) shouldn't go unnoticed.
-5. The tester prompt gains a TEST SERVICES section (name, host, port, image, slot
+5. With a `baseline`, once the workspace is acquired, the data step picks the mode and
+   prepares the slot's data (see "Data baseline"); a failure aborts the run.
+6. The tester prompt gains a TEST SERVICES section (name, host, port, image, slot
    credentials) and the repo's `test_instructions.md` tells the tester how to wire the
    app (env overrides, migrations, seeds — seeding stays repo-side).
-6. Teardown of the run services runs in the same `finally` as the slot release, on every
+7. Teardown of the run services runs in the same `finally` as the slot release, on every
    exit path (success, failure, timeout, cancellation); shared containers keep running.
    Teardown errors are logged, never thrown. A graceful shutdown waits for this teardown
    before exiting.
-7. At boot, before Slack connects, every `clack-svc-shared-*` container and every
+8. At boot, before Slack connects, every `clack-svc-shared-*` container and every
    configured repo's `clack-svc-<repo>-*` containers are removed
    (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at
    boot, so any such container is left over from a killed process. The launcher's

@@ -8,6 +8,12 @@ import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { TesterServiceError } from "../tester/services.js";
 import { createRunHandle } from "../claude/runHandle.js";
+import {
+  testerBaselineSchema,
+  type ResolvedTesterServices,
+  type TesterBaseline,
+} from "../tester/servicesConfig.js";
+import { createBaselineRegistry } from "../tester/baseline/state.js";
 
 const checkSidecarReachableMock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../tester/sidecar.js", async (importOriginal) => {
@@ -152,7 +158,7 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     getUserRecord: vi.fn(async () => null),
     loadResolvedTesterServices: vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
       ok: true,
-      services: { run: [], shared: [], sharedDeclared: [] },
+      services: { run: [], shared: [], sharedDeclared: [], baseline: null },
     })),
     ensureTesterServices: vi.fn<WorkflowDeps["ensureTesterServices"]>(async () => []),
     ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
@@ -162,6 +168,11 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
       password: "slot-pw",
     })),
     resetRedisSlot: vi.fn<WorkflowDeps["resetRedisSlot"]>(async () => {}),
+    resetTypesenseSlot: vi.fn<WorkflowDeps["resetTypesenseSlot"]>(async () => []),
+    runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(),
+    baselineRegistry: createBaselineRegistry(),
+    onTesterRunStart: vi.fn<WorkflowDeps["onTesterRunStart"]>(),
+    onTesterRunEnd: vi.fn<WorkflowDeps["onTesterRunEnd"]>(),
     stopTesterServices: vi.fn(async () => {}),
     getOwnerUserId: vi.fn(async () => "UOWNER"),
     sendOwnerDm: vi.fn(async () => true),
@@ -399,7 +410,7 @@ describe("startChangeWorkflow — tester services", () => {
   const runOnly = () =>
     vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
       ok: true,
-      services: { run: [MYSQL_SPEC], shared: [], sharedDeclared: [] },
+      services: { run: [MYSQL_SPEC], shared: [], sharedDeclared: [], baseline: null },
     }));
 
   beforeEach(() => {
@@ -580,6 +591,22 @@ describe("startChangeWorkflow — shared tester services", () => {
     port: 6379,
     slotIsolation: "redis" as const,
   };
+  const SHARED_TYPESENSE = {
+    name: "typesense",
+    image: "typesense/typesense:27.1",
+    memoryMb: 256,
+    port: 8108,
+    slotIsolation: "typesense" as const,
+    env: { TYPESENSE_API_KEY: "ts-key" },
+  };
+  const ENSURED_TYPESENSE = {
+    name: "typesense",
+    host: "clack-svc-shared-typesense",
+    port: 8108,
+    image: "typesense/typesense:27.1",
+    tmpfs: false,
+    slotIsolation: "typesense" as const,
+  };
   const ENSURED_MYSQL = {
     name: "mysql",
     host: "clack-svc-shared-mysql",
@@ -609,11 +636,12 @@ describe("startChangeWorkflow — shared tester services", () => {
 
   function loadResolved(
     run: (typeof RUN_SPEC)[],
-    shared: Array<{ entryName: string; spec: typeof SHARED_MYSQL | typeof SHARED_REDIS }>,
+    shared: ResolvedTesterServices["shared"],
+    baseline: TesterBaseline | null = null,
   ) {
     return vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
       ok: true,
-      services: { run, shared, sharedDeclared: shared.map((entry) => entry.spec) },
+      services: { run, shared, sharedDeclared: shared.map((entry) => entry.spec), baseline },
     }));
   }
 
@@ -802,6 +830,203 @@ describe("startChangeWorkflow — shared tester services", () => {
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("No root password known"));
     assert.equal(vi.mocked(deps.resetMysqlSlot).mock.calls.length, 0);
+  });
+
+  it("resets the slot's typesense collections with the spec's API key", async () => {
+    tryAcquireTesterSlotMock.mockReturnValue(2);
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved(
+        [],
+        [{ entryName: "search", spec: SHARED_TYPESENSE }],
+      ),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_TYPESENSE,
+      ]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, true);
+    assert.deepEqual(vi.mocked(deps.resetTypesenseSlot).mock.calls[0][0], {
+      host: "clack-svc-shared-typesense",
+      port: 8108,
+      apiKey: "ts-key",
+      slot: 2,
+    });
+  });
+
+  it("fails provisioning when a typesense-isolated service has no API key", async () => {
+    const { env: _env, ...keyless } = SHARED_TYPESENSE;
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "search", spec: keyless }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_TYPESENSE,
+      ]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("No API key known"));
+    assert.equal(vi.mocked(deps.resetTypesenseSlot).mock.calls.length, 0);
+  });
+
+  describe("with a baseline", () => {
+    let baseline: TesterBaseline;
+    const credentials = { database: "tester_s1", user: "tester_s1", password: "slot-pw" };
+    const setup = { mode: "shared" as const, env: { MYSQL_DATABASE: "tester_base_my_repo" } };
+
+    beforeEach(() => {
+      baseline = testerBaselineSchema.parse({ build: "pnpm seed", check: "pnpm check" });
+    });
+
+    function baselineDeps(overrides: Partial<WorkflowDeps> = {}) {
+      return makeDeps({
+        loadResolvedTesterServices: loadResolved(
+          [],
+          [{ entryName: "db", spec: SHARED_MYSQL }],
+          baseline,
+        ),
+        ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+          ENSURED_MYSQL,
+        ]),
+        resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => credentials),
+        runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(async () => ({
+          ok: true,
+          setup,
+          reasons: [],
+        })),
+        ...overrides,
+      });
+    }
+
+    it("grants the slot user the baseline database and runs the data step in the worktree", async () => {
+      const deps = baselineDeps();
+      deps.baselineRegistry.set("my-repo", { status: "ready", sha: "abc", builtAt: new Date(0) });
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makeTestPlan({ isolatedData: true }),
+        "s1",
+        undefined,
+        deps,
+      );
+
+      assert.equal(result.success, true);
+      assert.equal(
+        vi.mocked(deps.resetMysqlSlot).mock.calls[0][0].baselineDatabase,
+        "tester_base_my_repo",
+      );
+      const input = vi.mocked(deps.runTesterDataStep).mock.calls[0][0];
+      assert.equal(input.worktreePath, "/tmp/worktrees/my-repo/w1");
+      assert.equal(input.isolatedOverride, true);
+      assert.equal(input.slot, 1);
+      assert.deepEqual(input.slotCredentials, credentials);
+      assert.deepEqual(input.targets, {
+        mysql: { host: "clack-svc-shared-mysql", port: 3306, rootPassword: "root-secret" },
+      });
+      assert.deepEqual(input.state, { status: "ready", sha: "abc", builtAt: new Date(0) });
+      assert.deepEqual(vi.mocked(deps.executeChange).mock.calls[0][0].testerDataSetup, setup);
+    });
+
+    it("dirties the baseline after a shared run and reports start and end", async () => {
+      const deps = baselineDeps();
+
+      await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+      assert.equal(deps.baselineRegistry.isDirty("my-repo"), true);
+      assert.deepEqual(vi.mocked(deps.onTesterRunStart).mock.calls, [["my-repo"]]);
+      assert.deepEqual(vi.mocked(deps.onTesterRunEnd).mock.calls, [["my-repo", baseline]]);
+    });
+
+    it("ends the run hooks when provisioning fails before the data step", async () => {
+      const deps = baselineDeps({
+        ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(
+          async () => [],
+        ),
+      });
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makeTestPlan(),
+        "s1",
+        undefined,
+        deps,
+      );
+
+      assert.equal(result.success, false);
+      assert.deepEqual(vi.mocked(deps.onTesterRunStart).mock.calls, [["my-repo"]]);
+      assert.deepEqual(vi.mocked(deps.onTesterRunEnd).mock.calls, [["my-repo", baseline]]);
+      assert.equal(vi.mocked(deps.runTesterDataStep).mock.calls.length, 0);
+    });
+
+    it("leaves the baseline clean after an isolated run", async () => {
+      const deps = baselineDeps({
+        runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(async () => ({
+          ok: true,
+          setup: { mode: "isolated", env: {} },
+          reasons: [],
+        })),
+      });
+
+      await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+      assert.equal(deps.baselineRegistry.isDirty("my-repo"), false);
+    });
+
+    it("aborts the run and DMs the owner when the data step fails", async () => {
+      const deps = baselineDeps({
+        runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(async () => ({
+          ok: false,
+          error: "Data step build failed (exit 1)",
+        })),
+      });
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makeTestPlan(),
+        "s1",
+        undefined,
+        deps,
+      );
+
+      assert.equal(result.success, false);
+      assert.ok(result.error?.includes("Data step build failed (exit 1)"));
+      assert.equal(vi.mocked(deps.executeChange).mock.calls.length, 0);
+      assert.ok(vi.mocked(deps.sendOwnerDm).mock.calls[0]?.[1].includes("my-repo"));
+      assert.equal(deps.poolCalls.released.length, 1);
+      assert.deepEqual(vi.mocked(deps.onTesterRunEnd).mock.calls, [["my-repo", baseline]]);
+    });
+
+    it("routes the data step's owner notices to the owner's DM", async () => {
+      const deps = baselineDeps({
+        runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(async (_input, notify) => {
+          await notify("check rejected");
+          return { ok: true, setup, reasons: [] };
+        }),
+      });
+
+      await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+      assert.deepEqual(vi.mocked(deps.sendOwnerDm).mock.calls[0], [
+        "UOWNER",
+        "check rejected",
+        { suppressUnfurls: true },
+      ]);
+    });
+
+    it("skips the data step and run hooks without a baseline", async () => {
+      const deps = baselineDeps({
+        loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      });
+
+      await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+      assert.equal(vi.mocked(deps.runTesterDataStep).mock.calls.length, 0);
+      assert.equal(vi.mocked(deps.onTesterRunStart).mock.calls.length, 0);
+      assert.equal(vi.mocked(deps.onTesterRunEnd).mock.calls.length, 0);
+      assert.equal(vi.mocked(deps.resetMysqlSlot).mock.calls[0][0].baselineDatabase, undefined);
+    });
   });
 });
 

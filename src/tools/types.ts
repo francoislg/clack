@@ -353,6 +353,8 @@ export interface StagedChangeIntent {
   plan?: string;
   /** Continue an existing PR on this branch (resume from its remote head, preserving commits). */
   resumeRemoteBranch?: boolean;
+  /** Tester runs only: forces the isolated data mode. */
+  isolatedData?: boolean;
   existingWorktree?: {
     status: string;
     lastActivity: string;

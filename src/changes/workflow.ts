@@ -58,14 +58,33 @@ import {
 import {
   loadResolvedTesterServices,
   type ResolvedTesterServices,
-  type SharedTesterServiceSpec,
 } from "../tester/servicesConfig.js";
 import {
   ensureSharedServices,
   sharedInstancesFor,
+  uniqueSharedSpecs,
   type EnsuredSharedService,
 } from "../tester/sharedServices.js";
-import { resetMysqlSlot, resetRedisSlot } from "../tester/slotIsolation.js";
+import {
+  baselineDatabaseName,
+  resetMysqlSlot,
+  resetRedisSlot,
+  resetTypesenseSlot,
+  typesenseApiKey,
+} from "../tester/slotIsolation.js";
+import type { TesterBaseline } from "../tester/servicesConfig.js";
+import {
+  defaultDataStepDeps,
+  runDataStep,
+  type DataStepInput,
+} from "../tester/baseline/dataStep.js";
+import {
+  baselineTargetsFrom,
+  onTesterRunEnd,
+  onTesterRunStart,
+} from "../tester/baseline/runtime.js";
+import { baselineRegistry, type BaselineRegistry } from "../tester/baseline/state.js";
+import type { BaselineTargets, TesterDataSetup } from "../tester/baseline/types.js";
 import {
   ensureServices,
   stopServices,
@@ -74,7 +93,12 @@ import {
   type TesterServiceErrorKind,
 } from "../tester/services.js";
 import { getUserRecord } from "../userRegistry.js";
-import { getOwnerUserId, sendOwnerDm } from "../slack/ownerDm.js";
+import {
+  getOwnerUserId,
+  notifyOwnerBestEffort,
+  type OwnerNotifierDeps,
+  sendOwnerDm,
+} from "../slack/ownerDm.js";
 import { buildClackTools } from "../tools/server.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { fetchPRReviewContext } from "./pr.js";
@@ -110,7 +134,7 @@ interface RunClaudeInWorktreeOptions {
   dataAccess: DataAccess;
 }
 
-export interface WorkflowDeps {
+export interface WorkflowDeps extends OwnerNotifierDeps {
   getConfig: () => AppConfig;
   findRepoByName: (name: string, config: AppConfig) => RepositoryConfig | undefined;
   pool: WorkerPool;
@@ -164,13 +188,15 @@ export interface WorkflowDeps {
   ensureSharedTesterServices: typeof ensureSharedServices;
   resetMysqlSlot: typeof resetMysqlSlot;
   resetRedisSlot: typeof resetRedisSlot;
+  resetTypesenseSlot: typeof resetTypesenseSlot;
+  runTesterDataStep: (
+    input: DataStepInput,
+    notifyOwner: (text: string) => Promise<void>,
+  ) => ReturnType<typeof runDataStep>;
+  baselineRegistry: BaselineRegistry;
+  onTesterRunStart: (repoName: string) => void;
+  onTesterRunEnd: (repoName: string, baseline: TesterBaseline) => void;
   stopTesterServices: typeof stopServices;
-  getOwnerUserId: () => Promise<string | null>;
-  sendOwnerDm: (
-    ownerUserId: string,
-    text: string,
-    options?: { suppressUnfurls?: boolean },
-  ) => Promise<boolean>;
 }
 
 export const defaultWorkflowDeps: WorkflowDeps = {
@@ -208,6 +234,12 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   ensureSharedTesterServices: ensureSharedServices,
   resetMysqlSlot,
   resetRedisSlot,
+  resetTypesenseSlot,
+  runTesterDataStep: (input, notifyOwner) =>
+    runDataStep(input, { ...defaultDataStepDeps, notifyOwner }),
+  baselineRegistry,
+  onTesterRunStart: (repoName) => onTesterRunStart(repoName),
+  onTesterRunEnd: (repoName, baseline) => onTesterRunEnd(repoName, baseline),
   stopTesterServices: stopServices,
   getOwnerUserId,
   sendOwnerDm,
@@ -457,6 +489,7 @@ export async function startChangeWorkflow(
     testerSlot = slot;
     resolvedServices = loaded.services;
     deps.appendExecutionLog(plan.branchName, `Tester slot ${slot}`);
+    if (loaded.services.baseline !== null) deps.onTesterRunStart(plan.targetRepo);
   }
 
   // The finally is the ONLY tester-slot/service release site — every exit path (early
@@ -464,6 +497,7 @@ export async function startChangeWorkflow(
   let testerServicesStarted = false;
   try {
     let testerServices: StartedService[] | undefined;
+    let testerData: TesterDataContext | undefined;
     if (isTest) {
       if (resolvedServices === undefined || testerSlot === undefined) {
         throw new Error("Tester run reached provisioning without a slot or service declaration");
@@ -484,6 +518,15 @@ export async function startChangeWorkflow(
       }
       testerServices = provisioned.services;
       testerServicesStarted = provisioned.runServicesStarted;
+      if (resolvedServices.baseline !== null) {
+        testerData = {
+          baseline: resolvedServices.baseline,
+          targets: provisioned.baselineTargets,
+          slot: testerSlot,
+          slotCredentials: provisioned.services.find((s) => s.slotCredentials)?.slotCredentials,
+          isolatedOverride: plan.isolatedData === true,
+        };
+      }
     }
     return await runAcquiredChangeWorkflow(
       request,
@@ -495,6 +538,7 @@ export async function startChangeWorkflow(
       onEvent,
       onAck,
       testerServices,
+      testerData,
     );
   } finally {
     if (isTest) {
@@ -513,9 +557,21 @@ export async function startChangeWorkflow(
         logger.warn(`Tester service teardown failed: ${errorMessage(err)}`);
       } finally {
         releaseTesterSlot(sessionId);
+        if (resolvedServices?.baseline) {
+          deps.onTesterRunEnd(plan.targetRepo, resolvedServices.baseline);
+        }
       }
     }
   }
+}
+
+/** What core's data step needs, gathered while the tester services are provisioned. */
+interface TesterDataContext {
+  baseline: TesterBaseline;
+  targets: BaselineTargets | null;
+  slot: number;
+  slotCredentials: StartedService["slotCredentials"];
+  isolatedOverride: boolean;
 }
 
 /**
@@ -661,10 +717,13 @@ async function startSharedEntries(
   entries: ResolvedTesterServices["shared"],
   ensured: EnsuredSharedService[],
   slot: number,
-  deps: Pick<WorkflowDeps, "resetMysqlSlot" | "resetRedisSlot">,
+  baselineDatabase: string | undefined,
+  deps: Pick<WorkflowDeps, "resetMysqlSlot" | "resetRedisSlot" | "resetTypesenseSlot">,
 ): Promise<StartedService[]> {
-  const sharedStarted: StartedService[] = [];
-  for (const { entryName, spec } of entries) {
+  const startEntry = async ({
+    entryName,
+    spec,
+  }: ResolvedTesterServices["shared"][number]): Promise<StartedService> => {
     const instance = ensured.find(
       (candidate) =>
         candidate.name === spec.name && (spec.slotIsolation !== "redis" || candidate.slot === slot),
@@ -697,13 +756,24 @@ async function startSharedEntries(
         port: instance.port,
         rootPassword: instance.rootPassword,
         slot,
+        ...(baselineDatabase !== undefined && { baselineDatabase }),
       });
     } else if (instance.slotIsolation === "redis") {
       await deps.resetRedisSlot({ host: instance.host, port: instance.port });
+    } else if (instance.slotIsolation === "typesense") {
+      const apiKey = typesenseApiKey(spec);
+      if (!apiKey) {
+        throw new TesterServiceError(
+          "provision_failed",
+          `No API key known for shared service ${spec.name}`,
+          spec.name,
+        );
+      }
+      await deps.resetTypesenseSlot({ host: instance.host, port: instance.port, apiKey, slot });
     }
-    sharedStarted.push(started);
-  }
-  return sharedStarted;
+    return started;
+  };
+  return Promise.all(entries.map(startEntry));
 }
 
 /**
@@ -723,14 +793,20 @@ async function provisionTesterServices(
     | "ensureSharedTesterServices"
     | "resetMysqlSlot"
     | "resetRedisSlot"
+    | "resetTypesenseSlot"
     | "appendExecutionLog"
   >,
 ): Promise<
-  | { ok: true; services: StartedService[]; runServicesStarted: boolean }
+  | {
+      ok: true;
+      services: StartedService[];
+      runServicesStarted: boolean;
+      baselineTargets: BaselineTargets | null;
+    }
   | { ok: false; error: string }
 > {
   if (resolved.run.length === 0 && resolved.shared.length === 0) {
-    return { ok: true, services: [], runServicesStarted: false };
+    return { ok: true, services: [], runServicesStarted: false, baselineTargets: null };
   }
   const names = [
     ...resolved.run.map((s) => s.name),
@@ -739,21 +815,24 @@ async function provisionTesterServices(
   deps.appendExecutionLog(plan.branchName, `Tester services: provisioning ${names.join(", ")}`);
   const tester = config.tester ?? { enabled: false };
   try {
-    const uniqueSpecs = new Map<string, SharedTesterServiceSpec>();
-    for (const entry of resolved.shared) {
-      if (!uniqueSpecs.has(entry.spec.name)) uniqueSpecs.set(entry.spec.name, entry.spec);
-    }
+    const uniqueSpecs = uniqueSharedSpecs(resolved.shared);
     const ensured =
-      uniqueSpecs.size > 0
+      uniqueSpecs.length > 0
         ? await deps.ensureSharedTesterServices({
-            instances: sharedInstancesFor([...uniqueSpecs.values()], [slot]),
+            instances: sharedInstancesFor(uniqueSpecs, [slot]),
             declared: resolved.sharedDeclared,
             tester,
             canRecreate: () => getActiveTesterRuns().length <= 1,
           })
         : [];
 
-    const sharedStarted = await startSharedEntries(resolved.shared, ensured, slot, deps);
+    const sharedStarted = await startSharedEntries(
+      resolved.shared,
+      ensured,
+      slot,
+      resolved.baseline !== null ? baselineDatabaseName(plan.targetRepo) : undefined,
+      deps,
+    );
 
     const runStarted = await deps.ensureTesterServices({
       repoName: plan.targetRepo,
@@ -766,7 +845,13 @@ async function provisionTesterServices(
       plan.branchName,
       `Tester services: ready (${services.map((s) => `${s.host}:${s.port}`).join(", ")})`,
     );
-    return { ok: true, services, runServicesStarted: runStarted.length > 0 };
+    return {
+      ok: true,
+      services,
+      runServicesStarted: runStarted.length > 0,
+      baselineTargets:
+        resolved.baseline !== null ? baselineTargetsFrom(resolved.shared, ensured, slot) : null,
+    };
   } catch (err) {
     if (err instanceof TesterServiceError) {
       return {
@@ -782,23 +867,57 @@ async function provisionTesterServices(
 }
 
 /** Best-effort owner DM when tester-service provisioning fails. Never throws. */
-async function notifyOwnerTesterServicesFailed(
+function notifyOwnerTesterServicesFailed(
   plan: ChangePlan,
   requesterUserId: string,
   detail: string,
-  deps: Pick<WorkflowDeps, "getOwnerUserId" | "sendOwnerDm">,
+  deps: OwnerNotifierDeps,
 ): Promise<void> {
-  try {
-    const owner = await deps.getOwnerUserId();
-    if (!owner || owner === requesterUserId) return;
-    await deps.sendOwnerDm(
-      owner,
-      t("tester.services_owner_alert", { repo: plan.targetRepo, detail }),
-      { suppressUnfurls: true },
-    );
-  } catch (err) {
-    logger.warn(`Tester service owner alert failed: ${errorMessage(err)}`);
+  return notifyOwnerBestEffort(
+    t("tester.services_owner_alert", { repo: plan.targetRepo, detail }),
+    deps,
+    { exceptUserId: requesterUserId },
+  );
+}
+
+/**
+ * Core's data step for a tester run with a baseline: picks the data mode and prepares the
+ * slot's data. A failure aborts the run and DMs the owner. A shared run dirties the baseline.
+ */
+async function prepareTesterData(
+  request: ChangeRequest,
+  plan: ChangePlan,
+  repo: RepositoryConfig,
+  worktree: WorktreeInfo,
+  data: TesterDataContext,
+  deps: WorkflowDeps,
+): Promise<{ ok: true; setup: TesterDataSetup } | { ok: false; error: string }> {
+  const fail = async (detail: string): Promise<{ ok: false; error: string }> => {
+    const error = t("tester.data_step_failed", { repo: plan.targetRepo, detail });
+    await notifyOwnerTesterServicesFailed(plan, request.userId, error, deps);
+    return { ok: false, error };
+  };
+  if (data.targets === null || data.slotCredentials === undefined) {
+    return fail("No MySQL slot credentials for the baseline's shared service");
   }
+  const notifyOwner = (text: string): Promise<void> => notifyOwnerBestEffort(text, deps);
+  const result = await deps.runTesterDataStep(
+    {
+      repo,
+      baseline: data.baseline,
+      state: deps.baselineRegistry.get(plan.targetRepo),
+      isolatedOverride: data.isolatedOverride,
+      worktreePath: worktree.worktreePath,
+      logBranch: plan.branchName,
+      slot: data.slot,
+      slotCredentials: data.slotCredentials,
+      targets: data.targets,
+    },
+    notifyOwner,
+  );
+  if (!result.ok) return fail(result.error);
+  if (result.setup.mode === "shared") deps.baselineRegistry.markDirty(plan.targetRepo);
+  return { ok: true, setup: result.setup };
 }
 
 async function runAcquiredChangeWorkflow(
@@ -811,6 +930,7 @@ async function runAcquiredChangeWorkflow(
   onEvent?: (event: StreamEvent) => void | Promise<void>,
   onAck?: (text: string) => Promise<void>,
   testerServices?: StartedService[],
+  testerData?: TesterDataContext,
 ): Promise<ChangeResult> {
   // Reserve the active change slot early to prevent concurrent triggers
   // (e.g., auto-execute + button click racing). The worktree field is set
@@ -927,6 +1047,23 @@ async function runAcquiredChangeWorkflow(
     }
   }
 
+  let testerDataSetup: TesterDataSetup | undefined;
+  if (testerData) {
+    const prepared = await prepareTesterData(request, plan, repo, worktree, testerData, deps);
+    if (!prepared.ok) {
+      return settleTestResult(
+        deps,
+        sessionId,
+        plan,
+        worker,
+        activeChange,
+        { success: false, error: prepared.error },
+        false,
+      );
+    }
+    testerDataSetup = prepared.setup;
+  }
+
   // Phase 2: Execution
   const abortController = new AbortController();
 
@@ -942,6 +1079,7 @@ async function runAcquiredChangeWorkflow(
       onEvent,
       abortController,
       ...(testerServices && testerServices.length > 0 && { testerServices }),
+      ...(testerDataSetup && { testerDataSetup }),
       onHandle: (handle) => {
         activeChange.handle = handle;
         runHandle = handle;

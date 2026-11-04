@@ -51,6 +51,7 @@ export interface SpawnOptions {
   shell: boolean;
   detached: boolean;
   stdio: ["ignore", "pipe", "pipe"];
+  env?: Record<string, string>;
 }
 
 export type SpawnFn = (command: string, options: SpawnOptions) => SpawnedChild;
@@ -86,6 +87,7 @@ export const defaultRunVerificationChecksDeps: RunVerificationChecksDeps = {
       shell: options.shell,
       detached: options.detached,
       stdio: options.stdio,
+      ...(options.env ? { env: options.env } : {}),
     }),
   killGroup: defaultKillGroup,
   appendExecutionLog,
@@ -98,10 +100,38 @@ export interface RunVerificationChecksOptions {
   branchName: string;
 }
 
+export interface RunShellCommandOptions {
+  name: string;
+  command: string;
+  cwd: string;
+  timeoutSeconds: number;
+  env?: Record<string, string>;
+}
+
+export type RunShellCommandDeps = Pick<
+  RunVerificationChecksDeps,
+  "spawn" | "killGroup" | "now" | "killGraceMs"
+>;
+
 function runSingleCheck(
   check: VerificationCheck,
   worktreePath: string,
   deps: RunVerificationChecksDeps,
+): Promise<CheckRunResult> {
+  return runShellCommand(
+    {
+      name: check.name,
+      command: check.command,
+      cwd: worktreePath,
+      timeoutSeconds: check.timeoutSeconds,
+    },
+    deps,
+  );
+}
+
+export function runShellCommand(
+  opts: RunShellCommandOptions,
+  deps: RunShellCommandDeps,
 ): Promise<CheckRunResult> {
   return new Promise<CheckRunResult>((resolve) => {
     const started = deps.now();
@@ -112,16 +142,17 @@ function runSingleCheck(
       // pipe (the bug that wedged a typecheck for 2h on 2026-05-14). Pair with
       // killGroup(-pid) on timeout so SIGTERM reaches grandchildren under
       // `shell: true`, where plain `child.kill` would only signal the sh wrapper.
-      child = deps.spawn(check.command, {
-        cwd: worktreePath,
+      child = deps.spawn(opts.command, {
+        cwd: opts.cwd,
         shell: true,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
+        ...(opts.env ? { env: opts.env } : {}),
       });
     } catch (err) {
       resolve({
         result: "fail",
-        checkName: check.name,
+        checkName: opts.name,
         exitCode: -1,
         output: `spawn failed: ${String(err)}`,
         durationMs: deps.now() - started,
@@ -187,19 +218,19 @@ function runSingleCheck(
       hardResolveId = setTimeout(() => {
         settle({
           result: "fail",
-          checkName: check.name,
+          checkName: opts.name,
           exitCode: -1,
           output: buildOutput(),
           durationMs: deps.now() - started,
           timedOut: true,
         });
       }, graceMs * 2);
-    }, check.timeoutSeconds * 1000);
+    }, opts.timeoutSeconds * 1000);
 
     child.on("error", (err) => {
       settle({
         result: "fail",
-        checkName: check.name,
+        checkName: opts.name,
         exitCode: -1,
         output: `process error: ${err.message}`,
         durationMs: deps.now() - started,
@@ -211,11 +242,11 @@ function runSingleCheck(
       const durationMs = deps.now() - started;
       const exitCode = code ?? -1;
       if (!timedOut && exitCode === 0) {
-        settle({ result: "pass", checkName: check.name, durationMs });
+        settle({ result: "pass", checkName: opts.name, durationMs });
       } else {
         settle({
           result: "fail",
-          checkName: check.name,
+          checkName: opts.name,
           exitCode,
           output: buildOutput(),
           durationMs,

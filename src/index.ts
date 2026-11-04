@@ -33,6 +33,7 @@ import { restoreWorkerSessions, type InterruptedThread } from "./changes/restore
 import { announceInterruptedRuns } from "./slack/interruptedRunNotice.js";
 import { removeOrphanedServices } from "./tester/services.js";
 import { warmUpSharedServices } from "./tester/sharedWarmUp.js";
+import { startBootBaselineBuilds } from "./tester/baseline/runtime.js";
 import { runWorktreeInstall, runWorktreeSetup } from "./changes/execution.js";
 import { initializePoolForBoot, provisionMinimumWorkers } from "./workers/index.js";
 import { notifyOwnerOfQuarantine } from "./workers/quarantineNotifier.js";
@@ -363,6 +364,8 @@ async function main(): Promise<void> {
   warmUpSharedServices(getConfig().tester).catch((err) =>
     logger.warn("Shared tester service warm-up failed:", err),
   );
+  // Build each repo's tester data baseline in the background; runs go isolated until it's ready.
+  startBootBaselineBuilds().catch((err) => logger.warn("Tester baseline boot builds failed:", err));
 
   // Step 4: Create and start Slack app
   logger.info("Starting Slack app...");

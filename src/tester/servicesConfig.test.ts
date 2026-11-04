@@ -37,7 +37,7 @@ function depsFor(content: string | null, path = "cfg/repo/tester_services.json")
 describe("loadTesterServices", () => {
   it("returns null services when no file exists in either tier", () => {
     const result = loadTesterServices("repo", depsFor(null));
-    assert.deepEqual(result, { ok: true, services: null });
+    assert.deepEqual(result, { ok: true, services: null, baseline: null });
   });
 
   it("parses a valid file", () => {
@@ -117,7 +117,7 @@ describe("loadTesterServices", () => {
 
   it("accepts an empty services array as ok with zero services", () => {
     const result = loadTesterServices("repo", depsFor(JSON.stringify({ services: [] })));
-    assert.deepEqual(result, { ok: true, services: [] });
+    assert.deepEqual(result, { ok: true, services: [], baseline: null });
   });
 
   it("parses both run services and shared references", () => {
@@ -128,7 +128,7 @@ describe("loadTesterServices", () => {
       ],
     };
     const result = loadTesterServices("repo", depsFor(JSON.stringify(file)));
-    assert.deepEqual(result, { ok: true, services: file.services });
+    assert.deepEqual(result, { ok: true, services: file.services, baseline: null });
   });
 
   it("rejects an entry mixing run fields and a shared reference", () => {
@@ -201,6 +201,13 @@ const SHARED_REDIS = {
   port: 6379,
   slotIsolation: "redis",
 };
+const SHARED_TYPESENSE = {
+  name: "shared-typesense",
+  image: "typesense/typesense:27.1",
+  memoryMb: 256,
+  port: 8108,
+  slotIsolation: "typesense",
+};
 
 describe("loadSharedTesterServices", () => {
   it("returns no services when the shared file is absent", () => {
@@ -245,6 +252,24 @@ describe("loadSharedTesterServices", () => {
     });
     assert.match(errorOf(loadSharedTesterServices(deps)), /slotIsolation 'mysql'/);
   });
+
+  it("accepts a typesense-isolated service", () => {
+    const deps = multiFileDeps({ shared: { services: [SHARED_MYSQL, SHARED_TYPESENSE] } });
+    assert.deepEqual(loadSharedTesterServices(deps), {
+      ok: true,
+      services: [SHARED_MYSQL, SHARED_TYPESENSE],
+    });
+  });
+
+  it("rejects two typesense-isolated services", () => {
+    const deps = multiFileDeps({
+      shared: { services: [SHARED_TYPESENSE, { ...SHARED_TYPESENSE, name: "other-typesense" }] },
+    });
+    assert.match(
+      errorOf(loadSharedTesterServices(deps)),
+      /more than one service declares slotIsolation 'typesense'/,
+    );
+  });
 });
 
 describe("loadResolvedTesterServices", () => {
@@ -252,7 +277,7 @@ describe("loadResolvedTesterServices", () => {
     const deps = multiFileDeps({ shared: { services: [SHARED_MYSQL] } });
     assert.deepEqual(loadResolvedTesterServices("repo", deps), {
       ok: true,
-      services: { run: [], shared: [], sharedDeclared: [] },
+      services: { run: [], shared: [], sharedDeclared: [], baseline: null },
     });
     assert.equal(wasResolved(deps, "tester_shared_services.json"), false);
     assert.equal(deps.readTextFile.mock.calls.length, 0);
@@ -266,7 +291,7 @@ describe("loadResolvedTesterServices", () => {
     });
     assert.deepEqual(loadResolvedTesterServices("repo", deps), {
       ok: true,
-      services: { run: [runService], shared: [], sharedDeclared: [] },
+      services: { run: [runService], shared: [], sharedDeclared: [], baseline: null },
     });
     assert.equal(wasResolved(deps, "tester_shared_services.json"), false);
   });
@@ -302,7 +327,103 @@ describe("loadResolvedTesterServices", () => {
         run: [runService],
         shared: [{ entryName: "mysql", spec: SHARED_MYSQL }],
         sharedDeclared: [SHARED_MYSQL, SHARED_REDIS],
+        baseline: null,
       },
+    });
+  });
+
+  describe("baseline", () => {
+    const MYSQL_ERROR =
+      "tester_services: baseline requires a reference to a shared service with slotIsolation 'mysql'";
+    const TYPESENSE_ERROR =
+      "tester_services: baseline.prefixEnv requires a reference to a shared service with slotIsolation 'typesense'";
+    const BASELINE = { build: "npm run build", check: "npm run check" };
+    const MYSQL_REF = { name: "mysql", shared: "shared-mysql" };
+    const TYPESENSE_REF = { name: "typesense", shared: "shared-typesense" };
+
+    function resolvedWith(baseline: unknown, services: unknown[]) {
+      return loadResolvedTesterServices(
+        "repo",
+        multiFileDeps({
+          repo: { services, baseline },
+          shared: { services: [SHARED_MYSQL, SHARED_REDIS, SHARED_TYPESENSE] },
+        }),
+      );
+    }
+
+    it("applies the defaults to a valid baseline with a mysql-isolated reference", () => {
+      const result = resolvedWith(BASELINE, [MYSQL_REF]);
+      assert.deepEqual(result, {
+        ok: true,
+        services: {
+          run: [],
+          shared: [{ entryName: "mysql", spec: SHARED_MYSQL }],
+          sharedDeclared: [SHARED_MYSQL, SHARED_REDIS, SHARED_TYPESENSE],
+          baseline: {
+            build: "npm run build",
+            check: "npm run check",
+            prepare: [],
+            isolatedPaths: [],
+            clonePaths: [],
+            resetAfterIdleMinutes: 30,
+            env: {},
+            modeEnv: {},
+            ports: {},
+          },
+        },
+      });
+    });
+
+    it("fails when the repo file has no shared references", () => {
+      const runService = { name: "redis", image: "redis:7", memoryMb: 64, port: 6379 };
+      assert.equal(errorOf(resolvedWith(BASELINE, [runService])), MYSQL_ERROR);
+    });
+
+    it("fails when no shared reference is mysql-isolated", () => {
+      assert.equal(
+        errorOf(resolvedWith(BASELINE, [{ name: "redis", shared: "shared-redis" }])),
+        MYSQL_ERROR,
+      );
+    });
+
+    it("requires a typesense-isolated reference for prefixEnv", () => {
+      const baseline = { ...BASELINE, prefixEnv: "TYPESENSE_PREFIX" };
+      assert.equal(errorOf(resolvedWith(baseline, [MYSQL_REF])), TYPESENSE_ERROR);
+      const result = resolvedWith(baseline, [MYSQL_REF, TYPESENSE_REF]);
+      assert.equal(result.ok, true);
+    });
+
+    it("rejects an unknown key", () => {
+      const result = loadTesterServices(
+        "repo",
+        depsFor(JSON.stringify({ services: [MYSQL_REF], baseline: { ...BASELINE, extra: 1 } })),
+      );
+      assert.equal(result.ok, false);
+    });
+
+    it("rejects a lowercase env key in env or ports", () => {
+      for (const baseline of [
+        { ...BASELINE, env: { lower_key: "x" } },
+        { ...BASELINE, ports: { lower_port: 3000 } },
+      ]) {
+        const result = loadTesterServices(
+          "repo",
+          depsFor(JSON.stringify({ services: [MYSQL_REF], baseline })),
+        );
+        assert.match(errorOf(result), /Invalid key in record/, JSON.stringify(baseline));
+      }
+    });
+
+    it("is null on both loaders when the file has no baseline", () => {
+      const file = { services: [MYSQL_REF] };
+      const repo = loadTesterServices("repo", depsFor(JSON.stringify(file)));
+      assert.deepEqual(repo, { ok: true, services: [MYSQL_REF], baseline: null });
+      const resolved = loadResolvedTesterServices(
+        "repo",
+        multiFileDeps({ repo: file, shared: { services: [SHARED_MYSQL] } }),
+      );
+      assert.ok(resolved.ok);
+      assert.equal(resolved.services.baseline, null);
     });
   });
 });

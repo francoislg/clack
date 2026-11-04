@@ -179,6 +179,7 @@ async function runChangeWorkflow(
       ...(intent.kind === "test" && { kind: "test" as const }),
       ...(intent.plan && { plan: intent.plan }),
       ...(intent.resumeRemoteBranch && { resumeRemoteBranch: true }),
+      ...(intent.isolatedData && { isolatedData: true }),
     };
 
     // Slack-side ack for queue-position events. The workflow fires this when

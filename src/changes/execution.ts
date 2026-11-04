@@ -19,6 +19,7 @@ import {
 import { teardownAppProcess } from "../tester/processTeardown.js";
 import { buildPlaywrightMcpServerConfig } from "../tester/sidecar.js";
 import type { StartedService } from "../tester/services.js";
+import type { TesterDataSetup } from "../tester/baseline/types.js";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { errorMessage } from "../errors.js";
 import { resolveInstructionFile } from "../instructions.js";
@@ -471,6 +472,8 @@ export interface ExecuteChangeOptions {
   onHandle?: (handle: ClaudeRunHandle) => void;
   /** Tester runs only: services the workflow gate provisioned, advertised in the prompt. */
   testerServices?: StartedService[];
+  /** Tester runs only: the data mode and app env core's data step prepared. */
+  testerDataSetup?: TesterDataSetup;
 }
 
 export async function executeChange(opts: ExecuteChangeOptions): Promise<ExecutionResult> {
@@ -678,6 +681,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
     tester,
     learnedNotes: testerSetupNotes?.notes ?? null,
     services: opts.testerServices ?? [],
+    ...(opts.testerDataSetup && { dataSetup: opts.testerDataSetup }),
   };
 
   const workerCtx = buildWorkerContext({

@@ -10,6 +10,7 @@ import {
   flushOwnerNotices,
   getOwnerUserId,
   notifyOwnerBatch,
+  notifyOwnerBestEffort,
   queueOwnerNotice,
   resetOwnerNoticesForTesting,
   sendOwnerDm,
@@ -168,6 +169,36 @@ describe("notifyOwnerBatch", () => {
   it("resolves false and warns, never throwing, when the send throws", async () => {
     deps.sendOwnerDm.mockRejectedValue(new Error("channel_not_found"));
     expect(await notifyOwnerBatch([{ scope: "a:read" }], SCOPE_KEYS, deps)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("channel_not_found"));
+  });
+});
+
+describe("notifyOwnerBestEffort", () => {
+  let deps: NoticeFixture;
+  beforeEach(() => {
+    deps = makeNoticeDeps();
+    vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+  });
+
+  it("DMs the owner the text without unfurls", async () => {
+    await notifyOwnerBestEffort("broke", deps);
+    expect(deps.sendOwnerDm).toHaveBeenCalledWith("U_OWNER", "broke", { suppressUnfurls: true });
+  });
+
+  it("sends nothing when no owner is configured", async () => {
+    deps.getOwnerUserId.mockResolvedValue(null);
+    await notifyOwnerBestEffort("broke", deps);
+    expect(deps.sendOwnerDm).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the owner is the excepted user", async () => {
+    await notifyOwnerBestEffort("broke", deps, { exceptUserId: "U_OWNER" });
+    expect(deps.sendOwnerDm).not.toHaveBeenCalled();
+  });
+
+  it("warns, never throwing, when the send throws", async () => {
+    deps.sendOwnerDm.mockRejectedValue(new Error("channel_not_found"));
+    await expect(notifyOwnerBestEffort("broke", deps)).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("channel_not_found"));
   });
 });

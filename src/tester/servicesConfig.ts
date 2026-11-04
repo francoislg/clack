@@ -38,9 +38,39 @@ const serviceReferenceSchema = z
 
 const repoServiceEntrySchema = z.union([serviceSpecSchema, serviceReferenceSchema]);
 
+const envKeySchema = z
+  .string()
+  .regex(/^[A-Z_][A-Z0-9_]*$/, "must be an uppercase environment variable name");
+
+export const testerBaselineSchema = z
+  .object({
+    prepare: z.array(z.string().min(1)).default([]),
+    build: z.string().min(1),
+    check: z.string().min(1),
+    clone: z.string().min(1).optional(),
+    isolatedPaths: z.array(z.string().min(1)).default([]),
+    clonePaths: z.array(z.string().min(1)).default([]),
+    resetAfterIdleMinutes: z.number().int().positive().default(30),
+    env: z.record(envKeySchema, z.string()).default({}),
+    modeEnv: z
+      .object({
+        shared: z.record(envKeySchema, z.string()).optional(),
+        clone: z.record(envKeySchema, z.string()).optional(),
+        isolated: z.record(envKeySchema, z.string()).optional(),
+      })
+      .strict()
+      .default({}),
+    ports: z.record(envKeySchema, z.number().int().min(1).max(65535)).default({}),
+    prefixEnv: envKeySchema.optional(),
+  })
+  .strict();
+
+export type TesterBaseline = z.infer<typeof testerBaselineSchema>;
+
 const servicesFileSchema = z
   .object({
     services: z.array(repoServiceEntrySchema),
+    baseline: testerBaselineSchema.optional(),
   })
   .superRefine((file, ctx) => {
     const seen = new Set<string>();
@@ -59,7 +89,7 @@ const servicesFileSchema = z
 const sharedServiceSpecSchema = z
   .object({
     ...serviceSpecFields,
-    slotIsolation: z.enum(["mysql", "redis"]).optional(),
+    slotIsolation: z.enum(["mysql", "redis", "typesense"]).optional(),
   })
   .strict();
 
@@ -121,7 +151,7 @@ export type RepoServiceEntry = z.infer<typeof repoServiceEntrySchema>;
 export type SharedTesterServiceSpec = z.infer<typeof sharedServiceSpecSchema>;
 
 export type LoadTesterServicesResult =
-  | { ok: true; services: RepoServiceEntry[] | null }
+  | { ok: true; services: RepoServiceEntry[] | null; baseline: TesterBaseline | null }
   | { ok: false; error: string };
 
 export interface LoadTesterServicesDeps {
@@ -157,7 +187,7 @@ export function loadTesterServices(
 ): LoadTesterServicesResult {
   const path = deps.resolveInstructionFile(`${repoName}/tester_services.json`);
   if (!path) {
-    return { ok: true, services: null };
+    return { ok: true, services: null, baseline: null };
   }
 
   const read = readJson(path, deps);
@@ -169,7 +199,7 @@ export function loadTesterServices(
   if (!result.success) {
     return zodErrorToResult(result.error, "tester_services");
   }
-  return { ok: true, services: result.data.services };
+  return { ok: true, services: result.data.services, baseline: result.data.baseline ?? null };
 }
 
 export type LoadSharedTesterServicesResult =
@@ -200,11 +230,15 @@ export interface ResolvedTesterServices {
   run: TesterServiceSpec[];
   shared: Array<{ entryName: string; spec: SharedTesterServiceSpec }>;
   sharedDeclared: SharedTesterServiceSpec[];
+  baseline: TesterBaseline | null;
 }
 
 export type LoadResolvedTesterServicesResult =
   | { ok: true; services: ResolvedTesterServices }
   | { ok: false; error: string };
+
+const BASELINE_MYSQL_ERROR =
+  "tester_services: baseline requires a reference to a shared service with slotIsolation 'mysql'";
 
 export function loadResolvedTesterServices(
   repoName: string,
@@ -215,11 +249,15 @@ export function loadResolvedTesterServices(
     return repo;
   }
   if (repo.services === null) {
-    return { ok: true, services: { run: [], shared: [], sharedDeclared: [] } };
+    return { ok: true, services: { run: [], shared: [], sharedDeclared: [], baseline: null } };
   }
+  const baseline = repo.baseline;
   if (!repo.services.some((entry) => "shared" in entry)) {
+    if (baseline) {
+      return { ok: false, error: BASELINE_MYSQL_ERROR };
+    }
     const run = repo.services.flatMap((entry) => ("shared" in entry ? [] : [entry]));
-    return { ok: true, services: { run, shared: [], sharedDeclared: [] } };
+    return { ok: true, services: { run, shared: [], sharedDeclared: [], baseline: null } };
   }
 
   const sharedFile = loadSharedTesterServices(deps);
@@ -244,5 +282,21 @@ export function loadResolvedTesterServices(
     }
   }
 
-  return { ok: true, services: { run, shared, sharedDeclared: sharedFile.services } };
+  if (baseline) {
+    if (!shared.some((entry) => entry.spec.slotIsolation === "mysql")) {
+      return { ok: false, error: BASELINE_MYSQL_ERROR };
+    }
+    if (
+      baseline.prefixEnv !== undefined &&
+      !shared.some((entry) => entry.spec.slotIsolation === "typesense")
+    ) {
+      return {
+        ok: false,
+        error:
+          "tester_services: baseline.prefixEnv requires a reference to a shared service with slotIsolation 'typesense'",
+      };
+    }
+  }
+
+  return { ok: true, services: { run, shared, sharedDeclared: sharedFile.services, baseline } };
 }

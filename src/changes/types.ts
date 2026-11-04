@@ -55,6 +55,8 @@ export interface ChangePlan {
    * change is a continuation (e.g. the idler advancing one of Clack's own open PRs). Default false.
    */
   resumeRemoteBranch?: boolean;
+  /** Tester runs only: forces the isolated data mode. */
+  isolatedData?: boolean;
   /**
    * Absolute path to a spinoff slice patch to apply onto the fresh worktree before the worker
    * runs. Set only for a sibling change provisioned from a `propose_spinoff` intent — the slice's

@@ -1,7 +1,15 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { createConnection, type Connection } from "mysql2/promise";
 import { createClient } from "redis";
-import { resetMysqlSlot, resetRedisSlot } from "./slotIsolation.js";
+import { z } from "zod";
+import {
+  baselineDatabaseName,
+  cloneBaselineInto,
+  resetBaselineDatabase,
+  resetMysqlSlot,
+  resetRedisSlot,
+  resetTypesenseSlot,
+} from "./slotIsolation.js";
 
 const mysqlUrl = process.env.CLACK_IT_MYSQL_URL;
 const redisUrl = process.env.CLACK_IT_REDIS_URL;
@@ -64,6 +72,90 @@ describe.skipIf(!mysqlUrl)("resetMysqlSlot against a real MySQL", () => {
     await resetMysqlSlot({ ...target(), slot: 1 });
 
     await expect(connectAs(before.user, before.password)).rejects.toThrow(/Access denied/i);
+  });
+
+  const REPO = "slot-isolation-it";
+  const BASE = baselineDatabaseName(REPO);
+
+  it("lets a slot user write baseline data but not change its schema", async () => {
+    await resetBaselineDatabase({ ...target(), repo: REPO });
+    const root = await connectAs("root", target().rootPassword);
+    await root.query(`CREATE TABLE \`${BASE}\`.\`items\` (\`id\` INT PRIMARY KEY)`);
+
+    const slot = await resetMysqlSlot({ ...target(), slot: 1, baselineDatabase: BASE });
+    const conn = await connectAs(slot.user, slot.password);
+
+    await conn.query(`INSERT INTO \`${BASE}\`.\`items\` (\`id\`) VALUES (1)`);
+    await expect(
+      conn.query(`ALTER TABLE \`${BASE}\`.\`items\` ADD COLUMN \`extra\` INT`),
+    ).rejects.toThrow(/denied/i);
+  });
+
+  it("clones baseline tables with foreign keys, rows and auto-increment", async () => {
+    await resetBaselineDatabase({ ...target(), repo: REPO });
+    const root = await connectAs("root", target().rootPassword);
+    await root.query(
+      `CREATE TABLE \`${BASE}\`.\`parent\` (\`id\` INT AUTO_INCREMENT PRIMARY KEY, \`label\` VARCHAR(20))`,
+    );
+    await root.query(
+      `CREATE TABLE \`${BASE}\`.\`child\` (\`id\` INT AUTO_INCREMENT PRIMARY KEY, \`parent_id\` INT NOT NULL, CONSTRAINT \`child_parent_fk\` FOREIGN KEY (\`parent_id\`) REFERENCES \`parent\` (\`id\`))`,
+    );
+    await root.query(`INSERT INTO \`${BASE}\`.\`parent\` (\`label\`) VALUES ('a'), ('b'), ('c')`);
+    await root.query(`INSERT INTO \`${BASE}\`.\`child\` (\`parent_id\`) VALUES (1), (3)`);
+
+    const result = await cloneBaselineInto({ ...target(), repo: REPO, slot: 1 });
+    expect(result).toEqual({ tables: 2 });
+
+    const [constraints] = await root.query(
+      "SELECT CONSTRAINT_NAME AS name, TABLE_NAME AS tableName, REFERENCED_TABLE_NAME AS referenced FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ?",
+      ["tester_s1"],
+    );
+    expect(
+      z
+        .array(z.object({ name: z.string(), tableName: z.string(), referenced: z.string() }))
+        .parse(constraints),
+    ).toEqual([{ name: "child_parent_fk", tableName: "child", referenced: "parent" }]);
+
+    const [childRows] = await root.query(
+      "SELECT `parent_id` AS parentId FROM `tester_s1`.`child` ORDER BY `id`",
+    );
+    expect(z.array(z.object({ parentId: z.number() })).parse(childRows)).toEqual([
+      { parentId: 1 },
+      { parentId: 3 },
+    ]);
+
+    const [inserted] = await root.query("INSERT INTO `tester_s1`.`parent` (`label`) VALUES ('d')");
+    expect(z.object({ insertId: z.number() }).parse(inserted).insertId).toBe(4);
+  });
+});
+
+const typesenseUrl = process.env.CLACK_IT_TYPESENSE_URL;
+
+describe.skipIf(!typesenseUrl)("resetTypesenseSlot against a real Typesense", () => {
+  it("deletes only the slot's collections", async () => {
+    const url = new URL(typesenseUrl ?? "");
+    const target = { ...hostPort(url, 8108), apiKey: decodeURIComponent(url.password) };
+    const base = `http://${target.host}:${target.port}`;
+    const headers = { "X-TYPESENSE-API-KEY": target.apiKey, "Content-Type": "application/json" };
+    for (const name of ["s1_products", "base_products"]) {
+      await fetch(`${base}/collections/${name}`, { method: "DELETE", headers });
+      const created = await fetch(`${base}/collections`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name, fields: [{ name: "title", type: "string" }] }),
+      });
+      expect(created.ok).toBe(true);
+    }
+
+    expect(await resetTypesenseSlot({ ...target, slot: 1 })).toEqual(["s1_products"]);
+
+    const listed = await fetch(`${base}/collections`, { headers });
+    const names = z
+      .array(z.object({ name: z.string() }))
+      .parse(await listed.json())
+      .map((c) => c.name);
+    expect(names).toContain("base_products");
+    expect(names).not.toContain("s1_products");
   });
 });
 

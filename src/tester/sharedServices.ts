@@ -71,6 +71,17 @@ export interface SharedInstance {
   slot?: number;
 }
 
+/** The distinct shared specs referenced by a repo's entries, first reference wins. */
+export function uniqueSharedSpecs(
+  entries: ReadonlyArray<{ spec: SharedTesterServiceSpec }>,
+): SharedTesterServiceSpec[] {
+  const byName = new Map<string, SharedTesterServiceSpec>();
+  for (const { spec } of entries) {
+    if (!byName.has(spec.name)) byName.set(spec.name, spec);
+  }
+  return [...byName.values()];
+}
+
 export function sharedInstancesFor(
   services: SharedTesterServiceSpec[],
   slots: number[],
@@ -87,7 +98,7 @@ export interface EnsuredSharedService {
   port: number;
   image: string;
   tmpfs: boolean;
-  slotIsolation?: "mysql" | "redis";
+  slotIsolation?: SharedTesterServiceSpec["slotIsolation"];
   rootPassword?: string;
 }
 

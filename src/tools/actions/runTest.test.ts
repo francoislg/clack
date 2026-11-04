@@ -79,6 +79,7 @@ describe("runTest tool", () => {
         repo: "my-repo",
         new_branch: undefined,
         test_focus: "exercise the login page",
+        isolated: undefined,
       },
       { sessionId: "test" },
     );
@@ -105,6 +106,7 @@ describe("runTest tool", () => {
         repo: "my-repo",
         new_branch: true,
         test_focus: "record the login flow as it works today",
+        isolated: undefined,
       },
       { sessionId: "test" },
     );
@@ -129,7 +131,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const result = await toolDef.handler(
-      { branch: "test/smoke", repo: "my-repo", new_branch: true, test_focus: undefined },
+      {
+        branch: "test/smoke",
+        repo: "my-repo",
+        new_branch: true,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 
@@ -144,7 +152,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const omitted = await toolDef.handler(
-      { branch: "feature/x", repo: "my-repo", new_branch: undefined, test_focus: undefined },
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
     const omittedIntent = store.resolve(String(parseToolResult(omitted).ref));
@@ -152,12 +166,60 @@ describe("runTest tool", () => {
     assert.equal(omittedIntent.resumeRemoteBranch, true);
 
     const explicit = await toolDef.handler(
-      { branch: "feature/x", repo: "my-repo", new_branch: false, test_focus: undefined },
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: false,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
     const explicitIntent = store.resolve(String(parseToolResult(explicit).ref));
     assert.ok(explicitIntent && explicitIntent.type === "change");
     assert.equal(explicitIntent.resumeRemoteBranch, true);
+  });
+
+  it("stages isolatedData: true when isolated is true", async () => {
+    const ctx = makeCtx();
+    const store = createIntentStore();
+    const toolDef = createRunTestTool(ctx, store, deps);
+
+    const result = await toolDef.handler(
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: true,
+      },
+      { sessionId: "test" },
+    );
+
+    const intent = store.resolve(String(parseToolResult(result).ref));
+    assert.ok(intent && intent.type === "change");
+    assert.equal(intent.isolatedData, true);
+  });
+
+  it("stages no isolatedData key when isolated is omitted", async () => {
+    const ctx = makeCtx();
+    const store = createIntentStore();
+    const toolDef = createRunTestTool(ctx, store, deps);
+
+    const result = await toolDef.handler(
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
+      { sessionId: "test" },
+    );
+
+    const intent = store.resolve(String(parseToolResult(result).ref));
+    assert.ok(intent && intent.type === "change");
+    assert.equal("isolatedData" in intent, false);
   });
 
   it("refuses the protected default branch even with new_branch: true", async () => {
@@ -166,7 +228,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const result = await toolDef.handler(
-      { branch: "main", repo: "my-repo", new_branch: true, test_focus: undefined },
+      {
+        branch: "main",
+        repo: "my-repo",
+        new_branch: true,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 
@@ -186,6 +254,7 @@ describe("runTest tool", () => {
         repo: "my-repo",
         new_branch: undefined,
         test_focus: undefined,
+        isolated: undefined,
       },
       { sessionId: "test" },
     );
@@ -199,7 +268,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const result = await toolDef.handler(
-      { branch: "feature/x", repo: "nope", new_branch: undefined, test_focus: undefined },
+      {
+        branch: "feature/x",
+        repo: "nope",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 
@@ -214,7 +289,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, makeDeps({ canWriteRepo: vi.fn(() => false) }));
 
     const result = await toolDef.handler(
-      { branch: "feature/x", repo: "my-repo", new_branch: undefined, test_focus: undefined },
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 
@@ -229,7 +310,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const result = await toolDef.handler(
-      { branch: "main", repo: "my-repo", new_branch: undefined, test_focus: undefined },
+      {
+        branch: "main",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 
@@ -244,7 +331,13 @@ describe("runTest tool", () => {
     const toolDef = createRunTestTool(ctx, store, deps);
 
     const result = await toolDef.handler(
-      { branch: "feature/x", repo: "my-repo", new_branch: undefined, test_focus: undefined },
+      {
+        branch: "feature/x",
+        repo: "my-repo",
+        new_branch: undefined,
+        test_focus: undefined,
+        isolated: undefined,
+      },
       { sessionId: "test" },
     );
 

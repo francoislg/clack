@@ -7,6 +7,7 @@ import {
   buildTesterCorrectivePrompt,
   buildTesterSystemPrompt,
   buildTesterUserPrompt,
+  formatExportBlock,
 } from "./prompt.js";
 import type { TesterConfig } from "../config.js";
 
@@ -220,6 +221,98 @@ describe("buildTesterSystemPrompt", () => {
     const withEmpty = buildTesterSystemPrompt({ ...makeOpts(), services: [] });
     assert.equal(withEmpty, withoutField);
     assert.ok(!withoutField.includes("TEST SERVICES"));
+  });
+});
+
+describe("TEST DATA section", () => {
+  const MODE_LINES = {
+    shared: "This run reads and writes the shared baseline database and search index.",
+    clone: "This run has its own copy of the baseline database",
+    isolated: "This run has its own database and search index, built from this branch.",
+  } as const;
+
+  beforeEach(() => {
+    rmSync(tmpBase, { recursive: true, force: true });
+    mkdirSync(tmpBase, { recursive: true });
+    resolveInstructionFileMock.mockReturnValue(null);
+  });
+
+  for (const mode of ["shared", "clone", "isolated"] as const) {
+    it(`states the ${mode} mode line and none of the others`, () => {
+      const prompt = buildTesterSystemPrompt({ ...makeOpts(), dataSetup: { mode, env: {} } });
+      assert.ok(prompt.includes("TEST DATA (prepared by Clack before this run)"));
+      assert.ok(prompt.includes(`Data mode: ${mode}. ${MODE_LINES[mode]}`));
+      for (const other of ["shared", "clone", "isolated"] as const) {
+        if (other !== mode) assert.ok(!prompt.includes(MODE_LINES[other]));
+      }
+      assert.ok(prompt.includes("Do NOT run migrations, seeds, fixture loaders"));
+    });
+  }
+
+  it("exports the environment sorted by key with single-quoted values", () => {
+    const prompt = buildTesterSystemPrompt({
+      ...makeOpts(),
+      dataSetup: {
+        mode: "clone",
+        env: { ZED: "last", DB_NAME: "tester_s1", ALPHA: "it's here" },
+      },
+    });
+    assert.ok(
+      prompt.includes(
+        "export ALPHA='it'\\''s here'\nexport DB_NAME='tester_s1'\nexport ZED='last'",
+      ),
+    );
+  });
+
+  it("formatExportBlock quotes an embedded single quote", () => {
+    assert.equal(formatExportBlock({ B: "x", A: "a'b" }), "export A='a'\\''b'\nexport B='x'");
+  });
+
+  it("omits the DATA SETUP file content when dataSetup is set and keeps it otherwise", () => {
+    const setupPath = join(tmpBase, "tester_data_setup_instructions.md");
+    writeFileSync(setupPath, "Seed the demo tenant.");
+    resolveInstructionFileMock.mockImplementation((filename: string) =>
+      filename.endsWith("tester_data_setup_instructions.md") ? setupPath : null,
+    );
+
+    const withData = buildTesterSystemPrompt({
+      ...makeOpts(),
+      dataSetup: { mode: "shared", env: {} },
+    });
+    assert.ok(!withData.includes("Seed the demo tenant."));
+    assert.ok(!withData.includes("DATA SETUP (run after the app boots"));
+
+    const withoutData = buildTesterSystemPrompt(makeOpts());
+    assert.ok(withoutData.includes("Seed the demo tenant."));
+  });
+
+  it("appears even when no services were provisioned", () => {
+    const prompt = buildTesterSystemPrompt({
+      ...makeOpts(),
+      services: [],
+      dataSetup: { mode: "isolated", env: { PORT: "3000" } },
+    });
+    assert.ok(!prompt.includes("TEST SERVICES"));
+    assert.ok(prompt.includes("TEST DATA (prepared by Clack before this run)"));
+    assert.ok(prompt.includes("export PORT='3000'"));
+  });
+
+  it("comes right after the TEST SERVICES section", () => {
+    const prompt = buildTesterSystemPrompt({
+      ...makeOpts(),
+      services: [
+        { name: "db", host: "h", port: 3306, image: "mysql:8", tmpfs: false, kind: "run" },
+      ],
+      dataSetup: { mode: "shared", env: {} },
+    });
+    const servicesAt = prompt.indexOf("TEST SERVICES");
+    const dataAt = prompt.indexOf("TEST DATA");
+    assert.ok(servicesAt >= 0 && dataAt > servicesAt);
+  });
+
+  it("is absent without dataSetup", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(!prompt.includes("TEST DATA"));
   });
 });
 

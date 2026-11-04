@@ -2,6 +2,7 @@ import { afterEach, describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
+  runShellCommand,
   runVerificationChecks,
   type RunVerificationChecksDeps,
   type SpawnFn,
@@ -374,5 +375,38 @@ describe("runVerificationChecks", () => {
     assert.ok(joined.includes("Verification: a — passed"));
     assert.ok(joined.includes("Verification: b — running"));
     assert.ok(joined.includes("Verification: b — FAILED"));
+  });
+});
+
+describe("runShellCommand", () => {
+  function makeShellDeps(): {
+    spawn: ReturnType<typeof vi.fn<SpawnFn>>;
+    deps: Pick<RunVerificationChecksDeps, "spawn" | "killGroup" | "now">;
+  } {
+    const spawn = vi.fn<SpawnFn>(() => {
+      const fake = new FakeChild();
+      queueMicrotask(() => fake.emit("close", 0));
+      return fake;
+    });
+    return { spawn, deps: { spawn, killGroup: vi.fn(() => true), now: () => 0 } };
+  }
+
+  it("passes env to spawn when given", async () => {
+    const { spawn, deps } = makeShellDeps();
+    const result = await runShellCommand(
+      { name: "n", command: "cmd", cwd: "/wt", timeoutSeconds: 5, env: { A: "1" } },
+      deps,
+    );
+    assert.equal(result.result, "pass");
+    const options = spawn.mock.calls[0]![1];
+    assert.equal(options.cwd, "/wt");
+    assert.deepEqual(options.env, { A: "1" });
+  });
+
+  it("passes no env key to spawn without env", async () => {
+    const { spawn, deps } = makeShellDeps();
+    await runShellCommand({ name: "n", command: "cmd", cwd: "/wt", timeoutSeconds: 5 }, deps);
+    const options = spawn.mock.calls[0]![1];
+    assert.equal("env" in options, false);
   });
 });

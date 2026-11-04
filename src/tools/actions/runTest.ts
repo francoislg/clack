@@ -65,6 +65,15 @@ export function createRunTestTool(
             "strategy, auth workarounds): the tester receives learned setup notes directly, and " +
             "repeating them here freezes potentially stale facts as authoritative instructions.",
         ),
+      isolated: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set to true only when the requester explicitly asks for an isolated test (e.g. " +
+            '"test this PR isolated"). The run then builds its own database and search index ' +
+            "from this branch instead of using the shared baseline, which is slower. Omit it " +
+            "otherwise.",
+        ),
     },
     async (args) => {
       const repo = ctx.config.repositories.find((r) => r.name === args.repo);
@@ -108,6 +117,7 @@ export function createRunTestTool(
         description,
         repo: args.repo,
         resumeRemoteBranch: !args.new_branch,
+        ...(args.isolated === true && { isolatedData: true }),
       });
 
       return textResult({
