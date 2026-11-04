@@ -262,6 +262,7 @@ export type ConnectionActionResult = { ok: true; text: string } | { ok: false; t
 export type ConnectionActionExecutor = (
   payload: unknown,
   ctx: TurnContext,
+  choice: string | undefined,
 ) => Promise<ConnectionActionResult>;
 
 const executors = new Map<string, ConnectionActionExecutor>();

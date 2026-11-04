@@ -231,7 +231,7 @@ describe("google calendar tools (integration)", () => {
     expect(fetch).not.toHaveBeenCalled();
     const quietAction = sdk.connections.stageAction.mock.calls[0][1];
     expect(quietAction.summary).toContain("ana@example.com");
-    const quiet = await execute?.(quietAction.payload, CONFIRM_CTX);
+    const quiet = await execute?.(quietAction.payload, CONFIRM_CTX, undefined);
     expect(urlsCalled().at(-1)).toBe(`${EVENTS_URL}?sendUpdates=none`);
     expect(quiet).toEqual({
       ok: true,
@@ -242,6 +242,7 @@ describe("google calendar tools (integration)", () => {
     const notified = await execute?.(
       sdk.connections.stageAction.mock.calls[1][1].payload,
       CONFIRM_CTX,
+      undefined,
     );
     expect(urlsCalled().at(-1)).toBe(`${EVENTS_URL}?sendUpdates=all`);
     expect(notified).toEqual({

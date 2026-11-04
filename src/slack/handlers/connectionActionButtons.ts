@@ -13,6 +13,7 @@ import {
 } from "../../connections/registry.js";
 import {
   CANCEL_ACTION_ID,
+  CHOICE_ACTION_ID_PREFIX,
   CONFIRM_ACTION_ID,
   claimPendingAction,
   getPendingAction,
@@ -41,10 +42,13 @@ export const defaultConnectionActionButtonDeps: ConnectionActionButtonDeps = {
   withCallContext,
 };
 
-const ACTION_PATTERN = new RegExp(`^(${CONFIRM_ACTION_ID}|${CANCEL_ACTION_ID})$`);
+const ACTION_PATTERN = new RegExp(
+  `^(${CONFIRM_ACTION_ID}|${CANCEL_ACTION_ID}|${CHOICE_ACTION_ID_PREFIX}.+)$`,
+);
 
 async function runExecutor(
   action: PendingAction,
+  choice: string | undefined,
   deps: Pick<ConnectionActionButtonDeps, "getConnectionActionExecutor" | "withCallContext">,
 ): Promise<ConnectionActionResult | undefined> {
   const executor = deps.getConnectionActionExecutor(action.pluginName, action.key);
@@ -61,7 +65,7 @@ async function runExecutor(
           ...(action.threadTs !== undefined && { threadTs: action.threadTs }),
         },
       },
-      (ctx) => executor(action.payload, ctx),
+      (ctx) => executor(action.payload, ctx, choice),
     );
   } catch (err) {
     logger.warn(
@@ -102,6 +106,20 @@ export function registerConnectionActionButtonHandlers(
     }
     const label = `${action.pluginName}:${action.key} (${id})`;
 
+    const choice = button.action_id.startsWith(CHOICE_ACTION_ID_PREFIX)
+      ? button.action_id.slice(CHOICE_ACTION_ID_PREFIX.length)
+      : undefined;
+    if (choice !== undefined && action.choiceIds?.includes(choice) !== true) {
+      logger.info(`[connections] Click on choice "${choice}", not offered by action ${label}`);
+      await client.chat.postEphemeral({
+        channel: action.channelId,
+        user: clicker,
+        ...(action.threadTs !== undefined && { thread_ts: action.threadTs }),
+        text: t("connections.action.unavailable"),
+      });
+      return;
+    }
+
     if (clicker !== action.requesterId) {
       logger.info(`[connections] ${clicker} clicked action ${label} staged for someone else`);
       await client.chat.postEphemeral({
@@ -134,7 +152,7 @@ export function registerConnectionActionButtonHandlers(
       return;
     }
 
-    const result = await runExecutor(claimed, deps);
+    const result = await runExecutor(claimed, choice, deps);
     if (!result) {
       logger.info(`[connections] Action ${label} has no registered executor`);
       await replace(t("connections.action.unavailable"));

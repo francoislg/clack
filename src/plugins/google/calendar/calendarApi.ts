@@ -180,6 +180,39 @@ export async function patchEvent(
   );
 }
 
+/** The answers an attendee can give to an event invitation, in button order. */
+export const RSVP_RESPONSE_STATUSES = ["accepted", "tentative", "declined"] as const;
+
+/** How an attendee answers an event invitation. */
+export type RsvpResponseStatus = (typeof RSVP_RESPONSE_STATUSES)[number];
+
+/** The attendee entry an RSVP writes. */
+export interface RsvpAttendee {
+  email: string;
+  responseStatus: RsvpResponseStatus;
+  comment?: string;
+}
+
+/** Set one attendee's response to an event, leaving the other attendees untouched. */
+export async function respondToEvent(
+  sdk: Sdk,
+  ctx: unknown,
+  calendarId: string,
+  eventId: string,
+  attendee: RsvpAttendee,
+  sendUpdates: SendUpdates,
+): Promise<GoogleResult<CalendarEvent>> {
+  const { email, responseStatus, comment } = attendee;
+  const entry =
+    comment === undefined ? { email, responseStatus } : { email, responseStatus, comment };
+  return editJson(
+    sdk,
+    ctx,
+    `${eventPath(calendarId, eventId)}?sendUpdates=${sendUpdates}`,
+    jsonInit("PATCH", { attendeesOmitted: true, attendees: [entry] }),
+  );
+}
+
 /** Delete an event. */
 export async function deleteEvent(
   sdk: Sdk,

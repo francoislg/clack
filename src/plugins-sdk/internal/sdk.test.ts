@@ -14,7 +14,13 @@ import {
 import { stub } from "../../testStubs.js";
 import { WebClient } from "@slack/web-api";
 import { createTestClackSdk } from "../testHelpers.js";
-import type { ClackSdk, ClackSdkDeps, AttentionLevel, ThreadEngagementOrigin } from "../sdk.js";
+import type {
+  ClackSdk,
+  ClackSdkDeps,
+  AttentionLevel,
+  ThreadEngagementOrigin,
+  TurnContext,
+} from "../sdk.js";
 import type { RolesConfig } from "../../roles.js";
 import type { CronJob } from "../../cronJobs.js";
 import {
@@ -548,6 +554,20 @@ describe("ClackSdk", () => {
       sdk.connections.registerAction("send", executor);
 
       expect(registerConnectionActionExecutor).toHaveBeenCalledWith("google", "send", executor);
+    });
+
+    it("passes the payload, context and choice through to the plugin's executor", async () => {
+      const { sdk } = makeSdk("google");
+      const executor = vi.fn<ConnectionActionExecutor>();
+      executor.mockResolvedValue({ ok: true, text: "done" });
+      sdk.connections.registerAction("respond", executor);
+      const registered = vi.mocked(registerConnectionActionExecutor).mock.lastCall?.[2];
+      const payload = { eventId: "evt1" };
+      const ctx: TurnContext = { callId: "c", requesterId: "U1", conversation: "channel" };
+
+      await registered?.(payload, ctx, "accepted");
+
+      expect(executor).toHaveBeenCalledWith(payload, ctx, "accepted");
     });
 
     it("stages a connection action through core with the plugin's own name", async () => {

@@ -12,6 +12,7 @@ import {
   listCalendars,
   patchEvent,
   queryFreeBusy,
+  respondToEvent,
   searchEvents,
 } from "./calendarApi.js";
 import { createFakeConnections } from "../testHelpers.connections.js";
@@ -248,6 +249,65 @@ describe("calendarApi", () => {
         ok: false,
         error: NO_ACCESS_MESSAGE,
       });
+    });
+  });
+
+  describe("respondToEvent", () => {
+    const EVENT_URL = `${CALENDAR_API_URL}/calendars/${ENC_CAL}/events/${ENC_EVENT}`;
+
+    it("patches only the requester's attendee entry with sendUpdates=all and returns the event", async () => {
+      fetch.mockResolvedValueOnce(response(JSON.stringify(EVENT), 200));
+      const result = await respondToEvent(
+        sdk,
+        CTX,
+        CAL_ID,
+        EVENT_ID,
+        { email: "me@example.com", responseStatus: "accepted" },
+        "all",
+      );
+      expect(fetch).toHaveBeenCalledWith(CTX, "google", `${EVENT_URL}?sendUpdates=all`, {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          attendeesOmitted: true,
+          attendees: [{ email: "me@example.com", responseStatus: "accepted" }],
+        }),
+      });
+      expect(result).toEqual({ ok: true, value: EVENT });
+    });
+
+    it("includes the comment and honours sendUpdates=none", async () => {
+      fetch.mockResolvedValueOnce(response(JSON.stringify(EVENT), 200));
+      await respondToEvent(
+        sdk,
+        CTX,
+        CAL_ID,
+        EVENT_ID,
+        { email: "me@example.com", responseStatus: "declined", comment: "Out sick" },
+        "none",
+      );
+      expect(fetch).toHaveBeenCalledWith(CTX, "google", `${EVENT_URL}?sendUpdates=none`, {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          attendeesOmitted: true,
+          attendees: [{ email: "me@example.com", responseStatus: "declined", comment: "Out sick" }],
+        }),
+      });
+    });
+
+    it("reports a 403 as a permission error", async () => {
+      fetch.mockResolvedValueOnce(response(FORBIDDEN_BODY, 403));
+      expect(
+        await respondToEvent(
+          sdk,
+          CTX,
+          CAL_ID,
+          EVENT_ID,
+          { email: "me@example.com", responseStatus: "tentative" },
+          "all",
+        ),
+      ).toEqual({ ok: false, error: EVENT_PERMISSION_MESSAGE });
     });
   });
 

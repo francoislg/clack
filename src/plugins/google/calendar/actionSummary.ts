@@ -63,17 +63,28 @@ function emailsOf(attendees: { email?: string }[] | undefined): string[] {
 
 /** Join the lines, then add the description line cut so the whole summary stays under the limit. */
 function assemble(t: Translate, lines: string[], description: string | undefined): string {
-  const head = lines.join("\n");
-  if (description === undefined) return head;
-  const full = `${head}\n${t("calendar.summary.description", { description: escapeMrkdwn(description) })}`;
+  return insertCut(t, lines, [], "calendar.summary.description", "description", description);
+}
+
+/** Put the `key` line holding `text` between `head` and `tail`, cut so the whole summary stays under the limit. */
+function insertCut(
+  t: Translate,
+  head: string[],
+  tail: string[],
+  key: string,
+  param: string,
+  text: string | undefined,
+): string {
+  const join = (line: string[]): string => [...head, ...line, ...tail].join("\n");
+  if (text === undefined) return join([]);
+  const full = join([t(key, { [param]: escapeMrkdwn(text) })]);
   if (full.length <= MAX_SUMMARY_CHARS) return full;
-  const empty = `${head}\n${t("calendar.summary.description", { description: "" })}`;
-  const room = MAX_SUMMARY_CHARS - empty.length - 1;
-  if (room <= 0) return head;
-  let cut = escapeMrkdwn(description).slice(0, room);
+  const room = MAX_SUMMARY_CHARS - join([t(key, { [param]: "" })]).length - 1;
+  if (room <= 0) return join([]);
+  let cut = escapeMrkdwn(text).slice(0, room);
   const entity = cut.lastIndexOf("&");
   if (entity !== -1 && !cut.slice(entity).includes(";")) cut = cut.slice(0, entity);
-  return `${head}\n${t("calendar.summary.description", { description: `${cut}…` })}`;
+  return join([t(key, { [param]: `${cut}…` })]);
 }
 
 function changed(from: string, to: string | undefined): string {
@@ -151,4 +162,30 @@ export function deleteEventSummary(
     lines.push(t("calendar.summary.location", { location: escapeMrkdwn(current.location) }));
   }
   return assemble(t, lines, undefined);
+}
+
+/** The Accept / Maybe / Decline prompt for answering an invitation. */
+export function respondEventSummary(
+  t: Translate,
+  action: {
+    title: string | undefined;
+    start: Time | undefined;
+    end: Time | undefined;
+    series: boolean;
+    comment: string | undefined;
+    notify: boolean;
+  },
+): string {
+  const head = [
+    t("calendar.summary.respond_heading"),
+    t("calendar.summary.title", { title: titleOf(t, action.title) }),
+    t("calendar.summary.time", { time: timeOf(action.start, action.end) }),
+    t(action.series ? "calendar.summary.scope_series" : "calendar.summary.scope_occurrence"),
+  ];
+  const notify = t(
+    action.notify
+      ? "calendar.summary.notify_organizer_yes"
+      : "calendar.summary.notify_organizer_no",
+  );
+  return insertCut(t, head, [notify], "calendar.summary.comment", "comment", action.comment);
 }

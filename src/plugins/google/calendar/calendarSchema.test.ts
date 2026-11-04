@@ -75,6 +75,16 @@ describe("calendarEventZod / eventsListZod", () => {
     expect(parsed.conferenceData?.entryPoints?.[0]?.uri).toBe("https://meet.google.com/abc");
   });
 
+  it("parses recurringEventId when present", () => {
+    expect(
+      calendarEventZod.parse({ ...sampleEvent, recurringEventId: "series1" }).recurringEventId,
+    ).toBe("series1");
+  });
+
+  it("leaves recurringEventId absent when the event has none", () => {
+    expect(calendarEventZod.parse(sampleEvent)).not.toHaveProperty("recurringEventId");
+  });
+
   it("tolerates missing fields", () => {
     expect(calendarEventZod.parse({})).toEqual({});
     expect(eventsListZod.parse({})).toEqual({});

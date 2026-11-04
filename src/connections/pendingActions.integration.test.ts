@@ -132,7 +132,7 @@ describe("pending connection actions (integration)", () => {
     await handler(args);
 
     expect(executor).toHaveBeenCalledTimes(1);
-    expect(executor).toHaveBeenCalledWith({ doc: "D1" }, expect.anything());
+    expect(executor).toHaveBeenCalledWith({ doc: "D1" }, expect.anything(), undefined);
     expect(liveDuring).toBe(true);
     expect(lookupCallContext(seenCtx)).toBeUndefined();
     expect(args.respond).toHaveBeenCalledWith(

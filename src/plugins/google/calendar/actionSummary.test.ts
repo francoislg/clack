@@ -7,6 +7,7 @@ import {
   deleteEventSummary,
   escapeMrkdwn,
   MAX_SUMMARY_CHARS,
+  respondEventSummary,
   updateEventSummary,
 } from "./actionSummary.js";
 
@@ -190,5 +191,63 @@ describe("calendar action summaries", () => {
         "*Notify guests:* yes",
       ].join("\n"),
     );
+  });
+
+  describe("respondEventSummary", () => {
+    it("asks about one occurrence, with no note, and notifies the organizer", () => {
+      const summary = respondEventSummary(t, {
+        title: "Sync <1>",
+        start: START,
+        end: END,
+        series: false,
+        comment: undefined,
+        notify: true,
+      });
+      expect(summary).toBe(
+        [
+          "*Respond to this invitation?*",
+          "*Title:* Sync &lt;1&gt;",
+          "*Time:* 2026-10-23T09:00:00-04:00 – 2026-10-23T10:00:00-04:00",
+          "*Applies to:* this occurrence only",
+          "*Notify the organizer:* yes",
+        ].join("\n"),
+      );
+    });
+
+    it("asks about the whole series with an escaped note, without notifying", () => {
+      const summary = respondEventSummary(t, {
+        title: undefined,
+        start: START,
+        end: END,
+        series: true,
+        comment: "Late <by> 5 & more",
+        notify: false,
+      });
+      expect(summary).toBe(
+        [
+          "*Respond to this invitation?*",
+          "*Title:* (no title)",
+          "*Time:* 2026-10-23T09:00:00-04:00 – 2026-10-23T10:00:00-04:00",
+          "*Applies to:* every occurrence",
+          "*Note to the organizer:* Late &lt;by&gt; 5 &amp; more",
+          "*Notify the organizer:* no",
+        ].join("\n"),
+      );
+    });
+
+    it("cuts a long note so the summary stays under the limit, keeping the notify line", () => {
+      const summary = respondEventSummary(t, {
+        title: "Sync",
+        start: START,
+        end: END,
+        series: false,
+        comment: "x".repeat(5_000),
+        notify: true,
+      });
+      expect(summary.length).toBeLessThanOrEqual(MAX_SUMMARY_CHARS);
+      expect(summary).toContain("*Note to the organizer:* xxx");
+      expect(summary).toContain("…");
+      expect(summary.endsWith("*Notify the organizer:* yes")).toBe(true);
+    });
   });
 });

@@ -5,6 +5,7 @@ import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackC
 import { lookupCallContext, type CallContextEntry } from "./callContext.js";
 import {
   CANCEL_ACTION_ID,
+  CHOICE_ACTION_ID_PREFIX,
   CONFIRM_ACTION_ID,
   PENDING_ACTION_TTL_MS,
   claimPendingAction,
@@ -80,7 +81,8 @@ describe("pending actions", () => {
     vi.useRealTimers();
   });
 
-  const stage = (a = action) => stageConnectionAction("acme", CTX, a, { getClient: () => client });
+  const stage = (a: Parameters<typeof stageConnectionAction>[2] = action) =>
+    stageConnectionAction("acme", CTX, a, { getClient: () => client });
 
   describe("stageConnectionAction refusals", () => {
     it.each([
@@ -173,6 +175,120 @@ describe("pending actions", () => {
     it("refuses when Slack isn't connected", async () => {
       const result = await stageConnectionAction("acme", CTX, action, { getClient: () => null });
       expect(result.ok).toBe(false);
+    });
+  });
+
+  describe("stageConnectionAction choices", () => {
+    it.each([
+      ["no choices", []],
+      ["four choices", ["a", "b", "c", "d"].map((id) => ({ id, label: id }))],
+      [
+        "a duplicate id",
+        [
+          { id: "yes", label: "Yes" },
+          { id: "yes", label: "Also yes" },
+        ],
+      ],
+      ["an id with uppercase", [{ id: "Yes", label: "Yes" }]],
+      ["an id with a space", [{ id: "yes please", label: "Yes" }]],
+      ["an empty label", [{ id: "yes", label: "  " }]],
+      ["a 76-character label", [{ id: "yes", label: "x".repeat(76) }]],
+      [
+        "two highlighted choices",
+        [
+          { id: "yes", label: "Yes", highlighted: true },
+          { id: "maybe", label: "Maybe", highlighted: true },
+        ],
+      ],
+    ])("refuses %s, posting nothing", async (_label, choices) => {
+      const result = await stage({ ...action, choices });
+      expect(result.ok).toBe(false);
+      expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("accepts a 32-character id and a 75-character label", async () => {
+      const result = await stage({
+        ...action,
+        choices: [{ id: "a".repeat(32), label: "x".repeat(75) }],
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("renders one button per choice, then Cancel, and stores the choice ids", async () => {
+      const result = await stage({
+        ...action,
+        choices: [
+          { id: "accepted", label: "Yes", highlighted: true },
+          { id: "tentative", label: "Maybe" },
+          { id: "declined", label: "No" },
+        ],
+      });
+      expect(result).toEqual({ ok: true });
+      const args = client.chat.postEphemeral.mock.calls[0]?.[0];
+      const id = promptedActionId(args);
+      expect(id).toBeDefined();
+      const blocks = args && "blocks" in args ? args.blocks : undefined;
+      const actions = blocks?.at(-1);
+      expect(actions).toEqual({
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            action_id: `${CHOICE_ACTION_ID_PREFIX}accepted`,
+            style: "primary",
+            text: { type: "plain_text", text: "Yes" },
+            value: id,
+          },
+          {
+            type: "button",
+            action_id: `${CHOICE_ACTION_ID_PREFIX}tentative`,
+            text: { type: "plain_text", text: "Maybe" },
+            value: id,
+          },
+          {
+            type: "button",
+            action_id: `${CHOICE_ACTION_ID_PREFIX}declined`,
+            text: { type: "plain_text", text: "No" },
+            value: id,
+          },
+          {
+            type: "button",
+            action_id: CANCEL_ACTION_ID,
+            text: { type: "plain_text", text: "Cancel" },
+            value: id,
+          },
+        ],
+      });
+      expect(id && getPendingAction(id)).toMatchObject({
+        choiceIds: ["accepted", "tentative", "declined"],
+      });
+    });
+
+    it("renders Confirm and Cancel without choices", async () => {
+      await stage();
+      const args = client.chat.postEphemeral.mock.calls[0]?.[0];
+      const id = promptedActionId(args);
+      const blocks = args && "blocks" in args ? args.blocks : undefined;
+      expect(blocks?.at(-1)).toEqual({
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            action_id: CONFIRM_ACTION_ID,
+            style: "primary",
+            text: { type: "plain_text", text: "Confirm" },
+            value: id,
+          },
+          {
+            type: "button",
+            action_id: CANCEL_ACTION_ID,
+            text: { type: "plain_text", text: "Cancel" },
+            value: id,
+          },
+        ],
+      });
+      expect(id && getPendingAction(id)).not.toHaveProperty("choiceIds");
     });
   });
 

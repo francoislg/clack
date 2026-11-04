@@ -96,6 +96,16 @@ With Google Calendar (edit), `create_event`, `update_event` and `delete_event` c
 - **Attendees** are given as emails or Slack users, resolved by Slack profile email; anyone unresolved is refused, never guessed.
 - **Invitations:** Google emails attendees only when the call passes `notify: true`, which Claude sets only when the user asks to send invitations or updates. The confirmed outcome says whether guests were notified.
 
+`respond_to_event` (Google Calendar (edit), no extra scope) answers an invitation someone else sent:
+
+- **Buttons:** the prompt shows the title, time, whether it applies to this occurrence or every occurrence, the note to the organizer, and whether the organizer will be notified, with Accept / Maybe / Decline and Cancel. Clicking a response records it; the response Claude inferred from the request is highlighted. Nothing is written before the click.
+- **What it writes:** only the requester's own attendee entry (response and note), never another guest or another field of the event.
+- **Series:** by default it answers the one event or occurrence. With `series: true` it answers the recurring series the occurrence belongs to (the event view's `seriesId`), and refuses an event that isn't recurring. If Google refuses the series write, the result says so and no occurrence is written instead.
+- **Organizer:** notified by default (`sendUpdates: all`); `notify: false` sends the response with `sendUpdates: none`, and the result says Clack did not ask Google to notify the organizer.
+- **Refusals:** the requester is the organizer, or isn't a guest of the event on that calendar.
+
+The event view marks the requester's own attendee entry with `you: true`, so Claude can list unanswered invites.
+
 With Gmail (read):
 
 - `search_gmail` searches the user's mailbox, newest first, up to 25 messages (default 10). Its filters:

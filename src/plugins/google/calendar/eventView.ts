@@ -18,11 +18,13 @@ export interface EventView {
     response?: string;
     organizer?: true;
     optional?: true;
+    you?: true;
   }[];
   conferenceLink?: string;
   link?: string;
   description?: string;
   descriptionTruncated?: true;
+  seriesId?: string;
 }
 
 type AttendeeView = EventView["attendees"][number];
@@ -34,6 +36,7 @@ function toAttendeeView(attendee: Attendee): AttendeeView {
   if (attendee.responseStatus !== undefined) view.response = attendee.responseStatus;
   if (attendee.organizer === true) view.organizer = true;
   if (attendee.optional === true) view.optional = true;
+  if (attendee.self === true) view.you = true;
   return view;
 }
 
@@ -65,6 +68,7 @@ export function toEventView(event: CalendarEvent): EventView {
   const conferenceLink = conferenceLinkOf(event);
   if (conferenceLink !== undefined) view.conferenceLink = conferenceLink;
   if (event.htmlLink !== undefined) view.link = event.htmlLink;
+  if (event.recurringEventId !== undefined) view.seriesId = event.recurringEventId;
   if (event.description !== undefined) {
     if (event.description.length > DESCRIPTION_CHARS) {
       view.description = event.description.slice(0, DESCRIPTION_CHARS);

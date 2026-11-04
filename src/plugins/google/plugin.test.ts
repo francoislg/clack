@@ -312,6 +312,7 @@ describe("google plugin load", () => {
       expect(registerAction.mock.calls.map(([key]) => key)).toEqual([
         "calendar.create",
         "calendar.update",
+        "calendar.respond",
         "calendar.delete",
       ]);
 
@@ -323,6 +324,7 @@ describe("google plugin load", () => {
       expect(tools.map((tool) => tool.name)).toEqual([
         "create_event",
         "update_event",
+        "respond_to_event",
         "delete_event",
       ]);
       for (const tool of tools) {
@@ -341,6 +343,14 @@ describe("google plugin load", () => {
       await googlePlugin(ctx.sdk);
 
       expect(ctx.harvest().toolMappings.get("create_event")).toBe("Creating a calendar event");
+    });
+
+    it("maps respond_to_event to its label", async () => {
+      await googlePlugin(ctx.sdk);
+
+      expect(ctx.harvest().toolMappings.get("respond_to_event")).toBe(
+        "Responding to a calendar invite",
+      );
     });
   });
 
@@ -409,6 +419,7 @@ describe("google plugin load", () => {
         "find_free_time",
         "create_event",
         "update_event",
+        "respond_to_event",
         "delete_event",
         "list_gmail_labels",
         "search_gmail",
@@ -430,6 +441,7 @@ describe("google plugin load", () => {
         ["find_free_time", "calendar"],
         ["create_event", "calendar"],
         ["update_event", "calendar"],
+        ["respond_to_event", "calendar"],
         ["delete_event", "calendar"],
         ["list_gmail_labels", "gmail"],
         ["search_gmail", "gmail"],

@@ -81,7 +81,7 @@ describe("connection action buttons", () => {
       expect.any(Function),
     );
     expect(executor).toHaveBeenCalledTimes(1);
-    expect(executor).toHaveBeenCalledWith({ doc: "D1" }, LIVE_CTX);
+    expect(executor).toHaveBeenCalledWith({ doc: "D1" }, LIVE_CTX, undefined);
     expect(args.respond).toHaveBeenCalledWith({
       replace_original: true,
       text: "Done.",
@@ -105,6 +105,72 @@ describe("connection action buttons", () => {
       text: "Only the person who asked can confirm or cancel this.",
     });
     expect(args.respond).not.toHaveBeenCalled();
+  });
+
+  describe("an action staged with choices", () => {
+    const WITH_CHOICES: PendingAction = { ...ACTION, choiceIds: ["accepted", "declined"] };
+
+    beforeEach(() => {
+      deps.getPendingAction.mockReturnValue(WITH_CHOICES);
+      deps.claimPendingAction.mockReturnValue(WITH_CHOICES);
+    });
+
+    it("listens for choice clicks", () => {
+      const app = createSlackAppMock();
+      registerConnectionActionButtonHandlers(app, deps);
+      const [pattern] = app.action.mock.calls[0];
+      expect(pattern).toBeInstanceOf(RegExp);
+      expect(pattern instanceof RegExp && pattern.test("connection_action_choice:accepted")).toBe(
+        true,
+      );
+    });
+
+    it("runs the executor once with the clicked choice", async () => {
+      const args = await click("connection_action_choice:declined");
+
+      expect(deps.isFeatureUsable).toHaveBeenCalledWith("acme:docs", "U1");
+      expect(deps.claimPendingAction).toHaveBeenCalledWith("pa-1");
+      expect(executor).toHaveBeenCalledTimes(1);
+      expect(executor).toHaveBeenCalledWith({ doc: "D1" }, LIVE_CTX, "declined");
+      expect(args.respond).toHaveBeenCalledWith(
+        expect.objectContaining({ replace_original: true, text: "Done." }),
+      );
+    });
+
+    it("tells the clicker and leaves the action pending on a choice it did not offer", async () => {
+      const args = await click("connection_action_choice:tentative");
+
+      expect(args.ack).toHaveBeenCalledTimes(1);
+      expect(executor).not.toHaveBeenCalled();
+      expect(deps.claimPendingAction).not.toHaveBeenCalled();
+      expect(deps.removePendingAction).not.toHaveBeenCalled();
+      expect(args.respond).not.toHaveBeenCalled();
+      expect(args.client.chat.postEphemeral).toHaveBeenCalledWith({
+        channel: "C1",
+        user: "U1",
+        thread_ts: "1.0",
+        text: "This action is no longer available, so nothing was changed.",
+      });
+
+      await click("connection_action_choice:accepted");
+      expect(executor).toHaveBeenCalledTimes(1);
+      expect(executor).toHaveBeenCalledWith({ doc: "D1" }, LIVE_CTX, "accepted");
+    });
+
+    it("runs nothing and tells the clicker when someone else clicks a choice", async () => {
+      const args = await click("connection_action_choice:accepted", "U2");
+
+      expect(executor).not.toHaveBeenCalled();
+      expect(deps.claimPendingAction).not.toHaveBeenCalled();
+      expect(deps.removePendingAction).not.toHaveBeenCalled();
+      expect(args.client.chat.postEphemeral).toHaveBeenCalledWith({
+        channel: "C1",
+        user: "U2",
+        thread_ts: "1.0",
+        text: "Only the person who asked can confirm or cancel this.",
+      });
+      expect(args.respond).not.toHaveBeenCalled();
+    });
   });
 
   describe("an action staged by a scheduled run", () => {

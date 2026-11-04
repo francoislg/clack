@@ -72,13 +72,21 @@ describe("toEventView", () => {
       attendees: [
         { email: "a@example.com", displayName: "A", responseStatus: "accepted", organizer: true },
         { email: "b@example.com", responseStatus: "tentative", optional: true, self: true },
-        { email: "c@example.com", organizer: false, optional: false },
+        { email: "c@example.com", organizer: false, optional: false, self: false },
       ],
     });
     expect(view.attendees).toEqual([
       { email: "a@example.com", name: "A", response: "accepted", organizer: true },
-      { email: "b@example.com", response: "tentative", optional: true },
+      { email: "b@example.com", response: "tentative", optional: true, you: true },
       { email: "c@example.com" },
     ]);
+  });
+
+  it("sets seriesId from recurringEventId", () => {
+    expect(toEventView({ recurringEventId: "series1" }).seriesId).toBe("series1");
+  });
+
+  it("omits seriesId when the event is not recurring", () => {
+    expect(toEventView({ id: "e1" })).not.toHaveProperty("seriesId");
   });
 });

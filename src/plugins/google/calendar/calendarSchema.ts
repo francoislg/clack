@@ -64,6 +64,7 @@ export const calendarEventZod = z.object({
     .optional(),
   htmlLink: z.string().optional(),
   eventType: z.string().optional(),
+  recurringEventId: z.string().optional(),
 });
 export type CalendarEvent = z.infer<typeof calendarEventZod>;
 

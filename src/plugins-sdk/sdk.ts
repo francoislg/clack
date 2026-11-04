@@ -527,6 +527,17 @@ export interface ClackSdkMemory {
   onBeforeExpire(fn: BeforeExpireHook): void;
 }
 
+/**
+ * One labelled choice on a staged connection action's prompt. `id` matches `^[a-z0-9_-]{1,32}$`
+ * and is unique within the action; `label` is 1–75 characters of the plugin's localized text
+ * (`sdk.t`); `highlighted` renders the choice as the primary button (at most one per action).
+ */
+export interface ConnectionActionChoice {
+  id: string;
+  label: string;
+  highlighted?: boolean;
+}
+
 export interface ClackSdkConnections {
   /**
    * Send a request to one of the provider's API hosts with the requester's access token, from
@@ -543,22 +554,37 @@ export interface ClackSdkConnections {
    * Register the executor for staged actions under `key`. It runs when the requester confirms an
    * action staged with {@link stageAction}. `ctx` is live while the executor runs, so
    * `connections.fetch` works with it. The returned `text` is shown to the requester in place of
-   * the prompt; localize it with `sdk.t`.
+   * the prompt; localize it with `sdk.t`. `choice` is the id of the choice the requester clicked,
+   * or undefined when the action was staged without choices (they clicked Confirm).
    */
   registerAction(
     key: string,
-    executor: (payload: unknown, ctx: TurnContext) => Promise<ConnectionActionResult>,
+    executor: (
+      payload: unknown,
+      ctx: TurnContext,
+      choice: string | undefined,
+    ) => Promise<ConnectionActionResult>,
   ): void;
   /**
    * Stage a write instead of performing it, from inside a connection-gated tool's handler (`ctx`
-   * is the `TurnContext` it received). Core shows the requester a Confirm/Cancel prompt with
-   * `summary` (Slack mrkdwn, localized with `sdk.t`) and runs the executor registered for `key`
-   * with `payload` only when they confirm. The tool should then return a result telling Claude
-   * the change is pending the requester's confirmation.
+   * is the `TurnContext` it received). Core shows the requester a prompt with `summary` (Slack
+   * mrkdwn, localized with `sdk.t`) and runs the executor registered for `key` with `payload`
+   * only when they confirm. The tool should then return a result telling Claude the change is
+   * pending the requester's confirmation.
+   *
+   * Without `choices` the prompt shows Confirm/Cancel. With `choices` (1–3, ids matching
+   * `^[a-z0-9_-]{1,32}$` and unique, labels 1–75 characters, at most one `highlighted`, rendered
+   * as the primary button) it shows one button per choice plus Cancel; clicking a choice is the
+   * confirmation, and the executor receives that choice's id.
    */
   stageAction(
     ctx: unknown,
-    action: { key: string; payload: unknown; summary: string },
+    action: {
+      key: string;
+      payload: unknown;
+      summary: string;
+      choices?: ConnectionActionChoice[];
+    },
   ): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
