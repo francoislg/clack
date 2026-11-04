@@ -178,6 +178,7 @@ const ACCESS: TurnConnectionAccess = {
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
   deniedFeatures: new Map(),
+  usableChildren: new Map(),
 };
 
 const PROJECTED: TurnContextUsage = {

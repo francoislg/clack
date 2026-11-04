@@ -10,6 +10,7 @@ import { logger } from "../logger.js";
 import { scrub } from "../secretRedaction.js";
 import { getConnectionMcpServers, withConnectionToken, type ConnectionMcpServer } from "../mcp.js";
 import { isApiHostUrl } from "./apiHosts.js";
+import type { ChildSelection } from "./featureChildren.js";
 import { getFeature, getProvider } from "./registry.js";
 import { getAccessToken } from "./tokens.js";
 
@@ -96,25 +97,54 @@ export function registryForTurn(
   );
 }
 
-/** The server's config carrying `userId`'s fresh access token, with that token's expiry. */
+/**
+ * The server's config carrying `userId`'s fresh access token, with that token's expiry. Unless
+ * `children` is absent or `"all"`, the config's URL carries the feature's declared children query
+ * parameter listing `children`.
+ */
 export async function connectionServerConfig(
   server: ConnectionServer,
   userId: string,
+  children?: ChildSelection,
 ): Promise<ConnectionServerConfig> {
+  let result: Awaited<ReturnType<typeof getAccessToken>>;
   try {
-    const result = await getAccessToken(userId, server.provider);
-    if (!result.ok) {
-      return {
-        ok: false,
-        error: `the ${server.provider} connection is ${result.reason === "expired" ? "expired" : "missing"}`,
-      };
-    }
-    return {
-      ok: true,
-      config: withConnectionToken(server.server.config, result.token),
-      expiresAt: result.expiresAt,
-    };
+    result = await getAccessToken(userId, server.provider);
   } catch (error) {
     return { ok: false, error: `could not get an access token: ${errorMessage(error)}` };
   }
+  if (!result.ok) {
+    return {
+      ok: false,
+      error: `the ${server.provider} connection is ${result.reason === "expired" ? "expired" : "missing"}`,
+    };
+  }
+  const config = withConnectionToken(server.server.config, result.token);
+  if (children === undefined || children === "all") {
+    return { ok: true, config, expiresAt: result.expiresAt };
+  }
+  const queryParam = getFeature(server.feature)?.children?.mcpQueryParam;
+  if (queryParam === undefined || !("url" in config)) {
+    return { ok: true, config, expiresAt: result.expiresAt };
+  }
+  if (children.size === 0) {
+    return { ok: false, error: "no part of the feature is usable this turn" };
+  }
+  let url: string;
+  try {
+    url = withQueryParam(config.url, queryParam, [...children]);
+  } catch (error) {
+    return { ok: false, error: `invalid server URL: ${errorMessage(error)}` };
+  }
+  return { ok: true, config: { ...config, url }, expiresAt: result.expiresAt };
+}
+
+/** `url` with its `name` query parameter set to `values` joined by a literal comma. */
+function withQueryParam(url: string, name: string, values: readonly string[]): string {
+  const parsed = new URL(url);
+  parsed.searchParams.delete(name);
+  const existing = parsed.searchParams.toString();
+  const param = `${encodeURIComponent(name)}=${values.map((value) => encodeURIComponent(value)).join(",")}`;
+  parsed.search = existing ? `${existing}&${param}` : param;
+  return parsed.toString();
 }

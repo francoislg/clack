@@ -24,7 +24,7 @@ import {
 } from "./callContext.js";
 import { connectionServerFeatureIds, registryForTurn } from "./mcpServers.js";
 import { createPermissionStore, type PermissionStore } from "./permissionStore.js";
-import { evaluateFeature } from "./permissions.js";
+import { evaluateChild, evaluateFeature } from "./permissions.js";
 import { getFeature } from "./registry.js";
 import {
   ACME_FEATURE as FEATURE,
@@ -97,6 +97,8 @@ describe("scheduled runs use the job creator's connection end to end", () => {
       connectionsEnabled: () => true,
       connectionServerFeatureIds,
       evaluateFeature,
+      evaluateChild,
+      getFeatureChildren: async () => [],
       loadPermissionValues: store.load,
     };
     processMessage = vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({

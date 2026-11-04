@@ -20,6 +20,7 @@ import {
   registerConnectionFeature,
   registerConnectionProvider,
   resetConnectionRegistryForTesting,
+  type FeatureChildrenSpec,
 } from "./registry.js";
 import type { ConnectionGrant } from "./store.js";
 
@@ -89,9 +90,12 @@ export function storeDepsIn(dir: string): ResilientStoreDeps {
 
 /**
  * Registers the acme provider and feature, and loads an `mcp.json` holding the connection-bound
- * server from `dir` the way production does.
+ * server from `dir` the way production does. `options.children` gives the feature a children spec.
  */
-export async function setUpAcmeConnection(dir: string): Promise<void> {
+export async function setUpAcmeConnection(
+  dir: string,
+  options: { children?: FeatureChildrenSpec } = {},
+): Promise<void> {
   registerConnectionProvider("acme", {
     key: "acme",
     label: "Acme",
@@ -107,6 +111,7 @@ export async function setUpAcmeConnection(dir: string): Promise<void> {
     key: "docs",
     label: "Acme docs",
     scopes: ["docs.read"],
+    ...(options.children ? { children: options.children } : {}),
   });
 
   const mcpPath = join(dir, "mcp.json");

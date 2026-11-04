@@ -611,3 +611,205 @@ describe("buildPermissionsModal layout", () => {
     expect(warn).toHaveBeenCalled();
   });
 });
+
+describe("buildPermissionsModal feature children", () => {
+  const PARENT_ID = "acme:workspace";
+  const ACCOUNTS_ID = "acme:workspace#accounts";
+  const ACCOUNTS_WHERE_ID = `${ACCOUNTS_ID}/where`;
+
+  function child(key: string, label: string, stored?: unknown): FeatureSection {
+    const id = `${PARENT_ID}#${key}`;
+    return {
+      id,
+      label,
+      parent: { label: "Workspace" },
+      rows: [row(where({ id: `${id}/where` }), stored), row(role(`${id}/minRole`))],
+    };
+  }
+
+  function workspaceSections(accountsStored?: unknown): FeatureSection[] {
+    return [
+      section([row(where({ id: `${PARENT_ID}/where` }))], PARENT_ID, "Workspace"),
+      child("accounts", "Accounts", accountsStored),
+      child("users", "Users"),
+    ];
+  }
+
+  function headers(blocks: AnyBlock[]): SectionBlock[] {
+    return blocks.filter(
+      (block): block is SectionBlock =>
+        block.type === "section" && (block.block_id ?? "").startsWith("permfeature:"),
+    );
+  }
+
+  function contextTexts(blocks: AnyBlock[]): string[] {
+    return blocks
+      .filter((block): block is ContextBlock => block.type === "context")
+      .flatMap((block) => block.elements)
+      .map((element) => ("text" in element ? element.text : ""));
+  }
+
+  const DEFAULT_PLACES = [
+    t("connections.permissions.place.dm"),
+    t("connections.permissions.place.group"),
+    t("connections.permissions.place.channel"),
+  ].join(", ");
+
+  it("renders each child hidden under its feature, naming the parent in its summary", () => {
+    const { blocks } = buildPermissionsModal("acme", "Acme", workspaceSections(), {
+      open: null,
+      pending: {},
+    });
+
+    expect(blocks.filter(isInput)).toEqual([]);
+    expect(blocks.filter((block) => block.type === "divider")).toEqual([]);
+    const [feature, accounts, users] = headers(blocks);
+    expect(feature?.text?.text).toBe("*Workspace*");
+    expect(accounts?.text?.text).toBe("↳ *Accounts*");
+    expect(users?.text?.text).toBe("↳ *Users*");
+    expect(accounts?.accessory).toMatchObject({ value: ACCOUNTS_ID });
+    const [, accountsSummary, usersSummary] = contextTexts(blocks);
+    for (const summary of [accountsSummary, usersSummary]) {
+      expect(summary).toContain("(same as Workspace)");
+      expect(summary).toContain(
+        t("connections.permissions.summary_same_as_parent", {
+          feature: "Workspace",
+          value: DEFAULT_PLACES,
+        }),
+      );
+    }
+  });
+
+  it("offers Same as the parent feature on a shown child's Where", () => {
+    const { blocks } = buildPermissionsModal("acme", "Acme", workspaceSections(), {
+      open: ACCOUNTS_ID,
+      pending: {},
+    });
+    const radio = blocks
+      .filter(isInput)
+      .find((block) => block.block_id === `perm:${ACCOUNTS_WHERE_ID}`);
+
+    expect(radio?.element.type === "radio_buttons" && radio.element.options[0]).toEqual(
+      option(
+        USE_DEFAULT,
+        t("connections.permissions.same_as_parent", {
+          feature: "Workspace",
+          value: DEFAULT_PLACES,
+        }),
+      ),
+    );
+    expect(radioOption(radio)?.value).toBe(USE_DEFAULT);
+  });
+
+  it("marks a child with a stored value as customized", () => {
+    const { blocks } = buildPermissionsModal("acme", "Acme", workspaceSections(["dm"]), {
+      open: null,
+      pending: {},
+    });
+
+    expect(headers(blocks)[1]?.text?.text).toBe(
+      `↳ *Accounts*   _${t("connections.permissions.customized")}_`,
+    );
+    expect(headers(blocks)[2]?.text?.text).toBe("↳ *Users*");
+  });
+
+  it("stays within Slack's block limit, naming the children it leaves out", () => {
+    const children = Array.from({ length: 60 }, (_, index) =>
+      child(`child-${index}`, `Child ${index}`),
+    );
+    const sections = [
+      section([row(where({ id: `${PARENT_ID}/where` }))], PARENT_ID, "Workspace"),
+      ...children,
+    ];
+
+    const { blocks } = buildPermissionsModal("acme", "Acme", sections, { open: null, pending: {} });
+
+    expect(blocks.length).toBeLessThanOrEqual(100);
+    const shown = headers(blocks).length - 1;
+    const skipped = children.slice(shown).map((entry) => entry.label);
+    expect(skipped.length).toBeGreaterThan(0);
+    expect(blocks.at(-1)).toEqual({
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: t("connections.permissions.children_overflow", {
+            feature: "Workspace",
+            children: skipped.join(", "),
+          }),
+        },
+      ],
+    });
+  });
+
+  it("escapes mrkdwn control characters in child and parent labels", () => {
+    const evil = "<https://evil.test|click> & co";
+    const escaped = "&lt;https://evil.test|click&gt; &amp; co";
+    const evilChild = (key: string): FeatureSection => ({
+      ...child(key, evil),
+      parent: { label: evil },
+    });
+
+    const shownView = buildPermissionsModal(
+      "acme",
+      "Acme",
+      [section([row(where({ id: `${PARENT_ID}/where` }))], PARENT_ID, evil), evilChild("accounts")],
+      { open: null, pending: {} },
+    );
+
+    expect(headers(shownView.blocks)[0]?.text?.text).toBe(`*${escaped}*`);
+    expect(headers(shownView.blocks)[1]?.text?.text).toBe(`↳ *${escaped}*`);
+    expect(contextTexts(shownView.blocks)[1]).toContain(`(same as ${escaped})`);
+
+    const children = Array.from({ length: 60 }, (_, index) => evilChild(`child-${index}`));
+    const overflowView = buildPermissionsModal(
+      "acme",
+      "Acme",
+      [section([row(where({ id: `${PARENT_ID}/where` }))], PARENT_ID, evil), ...children],
+      { open: null, pending: {} },
+    );
+    const skipped = children.length - (headers(overflowView.blocks).length - 1);
+
+    expect(overflowView.blocks.at(-1)).toEqual({
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: t("connections.permissions.children_overflow", {
+            feature: escaped,
+            children: Array.from({ length: skipped }, () => escaped).join(", "),
+          }),
+        },
+      ],
+    });
+  });
+
+  it("removes a child's stored value when it is set back to Same as", () => {
+    const values: Values = {
+      [`perm:${ACCOUNTS_WHERE_ID}`]: {
+        value: { type: "radio_buttons", selected_option: stateOption(USE_DEFAULT) },
+      },
+    };
+
+    expect(submit(values, workspaceSections(["dm"]), ACCOUNTS_ID)).toEqual({
+      ok: true,
+      changes: [{ id: ACCOUNTS_WHERE_ID, value: undefined }],
+    });
+  });
+
+  it("stores a child's override", () => {
+    const values: Values = {
+      [`perm:${ACCOUNTS_WHERE_ID}`]: {
+        value: { type: "radio_buttons", selected_option: stateOption(CUSTOM) },
+      },
+      [`permplaces:${ACCOUNTS_WHERE_ID}`]: {
+        value: { type: "checkboxes", selected_options: [stateOption("channel")] },
+      },
+    };
+
+    expect(submit(values, workspaceSections(), ACCOUNTS_ID)).toEqual({
+      ok: true,
+      changes: [{ id: ACCOUNTS_WHERE_ID, value: ["dm", "channel"] }],
+    });
+  });
+});

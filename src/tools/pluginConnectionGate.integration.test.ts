@@ -5,7 +5,7 @@ import {
   registerConnectionProvider,
   resetConnectionRegistryForTesting,
 } from "../connections/registry.js";
-import { evaluateFeature } from "../connections/permissions.js";
+import { evaluateChild, evaluateFeature } from "../connections/permissions.js";
 import type { ConnectionGrant } from "../connections/store.js";
 import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
@@ -78,6 +78,8 @@ describe("resolveTurnConnections with the real registry and gate", () => {
       connectionsEnabled: () => true,
       connectionServerFeatureIds: () => new Set(),
       evaluateFeature,
+      evaluateChild,
+      getFeatureChildren: async () => [],
       loadPermissionValues: async () => ({}),
     };
   });

@@ -35,6 +35,9 @@ const VALUE_ACTION = "value";
 /** Slack's limit on a view's private_metadata length. */
 const METADATA_MAX_LENGTH = 3000;
 
+/** Slack's limit on a modal's block count. */
+const MAX_MODAL_BLOCKS = 100;
+
 export interface PermissionRow {
   permission: RegisteredPermission;
   stored: unknown;
@@ -44,6 +47,8 @@ export interface FeatureSection {
   id: string;
   label: string;
   rows: PermissionRow[];
+  /** Set on a feature child's section; its "use default" option and summary name the parent feature. */
+  parent?: { label: string };
 }
 
 const PLACE_KEYS = {
@@ -74,6 +79,11 @@ export function placesBlockId(permissionId: string): string {
 
 function featureBlockId(featureId: string): string {
   return `permfeature:${featureId}`;
+}
+
+/** `text` with the characters Slack mrkdwn treats as control characters escaped. */
+function escapeMrkdwn(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 function option(value: string, text: string): PlainTextOption {
@@ -122,13 +132,21 @@ function effectiveValue(
   return validStored(permission, row.stored);
 }
 
+/** The "use default" option's text: the parent feature's value for a child row. */
+function useDefaultText(value: string, parent: FeatureSection["parent"]): string {
+  return parent === undefined
+    ? t("connections.permissions.use_default", { value })
+    : t("connections.permissions.same_as_parent", { feature: parent.label, value });
+}
+
 function whereBlocks(
   permission: Extract<RegisteredPermission, { type: "conversation" }>,
   value: PermissionValue | null,
+  parent: FeatureSection["parent"],
 ): KnownBlock[] {
   const useDefault = option(
     USE_DEFAULT,
-    t("connections.permissions.use_default", { value: placesText(permission.defaultValue) }),
+    useDefaultText(placesText(permission.defaultValue), parent),
   );
   const custom = option(CUSTOM, t("connections.permissions.where.custom"));
   const radio: RadioButtons = {
@@ -168,15 +186,13 @@ function whereBlocks(
 function roleInput(
   permission: Extract<RegisteredPermission, { type: "role" }>,
   value: PermissionValue | null,
+  parent: FeatureSection["parent"],
 ): InputBlock {
   const options = ASSIGNABLE_ROLES.map((entry) => option(entry, t(ROLE_KEYS[entry])));
   const defaultLabel =
     options.find((entry) => entry.value === permission.defaultValue)?.text.text ??
     permission.defaultValue;
-  const useDefault = option(
-    USE_DEFAULT,
-    t("connections.permissions.use_default", { value: defaultLabel }),
-  );
+  const useDefault = option(USE_DEFAULT, useDefaultText(defaultLabel, parent));
   const initial =
     value === null
       ? useDefault
@@ -195,13 +211,17 @@ function roleInput(
   };
 }
 
-function rowInputs(row: PermissionRow, value: PermissionValue | null): KnownBlock[] {
+function rowInputs(
+  row: PermissionRow,
+  value: PermissionValue | null,
+  parent: FeatureSection["parent"],
+): KnownBlock[] {
   const { permission } = row;
   switch (permission.type) {
     case "conversation":
-      return whereBlocks(permission, value);
+      return whereBlocks(permission, value, parent);
     case "role":
-      return [roleInput(permission, value)];
+      return [roleInput(permission, value, parent)];
   }
 }
 
@@ -216,13 +236,24 @@ function summaryParts(
   }
 }
 
-function rowSummary(row: PermissionRow, value: PermissionValue | null): string {
+function defaultSummary(value: string, parent: FeatureSection["parent"]): string {
+  return parent === undefined
+    ? t("connections.permissions.summary_default", { value })
+    : t("connections.permissions.summary_same_as_parent", {
+        feature: escapeMrkdwn(parent.label),
+        value,
+      });
+}
+
+function rowSummary(
+  row: PermissionRow,
+  value: PermissionValue | null,
+  parent: FeatureSection["parent"],
+): string {
   const { permission } = row;
   const [label, text] = summaryParts(permission);
   const shown =
-    value === null
-      ? t("connections.permissions.summary_default", { value: text(permission.defaultValue) })
-      : text(value);
+    value === null ? defaultSummary(text(permission.defaultValue), parent) : text(value);
   return t("connections.permissions.summary_item", { label, value: shown });
 }
 
@@ -317,6 +348,65 @@ function buildMetadata(
   return JSON.stringify({ provider: providerKey, opened, open: state.open, pending: kept });
 }
 
+function overflowBlock(feature: string, children: string[]): KnownBlock {
+  return {
+    type: "context",
+    elements: [
+      {
+        type: "mrkdwn",
+        text: t("connections.permissions.children_overflow", {
+          feature: escapeMrkdwn(feature),
+          children: children.map(escapeMrkdwn).join(", "),
+        }),
+      },
+    ],
+  };
+}
+
+/** A section's blocks: its divider (a child follows its feature directly), header, then inputs or summary. */
+function buildSectionBlocks(
+  section: FeatureSection,
+  afterAnother: boolean,
+  state: { open: string | null; pending: Record<string, PendingEntry> },
+): KnownBlock[] {
+  const { parent } = section;
+  const blocks: KnownBlock[] = [];
+  if (afterAnother && parent === undefined) blocks.push({ type: "divider" });
+  const open = section.id === state.open;
+  const marker = isCustomized(section) ? `   _${t("connections.permissions.customized")}_` : "";
+  const label = escapeMrkdwn(section.label);
+  const title = parent === undefined ? `*${label}*` : `↳ *${label}*`;
+  blocks.push({
+    type: "section",
+    block_id: featureBlockId(section.id),
+    text: { type: "mrkdwn", text: `${title}${marker}` },
+    accessory: {
+      type: "button",
+      action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
+      value: section.id,
+      text: plainText(t(open ? "connections.permissions.hide" : "connections.permissions.show")),
+    },
+  });
+  if (open) {
+    for (const row of section.rows) {
+      blocks.push(...rowInputs(row, effectiveValue(row, state.pending), parent));
+    }
+  } else {
+    blocks.push({
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: section.rows
+            .map((row) => rowSummary(row, effectiveValue(row, state.pending), parent))
+            .join("  ·  "),
+        },
+      ],
+    });
+  }
+  return blocks;
+}
+
 export function buildPermissionsModal(
   providerKey: string,
   providerLabel: string,
@@ -328,43 +418,32 @@ export function buildPermissionsModal(
       type: "section",
       text: {
         type: "mrkdwn",
-        text: t("connections.permissions.intro", { provider: providerLabel }),
+        text: t("connections.permissions.intro", { provider: escapeMrkdwn(providerLabel) }),
       },
     },
   ];
+  // A child's skipped siblings, collected until its feature's rendered children end.
+  let overflow: { feature: string; children: string[] } | null = null;
+  const flushOverflow = (): void => {
+    if (overflow === null) return;
+    blocks.push(overflowBlock(overflow.feature, overflow.children));
+    overflow = null;
+  };
   sections.forEach((section, index) => {
-    if (index > 0) blocks.push({ type: "divider" });
-    const open = section.id === state.open;
-    const marker = isCustomized(section) ? `   _${t("connections.permissions.customized")}_` : "";
-    blocks.push({
-      type: "section",
-      block_id: featureBlockId(section.id),
-      text: { type: "mrkdwn", text: `*${section.label}*${marker}` },
-      accessory: {
-        type: "button",
-        action_id: ACTION_CONNECTION_PERMISSIONS_TOGGLE,
-        value: section.id,
-        text: plainText(t(open ? "connections.permissions.hide" : "connections.permissions.show")),
-      },
-    });
-    if (open) {
-      for (const row of section.rows) {
-        blocks.push(...rowInputs(row, effectiveValue(row, state.pending)));
+    const { parent } = section;
+    if (parent === undefined) flushOverflow();
+    const sectionBlocks = buildSectionBlocks(section, index > 0, state);
+    if (parent !== undefined) {
+      // Keep one block free for the overflow line.
+      if (overflow !== null || blocks.length + sectionBlocks.length > MAX_MODAL_BLOCKS - 1) {
+        overflow ??= { feature: parent.label, children: [] };
+        overflow.children.push(section.label);
+        return;
       }
-    } else {
-      blocks.push({
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: section.rows
-              .map((row) => rowSummary(row, effectiveValue(row, state.pending)))
-              .join("  ·  "),
-          },
-        ],
-      });
     }
+    blocks.push(...sectionBlocks);
   });
+  flushOverflow();
   return {
     type: "modal",
     callback_id: CALLBACK_CONNECTION_PERMISSIONS,

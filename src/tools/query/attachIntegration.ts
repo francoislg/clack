@@ -351,9 +351,10 @@ async function handleConnectionServer(run: AttachRun): Promise<ToolResult> {
     );
   }
 
+  const children = ctx.connectionAccess?.usableChildren.get(server.feature);
   const result = await manager.attachConnectionServer(
     name,
-    () => deps.connectionServerConfig(server, requesterId),
+    () => deps.connectionServerConfig(server, requesterId, children),
     {
       userId: requesterId,
       provider: server.provider,

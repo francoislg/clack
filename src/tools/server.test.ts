@@ -854,6 +854,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
 
   function textTool(name: string) {
@@ -1156,6 +1157,7 @@ describe("buildClackTools — shareable connection tools", () => {
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
       ...overrides,
     };
   }

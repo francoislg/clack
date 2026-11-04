@@ -107,6 +107,7 @@ describe("everyConnectionFeatureAccess", () => {
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
     });
   });
 
@@ -139,6 +140,8 @@ describe("resolveTurnConnections", () => {
         () => new Set(),
       ),
       evaluateFeature: vi.fn<TurnConnectionDeps["evaluateFeature"]>(() => ({ allowed: true })),
+      evaluateChild: vi.fn<TurnConnectionDeps["evaluateChild"]>(() => ({ allowed: true })),
+      getFeatureChildren: vi.fn<TurnConnectionDeps["getFeatureChildren"]>(async () => []),
       loadPermissionValues: vi.fn<TurnConnectionDeps["loadPermissionValues"]>(async () => ({})),
     };
     vi.mocked(connectionStatus).mockReset().mockReturnValue("usable");
@@ -205,6 +208,7 @@ describe("resolveTurnConnections", () => {
       featureStatus: new Map([["google:docs", "usable"]]),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
     });
   });
 
@@ -746,6 +750,168 @@ describe("resolveTurnConnections", () => {
     });
   });
 
+  describe("usable children", () => {
+    const WORKSPACE: RegisteredFeature = {
+      id: "acme:workspace",
+      provider: "acme",
+      ownerPlugin: "acme",
+      key: "workspace",
+      label: "Acme Workspace",
+      scopes: ["workspace.read"],
+      defaultWhere: ["dm", "group", "channel"],
+      defaultMinRole: "member",
+      children: {
+        mcpMeta: {
+          key: "acme/child",
+          label: "acme/childLabel",
+          description: "acme/childDescription",
+        },
+        mcpQueryParam: "children",
+      },
+    };
+    const WORKSPACE_TOOL = registeredTool({
+      name: "list_accounts",
+      requiresConnection: { provider: "acme", feature: "acme:workspace" },
+    });
+    const ACCOUNTS = { key: "accounts", label: "Accounts", description: "Account records" };
+    const USERS = { key: "users", label: "Users", description: "User records" };
+    const CHILD_DENIAL = {
+      permissionId: "acme:workspace#accounts/where",
+      reason: "Accounts is not available in scheduled jobs.",
+    };
+    const scheduledInput: TurnConnectionInput = {
+      userId: "UCLICKER",
+      role: "admin",
+      channelId: "C1",
+      addressed: false,
+      accessGrants: [],
+      scheduledOwner: { userId: "UOWNER", role: "member" },
+    };
+
+    beforeEach(() => {
+      deps.getFeature.mockReturnValue(WORKSPACE);
+      deps.getFeatureChildren.mockResolvedValue([ACCOUNTS, USERS]);
+    });
+
+    it("keeps only the allowed children of a scheduled run, with the scheduled facts", async () => {
+      deps.evaluateChild.mockImplementation((_id, child) =>
+        child.key === "accounts" ? { allowed: true } : { allowed: false, ...CHILD_DENIAL },
+      );
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(deps.getFeatureChildren).toHaveBeenCalledWith("acme:workspace");
+      expect(deps.evaluateChild).toHaveBeenCalledWith(
+        "acme:workspace",
+        ACCOUNTS,
+        expect.objectContaining({ requesterId: "UOWNER", scheduled: true }),
+        {},
+      );
+      expect(access.usableChildren).toEqual(new Map([["acme:workspace", new Set(["accounts"])]]));
+      expect(access.usableFeatures).toEqual(new Set(["acme:workspace"]));
+    });
+
+    it("lets a child's own permissions allow a place its feature's permissions deny", async () => {
+      deps.evaluateFeature.mockReturnValue({ allowed: false, ...CHILD_DENIAL });
+      deps.evaluateChild.mockImplementation((_id, child) =>
+        child.key === "accounts" ? { allowed: true } : { allowed: false, ...CHILD_DENIAL },
+      );
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(deps.evaluateFeature).not.toHaveBeenCalled();
+      expect(access.deniedFeatures.has("acme:workspace")).toBe(false);
+      expect(access.usableChildren).toEqual(new Map([["acme:workspace", new Set(["accounts"])]]));
+    });
+
+    it("denies the feature when every child is denied", async () => {
+      deps.evaluateChild.mockReturnValue({ allowed: false, ...CHILD_DENIAL });
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(access.deniedFeatures).toEqual(
+        new Map([
+          [
+            "acme:workspace",
+            {
+              permissionId: CHILD_DENIAL.permissionId,
+              reason: "No part of Acme Workspace is available to them here.",
+            },
+          ],
+        ]),
+      );
+      expect(access.featureStatus).toEqual(new Map([["acme:workspace", "not_permitted"]]));
+      expect(access.usableFeatures.has("acme:workspace")).toBe(false);
+      expect(access.usableChildren.has("acme:workspace")).toBe(false);
+    });
+
+    it("lets the feature's own verdict decide before its children are discovered", async () => {
+      deps.getFeatureChildren.mockResolvedValue([]);
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(deps.evaluateChild).not.toHaveBeenCalled();
+      expect(access.usableChildren.size).toBe(0);
+      expect(access.usableFeatures).toEqual(new Set(["acme:workspace"]));
+    });
+
+    it("selects all children when every child is allowed", async () => {
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(access.usableChildren).toEqual(new Map([["acme:workspace", "all"]]));
+      expect(access.usableFeatures).toEqual(new Set(["acme:workspace"]));
+    });
+
+    it("ignores stored children of a feature that declares none", async () => {
+      const { children: _children, ...withoutChildren } = WORKSPACE;
+      deps.getFeature.mockReturnValue(withoutChildren);
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(deps.getFeatureChildren).not.toHaveBeenCalled();
+      expect(deps.evaluateChild).not.toHaveBeenCalled();
+      expect(access.usableChildren.size).toBe(0);
+      expect(access.usableFeatures).toEqual(new Set(["acme:workspace"]));
+    });
+
+    it("keeps a feature outside the grant unusable even with children allowed", async () => {
+      vi.mocked(connectionStatus).mockReturnValue("feature_not_granted");
+
+      const access = await resolveTurnConnections(
+        scheduledInput,
+        [plugin("acme", [WORKSPACE_TOOL])],
+        deps,
+      );
+
+      expect(access.featureStatus).toEqual(new Map([["acme:workspace", "feature_not_granted"]]));
+      expect(access.usableFeatures.has("acme:workspace")).toBe(false);
+    });
+  });
+
   it("checks no grant when connections are disabled or the feature is not registered", async () => {
     deps.connectionsEnabled.mockReturnValue(false);
     const disabled = await resolveTurnConnections(
@@ -793,6 +959,7 @@ describe("connectionToolVerdict", () => {
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
       ...overrides,
     };
   }
@@ -995,6 +1162,7 @@ describe("connectionRecord", () => {
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
 
   it("is undefined without a requester", () => {
@@ -1145,6 +1313,7 @@ describe("turnPluginToolNames", () => {
         featureStatus: new Map(),
         unusableSharedResources: new Map(),
         deniedFeatures: new Map(),
+        usableChildren: new Map(),
       },
       deps,
     );
@@ -1166,6 +1335,7 @@ describe("turnPluginToolNames", () => {
         featureStatus: new Map(),
         unusableSharedResources: new Map(),
         deniedFeatures: new Map(),
+        usableChildren: new Map(),
       },
       deps,
     );
@@ -1234,6 +1404,7 @@ describe("pluginToolTurnVerdict", () => {
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
   const devOnly = registeredTool({ name: "dev_tool", minRole: "dev" });
   const onDemand = registeredTool({ name: "manage", serverKey: "management" });

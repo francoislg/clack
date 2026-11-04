@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getConfig, type Config, type OAuthRelayConfig } from "../config.js";
 import { stub } from "../testStubs.js";
 import { decryptSecret, encryptSecret, type SealedSecret } from "./crypto.js";
+import { discoverFeatureChildren } from "./featureChildrenDiscovery.js";
 import { checkIdTokenAccount } from "./idToken.js";
 import {
   completeClaimed,
@@ -62,6 +63,9 @@ vi.mock("./tokenEndpoint.js", async (importOriginal) => ({
   setClientCredentials: vi.fn(),
 }));
 vi.mock("./tokens.js", () => ({ forgetConnectionTokens: vi.fn() }));
+vi.mock("./featureChildrenDiscovery.js", () => ({
+  discoverFeatureChildren: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("../secretRedaction.js", () => ({ registerSecret: vi.fn() }));
 vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
 vi.mock("./relayClient.js", async (importOriginal) => ({
@@ -193,6 +197,7 @@ describe("oauth", () => {
     vi.mocked(checkIdTokenAccount).mockReturnValue("u1@example.com");
     vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
     vi.mocked(registerRelayState).mockResolvedValue(undefined);
+    vi.mocked(discoverFeatureChildren).mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -601,6 +606,36 @@ describe("oauth", () => {
       expect(new URLSearchParams(String(init?.body)).get("token")).toBe("access-1");
       expect(upsertConnection).not.toHaveBeenCalled();
     });
+
+    it("starts children discovery with the stored grant and the access token", async () => {
+      const { state } = await start();
+      const result = await completeConnect("U1", redirect(state), { fetch: fetchMock });
+      expect(result.ok).toBe(true);
+      const grant = vi.mocked(upsertConnection).mock.calls[0]?.[0];
+      expect(discoverFeatureChildren).toHaveBeenCalledTimes(1);
+      expect(discoverFeatureChildren).toHaveBeenCalledWith("google", grant, "access-1");
+    });
+
+    it("does not start children discovery when the connect fails", async () => {
+      const { state } = await start();
+      vi.mocked(postTokenEndpoint).mockRejectedValue(
+        new TokenEndpointError("refused", "invalid_grant", 400),
+      );
+      await expect(completeConnect("U1", redirect(state), { fetch: fetchMock })).resolves.toEqual({
+        ok: false,
+        reason: "exchange_failed",
+      });
+      expect(discoverFeatureChildren).not.toHaveBeenCalled();
+    });
+
+    it("still connects when children discovery rejects", async () => {
+      vi.mocked(discoverFeatureChildren).mockRejectedValue(new Error("discovery down"));
+      const { state } = await start();
+      await expect(
+        completeConnect("U1", redirect(state), { fetch: fetchMock }),
+      ).resolves.toMatchObject({ ok: true });
+      expect(discoverFeatureChildren).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("relay", () => {
@@ -676,6 +711,14 @@ describe("oauth", () => {
         featureIds: ["google:docs"],
         result: expect.objectContaining({ ok: true }),
       });
+    });
+
+    it("starts children discovery after a claimed connect", async () => {
+      const { state } = await start();
+      await completeClaimed({ hash: sha256(state), code: "the-code" }, { fetch: fetchMock });
+      const grant = vi.mocked(upsertConnection).mock.calls[0]?.[0];
+      expect(discoverFeatureChildren).toHaveBeenCalledTimes(1);
+      expect(discoverFeatureChildren).toHaveBeenCalledWith("google", grant, "access-1");
     });
 
     it("reports a provider error and consumes the state", async () => {

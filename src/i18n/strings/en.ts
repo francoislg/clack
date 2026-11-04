@@ -584,6 +584,7 @@ export const en = {
   "connections.permissions.role.admin": "Admins and above",
   "connections.permissions.role.owner": "Owner only",
   "connections.permissions.use_default": "Use default ({value})",
+  "connections.permissions.same_as_parent": "Same as {feature} ({value})",
   "connections.permissions.invalid_value": "This value is no longer valid. Pick another.",
   "connections.permissions.not_admin": "Only admins can change feature permissions.",
   "connections.permissions.save_failed": "Could not save the permissions. Try again.",
@@ -592,6 +593,8 @@ export const en = {
   "connections.permissions.customized": "Customized",
   "connections.permissions.summary_item": "{label}: {value}",
   "connections.permissions.summary_default": "{value} (default)",
+  "connections.permissions.summary_same_as_parent": "{value} (same as {feature})",
+  "connections.permissions.children_overflow": "Also under {feature}, not shown here: {children}",
   "connections.permissions.invalid_hidden_value":
     "A value in {feature} is no longer valid. Show {feature} to fix it.",
   "connections.modal.title": "Connect an account",

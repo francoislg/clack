@@ -94,7 +94,7 @@ describe("reattachConnectionServers", () => {
     );
     const [, getConfig, passedBinding] = manager.attachConnectionServer.mock.calls[0];
     await expect(getConfig()).resolves.toBe(built);
-    expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), OWNER);
+    expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), OWNER, undefined);
     vi.mocked(isFeatureUsable).mockResolvedValue(false);
     await expect(passedBinding!.isUsable()).resolves.toBe(false);
     expect(isFeatureUsable).toHaveBeenCalledWith(FEATURE, OWNER);
@@ -251,8 +251,42 @@ describe("reattachConnectionServers", () => {
       );
       await manager.attachConnectionServer.mock.calls[0][1]();
       expect(connectionServerConfig).toHaveBeenCalledTimes(1);
-      expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), userId);
+      expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), userId, undefined);
     }
+  });
+
+  it("builds the re-attach config with each turn's child selection for the server's feature", async () => {
+    vi.mocked(connectionServerConfig).mockResolvedValue({ ok: false, error: "x" });
+
+    for (const selection of [new Set(["orgs"]), new Set(["licences"])]) {
+      manager.attachConnectionServer.mockClear();
+      vi.mocked(connectionServerConfig).mockClear();
+
+      await reattachConnectionServers({
+        session: sessionWith(["gmail"]),
+        conversation: PRIVATE,
+        access: { ...access(OWNER), usableChildren: new Map([[FEATURE, selection]]) },
+        manager,
+      });
+
+      await manager.attachConnectionServer.mock.calls[0][1]();
+      expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), OWNER, selection);
+    }
+  });
+
+  it("builds the re-attach config with no child selection when the turn has none for the feature", async () => {
+    vi.mocked(connectionServerConfig).mockClear();
+    vi.mocked(connectionServerConfig).mockResolvedValue({ ok: false, error: "x" });
+
+    await reattachConnectionServers({
+      session: sessionWith(["gmail"]),
+      conversation: PRIVATE,
+      access: access(OWNER),
+      manager,
+    });
+
+    await manager.attachConnectionServer.mock.calls[0][1]();
+    expect(connectionServerConfig).toHaveBeenCalledWith(server("gmail"), OWNER, undefined);
   });
 
   it("starts every server's attach without waiting for the previous one", async () => {

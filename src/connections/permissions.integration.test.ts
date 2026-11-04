@@ -11,7 +11,7 @@ import {
 } from "../tools/pluginConnectionGate.js";
 import { connectionServerFeatureIds, registryForTurn } from "./mcpServers.js";
 import { createPermissionStore, type PermissionStore } from "./permissionStore.js";
-import { evaluateFeature } from "./permissions.js";
+import { evaluateChild, evaluateFeature } from "./permissions.js";
 import { getFeature } from "./registry.js";
 import {
   ACME_FEATURE as FEATURE,
@@ -55,6 +55,8 @@ describe("connection permissions with the real store, gate and connection-bound 
       connectionsEnabled: () => true,
       connectionServerFeatureIds,
       evaluateFeature,
+      evaluateChild,
+      getFeatureChildren: async () => [],
       loadPermissionValues: store.load,
     };
   });

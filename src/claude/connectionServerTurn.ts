@@ -38,9 +38,10 @@ export async function reattachConnectionServers(input: {
         if (!server || !access.usableFeatures.has(server.feature)) {
           return { name, ok: false };
         }
+        const children = access.usableChildren.get(server.feature);
         const result = await manager.attachConnectionServer(
           name,
-          () => connectionServerConfig(server, requesterId),
+          () => connectionServerConfig(server, requesterId, children),
           {
             userId: requesterId,
             provider: server.provider,

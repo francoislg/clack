@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { McpServerRegistry } from "../config.js";
 import { logger } from "../logger.js";
+import type { ChildSelection } from "./featureChildren.js";
 import { getConnectionMcpServers, withConnectionToken, type ConnectionMcpServer } from "../mcp.js";
 import {
   attachableConnectionServers,
@@ -237,5 +238,94 @@ describe("connectionServerConfig", () => {
     const result = await connectionServerConfig(server, "U1");
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error).toContain("boom");
+  });
+
+  describe("with children", () => {
+    const declaredUrl = "https://mcp.acme.example/mcp";
+
+    function mockToken(url = declaredUrl): void {
+      vi.mocked(getAccessToken).mockResolvedValue({ ok: true, token: "tok", expiresAt: 1234 });
+      vi.mocked(withConnectionToken).mockReturnValue({
+        type: "http",
+        url,
+        headers: { Authorization: "Bearer tok" },
+      });
+    }
+
+    function mockFeatureWithChildren(): void {
+      vi.mocked(getFeature).mockImplementation((id) =>
+        id === FEATURE_ID
+          ? {
+              ...makeFeature(FEATURE_ID, "workspace"),
+              children: {
+                mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+                mcpQueryParam: "tools",
+              },
+            }
+          : undefined,
+      );
+    }
+
+    async function configUrl(children?: ChildSelection): Promise<string | undefined> {
+      const result = await connectionServerConfig(server, "U1", children);
+      return result.ok && "url" in result.config ? result.config.url : undefined;
+    }
+
+    it("lists the usable children in the declared query parameter", async () => {
+      mockToken();
+      mockFeatureWithChildren();
+      const result = await connectionServerConfig(server, "U1", new Set(["accounts", "health"]));
+      expect(result).toEqual({
+        ok: true,
+        config: {
+          type: "http",
+          url: "https://mcp.acme.example/mcp?tools=accounts,health",
+          headers: { Authorization: "Bearer tok" },
+        },
+        expiresAt: 1234,
+      });
+    });
+
+    const unrestricted: [string, ChildSelection | undefined][] = [
+      ["all", "all"],
+      ["undefined", undefined],
+    ];
+
+    it.each(unrestricted)("leaves the URL unchanged for %s", async (_label, children) => {
+      mockToken();
+      mockFeatureWithChildren();
+      await expect(configUrl(children)).resolves.toBe(declaredUrl);
+    });
+
+    it("keeps existing query parameters", async () => {
+      mockToken("https://mcp.acme.example/mcp?region=eu");
+      mockFeatureWithChildren();
+      await expect(configUrl(new Set(["users"]))).resolves.toBe(
+        "https://mcp.acme.example/mcp?region=eu&tools=users",
+      );
+    });
+
+    it("leaves the URL unchanged when the feature declares no children", async () => {
+      mockToken();
+      await expect(configUrl(new Set(["users"]))).resolves.toBe(declaredUrl);
+    });
+
+    it("fails when no child is usable", async () => {
+      mockToken();
+      mockFeatureWithChildren();
+      await expect(connectionServerConfig(server, "U1", new Set())).resolves.toEqual({
+        ok: false,
+        error: "no part of the feature is usable this turn",
+      });
+    });
+
+    it("fails with an invalid server URL", async () => {
+      mockToken("not a url");
+      mockFeatureWithChildren();
+      await expect(connectionServerConfig(server, "U1", new Set(["users"]))).resolves.toEqual({
+        ok: false,
+        error: expect.stringMatching(/^invalid server URL:/),
+      });
+    });
   });
 });

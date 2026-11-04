@@ -66,7 +66,7 @@ export function toStoredPermissionValues(entries: StoredPermissionEntries): Stor
 }
 
 interface PermissionBase {
-  /** `<featureId>/where` or `<featureId>/minRole`. */
+  /** `<featureId>/where`, `<featureId>/minRole`, `<childId>/where`, or `<childId>/minRole`. */
   id: string;
   label: string;
 }
@@ -124,6 +124,54 @@ export function permissionsForFeature(
   return [builtInWherePermission(feature), builtInMinRolePermission(feature)];
 }
 
+/** A feature child's id; `#` never appears in a feature key. */
+export function childId(featureIdValue: string, childKey: string): string {
+  return `${featureIdValue}#${childKey}`;
+}
+
+/** The child a permission belongs to. */
+export interface ChildRef {
+  key: string;
+  label: string;
+}
+
+/**
+ * A feature child's permissions: Where, then Minimum role, each defaulting to the parent
+ * permission's effective value.
+ */
+export function permissionsForChild(
+  featureIdValue: string,
+  childKey: string,
+  storedValues: StoredPermissionValues,
+  deps: PermissionRegistryDeps = defaultDeps,
+): RegisteredPermission[] {
+  const feature = deps.getFeature(featureIdValue);
+  if (!feature) return [];
+  const id = childId(featureIdValue, childKey);
+  return [
+    childPermission(builtInWherePermission(feature), wherePermissionId(id), storedValues),
+    childPermission(builtInMinRolePermission(feature), `${id}/minRole`, storedValues),
+  ];
+}
+
+function childPermission(
+  parent: RegisteredPermission,
+  id: string,
+  storedValues: StoredPermissionValues,
+): RegisteredPermission {
+  const parentValue = effectiveValue(parent, storedValues[parent.id]);
+  switch (parent.type) {
+    case "conversation": {
+      const parsed = whereValueZod.safeParse(parentValue);
+      return { ...parent, id, defaultValue: parsed.success ? parsed.data : parent.defaultValue };
+    }
+    case "role": {
+      const parsed = assignableRoleZod.safeParse(parentValue);
+      return { ...parent, id, defaultValue: parsed.success ? parsed.data : parent.defaultValue };
+    }
+  }
+}
+
 /** The schema a permission's stored value must satisfy. */
 export function permissionValueZod(permission: RegisteredPermission): z.ZodType<PermissionValue> {
   switch (permission.type) {
@@ -165,14 +213,45 @@ export function evaluateFeature(
 ): FeatureVerdict {
   const feature = deps.getFeature(featureIdValue);
   if (!feature) return { allowed: true };
-  for (const permission of permissionsForFeature(featureIdValue, deps)) {
+  return evaluatePermissions(
+    permissionsForFeature(featureIdValue, deps),
+    facts,
+    storedValues,
+    feature.label,
+  );
+}
+
+/** Evaluates a feature child's permissions in order; the first denial decides. */
+export function evaluateChild(
+  featureIdValue: string,
+  child: ChildRef,
+  facts: PermissionFacts,
+  storedValues: StoredPermissionValues,
+  deps: PermissionRegistryDeps = defaultDeps,
+): FeatureVerdict {
+  if (!deps.getFeature(featureIdValue)) return { allowed: true };
+  return evaluatePermissions(
+    permissionsForChild(featureIdValue, child.key, storedValues, deps),
+    facts,
+    storedValues,
+    child.label,
+  );
+}
+
+function evaluatePermissions(
+  permissions: RegisteredPermission[],
+  facts: PermissionFacts,
+  storedValues: StoredPermissionValues,
+  label: string,
+): FeatureVerdict {
+  for (const permission of permissions) {
     const value = effectiveValue(permission, storedValues[permission.id]);
-    const verdict = evaluatePermission(permission, value, facts, feature.label);
+    const verdict = evaluatePermission(permission, value, facts, label);
     if (!verdict.allowed) {
       return {
         allowed: false,
         permissionId: permission.id,
-        reason: verdict.reason ?? `${feature.label} is not available here (${permission.label}).`,
+        reason: verdict.reason ?? `${label} is not available here (${permission.label}).`,
       };
     }
   }

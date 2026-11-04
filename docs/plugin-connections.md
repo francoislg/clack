@@ -99,6 +99,7 @@ sdk.registerConnectionFeature({
 - The permissions are stored as `<plugin>:<feature>/where` and `<plugin>:<feature>/minRole`. Admins set values from the Home Tab → Connected accounts → Manage permissions: each feature has a header with a Show / Hide button, and the modal shows the inputs of only one feature at a time (DMs always allowed, checkboxes for Group DMs, Channels and Scheduled jobs, and a Minimum role select); the others show a one-line summary, and a feature with a stored value is marked Customized. The modal opens with every feature hidden, and edits made to a feature before it is hidden are kept and saved. Values live in `data/state/connection-permissions.json` and apply from the next turn; until a value is set, the default applies. A stored value of the wrong shape is ignored with a warning and the default applies.
 - A turn that either permission denies gets the feature's `connect_<provider>_<feature>` stub, which explains why. Connection-bound MCP servers and thread-shared resources follow the same verdict.
 - A plugin that needs a condition of its own checks it inside its tool handler and returns an error result.
+- A feature bound to a connection-bound MCP server can be split into children with their own permissions; see [Gate parts of the server separately](#gate-parts-of-the-server-separately).
 - Per-tool permissions are planned: stored entries may carry `toolOverrides`, which are ignored.
 
 ### Scheduled runs
@@ -225,6 +226,30 @@ and its registry entry in `data/config.json`:
 - The server is listed in the integrations catalog and attachable through `attach_integration` only in an addressed turn whose requester's grant makes the feature usable. Other turns never get it; an addressed turn without a usable grant gets the feature's connect stub. `alwaysLoad: true` and pre-attached topics are ignored for it, with a warning.
 - An attach is recorded on the requester's private conversation in the thread and redone with a fresh token at the start of each of their later addressed turns. During a turn, core re-attaches it one minute before the token expires.
 - Its tool calls are recorded with `connection: true` and their results as `[redacted]`, unless the entry sets `"redactResults": false`. Transcripts show them to the requester only.
+
+### Gate parts of the server separately
+
+A feature bound to a server whose tools are grouped (each tool's `_meta` names its group) can declare `children`, and admins then set Where and Minimum role per group:
+
+```ts
+sdk.registerConnectionFeature({
+  provider: "acme",
+  key: "workspace",
+  label: "Acme workspace",
+  scopes: ["workspace.read"],
+  children: {
+    mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+    mcpQueryParam: "tools",
+  },
+});
+```
+
+- `mcpMeta` names the `_meta` fields holding each tool's group key, label and description; `mcpQueryParam` is the URL query parameter that selects groups (`?tools=issues,projects`), with no parameter meaning every group. A `children` without `mcpQueryParam`, or with an empty field name, refuses the registration with a logged error.
+- Groups are discovered on each successful Connect (pasted code or relay) of a grant that includes the feature: core lists the bound server's tools with the new token and stores one child per distinct group key, with the first tool's label and description, in `data/state/connection-feature-children.json`. A tool whose group key is missing or doesn't match `^[a-z0-9-]+$` adds no child, with a warning. When the listing fails or finds no grouped tool, the earlier children are kept. A group the server adds later appears after the next Connect; a group it drops disappears then.
+- Each child's permissions are stored as `<plugin>:<feature>#<group>/where` and `<plugin>:<feature>#<group>/minRole`. Until a value is set, a child uses its feature's effective value, so a change to the feature carries over to children without their own value. A feature with children is decided by its children alone, so a child can allow a place its feature's own value does not (for example Scheduled jobs for one group only).
+- Manage permissions shows each child as its own section after its feature, with a "Same as <feature>" option that clears the child's stored value; a modal with more children than it can hold names the rest in one line.
+- A turn whose feature is allowed attaches the server with only the groups allowed this turn in `mcpQueryParam`, or with no parameter when every group is. A feature with no usable group is denied, with the reason "No part of <feature label> is available to them here." Before the first discovery, the feature behaves as one without children.
+- Children are permissions only: the Connect modal offers one checkbox per feature, never per child.
 
 ### Label its task cards
 

@@ -102,6 +102,22 @@ export const connectionProviderSpecZod = z.object({
 
 export type ConnectionProviderSpec = z.infer<typeof connectionProviderSpecZod>;
 
+/**
+ * Children of a feature, discovered from its bound MCP server's `tools/list` `_meta` keys;
+ * `mcpQueryParam` is the URL query parameter selecting them.
+ */
+export const featureChildrenSpecZod = z.object({
+  mcpMeta: z.object({
+    key: z.string().min(1),
+    label: z.string().min(1),
+    description: z.string().min(1),
+  }),
+  mcpQueryParam: z.string().min(1),
+});
+
+/** A feature's children spec: the `_meta` keys naming each child and the query parameter selecting them. */
+export type FeatureChildrenSpec = z.infer<typeof featureChildrenSpecZod>;
+
 export const connectionFeatureSpecZod = z.object({
   provider: z.string().min(1),
   key: keyZod,
@@ -110,6 +126,7 @@ export const connectionFeatureSpecZod = z.object({
   /** Places of the feature's Where default; `dm` is added when missing. */
   defaultWhere: whereValueZod.optional(),
   defaultMinRole: assignableRoleZod.optional(),
+  children: featureChildrenSpecZod.optional(),
 });
 
 export type ConnectionFeatureSpec = z.input<typeof connectionFeatureSpecZod>;
@@ -131,6 +148,8 @@ export interface RegisteredFeature {
   defaultWhere: WhereValue;
   /** Default of the feature's Minimum role permission. */
   defaultMinRole: AssignableRole;
+  /** Children discovered from the feature's bound MCP server; absent when the feature has none. */
+  children?: FeatureChildrenSpec;
 }
 
 export type RegistrationResult = { ok: true } | { ok: false; error: string };
@@ -180,13 +199,13 @@ export function registerConnectionFeature(
 ): RegistrationResult {
   const parsed = connectionFeatureSpecZod.safeParse(spec);
   if (!parsed.success) {
-    return refuse(
-      pluginName,
-      "connection feature",
-      zodErrorToResult(parsed.error, "feature").error,
-    );
+    const what =
+      typeof spec.key === "string" ? `connection feature "${spec.key}"` : "connection feature";
+    const message = zodErrorToResult(parsed.error, "feature").error;
+    refuse(pluginName, what, message);
+    return { ok: false, error: `${what}: ${message}` };
   }
-  const { provider, key, label, scopes, defaultWhere, defaultMinRole } = parsed.data;
+  const { provider, key, label, scopes, defaultWhere, defaultMinRole, children } = parsed.data;
   const owner = providers.get(provider);
   if (!owner) {
     return refuse(
@@ -212,6 +231,7 @@ export function registerConnectionFeature(
     scopes,
     defaultWhere: defaultWhere ?? [...DEFAULT_WHERE],
     defaultMinRole: defaultMinRole ?? "member",
+    ...(children ? { children } : {}),
   });
   return { ok: true };
 }

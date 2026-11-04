@@ -11,7 +11,14 @@ import { slackErrorCode } from "../../slackErrors.js";
 import { isAdmin } from "../../roles.js";
 import { t } from "../../i18n/t.js";
 import { getProvider, listFeatures } from "../../connections/registry.js";
-import { permissionsForFeature } from "../../connections/permissions.js";
+import {
+  childId,
+  permissionsForChild,
+  permissionsForFeature,
+  toStoredPermissionValues,
+  type RegisteredPermission,
+} from "../../connections/permissions.js";
+import { getFeatureChildren } from "../../connections/featureChildren.js";
 import { loadPermissionValues, savePermissionChanges } from "../../connections/permissionStore.js";
 import { ACTION_CONNECTIONS_PERMISSIONS } from "../homeTab.js";
 import {
@@ -32,6 +39,8 @@ export interface ConnectionPermissionsDeps {
   getProvider: typeof getProvider;
   listFeatures: typeof listFeatures;
   permissionsForFeature: typeof permissionsForFeature;
+  getFeatureChildren: typeof getFeatureChildren;
+  permissionsForChild: typeof permissionsForChild;
   loadPermissionValues: typeof loadPermissionValues;
   savePermissionChanges: typeof savePermissionChanges;
   publishHomeView: (client: App["client"], userId: string) => Promise<void>;
@@ -42,25 +51,39 @@ export const defaultConnectionPermissionsDeps: ConnectionPermissionsDeps = {
   getProvider,
   listFeatures,
   permissionsForFeature,
+  getFeatureChildren,
+  permissionsForChild,
   loadPermissionValues,
   savePermissionChanges,
   publishHomeView,
 };
 
-/** One section per feature, holding its permissions. */
+/**
+ * One section per feature, followed by one per discovered child, each holding its permissions.
+ */
 async function buildSections(
   providerKey: string,
   deps: ConnectionPermissionsDeps,
 ): Promise<FeatureSection[]> {
   const features = deps.listFeatures(providerKey);
   const stored = await deps.loadPermissionValues();
-  return features.map((feature) => ({
-    id: feature.id,
-    label: feature.label,
-    rows: deps
-      .permissionsForFeature(feature.id)
-      .map((permission): PermissionRow => ({ permission, stored: stored[permission.id]?.value })),
-  }));
+  const storedValues = toStoredPermissionValues(stored);
+  const toRows = (permissions: RegisteredPermission[]): PermissionRow[] =>
+    permissions.map((permission) => ({ permission, stored: stored[permission.id]?.value }));
+  const childrenByFeature = await Promise.all(
+    features.map((feature) =>
+      feature.children === undefined ? [] : deps.getFeatureChildren(feature.id),
+    ),
+  );
+  return features.flatMap((feature, index): FeatureSection[] => [
+    { id: feature.id, label: feature.label, rows: toRows(deps.permissionsForFeature(feature.id)) },
+    ...(childrenByFeature[index] ?? []).map((child) => ({
+      id: childId(feature.id, child.key),
+      label: child.label,
+      parent: { label: feature.label },
+      rows: toRows(deps.permissionsForChild(feature.id, child.key, storedValues)),
+    })),
+  ]);
 }
 
 /**

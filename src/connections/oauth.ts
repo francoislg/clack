@@ -12,6 +12,7 @@ import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { registerSecret } from "../secretRedaction.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
+import { discoverFeatureChildren } from "./featureChildrenDiscovery.js";
 import { checkIdTokenAccount } from "./idToken.js";
 import { getFeature, getProvider, type ConnectionProviderSpec } from "./registry.js";
 import {
@@ -363,6 +364,7 @@ async function exchangeAndStore(
     throw new Error("The connection store is frozen; the connection was not saved");
   }
   forgetConnectionTokens(userId, providerKey);
+  discoverFeatureChildren(providerKey, grant, response.access_token).catch(() => undefined);
   return { ok: true, grant };
 }
 

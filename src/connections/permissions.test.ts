@@ -5,9 +5,12 @@ import { whereValueZod, type ConversationKind, type WherePlace } from "./gate.js
 import {
   builtInMinRolePermission,
   builtInWherePermission,
+  childId,
   effectiveValue,
+  evaluateChild,
   evaluateFeature,
   evaluatePermission,
+  permissionsForChild,
   permissionsForFeature,
   resetConnectionPermissionsForTesting,
   toStoredPermissionValues,
@@ -59,6 +62,10 @@ describe("connection permissions", () => {
       [
         "google:docs",
         feature({ id: "google:docs", key: "docs", label: "Docs", defaultMinRole: "dev" }),
+      ],
+      [
+        "acme:workspace",
+        feature({ id: "acme:workspace", provider: "acme", key: "workspace", label: "Workspace" }),
       ],
     ]);
     getFeatureMock = vi.fn<typeof getFeature>((id) => features.get(id));
@@ -277,6 +284,83 @@ describe("connection permissions", () => {
         permissionId: "google:docs/minRole",
       });
       expect(meetsMinimumRole).toHaveBeenCalledWith("member", "dev");
+    });
+  });
+
+  describe("child permissions", () => {
+    const accounts = { key: "accounts", label: "Accounts" };
+
+    it("matches the parent when no child value is stored", () => {
+      expect(
+        evaluateChild("acme:workspace", accounts, facts({ conversation: "channel" }), {}, deps),
+      ).toEqual({ allowed: true });
+      expect(
+        evaluateChild(
+          "acme:workspace",
+          accounts,
+          facts({ conversation: "none", scheduled: true }),
+          {},
+          deps,
+        ),
+      ).toEqual({
+        allowed: false,
+        permissionId: "acme:workspace#accounts/where",
+        reason: "Accounts is not available in scheduled jobs.",
+      });
+    });
+
+    it("lets a stored child value override the parent", () => {
+      const stored = { "acme:workspace#accounts/where": ["scheduled"] };
+      const scheduled = facts({ conversation: "none", scheduled: true });
+      expect(evaluateChild("acme:workspace", accounts, scheduled, stored, deps)).toEqual({
+        allowed: true,
+      });
+      expect(evaluateFeature("acme:workspace", scheduled, stored, deps)).toMatchObject({
+        allowed: false,
+        permissionId: "acme:workspace/where",
+      });
+    });
+
+    it("follows a parent change when no child value is stored", () => {
+      vi.mocked(meetsMinimumRole).mockImplementation((role, min) => role === min);
+      const stored = { "acme:workspace/minRole": "dev" };
+      expect(
+        evaluateChild("acme:workspace", accounts, facts({ role: "member" }), stored, deps),
+      ).toEqual({
+        allowed: false,
+        permissionId: "acme:workspace#accounts/minRole",
+        reason: "Accounts is limited to dev and above.",
+      });
+      expect(
+        evaluateChild("acme:workspace", accounts, facts({ role: "dev" }), stored, deps),
+      ).toEqual({ allowed: true });
+      expect(meetsMinimumRole).toHaveBeenCalledWith("member", "dev");
+    });
+
+    it("warns on an invalid stored child value and uses the parent's effective value", () => {
+      const stored = {
+        "acme:workspace/minRole": "dev",
+        "acme:workspace#health/minRole": "superuser",
+      };
+      evaluateChild("acme:workspace", { key: "health", label: "Health" }, facts(), stored, deps);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '[connections] Ignoring stored value of permission "acme:workspace#health/minRole"',
+        ),
+      );
+      expect(meetsMinimumRole).toHaveBeenCalledWith("member", "dev");
+    });
+
+    it("builds child ids from childId", () => {
+      expect(childId("acme:workspace", "users")).toBe("acme:workspace#users");
+      expect(
+        permissionsForChild("acme:workspace", "users", {}, deps).map((permission) => permission.id),
+      ).toEqual(["acme:workspace#users/where", "acme:workspace#users/minRole"]);
+    });
+
+    it("returns no permissions and allows for an unregistered feature", () => {
+      expect(permissionsForChild("acme:nope", "users", {}, deps)).toEqual([]);
+      expect(evaluateChild("acme:nope", accounts, facts(), {}, deps)).toEqual({ allowed: true });
     });
   });
 

@@ -218,9 +218,76 @@ describe("connection registry", () => {
     );
     expect(result.ok).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('[connections] Refused connection feature from plugin "google":'),
+      expect.stringContaining(
+        '[connections] Refused connection feature "docs" from plugin "google":',
+      ),
     );
     expect(getFeature("google:docs")).toBeUndefined();
+  });
+
+  it("stores a feature's children", () => {
+    registerConnectionProvider("google", providerSpec());
+    const children = {
+      mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+      mcpQueryParam: "tools",
+    };
+    expect(registerConnectionFeature("google", { ...docsFeature, children })).toEqual({
+      ok: true,
+    });
+    expect(getFeature("google:docs")?.children).toEqual(children);
+  });
+
+  it("leaves children undefined on a feature without them", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature("google", docsFeature);
+    expect(getFeature("google:docs")?.children).toBeUndefined();
+  });
+
+  it.each<[string, object]>([
+    [
+      "children without mcpQueryParam",
+      {
+        children: {
+          mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+        },
+      },
+    ],
+    [
+      "children with an empty mcpMeta key",
+      {
+        children: {
+          mcpMeta: { key: "", label: "groupLabel", description: "groupDescription" },
+          mcpQueryParam: "tools",
+        },
+      },
+    ],
+  ])("refuses %s", (_label, overrides) => {
+    registerConnectionProvider("google", providerSpec());
+    const result = registerConnectionFeature(
+      "google",
+      stub<ConnectionFeatureSpec>({ ...docsFeature, ...overrides }),
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining('connection feature "docs":'),
+    });
+    expect(getFeature("google:docs")).toBeUndefined();
+  });
+
+  it("logs a refused malformed children declaration naming the feature once", () => {
+    registerConnectionProvider("google", providerSpec());
+    registerConnectionFeature(
+      "google",
+      stub<ConnectionFeatureSpec>({
+        ...docsFeature,
+        children: {
+          mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+        },
+      }),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      `[connections] Refused connection feature "docs" from plugin "google": 'feature.children.mcpQueryParam' Invalid input: expected string, received undefined`,
+    );
   });
 
   it("refuses a feature on an unregistered provider and logs it", () => {

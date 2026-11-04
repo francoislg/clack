@@ -851,7 +851,7 @@ describe("attach_integration tool", () => {
       });
       const [, getConfig, binding] = t.manager.attachConnectionServer.mock.calls[0]!;
       await expect(getConfig()).resolves.toEqual({ ok: true, config: TOKEN_CFG, expiresAt: 1_000 });
-      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "U123");
+      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "U123", undefined);
       vi.mocked(t.deps.isFeatureUsable).mockResolvedValueOnce(false);
       await expect(binding!.isUsable()).resolves.toBe(false);
       expect(t.deps.isFeatureUsable).toHaveBeenCalledWith(DOCS_SERVER.feature, "U123");
@@ -875,8 +875,40 @@ describe("attach_integration tool", () => {
       const [, getConfig, binding] = t.manager.attachConnectionServer.mock.calls[0]!;
       expect(binding).toEqual(expect.objectContaining({ userId: "UCREATOR" }));
       await getConfig();
-      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(DOCS_SERVER, "UCREATOR");
+      expect(t.deps.connectionServerConfig).toHaveBeenCalledWith(
+        DOCS_SERVER,
+        "UCREATOR",
+        undefined,
+      );
       expect(t.deps.addPrivateAttachedServer).toHaveBeenCalledWith("sess-1", "UCREATOR", "gdocs");
+    });
+
+    it("builds the config with the turn's child selection, on attach and on every in-turn refresh", async () => {
+      const selection = new Set(["orgs"]);
+      const t = connectionSetup({
+        resolved: DOCS_SERVER,
+        access: { ...USABLE, usableChildren: new Map([["google:docs", selection]]) },
+        attach: MADE_LIVE,
+      });
+
+      await t.run("gdocs");
+
+      const [, getConfig] = t.manager.attachConnectionServer.mock.calls[0]!;
+      await getConfig();
+      await getConfig();
+      expect(t.deps.connectionServerConfig).toHaveBeenCalledTimes(2);
+      expect(t.deps.connectionServerConfig).toHaveBeenNthCalledWith(
+        1,
+        DOCS_SERVER,
+        "U123",
+        selection,
+      );
+      expect(t.deps.connectionServerConfig).toHaveBeenNthCalledWith(
+        2,
+        DOCS_SERVER,
+        "U123",
+        selection,
+      );
     });
 
     it("returns a failure and records no private attach when the attach fails", async () => {

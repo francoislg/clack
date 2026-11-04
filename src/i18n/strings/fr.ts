@@ -604,6 +604,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.permissions.role.admin": "Admins et plus",
   "connections.permissions.role.owner": "Propriétaire seulement",
   "connections.permissions.use_default": "Valeur par défaut ({value})",
+  "connections.permissions.same_as_parent": "Comme {feature} ({value})",
   "connections.permissions.invalid_value":
     "Cette valeur n'est plus valide. Choisissez-en une autre.",
   "connections.permissions.not_admin":
@@ -614,6 +615,9 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.permissions.customized": "Personnalisé",
   "connections.permissions.summary_item": "{label} : {value}",
   "connections.permissions.summary_default": "{value} (par défaut)",
+  "connections.permissions.summary_same_as_parent": "{value} (comme {feature})",
+  "connections.permissions.children_overflow":
+    "Aussi sous {feature}, non affichés ici : {children}",
   "connections.permissions.invalid_hidden_value":
     "Une valeur de {feature} n'est plus valide. Affichez {feature} pour la corriger.",
   "connections.modal.title": "Connecter un compte",

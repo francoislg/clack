@@ -182,6 +182,7 @@ const DM_ACCESS = {
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
   deniedFeatures: new Map(),
+  usableChildren: new Map(),
 };
 
 beforeEach(() => {
@@ -493,6 +494,7 @@ describe("buildQuerySetup connection access", () => {
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
     };
 
     const setup = await buildQuerySetup(
@@ -607,6 +609,7 @@ describe("askClaude conversation selection", () => {
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
 
   beforeEach(() => {
@@ -929,6 +932,7 @@ describe("askClaude warm spares", () => {
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
 
   beforeEach(() => {

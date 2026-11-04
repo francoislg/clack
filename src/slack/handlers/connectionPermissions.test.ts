@@ -4,7 +4,8 @@ import type { AnyBlock, ModalView, SectionBlock } from "@slack/types";
 import type { RegisteredFeature, RegisteredProvider } from "../../connections/registry.js";
 import type { RegisteredPermission } from "../../connections/permissions.js";
 import type { getProvider, listFeatures } from "../../connections/registry.js";
-import type { permissionsForFeature } from "../../connections/permissions.js";
+import type { permissionsForChild, permissionsForFeature } from "../../connections/permissions.js";
+import type { getFeatureChildren } from "../../connections/featureChildren.js";
 import type {
   loadPermissionValues,
   savePermissionChanges,
@@ -72,6 +73,22 @@ const features: RegisteredFeature[] = [
   },
 ];
 
+/** A feature declaring children discovered from its MCP server. */
+const workspace: RegisteredFeature = {
+  id: "acme:workspace",
+  provider: "google",
+  ownerPlugin: "acme",
+  key: "workspace",
+  label: "Workspace",
+  scopes: ["w"],
+  defaultWhere: ["dm"],
+  defaultMinRole: "member",
+  children: {
+    mcpMeta: { key: "acme/key", label: "acme/label", description: "acme/description" },
+    mcpQueryParam: "account",
+  },
+};
+
 function wherePermission(feature: RegisteredFeature): RegisteredPermission {
   return {
     id: `${feature.id}/where`,
@@ -96,6 +113,8 @@ let deps: {
   getProvider: Mock<typeof getProvider>;
   listFeatures: Mock<typeof listFeatures>;
   permissionsForFeature: Mock<typeof permissionsForFeature>;
+  getFeatureChildren: Mock<typeof getFeatureChildren>;
+  permissionsForChild: Mock<typeof permissionsForChild>;
   loadPermissionValues: Mock<typeof loadPermissionValues>;
   savePermissionChanges: Mock<typeof savePermissionChanges>;
   publishHomeView: Mock<ConnectionPermissionsDeps["publishHomeView"]>;
@@ -244,6 +263,18 @@ beforeEach(() => {
       const feature = features.find((entry) => entry.id === id);
       return feature ? [wherePermission(feature), minRolePermission(feature)] : [];
     }),
+    getFeatureChildren: vi.fn<typeof getFeatureChildren>().mockResolvedValue([]),
+    permissionsForChild: vi
+      .fn<typeof permissionsForChild>()
+      .mockImplementation((featureId, childKey) => {
+        const feature = [...features, workspace].find((entry) => entry.id === featureId);
+        if (!feature) return [];
+        const id = `${featureId}#${childKey}`;
+        return [
+          { ...wherePermission(feature), id: `${id}/where` },
+          { ...minRolePermission(feature), id: `${id}/minRole` },
+        ];
+      }),
     loadPermissionValues: vi.fn<typeof loadPermissionValues>().mockResolvedValue({}),
     savePermissionChanges: vi.fn<typeof savePermissionChanges>().mockResolvedValue(true),
     publishHomeView: vi.fn<ConnectionPermissionsDeps["publishHomeView"]>().mockResolvedValue(),
@@ -336,6 +367,63 @@ describe("Manage permissions button", () => {
       open: null,
       pending: {},
     });
+  });
+});
+
+describe("Manage permissions button with feature children", () => {
+  async function openedView(): Promise<ModalView> {
+    const args = createBlockActionArgs({ value: "google" });
+    await actionHandler()(args);
+    const view = args.client.views.open.mock.calls[0]?.[0]?.view;
+    if (view?.type !== "modal") throw new Error("no modal opened");
+    return view;
+  }
+
+  it("lists each discovered child's section right after its feature", async () => {
+    deps.listFeatures.mockReturnValue([workspace]);
+    deps.getFeatureChildren.mockResolvedValue([
+      { key: "accounts", label: "Accounts", description: "" },
+      { key: "users", label: "Users", description: "" },
+    ]);
+    deps.loadPermissionValues.mockResolvedValue({ "acme:workspace/where": { value: ["dm"] } });
+
+    const view = await openedView();
+
+    expect(deps.getFeatureChildren).toHaveBeenCalledWith("acme:workspace");
+    expect(Object.keys(toggleButtons(view))).toEqual([
+      "acme:workspace",
+      "acme:workspace#accounts",
+      "acme:workspace#users",
+    ]);
+    expect(deps.permissionsForChild).toHaveBeenCalledWith("acme:workspace", "accounts", {
+      "acme:workspace/where": ["dm"],
+    });
+  });
+
+  it("does not list a child removed upstream and saves nothing on open", async () => {
+    deps.listFeatures.mockReturnValue([workspace]);
+    deps.getFeatureChildren.mockResolvedValue([
+      { key: "accounts", label: "Accounts", description: "" },
+    ]);
+    deps.loadPermissionValues.mockResolvedValue({
+      "acme:workspace#licences/where": { value: ["dm", "channel"] },
+    });
+
+    const view = await openedView();
+
+    expect(Object.keys(toggleButtons(view))).toEqual(["acme:workspace", "acme:workspace#accounts"]);
+    expect(deps.savePermissionChanges).not.toHaveBeenCalled();
+  });
+
+  it("does not read children of a feature without a children declaration", async () => {
+    deps.loadPermissionValues.mockResolvedValue({
+      "google:calendar#accounts/where": { value: ["dm"] },
+    });
+
+    const view = await openedView();
+
+    expect(deps.getFeatureChildren).not.toHaveBeenCalled();
+    expect(Object.keys(toggleButtons(view))).toEqual(["google:calendar", "google:calendar-edit"]);
   });
 });
 

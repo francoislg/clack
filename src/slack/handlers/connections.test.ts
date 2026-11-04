@@ -331,6 +331,25 @@ describe("connect modal", () => {
     expect(disconnectButton(view)).toBeUndefined();
   });
 
+  it("offers one checkbox per feature, including a feature declaring children", async () => {
+    const acme: registryModule.RegisteredFeature = {
+      ...base,
+      id: "google:acme",
+      key: "acme",
+      label: "Acme",
+      scopes: ["a"],
+      children: {
+        mcpMeta: { key: "group", label: "groupLabel", description: "groupDescription" },
+        mcpQueryParam: "tools",
+      },
+    };
+    mocks.listFeatures.mockReturnValue([acme]);
+    const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
+    expect(checkboxes(view).all).toEqual(["google:acme"]);
+    expect(blocksText(view)).not.toContain("orgs");
+    expect(blocksText(view)).not.toContain("licences");
+  });
+
   it("switches to consent with a fresh consent button when a feature is added", async () => {
     mocks.getConnection.mockResolvedValue(grant("U_A"));
     const { args, view } = await selectFeatures(BOTH.features);

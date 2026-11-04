@@ -13,8 +13,14 @@ import {
   type ConnectionStatus,
   type ConversationKind,
 } from "../connections/gate.js";
+import {
+  getFeatureChildren,
+  type ChildSelection,
+  type FeatureChild,
+} from "../connections/featureChildren.js";
 import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import {
+  evaluateChild,
   evaluateFeature,
   toStoredPermissionValues,
   wherePermissionId,
@@ -67,6 +73,12 @@ export interface TurnConnectionAccess {
    * every turn with a requester.
    */
   deniedFeatures: ReadonlyMap<string, FeatureDenial>;
+  /**
+   * Per feature with stored children that its permissions allow, the children usable this turn
+   * (`"all"` when every child is). A feature absent from the map has no children and attaches
+   * without a selection.
+   */
+  usableChildren: ReadonlyMap<string, ChildSelection>;
 }
 
 export interface FeatureDenial {
@@ -91,6 +103,7 @@ export const NO_CONNECTION_ACCESS: TurnConnectionAccess = {
   featureStatus: new Map(),
   unusableSharedResources: new Map(),
   deniedFeatures: new Map(),
+  usableChildren: new Map(),
 };
 
 /** A connection status in words, for messages to Claude ("their connection is <words>"). */
@@ -198,6 +211,8 @@ export interface TurnConnectionDeps {
   connectionsEnabled: () => boolean;
   connectionServerFeatureIds: () => Set<string>;
   evaluateFeature: typeof evaluateFeature;
+  evaluateChild: typeof evaluateChild;
+  getFeatureChildren: typeof getFeatureChildren;
   loadPermissionValues: () => Promise<Record<string, StoredPermission>>;
 }
 
@@ -208,6 +223,8 @@ const defaultTurnConnectionDeps: TurnConnectionDeps = {
   connectionsEnabled: () => connectionsEnabled(),
   connectionServerFeatureIds: () => connectionServerFeatureIds(),
   evaluateFeature,
+  evaluateChild,
+  getFeatureChildren,
   loadPermissionValues,
 };
 
@@ -265,6 +282,7 @@ export function everyConnectionFeatureAccess(
     featureStatus: new Map(),
     unusableSharedResources: new Map(),
     deniedFeatures: new Map(),
+    usableChildren: new Map(),
   };
 }
 
@@ -357,29 +375,82 @@ async function resolveSharedResources(
   return resolution;
 }
 
-/** Per registered feature among `featureIds`, the permission that denies this turn and why. */
+interface PermissionResolution {
+  denied: Map<string, FeatureDenial>;
+  usableChildren: Map<string, ChildSelection>;
+}
+
+/**
+ * Per registered feature among `featureIds`, the permission that denies this turn and why, and
+ * per feature with stored children, the children their own permissions allow. A feature with
+ * stored children is decided by them alone (each child defaults to the feature's values), and is
+ * denied when none of them is allowed; a feature without stored children by its own permissions.
+ */
 async function resolveDeniedFeatures(
   featureIds: ReadonlySet<string>,
   facts: PermissionFacts,
-  deps: Pick<TurnConnectionDeps, "getFeature" | "evaluateFeature" | "loadPermissionValues">,
-): Promise<Map<string, FeatureDenial>> {
+  deps: Pick<
+    TurnConnectionDeps,
+    | "getFeature"
+    | "evaluateFeature"
+    | "evaluateChild"
+    | "getFeatureChildren"
+    | "loadPermissionValues"
+  >,
+): Promise<PermissionResolution> {
   const storedValues = toStoredPermissionValues(await deps.loadPermissionValues());
-  const denied = new Map<string, FeatureDenial>();
-  for (const id of featureIds) {
-    if (!deps.getFeature(id)) continue;
+  const resolution: PermissionResolution = { denied: new Map(), usableChildren: new Map() };
+  const childReads: Promise<{ id: string; label: string; children: FeatureChild[] }>[] = [];
+  const applyFeatureVerdict = (id: string): void => {
     const verdict = deps.evaluateFeature(id, facts, storedValues);
     if (!verdict.allowed) {
-      denied.set(id, { permissionId: verdict.permissionId, reason: verdict.reason });
+      resolution.denied.set(id, { permissionId: verdict.permissionId, reason: verdict.reason });
+    }
+  };
+  for (const id of featureIds) {
+    const feature = deps.getFeature(id);
+    if (!feature) continue;
+    if (!feature.children) {
+      applyFeatureVerdict(id);
+      continue;
+    }
+    childReads.push(
+      deps.getFeatureChildren(id).then((children) => ({ id, label: feature.label, children })),
+    );
+  }
+  for (const { id, label, children } of await Promise.all(childReads)) {
+    if (children.length === 0) {
+      applyFeatureVerdict(id);
+      continue;
+    }
+    const allowedKeys: string[] = [];
+    let firstDenial: string | undefined;
+    for (const child of children) {
+      const verdict = deps.evaluateChild(id, child, facts, storedValues);
+      if (verdict.allowed) allowedKeys.push(child.key);
+      else firstDenial ??= verdict.permissionId;
+    }
+    if (allowedKeys.length === 0) {
+      resolution.denied.set(id, {
+        permissionId: firstDenial ?? id,
+        reason: `No part of ${label} is available to them here.`,
+      });
+    } else {
+      resolution.usableChildren.set(
+        id,
+        allowedKeys.length === children.length ? "all" : new Set(allowedKeys),
+      );
     }
   }
-  return denied;
+  return resolution;
 }
 
 /**
  * Resolve the turn's requester, conversation kind, the features the connection user's own
  * grants make usable (addressed turns and scheduled runs only), the features a permission
- * denies this turn (every turn), and the session's shared resources whose grantor's connection
- * is still usable (every turn, denied features excluded). A scheduled run (`scheduledOwner`)
+ * denies this turn (every turn), the stored children each feature's child permissions leave
+ * usable (every turn; a feature with none of them usable is denied), and the session's shared
+ * resources whose grantor's connection is still usable (every turn, denied features excluded). A scheduled run (`scheduledOwner`)
  * is evaluated for the job's creator, with their role and the `scheduled` place, as
  * conversation `none`.
  */
@@ -408,6 +479,7 @@ export async function resolveTurnConnections(
       featureStatus: new Map(),
       unusableSharedResources: new Map(),
       deniedFeatures: new Map(),
+      usableChildren: new Map(),
     };
   }
 
@@ -419,7 +491,11 @@ export async function resolveTurnConnections(
     addressed,
     ...(scheduled && { scheduled: true }),
   };
-  const deniedFeatures = await resolveDeniedFeatures(featureIds, facts, deps);
+  const { denied: deniedFeatures, usableChildren } = await resolveDeniedFeatures(
+    featureIds,
+    facts,
+    deps,
+  );
 
   const readGrant = createGrantReader(deps.getConnection);
   const featureStatus =
@@ -450,6 +526,7 @@ export async function resolveTurnConnections(
     featureStatus,
     unusableSharedResources: unusable,
     deniedFeatures,
+    usableChildren,
   };
 }
 
