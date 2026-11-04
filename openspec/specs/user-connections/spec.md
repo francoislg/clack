@@ -230,7 +230,7 @@ When a refresh returns a new refresh token, the system SHALL use that token for 
 - **THEN** the next refresh sends R3, never R2
 
 ### Requirement: Redirect choice
-A provider listed in `connections.relay.providers` SHALL use the relay's `<url>/callback` as `redirect_uri` for both the consent link and the code exchange; every other provider SHALL use `http://127.0.0.1` plus its declared redirect path. With the relay configured, the paste fallback SHALL accept a URL on the relay's origin for a relay provider and on the loopback origin otherwise.
+A provider listed in `connections.relay.providers` SHALL use the relay's `<url>/callback` as `redirect_uri` for both the consent link and the code exchange; every other provider SHALL use `http://127.0.0.1` plus its declared redirect path. With the relay configured, a paste SHALL be accepted on the relay's origin for a relay provider and on the loopback origin otherwise. The connect modal SHALL show the paste input only when no relay `state` was registered for its consent link.
 
 #### Scenario: Relay provider
 - **WHEN** `connections.relay` lists `google` and a user connects Google
@@ -240,8 +240,12 @@ A provider listed in `connections.relay.providers` SHALL use the relay's `<url>/
 - **WHEN** `connections.relay` lists only `google` and a user connects another provider
 - **THEN** that provider keeps the loopback redirect and the paste
 
+#### Scenario: Relay registered
+- **WHEN** the relay registers the `state` of a consent link
+- **THEN** the modal shows the consent button and a note that it updates on its own, with no paste input and no Finish button
+
 #### Scenario: Pasted relay URL
-- **WHEN** a user of a relay provider pastes the relay callback URL from the browser's address bar before Clack claims it
+- **WHEN** registration failed and a user of a relay provider pastes the relay callback URL from the browser's address bar
 - **THEN** the connection completes from the pasted code and state as with a loopback paste
 
 ### Requirement: Relay configuration
@@ -272,7 +276,7 @@ Building a consent link for a relay provider SHALL register its `state` with the
 
 #### Scenario: Relay down while polling
 - **WHEN** a poll fails
-- **THEN** the failure is logged once per outage, polling continues until the states expire, and a paste still completes the flow
+- **THEN** the failure is logged once per outage and polling continues until the states expire
 
 ### Requirement: Refresh writes only to the grant it read
 

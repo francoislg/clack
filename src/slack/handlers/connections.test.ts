@@ -410,10 +410,9 @@ describe("connect modal", () => {
   });
 
   it.each([
-    ["registered", "connections.modal.relay_hint", true],
-    ["unavailable", "connections.modal.relay_unavailable", false],
-    ["none", "connections.modal.consent_hint", false],
-  ] as const)("with relay %s shows %s and an optional input: %s", async (relay, key, optional) => {
+    ["unavailable", "connections.modal.relay_unavailable"],
+    ["none", "connections.modal.consent_hint"],
+  ] as const)("with relay %s shows %s, a required paste input and Finish", async (relay, key) => {
     mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay });
     const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
     const text = blocksText(view);
@@ -421,7 +420,21 @@ describe("connect modal", () => {
     expect(shown).toEqual([key]);
     const input = view.blocks.find((b) => b.block_id === BLOCK_CONNECTIONS_URL);
     if (!input || !isInputBlock(input)) throw new Error("no URL input");
-    expect(input.optional === true).toBe(optional);
+    expect(input.optional).not.toBe(true);
+    expect(view.submit?.text).toBe(t("connections.modal.submit"));
+  });
+
+  it("with a registered relay shows the relay hint, no paste input and no Finish", async () => {
+    mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay: "registered" });
+    const { view } = await openWith(ACTION_CONNECTIONS_CONNECT);
+    const text = blocksText(view);
+    expect(HINT_KEYS.filter((hint) => text.includes(t(hint)))).toEqual([
+      "connections.modal.relay_hint",
+    ]);
+    expect(consentButton(view)).toBeDefined();
+    expect(hasUrlInput(view)).toBe(false);
+    expect(view.submit).toBeUndefined();
+    expect(view.close?.text).toBe(t("common.close"));
   });
 
   it("only acknowledges a click on the consent button", async () => {
@@ -584,17 +597,6 @@ describe("connect submission", () => {
     expect(mocks.setConnectionFeatures).toHaveBeenCalledTimes(failure === "expired" ? 0 : 1);
     expect(blocksText(ackedModal(args))).toContain(t("connections.errors.not_active"));
     expect(mocks.forgetAccessToken).not.toHaveBeenCalled();
-  });
-
-  it("acks an empty paste with the Connecting modal when the relay is registered", async () => {
-    mocks.startConnect.mockResolvedValue({ url: CONSENT_URL, relay: "registered" });
-    const { view: opened } = await openWith(ACTION_CONNECTIONS_CONNECT);
-    const args = submitArgs("U_A", { pasted: "", metadata: opened.private_metadata });
-    await viewHandler(CALLBACK_CONNECTIONS_SUBMIT)(args);
-    const view = ackedModal(args);
-    expect(blocksText(view)).toContain(t("connections.modal.connecting", { provider: "Google" }));
-    expect(mocks.completeConnect).not.toHaveBeenCalled();
-    expect(args.client.views.update).not.toHaveBeenCalled();
   });
 
   it("acks a no-change submission without touching the store", async () => {

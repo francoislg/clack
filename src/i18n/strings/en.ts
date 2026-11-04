@@ -602,7 +602,7 @@ export const en = {
   "connections.modal.consent_hint":
     "After you approve, your browser opens a page that does not load. Copy that page's full address and paste it below.",
   "connections.modal.relay_hint":
-    "After you approve, go back to Slack: this window updates on its own. If it doesn't, copy the address of the page you land on and paste it below.",
+    "After you approve, go back to Slack: this window updates on its own.",
   "connections.modal.relay_unavailable":
     "Automatic return is unavailable right now. After you approve, copy the address of the page you land on and paste it below.",
   "connections.modal.link_failed":

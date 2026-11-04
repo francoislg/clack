@@ -51,7 +51,7 @@ The relay is untrusted. The PKCE verifier stays in Clack's memory and the client
 
 A compromised relay can:
 
-- withhold results, or answer claims with garbage: connects fall back to the paste;
+- withhold results, or answer claims with garbage: connects fail, and removing `connections.relay` returns every provider to the loopback paste;
 - read the codes passing through it: a code can't be exchanged without the verifier;
 - show a misleading page to users who complete consent.
 
@@ -250,6 +250,6 @@ gcloud run services delete <service> --region <region>
 
 ## Limits
 
-- **Instance restart mid-flow:** results live in memory, so a redeploy or a platform restart between consent and claim loses them. The user copies the relay page's address from the browser's address bar and pastes it into the connect modal, which still completes, because the code and state are in that address.
-- **Relay outage:** if registration fails, the modal says the automatic return is unavailable and asks for the paste, which completes the connect. If polling fails, Clack logs the outage once and keeps polling until the pending states expire; a paste still completes the flow.
+- **Instance restart mid-flow:** results live in memory, so a redeploy or a platform restart between consent and claim loses them. The modal shows no paste input while the relay is registered, so the user closes it and connects again.
+- **Relay outage:** if registration fails, the modal says the automatic return is unavailable and asks for the paste, which completes the connect. If polling fails, Clack logs the outage once and keeps polling until the pending states expire; the user can close the modal and connect again, which shows the paste when registration fails.
 - **Ten minutes:** a connect not completed within 10 minutes of its consent link expires on both sides; the user starts again from the modal.

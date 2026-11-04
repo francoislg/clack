@@ -64,7 +64,6 @@ type ModalMode = z.infer<typeof modalModeZod>;
 const modalMetadataZod = z.object({
   provider: z.string(),
   mode: modalModeZod,
-  relay: z.boolean().optional(),
 });
 type ModalMetadata = z.infer<typeof modalMetadataZod>;
 
@@ -194,11 +193,6 @@ export function registerConnectionHandlers(app: App): void {
     const pastedUrl = readUrl(values) ?? "";
     const provider = providerLabel(providerKey);
     const connecting = t("connections.modal.connecting", { provider });
-    // With a registered relay, the relay completion updates the modal instead of a paste.
-    if (!pastedUrl && meta.relay) {
-      await ack({ response_action: "update", view: buildMessageModal(providerKey, connecting) });
-      return;
-    }
     if (!parseRedirect(pastedUrl)) {
       await ack({
         response_action: "errors",
@@ -301,8 +295,8 @@ function featureLabels(providerKey: string, ids: string[]): string {
     .join(", ");
 }
 
-function encodeMetadata(provider: string, mode: ModalMode, relay = false): string {
-  const metadata: ModalMetadata = relay ? { provider, mode, relay } : { provider, mode };
+function encodeMetadata(provider: string, mode: ModalMode): string {
+  const metadata: ModalMetadata = { provider, mode };
   return JSON.stringify(metadata);
 }
 
@@ -467,11 +461,11 @@ function buildConnectModal(state: ConnectModalState): ModalView {
     blocks.push(textSection(t("connections.modal.link_failed")));
   }
   if (state.errorKey) blocks.push(textSection(`:warning: ${t(state.errorKey)}`));
-  if (mode === "consent") {
+  // A registered relay completes the connect itself and updates this modal, so there is no paste.
+  if (mode === "consent" && !relayRegistered) {
     blocks.push({
       type: "input",
       block_id: BLOCK_CONNECTIONS_URL,
-      optional: relayRegistered,
       label: plainText(t("connections.modal.url_label")),
       element: {
         type: "plain_text_input",
@@ -482,17 +476,13 @@ function buildConnectModal(state: ConnectModalState): ModalView {
   }
   if (state.grantStatus !== "none") blocks.push(disconnectBlock(state.providerKey, provider));
 
-  const submitKey = SUBMIT_KEYS[mode];
+  const submitKey = mode === "consent" && relayRegistered ? null : SUBMIT_KEYS[mode];
   const titleKey =
     state.grantStatus === "none" ? "connections.modal.title" : "connections.modal.edit_title";
   return {
     type: "modal",
     callback_id: CALLBACK_CONNECTIONS_SUBMIT,
-    private_metadata: encodeMetadata(
-      state.providerKey,
-      mode,
-      mode === "consent" && relayRegistered,
-    ),
+    private_metadata: encodeMetadata(state.providerKey, mode),
     title: plainText(t(titleKey)),
     ...(submitKey ? { submit: plainText(t(submitKey)) } : {}),
     close: plainText(t(submitKey ? "common.cancel" : "common.close")),

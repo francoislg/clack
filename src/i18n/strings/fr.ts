@@ -625,7 +625,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "connections.modal.consent_hint":
     "Après votre approbation, votre navigateur ouvre une page qui ne se charge pas. Copiez l'adresse complète de cette page et collez-la ci-dessous.",
   "connections.modal.relay_hint":
-    "Après avoir accepté, revenez dans Slack : cette fenêtre se met à jour toute seule. Sinon, copiez l'adresse de la page affichée et collez-la ci-dessous.",
+    "Après avoir accepté, revenez dans Slack : cette fenêtre se met à jour toute seule.",
   "connections.modal.relay_unavailable":
     "Le retour automatique est indisponible pour le moment. Après avoir accepté, copiez l'adresse de la page affichée et collez-la ci-dessous.",
   "connections.modal.link_failed":
