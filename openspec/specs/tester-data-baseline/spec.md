@@ -1,4 +1,9 @@
-## ADDED Requirements
+# tester-data-baseline Specification
+
+## Purpose
+Give every tester run of a repo ready-made data: core builds a shared baseline database and search index once from the repo's declared commands, then gives each run that data shared, cloned into its slot, or rebuilt in isolation, depending on what the run's branch changed.
+
+## Requirements
 
 ### Requirement: Repo baseline declaration
 
@@ -30,7 +35,7 @@ A `baseline` SHALL require a `mysql`-isolated shared reference. Without a `basel
 Core SHALL build each declaring repo's baseline without Claude:
 - **where:** a dedicated baseline workspace reset to the latest default-branch commit;
 - **what:** the `prepare` commands, then `build`, against database `tester_base_<repo>` and the baseline index prefix;
-- **when:** in the background after boot warm-up, never blocking boot.
+- **when:** in the background after boot warm-up, never blocking boot, and again on every soft restart.
 
 The state SHALL be `building`, `ready` with the built commit, or `failed`. A failure SHALL be logged and DM the owner.
 
@@ -39,10 +44,22 @@ The state SHALL be `building`, `ready` with the built commit, or `failed`. A fai
 - **WHEN** Clack boots with the tester enabled and a repo declares `baseline`
 - **THEN** the baseline is built in the background, and its state becomes `ready` with the default branch's commit
 
+#### Scenario: Soft-restart build
+
+- **WHEN** a soft restart completes its repository sync
+- **THEN** each repo with no build in flight and no active run is rebuilt in the background from the reloaded config
+- **AND** a repo with active runs is marked dirty instead, so the idle reset rebuilds it after its runs end
+
 #### Scenario: Build fails
 
 - **WHEN** the `build` command exits non-zero or times out
-- **THEN** the state is `failed`, the owner is DMed with the error, and runs for the repo resolve to `isolated` until a later build succeeds
+- **THEN** the state is `failed`, and runs for the repo resolve to `isolated` until a later build succeeds
+- **AND** the owner DM names the failing step (the first `FAIL` row of `.worktree/results.tsv`, else the command), quotes a redacted excerpt from the log that row names, else from the output, and says isolated runs fail at that step too unless their branch fixes it
+
+#### Scenario: Build fails outside the declared commands
+
+- **WHEN** preparing the workspace, resetting the database, or deleting the baseline collections fails
+- **THEN** the state is `failed`, and the owner DM gives the error and says runs use isolated data until the next rebuild
 
 #### Scenario: Commands never see Clack credentials
 

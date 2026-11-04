@@ -54,6 +54,7 @@ import { registerCredentialSecrets } from "./secretRegistration.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 import { warmPool } from "./claude/warmPool.js";
+import { startSoftRestartBaselineBuilds } from "./tester/baseline/runtime.js";
 
 // ---------------------------------------------------------------------------
 // Dependency Injection
@@ -113,6 +114,7 @@ export interface LifecycleDeps {
   checkTokenScopes: typeof checkTokenScopes;
   checkUserSkillSizes: typeof checkUserSkillSizes;
   flushOwnerNotices: () => Promise<void>;
+  startSoftRestartBaselineBuilds: () => Promise<void>;
 }
 
 export const defaultLifecycleDeps: LifecycleDeps = {
@@ -169,6 +171,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   checkTokenScopes,
   checkUserSkillSizes,
   flushOwnerNotices: () => flushOwnerNotices(),
+  startSoftRestartBaselineBuilds: () => startSoftRestartBaselineBuilds(),
 };
 
 // ---------------------------------------------------------------------------
@@ -325,6 +328,7 @@ export function requestSoftRestart(
  * 5. Reload GitHub credentials
  * 6. Validate instruction files
  * 7. Initialize + sync repositories
+ * 7.5. Rebuild the tester data baselines (background)
  * 8. Ensure worktree directories
  * 9. Restart all schedulers and watchers
  * 10. Retry queued owner notices
@@ -470,6 +474,13 @@ export async function restartAll(
         `Repository sync failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+
+    // Step 7.5: Rebuild the tester data baselines from the reloaded config, in the background.
+    deps.startSoftRestartBaselineBuilds().catch((err) => {
+      deps.logger.warn(
+        `Tester baseline soft-restart builds failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
 
     // Step 8: Ensure worktree directories
     if (config.changesWorkflow?.enabled) {

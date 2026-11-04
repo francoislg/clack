@@ -6,6 +6,7 @@ import {
   onTesterRunStart,
   rebuildBaseline,
   startBootBaselineBuilds,
+  startSoftRestartBaselineBuilds,
   type BaselineRuntimeDeps,
 } from "./runtime.js";
 import { createBaselineRegistry, type BaselineRegistry } from "./state.js";
@@ -308,6 +309,35 @@ describe("startBootBaselineBuilds", () => {
     await startBootBaselineBuilds(deps);
     expect(deps.findRepoByName).toHaveBeenCalledWith("my-repo", ENABLED);
     expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("startSoftRestartBaselineBuilds", () => {
+  it("rebuilds an idle repo's ready baseline", async () => {
+    registry.set("my-repo", { status: "ready", sha: "abc", builtAt: new Date(0) });
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a baseline that is already building alone", async () => {
+    registry.set("my-repo", { status: "building" });
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.loadResolvedTesterServices).not.toHaveBeenCalled();
+    assert.equal(registry.isDirty("my-repo"), false);
+  });
+
+  it("marks a repo with active runs dirty instead of rebuilding it", async () => {
+    deps.activeRunsForRepo.mockReturnValue(1);
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.loadResolvedTesterServices).not.toHaveBeenCalled();
+    assert.equal(registry.isDirty("my-repo"), true);
+  });
+
+  it("does not reject when reading the config throws", async () => {
+    deps.getConfig.mockImplementation(() => {
+      throw new Error("no config");
+    });
+    await assert.doesNotReject(startSoftRestartBaselineBuilds(deps));
   });
 });
 

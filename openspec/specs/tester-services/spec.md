@@ -167,7 +167,7 @@ Run-service containers SHALL be stopped and removed in the same guaranteed-relea
 
 ### Requirement: Tester prompt advertises running services
 
-When services were provisioned, the tester system prompt SHALL include a TEST SERVICES section listing each service's name (the repo entry name), resolved host, port, and image, plus the run's slot credentials for each isolated shared service. It SHALL state that run services are fresh and torn down at run end, and that shared services are shared with other runs and the slot's data was reset for this run. With no services the section SHALL be absent.
+When services were provisioned, the tester system prompt SHALL include a TEST SERVICES section listing each service's name, host, port and image, plus the slot credentials of each isolated shared service. It SHALL say that run services are fresh and torn down at run end, and that shared services are shared with other runs, with the slot's data reset for this run. With no services the section SHALL be absent. A repo with a baseline SHALL get the run's data mode and environment instead.
 
 #### Scenario: Services running
 
@@ -184,6 +184,11 @@ When services were provisioned, the tester system prompt SHALL include a TEST SE
 
 - **WHEN** the prompt is assembled for a repo with no declaration file
 - **THEN** no TEST SERVICES section appears
+
+#### Scenario: Baseline run
+
+- **WHEN** the prompt is assembled for a `shared` run of a repo with a baseline
+- **THEN** the section names mode `shared`, says the data is ready and that migrate, seed and ingest must not run, and lists the environment, including the baseline database name and the slot's ports
 
 ### Requirement: Deploy provisions the service launcher and reserves the services budget
 
@@ -263,7 +268,7 @@ At startup, when the tester is enabled with a docker proxy URL, the system SHALL
 
 ### Requirement: Shared service declaration file
 
-Services shared across tester runs and repositories MAY be declared once in `data/configuration/tester_shared_services.json` (or the `default_configuration` tier), validated with a zod schema. Each entry SHALL have the run-service fields plus optional `slotIsolation` (`"mysql"` or `"redis"`), and SHALL run as container `clack-svc-shared-<name>`. Repos use one only through a reference entry.
+Services shared across tester runs and repositories MAY be declared once in `data/configuration/tester_shared_services.json` (or the `default_configuration` tier), validated with a zod schema. Each entry SHALL have the run-service fields plus optional `slotIsolation` (`"mysql"`, `"redis"` or `"typesense"`), and SHALL run as container `clack-svc-shared-<name>`. Repos use one only through a reference entry.
 
 #### Scenario: Two repos share one MySQL
 
@@ -279,6 +284,11 @@ Services shared across tester runs and repositories MAY be declared once in `dat
 
 - **WHEN** the shared file is malformed JSON or fails validation and a run's repo references a shared service
 - **THEN** the run aborts before any workspace is acquired, naming the file and the failure
+
+#### Scenario: Search index declared as shared
+
+- **WHEN** the shared file declares a service with `slotIsolation: "typesense"`
+- **THEN** validation passes, and one `clack-svc-shared-<name>` container serves every slot
 
 ### Requirement: Shared services live for the process lifetime
 
@@ -324,7 +334,7 @@ Each shared container SHALL carry a fingerprint of its declared settings (image,
 
 ### Requirement: Per-slot MySQL isolation
 
-For a `slotIsolation: "mysql"` shared service, the system SHALL generate the root password when it creates the container and keep it out of every prompt and tool result. At run start it SHALL drop and re-create database `tester_s<N>` for the run's slot N, and set user `tester_s<N>` to a new random password, granted all privileges on `tester_s<N>.*` only.
+For a `slotIsolation: "mysql"` shared service, the system SHALL generate the root password when it creates the container and keep it out of every prompt and tool result. At run start it SHALL drop and re-create database `tester_s<N>` for the run's slot N, and set user `tester_s<N>` to a new random password. That user gets all privileges on `tester_s<N>.*`, plus `SELECT`, `INSERT`, `UPDATE` and `DELETE` (no DDL) on the run's repo baseline database when one exists.
 
 #### Scenario: Fresh slot database
 
@@ -340,6 +350,11 @@ For a `slotIsolation: "mysql"` shared service, the system SHALL generate the roo
 
 - **WHEN** a run holding slot 1 ends and a new run takes slot 1
 - **THEN** the new run's prompt carries a different password and the previous one no longer authenticates
+
+#### Scenario: Slot user writes baseline rows but not schema
+
+- **WHEN** user `tester_s1` inserts a row into `tester_base_<repo>`, and then alters one of its tables
+- **THEN** the insert succeeds and the alter is denied
 
 ### Requirement: Per-slot Redis isolation
 
@@ -368,3 +383,12 @@ While a repo declares any run service, the system SHALL reject a tester run for 
 
 - **WHEN** `maxConcurrent` is 2, a repo only references shared services, and a run for that repo is active
 - **THEN** a second run for the same repo is accepted on slot 2
+
+### Requirement: Per-slot search-index isolation
+
+For a `slotIsolation: "typesense"` shared service, the system SHALL, at the start of a run holding slot N, delete every collection whose name starts with `s<N>_`, and SHALL leave every other collection untouched.
+
+#### Scenario: Slot collections reset
+
+- **WHEN** a run holding slot 1 starts and collections `s1_products` and `base_products` exist
+- **THEN** `s1_products` is deleted and `base_products` remains

@@ -703,6 +703,8 @@ export const en = {
   "tester.data_step_failed":
     ":test_tube: Test data couldn't be prepared for `{repo}`, so the test run was aborted.\n{detail}",
   "tester.baseline_build_failed":
+    ":test_tube: The tester baseline for `{repo}` couldn't be built: `{step}` failed.\n{detail}\nIsolated test runs execute the same step on their own branch, so they fail there too unless the branch fixes it.",
+  "tester.baseline_setup_failed":
     ":test_tube: The tester baseline for `{repo}` couldn't be built. Test runs use isolated data until the next rebuild.\n{detail}",
   "tester.baseline_command_invalid":
     ":test_tube: The tester baseline's `{command}` command for `{repo}` rejected its invocation (exit 2). Check `baseline` in `tester_services.json`.",

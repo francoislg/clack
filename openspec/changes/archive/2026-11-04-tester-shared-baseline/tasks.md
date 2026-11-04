@@ -36,6 +36,7 @@
 ## 5. Wiring
 
 - [x] 5.1 Boot (`src/index.ts`): after the shared warm-up, start the background builds for every repo that declares a baseline.
+- [x] 5.1a Soft restart (`src/lifecycle.ts`, `startSoftRestartBaselineBuilds`): after the repository sync, rebuild each idle repo's baseline in the background; mark a repo with active runs dirty instead.
 - [x] 5.2 `src/changes/workflow.ts` / `execution.ts`, after the coordinator clears:
   - run the data step after acquisition (it resolves the mode);
   - mark the baseline dirty on `shared`;
@@ -51,6 +52,6 @@
 
 ## 7. Repo rollout (data, not code; once the repo's setup script supports the per-mode invocations)
 
-- [ ] 7.1 Move the search service to `tester_shared_services.json` with `slotIsolation: "typesense"`. Add `baseline` to the repo's `tester_services.json`, with the repo's own path globs.
-- [ ] 7.2 Rewrite the repo's `test_instructions.md` around "export the given env, start the app, test". Drop `tester_data_setup_instructions.md`'s data steps.
-- [ ] 7.3 VM sync: ask the coordinator ("run vm-data-sync …"), run a per-file dry-run diff, push only these files, and report the re-run dry-run.
+- [x] 7.1 Move the search service to `tester_shared_services.json` with `slotIsolation: "typesense"`. Add `baseline` to the repo's `tester_services.json`, with the repo's own path globs.
+- [x] 7.2 Rewrite the repo's `test_instructions.md` around "export the given env, start the app, test". Drop `tester_data_setup_instructions.md`'s data steps.
+- [x] 7.3 VM sync: ask the coordinator ("run vm-data-sync …"), run a per-file dry-run diff, push only these files, and report the re-run dry-run.

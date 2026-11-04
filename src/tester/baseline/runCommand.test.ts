@@ -1,10 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CheckRunResult, runShellCommand } from "../../changes/verification/runner.js";
+import { summarizeFailure } from "./failureSummary.js";
 import {
   runBaselineCommand,
   type RunBaselineCommandDeps,
   type RunBaselineCommandOptions,
 } from "./runCommand.js";
+
+vi.mock("./failureSummary.js", () => ({ summarizeFailure: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(summarizeFailure).mockReset().mockReturnValue({ step: null, excerpt: null });
+});
 
 function makeDeps(result: CheckRunResult, resultsTsv: string | null = null) {
   const deps = {
@@ -62,8 +69,40 @@ describe("runBaselineCommand", () => {
   it("maps exit 2 with a timeout to failed", async () => {
     const deps = makeDeps(fail(2, true));
     const result = await runBaselineCommand(makeOpts(), deps);
-    expect(result).toEqual({ outcome: "failed", exitCode: 2, timedOut: true, durationMs: 1234 });
+    expect(result).toEqual({
+      outcome: "failed",
+      exitCode: 2,
+      timedOut: true,
+      durationMs: 1234,
+      failure: { step: null, excerpt: null },
+    });
     expect(logged(deps)[0]).toBe("Data step seed: failed (exit 2, timed out, 1.2s)");
+  });
+
+  it("summarizes a failure from results.tsv and the output, redacted", async () => {
+    vi.mocked(summarizeFailure).mockReturnValue({
+      step: "seed-hunter2",
+      excerpt: "Error: token tok123 rejected",
+    });
+    const deps = makeDeps(fail(1, false, "boom"), "seed\tFAIL\tsee log");
+    const result = await runBaselineCommand(makeOpts({ secrets: ["hunter2"] }), deps);
+    expect(summarizeFailure).toHaveBeenCalledWith({
+      resultsTsv: "seed\tFAIL\tsee log",
+      output: "boom",
+      cwd: "/wt",
+      readTextFile: deps.readTextFile,
+    });
+    expect(result.failure).toEqual({
+      step: "seed-[redacted]",
+      excerpt: "Error: token [scrubbed] rejected",
+    });
+  });
+
+  it("does not summarize on ok", async () => {
+    const deps = makeDeps({ result: "pass", checkName: "seed", durationMs: 0 });
+    const result = await runBaselineCommand(makeOpts(), deps);
+    expect(summarizeFailure).not.toHaveBeenCalled();
+    expect(result.failure).toBeUndefined();
   });
 
   it("maps exit -1 to failed", async () => {

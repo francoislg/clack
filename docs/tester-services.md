@@ -171,7 +171,14 @@ shared service.
   lines of `.worktree/results.tsv` are logged too. Timeouts: prepare and clone 300 s,
   check 120 s, build 900 s.
 - **Lifecycle**: every configured baseline builds in the background at boot; runs are
-  isolated until it is ready. A failed build DMs the owner (`tester.baseline_build_failed`).
+  isolated until it is ready. A soft restart rebuilds each idle repo's baseline from the
+  reloaded config; a repo with active runs is marked dirty, so the idle reset rebuilds it.
+  A failed build DMs the owner. When a declared command failed
+  (`tester.baseline_build_failed`), the DM names the step (the first `FAIL` row of
+  `.worktree/results.tsv`) and a redacted excerpt from the log that row's note names, else
+  from the command output; it says isolated runs fail at that step too, since they run the
+  same commands. Any other failure (`tester.baseline_setup_failed`) says runs use isolated
+  data.
   When a repo's last run ends, a dirtied baseline is rebuilt after `resetAfterIdleMinutes`,
   unless a run starts first. A failed data step aborts the run and DMs the owner
   (`tester.data_step_failed`).

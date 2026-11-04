@@ -730,6 +730,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "tester.data_step_failed":
     ":test_tube: Les données de test n'ont pas pu être préparées pour `{repo}`, donc le test a été abandonné.\n{detail}",
   "tester.baseline_build_failed":
+    ":test_tube: La base de test de référence de `{repo}` n'a pas pu être construite : l'étape `{step}` a échoué.\n{detail}\nLes tests isolés exécutent la même étape sur leur propre branche ; ils y échouent aussi, sauf si la branche corrige le problème.",
+  "tester.baseline_setup_failed":
     ":test_tube: La base de test de référence de `{repo}` n'a pas pu être construite. Les tests utilisent des données isolées jusqu'à la prochaine reconstruction.\n{detail}",
   "tester.baseline_command_invalid":
     ":test_tube: La commande `{command}` de la base de test de référence de `{repo}` a refusé son invocation (code 2). Vérifiez `baseline` dans `tester_services.json`.",

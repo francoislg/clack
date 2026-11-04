@@ -175,6 +175,28 @@ export function onTesterRunEnd(
   });
 }
 
+/**
+ * Soft restart: rebuild each repo's baseline from the reloaded config, one repo at a time.
+ * A repo with a build in flight is left alone. A repo with active runs is marked dirty instead,
+ * so the idle reset rebuilds it once its runs end. Never throws.
+ */
+export async function startSoftRestartBaselineBuilds(
+  deps: BaselineRuntimeDeps = defaultBaselineRuntimeDeps,
+): Promise<void> {
+  try {
+    for (const repo of deps.getConfig().repositories) {
+      if (deps.registry.get(repo.name)?.status === "building") continue;
+      if (deps.activeRunsForRepo(repo.name) > 0) {
+        deps.registry.markDirty(repo.name);
+        continue;
+      }
+      await rebuildBaseline(repo.name, deps);
+    }
+  } catch (err) {
+    logger.warn(`Tester baseline: soft-restart builds failed: ${errorMessage(err)}`);
+  }
+}
+
 /** Boot: build every configured repo's baseline, one repo at a time. Never throws. */
 export async function startBootBaselineBuilds(
   deps: BaselineRuntimeDeps = defaultBaselineRuntimeDeps,

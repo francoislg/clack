@@ -7,7 +7,7 @@ Every tester run of a database-backed repo starts from empty services. Claude th
 ## What Changes
 
 - **Baseline per repo.** A repo MAY declare a `baseline` block in its `tester_services.json`. Core (no Claude) builds that repo's baseline in a dedicated baseline workspace at the default branch:
-  - when it builds: in the background at boot, and again `resetAfterIdleMinutes` after the repo's last tester run ended, but only if a run wrote to the baseline since the last build;
+  - when it builds: in the background at boot and on every soft restart, and again `resetAfterIdleMinutes` after the repo's last tester run ended, but only if a run wrote to the baseline since the last build;
   - what it runs: the repo's own `build` command, against database `tester_base_<repo>` and its own search-index prefix.
 - **Data mode per run, resolved by core** before the run's prompt is built. There are three modes, from cheapest to most expensive:
   - `shared`: the app reads and writes the baseline.

@@ -138,9 +138,36 @@ describe("buildBaseline", () => {
     expect(registry.get("app")).toEqual(expected);
     expect(deps.notifyOwner).toHaveBeenCalledTimes(1);
     expect(deps.notifyOwner).toHaveBeenCalledWith(
-      t("tester.baseline_build_failed", { repo: "app", detail: "build exited 1 (timed out)" }),
+      t("tester.baseline_build_failed", {
+        repo: "app",
+        step: "build",
+        detail: "build exited 1 (timed out)",
+      }),
     );
     expect(registry.tryLock("app")).toBe(true);
+  });
+
+  it("names the failing step and quotes the excerpt", async () => {
+    deps.runCommand.mockResolvedValueOnce(ok).mockResolvedValueOnce({
+      outcome: "failed",
+      exitCode: 1,
+      timedOut: false,
+      durationMs: 5,
+      failure: { step: "export", excerpt: "Error: GET /export → 400" },
+    });
+    const result = await buildBaseline({ repo, baseline, targets }, deps);
+
+    expect(result).toEqual({
+      status: "failed",
+      error: "build → export exited 1: Error: GET /export → 400",
+    });
+    expect(deps.notifyOwner).toHaveBeenCalledWith(
+      t("tester.baseline_build_failed", {
+        repo: "app",
+        step: "build → export",
+        detail: "```Error: GET /export → 400```",
+      }),
+    );
   });
 
   it("also DMs about an invalid command exit", async () => {
@@ -160,7 +187,11 @@ describe("buildBaseline", () => {
     );
     expect(deps.notifyOwner).toHaveBeenNthCalledWith(
       2,
-      t("tester.baseline_build_failed", { repo: "app", detail: "prepare exited 2" }),
+      t("tester.baseline_build_failed", {
+        repo: "app",
+        step: "prepare",
+        detail: "prepare exited 2",
+      }),
     );
   });
 
@@ -171,7 +202,7 @@ describe("buildBaseline", () => {
 
     expect(result).toEqual({ status: "failed", error: "fetch failed" });
     expect(deps.notifyOwner).toHaveBeenCalledWith(
-      t("tester.baseline_build_failed", { repo: "app", detail: "fetch failed" }),
+      t("tester.baseline_setup_failed", { repo: "app", detail: "fetch failed" }),
     );
     expect(registry.tryLock("app")).toBe(true);
   });

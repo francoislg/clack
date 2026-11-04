@@ -81,6 +81,9 @@ function createMockDeps() {
   const mockCheckTokenScopes = vi.fn<LifecycleDeps["checkTokenScopes"]>(async () => []);
   const mockFlushOwnerNotices = vi.fn<LifecycleDeps["flushOwnerNotices"]>(async () => undefined);
   const mockCheckUserSkillSizes = vi.fn<LifecycleDeps["checkUserSkillSizes"]>();
+  const mockStartSoftRestartBaselineBuilds = vi.fn<LifecycleDeps["startSoftRestartBaselineBuilds"]>(
+    async () => undefined,
+  );
   const mockStartManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["startManagedFilesSweepScheduler"]>();
   const mockStopManagedFilesSweepScheduler =
@@ -139,6 +142,7 @@ function createMockDeps() {
     mockCheckTokenScopes,
     mockFlushOwnerNotices,
     mockCheckUserSkillSizes,
+    mockStartSoftRestartBaselineBuilds,
     mockStartManagedFilesSweepScheduler,
     mockStopManagedFilesSweepScheduler,
     mockDiscardWarmSpares,
@@ -198,6 +202,7 @@ function createMockDeps() {
     checkTokenScopes: mockCheckTokenScopes,
     checkUserSkillSizes: mockCheckUserSkillSizes,
     flushOwnerNotices: mockFlushOwnerNotices,
+    startSoftRestartBaselineBuilds: mockStartSoftRestartBaselineBuilds,
   };
 
   return { deps, mocks };
@@ -270,6 +275,26 @@ describe("restartAll", () => {
     assert.equal(mocks.mockClearAutoRespondCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearCronJobsCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearDelayedBootHandlers.mock.calls.length, 1);
+  });
+
+  it("starts the tester baseline rebuilds after syncing repositories", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockStartSoftRestartBaselineBuilds.mock.calls.length, 1);
+    assert.ok(
+      mocks.mockSyncAllRepositories.mock.invocationCallOrder[0] <
+        mocks.mockStartSoftRestartBaselineBuilds.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("completes the restart when the tester baseline rebuilds reject", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockStartSoftRestartBaselineBuilds.mockRejectedValue(new Error("boom"));
+
+    await assert.doesNotReject(restartAll(deps));
+    assert.equal(mocks.mockFlushOwnerNotices.mock.calls.length, 1);
   });
 
   it("cancels the delayed-boot dispatch when stopping schedulers", async () => {

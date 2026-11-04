@@ -6,6 +6,7 @@ import {
   runShellCommand,
 } from "../../changes/verification/runner.js";
 import { scrub } from "../../secretRedaction.js";
+import { type CommandFailure, summarizeFailure } from "./failureSummary.js";
 
 export type CommandOutcome = "ok" | "failed" | "invalid";
 
@@ -14,6 +15,8 @@ export interface BaselineCommandResult {
   exitCode: number;
   timedOut: boolean;
   durationMs: number;
+  /** Set when the outcome isn't `ok`; redacted. */
+  failure?: CommandFailure;
 }
 
 export interface RunBaselineCommandOptions {
@@ -92,9 +95,21 @@ export async function runBaselineCommand(
     }
   }
 
-  if (outcome !== "ok" && output) {
-    log(`Data step ${opts.label} output:\n${output}`);
-  }
+  const base = { outcome, exitCode, timedOut, durationMs: result.durationMs };
+  if (outcome === "ok") return base;
 
-  return { outcome, exitCode, timedOut, durationMs: result.durationMs };
+  if (output) log(`Data step ${opts.label} output:\n${output}`);
+  const summary = summarizeFailure({
+    resultsTsv: results,
+    output,
+    cwd: opts.cwd,
+    readTextFile: deps.readTextFile,
+  });
+  return {
+    ...base,
+    failure: {
+      step: summary.step === null ? null : redact(summary.step),
+      excerpt: summary.excerpt === null ? null : redact(summary.excerpt),
+    },
+  };
 }

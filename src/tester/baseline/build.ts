@@ -58,6 +58,16 @@ export const defaultBuildBaselineDeps: BuildBaselineDeps = {
   now: () => new Date(),
 };
 
+class BaselineCommandError extends Error {
+  constructor(
+    readonly step: string,
+    exit: string,
+    readonly excerpt: string | null,
+  ) {
+    super(`${step} ${exit}${excerpt ? `: ${excerpt}` : ""}`);
+  }
+}
+
 export async function buildBaseline(
   input: BuildBaselineInput,
   deps: BuildBaselineDeps = defaultBuildBaselineDeps,
@@ -118,9 +128,9 @@ export async function buildBaseline(
         }
       }
       if (result.outcome !== "ok") {
-        throw new Error(
-          `${label} exited ${result.exitCode}${result.timedOut ? " (timed out)" : ""}`,
-        );
+        const step = result.failure?.step ? `${label} → ${result.failure.step}` : label;
+        const exit = `exited ${result.exitCode}${result.timedOut ? " (timed out)" : ""}`;
+        throw new BaselineCommandError(step, exit, result.failure?.excerpt ?? null);
       }
     };
 
@@ -139,10 +149,18 @@ export async function buildBaseline(
     const state: BaselineState = { status: "failed", error: message };
     registry.set(repo.name, state);
     logger.warn(`Tester baseline for ${repo.name} failed: ${message}`);
+    // Isolated runs execute the same declared commands, so only a failure outside them
+    // leaves isolated runs as a working fallback.
+    const text =
+      err instanceof BaselineCommandError
+        ? t("tester.baseline_build_failed", {
+            repo: repo.name,
+            step: err.step,
+            detail: err.excerpt ? `\`\`\`${err.excerpt}\`\`\`` : message,
+          })
+        : t("tester.baseline_setup_failed", { repo: repo.name, detail: message });
     try {
-      await deps.notifyOwner(
-        t("tester.baseline_build_failed", { repo: repo.name, detail: message }),
-      );
+      await deps.notifyOwner(text);
     } catch (notifyErr) {
       logger.warn(`Tester baseline: owner notification failed: ${errorMessage(notifyErr)}`);
     }
