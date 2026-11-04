@@ -9,7 +9,11 @@ import {
   type MockInstance,
 } from "vitest";
 import assert from "node:assert/strict";
-import type { McpServerConfig, McpStdioServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import {
+  createSdkMcpServer,
+  type McpServerConfig,
+  type McpStdioServerConfig,
+} from "@anthropic-ai/claude-agent-sdk";
 import {
   McpServerManager,
   prepareMcpSession,
@@ -17,6 +21,7 @@ import {
   completeSessionStart,
   type McpSessionSetupDeps,
 } from "./mcpServerManager.js";
+import { connected, okReconnect, okSetMcpServers, statusSequence } from "./testMcpSdkStubs.js";
 import type { McpServerStatusFn, ReconnectMcpServerFn, SetMcpServersFn } from "../tools/types.js";
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { join } from "node:path";
@@ -62,10 +67,6 @@ function makeRegistry(): McpServerRegistry {
     metabase: { alwaysLoad: false, description: "Metabase" },
     monday: { alwaysLoad: false, description: "Monday" },
   };
-}
-
-function okSetMcpServers(): ReturnType<typeof vi.fn<SetMcpServersFn>> {
-  return vi.fn<SetMcpServersFn>(async () => ({ added: [], removed: [], errors: {} }));
 }
 
 describe("McpServerManager", () => {
@@ -284,23 +285,12 @@ describe("McpServerManager", () => {
   });
 
   describe("attach — liveness", () => {
-    const connected = (name: string): McpServerStatus => ({ name, status: "connected" });
     const failed = (name: string, error?: string): McpServerStatus => ({
       name,
       status: "failed",
       error,
     });
     const pending = (name: string): McpServerStatus => ({ name, status: "pending" });
-
-    function statusSequence(...reads: McpServerStatus[][]): Mock<McpServerStatusFn> {
-      const fn = vi.fn<McpServerStatusFn>();
-      for (const read of reads) fn.mockResolvedValueOnce(read);
-      return fn;
-    }
-
-    function okReconnect(): Mock<ReconnectMcpServerFn> {
-      return vi.fn<ReconnectMcpServerFn>(async () => {});
-    }
 
     let warn: MockInstance<typeof logger.warn>;
     beforeEach(() => {
@@ -795,6 +785,123 @@ describe("McpServerManager", () => {
       expect(reconnect).toHaveBeenCalledWith("metabase");
       assert.deepEqual(manager.attachedNames(), []);
     });
+
+    describe("tool group server keys", () => {
+      let cfg: McpServerConfig;
+      beforeEach(() => {
+        cfg = createSdkMcpServer({ name: "acme_calendar", version: "1.0.0", tools: [] });
+      });
+
+      it("reports a registered public name by its server key", () => {
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.hydrateSessionStart({ acme_calendar: cfg });
+
+        assert.equal(manager.isRegistered("acme:calendar"), true);
+        assert.equal(manager.isInSessionStart("acme:calendar"), true);
+      });
+
+      it("finds a connected group under its server key: no SDK call", async () => {
+        const setMcpServers = okSetMcpServers();
+        const reconnect = okReconnect();
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.hydrateSessionStart({ acme_calendar: cfg });
+        manager.bind(setMcpServers, statusSequence([connected("acme_calendar")]), reconnect);
+
+        const result = await manager.attach("acme:calendar");
+
+        assert.deepEqual(result, { ok: true, alreadyLive: true });
+        expect(setMcpServers).not.toHaveBeenCalled();
+        expect(reconnect).not.toHaveBeenCalled();
+      });
+
+      it("sends an absent group under its server key, not its public name", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.bind(
+          setMcpServers,
+          statusSequence([], [connected("acme_calendar")]),
+          okReconnect(),
+        );
+
+        await manager.attach("acme:calendar", cfg);
+
+        const sent = setMcpServers.mock.calls[0]?.[0];
+        assert.ok(sent);
+        expect(sent).toHaveProperty("acme_calendar");
+        expect(sent).not.toHaveProperty(["acme:calendar"]);
+      });
+
+      it("re-sends a session-start group with its held config", async () => {
+        const setMcpServers = okSetMcpServers();
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.hydrateSessionStart({ acme_calendar: cfg });
+        manager.bind(
+          setMcpServers,
+          statusSequence([], [connected("acme_calendar")]),
+          okReconnect(),
+        );
+
+        const result = await manager.attach("acme:calendar");
+
+        assert.deepEqual(result, { ok: true, alreadyLive: false });
+        expect(setMcpServers).toHaveBeenCalledWith(expect.objectContaining({ acme_calendar: cfg }));
+      });
+
+      it("fails with the SDK's error for the server key", async () => {
+        const setMcpServers = vi.fn<SetMcpServersFn>(async () => ({
+          added: [],
+          removed: [],
+          errors: { acme_calendar: "boom" },
+        }));
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.bind(setMcpServers, statusSequence([], []), okReconnect());
+
+        const result = await manager.attach("acme:calendar", cfg);
+
+        assert.equal(result.ok, false);
+        assert.ok(!result.ok);
+        expect(result.error).toContain("boom");
+      });
+
+      it("fails a failed in-process group without retry", async () => {
+        const reconnect = okReconnect();
+        const manager = new McpServerManager({}, makeRegistry());
+        manager.registerIntegrationServer("acme:calendar", "acme_calendar", cfg);
+        manager.hydrateSessionStart({ acme_calendar: cfg });
+        manager.bind(
+          okSetMcpServers(),
+          statusSequence([failed("acme_calendar", "Already connected to a transport")]),
+          reconnect,
+        );
+
+        const result = await manager.attach("acme:calendar");
+
+        assert.ok(!result.ok);
+        assert.equal(result.retryable, false);
+        expect(result.error).toContain("Already connected to a transport");
+        expect(reconnect).not.toHaveBeenCalled();
+      });
+
+      it("reconnects a failed external server", async () => {
+        const reconnect = okReconnect();
+        const external: McpServerConfig = { type: "stdio", command: "x" };
+        const manager = new McpServerManager({ ext: external }, makeRegistry());
+        manager.bind(
+          okSetMcpServers(),
+          statusSequence([failed("ext")], [connected("ext")]),
+          reconnect,
+        );
+
+        await manager.attach("ext");
+
+        expect(reconnect).toHaveBeenCalledWith("ext");
+      });
+    });
   });
 
   describe("attachConnectionServer", () => {
@@ -810,8 +917,6 @@ describe("McpServerManager", () => {
         headers: { Authorization: `Bearer ${token}` },
       };
     }
-
-    const connected = (name: string): McpServerStatus => ({ name, status: "connected" });
 
     let warn: MockInstance<typeof logger.warn>;
     let info: MockInstance<typeof logger.info>;

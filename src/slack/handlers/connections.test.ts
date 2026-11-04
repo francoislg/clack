@@ -15,6 +15,7 @@ import {
   type MockSlackApp,
 } from "../testBoltApp.js";
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
+import { deferred } from "../../testDeferred.js";
 import {
   ACTION_CONNECTIONS_CONNECT,
   ACTION_CONNECTIONS_EDIT,
@@ -354,8 +355,9 @@ describe("connect modal", () => {
     mocks.getConnection.mockResolvedValue(grant("U_A"));
     const { args, view } = await selectFeatures(BOTH.features);
     expect(args.client.views.update).toHaveBeenCalledWith(
-      expect.objectContaining({ view_id: "V_TEST", hash: "test-hash" }),
+      expect.objectContaining({ view_id: "V_TEST" }),
     );
+    expect(args.client.views.update.mock.calls[0]?.[0]).not.toHaveProperty("hash");
     expect(metaOf(view)).toEqual({ provider: "google", mode: "consent" });
     expect(mocks.startConnect).toHaveBeenCalledWith("U_A", "google", BOTH.features);
     expect(consentButton(view)?.url).toBe(CONSENT_URL);
@@ -462,6 +464,71 @@ describe("connect modal", () => {
     expect(args.ack).toHaveBeenCalledWith();
     expect(mocks.startConnect).not.toHaveBeenCalled();
     expect(args.client.views.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("overlapping feature-box events", () => {
+  const FIRST_URL = "https://accounts.example.com/auth?state=first";
+  const SECOND_URL = "https://accounts.example.com/auth?state=second";
+
+  /** Fires two feature-box events for `userId` without awaiting; the first update is held. */
+  async function fireTwo(userId: string) {
+    const firstUpdate = deferred<ViewsUpdateResponse>();
+    const firstUpdateCalled = deferred<void>();
+    mocks.startConnect
+      .mockResolvedValueOnce({ url: FIRST_URL, relay: "none" })
+      .mockResolvedValueOnce({ url: SECOND_URL, relay: "none" });
+    client.views.update.mockImplementationOnce(() => {
+      firstUpdateCalled.resolve();
+      return firstUpdate.promise;
+    });
+    const handler = actionHandler(ACTION_CONNECTIONS_FEATURES_INPUT);
+    const first = handler(
+      modalActionArgs(ACTION_CONNECTIONS_FEATURES_INPUT, userId, "consent", ["google:drive"]),
+    );
+    const second = handler(
+      modalActionArgs(ACTION_CONNECTIONS_FEATURES_INPUT, userId, "consent", BOTH.features),
+    );
+    await firstUpdateCalled.promise;
+    return { first, second, firstUpdate };
+  }
+
+  it("builds the second consent link only after the first update resolves", async () => {
+    const { first, second, firstUpdate } = await fireTwo("U_OV1");
+    expect(mocks.startConnect).toHaveBeenCalledTimes(1);
+    expect(client.views.update).toHaveBeenCalledTimes(1);
+    firstUpdate.resolve({ ok: true, view: { id: UPDATED_VIEW_ID } });
+    await Promise.all([first, second]);
+    expect(mocks.startConnect).toHaveBeenCalledTimes(2);
+    expect(mocks.startConnect).toHaveBeenLastCalledWith("U_OV1", "google", BOTH.features);
+    expect(client.views.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no hash with either update", async () => {
+    const { first, second, firstUpdate } = await fireTwo("U_OV2");
+    firstUpdate.resolve({ ok: true, view: { id: UPDATED_VIEW_ID } });
+    await Promise.all([first, second]);
+    const calls = client.views.update.mock.calls.map(([call]) => call);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expect(call).not.toHaveProperty("hash");
+  });
+
+  it("leaves the modal on the second event's consent link", async () => {
+    const { first, second, firstUpdate } = await fireTwo("U_OV3");
+    firstUpdate.resolve({ ok: true, view: { id: UPDATED_VIEW_ID } });
+    await Promise.all([first, second]);
+    const view = updatedModal({ client });
+    expect(consentButton(view)?.url).toBe(SECOND_URL);
+    expect(blocksText(view)).not.toContain(FIRST_URL);
+  });
+
+  it("still runs the second event when the first update rejects", async () => {
+    const { first, second, firstUpdate } = await fireTwo("U_OV4");
+    firstUpdate.reject(new Error("view_not_found"));
+    await Promise.all([first, second]);
+    expect(mocks.startConnect).toHaveBeenCalledTimes(2);
+    expect(client.views.update).toHaveBeenCalledTimes(2);
+    expect(consentButton(updatedModal({ client }))?.url).toBe(SECOND_URL);
   });
 });
 

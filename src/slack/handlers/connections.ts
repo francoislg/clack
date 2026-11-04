@@ -28,6 +28,7 @@ import {
   ACTION_CONNECTIONS_RECONNECT,
 } from "../homeTab.js";
 import { plainText } from "../blocks.js";
+import { createWriteChain, type Serialize } from "../../state/writeChain.js";
 import { publishHomeView } from "./homeTab.js";
 
 export const CALLBACK_CONNECTIONS_SUBMIT = "connections_connect_submit";
@@ -100,6 +101,26 @@ function openModalKey(userId: string, providerKey: string): string {
   return `${userId}:${providerKey}`;
 }
 
+/** One chain per open connect modal while it has feature-box events in flight, so they update it in order. */
+const featureInputChains = new Map<string, { serialize: Serialize; pending: number }>();
+
+async function serializeFeatureInput(
+  userId: string,
+  providerKey: string,
+  task: () => Promise<void>,
+): Promise<void> {
+  const key = openModalKey(userId, providerKey);
+  const entry = featureInputChains.get(key) ?? { serialize: createWriteChain(), pending: 0 };
+  featureInputChains.set(key, entry);
+  entry.pending += 1;
+  try {
+    await entry.serialize(task);
+  } finally {
+    entry.pending -= 1;
+    if (entry.pending === 0) featureInputChains.delete(key);
+  }
+}
+
 export function registerConnectionHandlers(app: App): void {
   for (const actionId of [
     ACTION_CONNECTIONS_CONNECT,
@@ -128,14 +149,16 @@ export function registerConnectionHandlers(app: App): void {
     const view = body.view;
     const meta = view ? parseMetadata(view.private_metadata) : null;
     if (!view || !meta) return;
-    const values = view.state.values;
-    const selected = selectedProviderFeatures(values, meta.provider);
-    const state: ConnectModalState = {
-      ...(await loadModalState(body.user.id, meta.provider, selected)),
-      pastedUrl: readUrl(values) ?? undefined,
-    };
-    const updated = buildConnectModal(await withConsentLink(body.user.id, state));
-    await updateModal(client, body.user.id, view.id, meta.provider, updated, view.hash);
+    await serializeFeatureInput(body.user.id, meta.provider, async () => {
+      const values = view.state.values;
+      const selected = selectedProviderFeatures(values, meta.provider);
+      const state: ConnectModalState = {
+        ...(await loadModalState(body.user.id, meta.provider, selected)),
+        pastedUrl: readUrl(values) ?? undefined,
+      };
+      const updated = buildConnectModal(await withConsentLink(body.user.id, state));
+      await updateModal(client, body.user.id, view.id, meta.provider, updated);
+    });
   });
 
   // The consent button opens its URL in the browser; Slack still sends the click to acknowledge.
@@ -512,14 +535,9 @@ async function updateModal(
   viewId: string,
   providerKey: string,
   view: ModalView,
-  hash?: string,
 ): Promise<void> {
   try {
-    const response = await client.views.update({
-      view_id: viewId,
-      view,
-      ...(hash ? { hash } : {}),
-    });
+    const response = await client.views.update({ view_id: viewId, view });
     openModalViews.set(openModalKey(userId, providerKey), response.view?.id ?? viewId);
   } catch (err) {
     logger.warn(`Failed to update the connect modal for ${providerKey}: ${errorMessage(err)}`);

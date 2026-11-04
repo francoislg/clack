@@ -11,6 +11,11 @@ import { NO_CONNECTION_ACCESS } from "../pluginConnectionGate.js";
 import { logger } from "../../logger.js";
 import type { PluginLoadResult } from "../../plugins-sdk/sdk.js";
 import { stub } from "../../testStubs.js";
+import {
+  METABASE_CFG,
+  createAttachIntegrationDeps,
+  runAttachIntegration,
+} from "./attachIntegration.testHelpers.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -37,7 +42,6 @@ const REGISTRY: McpServerRegistry = {
   metabase: { alwaysLoad: false, description: "Metabase dashboards and questions" },
 };
 
-const METABASE_CFG: McpServerConfig = { type: "stdio", command: "metabase-mcp", args: [], env: {} };
 const PLUGIN_SERVER: McpServerConfig = { type: "stdio", command: "plugin-mcp", args: [], env: {} };
 
 const TOOLS_NOTE = [
@@ -59,11 +63,7 @@ type BuildVirtualDefaultsFn = AttachIntegrationDeps["buildVirtualDefaults"];
 type IsConnectionServerFn = AttachIntegrationDeps["isConnectionServer"];
 type ResolveConnectionServerFn = AttachIntegrationDeps["resolveConnectionServer"];
 type ConnectionServerConfigFn = AttachIntegrationDeps["connectionServerConfig"];
-type IsFeatureUsableFn = AttachIntegrationDeps["isFeatureUsable"];
-type AddPrivateAttachedServerFn = AttachIntegrationDeps["addPrivateAttachedServer"];
-type GetProviderFn = AttachIntegrationDeps["getProvider"];
 type GetLoadedPluginsFn = AttachIntegrationDeps["getLoadedPlugins"];
-type OnGrantChangedFn = AttachIntegrationDeps["onGrantChanged"];
 
 interface Setup {
   /** Registry state of the name: unknown, known but never handed to the SDK, or registered. */
@@ -104,29 +104,10 @@ function setup(opts: Setup) {
   if (opts.attach) manager.attach.mockResolvedValue(opts.attach);
   if (opts.integrationServer) manager.getIntegrationServer.mockReturnValue(opts.integrationServer);
 
-  const loadMcpServer = vi.fn<LoadMcpServerFn>(async (name: string) =>
-    name === "metabase" ? METABASE_CFG : undefined,
-  );
-  const resolveTopicFiles = vi.fn<ResolveTopicFilesFn>(
-    (_roleChain, topic) => `Topic instructions for ${topic}`,
-  );
-  const recordMcpAttach = vi.fn<RecordMcpAttachFn>(async () => null);
-  const buildVirtualDefaults = vi.fn<BuildVirtualDefaultsFn>(() => undefined);
-  const deps: AttachIntegrationDeps = {
-    loadMcpServer,
-    resolveTopicFiles,
-    recordMcpAttach,
-    buildVirtualDefaults,
-    isConnectionServer: vi.fn<IsConnectionServerFn>(() => false),
-    resolveConnectionServer: vi.fn<ResolveConnectionServerFn>(() => undefined),
-    connectionServerConfig: vi.fn<ConnectionServerConfigFn>(),
-    isFeatureUsable: vi.fn<IsFeatureUsableFn>(async () => true),
-    addPrivateAttachedServer: vi.fn<AddPrivateAttachedServerFn>(async () => null),
-    getProvider: vi.fn<GetProviderFn>(() => undefined),
-    onGrantChanged: vi.fn<OnGrantChangedFn>(() => () => undefined),
-    getLoadedPlugins: vi.fn<GetLoadedPluginsFn>(() => ({ results: [] })),
-    ...opts.deps,
-  };
+  const deps = createAttachIntegrationDeps(opts.deps);
+  const loadMcpServer = vi.mocked(deps.loadMcpServer);
+  const resolveTopicFiles = vi.mocked(deps.resolveTopicFiles);
+  const recordMcpAttach = vi.mocked(deps.recordMcpAttach);
 
   const ctx: QueryToolContext = {
     mode: "query",
@@ -142,11 +123,7 @@ function setup(opts: Setup) {
     ...(opts.pluginActor && { pluginActor: opts.pluginActor }),
   };
 
-  const run = async (name: string) => {
-    const toolDef = createAttachIntegrationTool(ctx, deps);
-    const result = await toolDef.handler({ name }, { sessionId: "test" });
-    return { result, text: toolResultText(result) };
-  };
+  const run = (name: string) => runAttachIntegration(ctx, deps, name);
   const lastRecord = () => {
     const calls = vi.mocked(deps.recordMcpAttach).mock.calls;
     expect(calls.length).toBeGreaterThan(0);
@@ -635,6 +612,22 @@ describe("attach_integration tool", () => {
       expect(text).toContain(`Failed to attach metabase: failed: boom ${RETRY_MAY_HELP}`);
       expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
       expect(t.lastRecord().attachedName).toBeUndefined();
+    });
+
+    it("a failed in-process group tells Claude to stop and report it unavailable", async () => {
+      const t = setup({
+        state: "sessionStart",
+        attach: { ok: false, error: "failed: connect error", retryable: false },
+      });
+
+      const { result, text } = await t.run("acme:calendar");
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        `Failed to attach acme:calendar: failed: connect error ${RETRY_WILL_NOT_HELP}`,
+      );
+      expect(t.manager.attach).toHaveBeenCalledWith("acme:calendar");
+      expect(t.manager.recordTopicAttached).not.toHaveBeenCalled();
     });
   });
 

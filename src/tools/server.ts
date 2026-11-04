@@ -969,7 +969,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         tools: toolBucket,
       });
       if (spec.kind === "onDemand") {
-        ctx.mcpManager?.registerIntegrationServer(spec.fullName, server);
+        ctx.mcpManager?.registerIntegrationServer(spec.fullName, serverMcpName, server);
       }
       if (pluginServerLoadedAtStart(spec, turnInput)) {
         pluginMcpServers[serverMcpName] = server;
@@ -1283,7 +1283,7 @@ function buildCoreGroupServers(
     }
     const serverName = coreGroupServerName(group.key);
     const server = createSdkMcpServer({ name: serverName, version: "1.0.0", tools: groupTools });
-    ctx.mcpManager?.registerIntegrationServer(publicName, server);
+    ctx.mcpManager?.registerIntegrationServer(publicName, serverName, server);
     if (startNames.has(publicName)) coreGroupServers[serverName] = server;
   }
   return coreGroupServers;

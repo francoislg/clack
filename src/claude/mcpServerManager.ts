@@ -143,6 +143,8 @@ export class McpServerManager {
    * when `loadMcpServer` returns null so the same `attach()` path can be used.
    */
   private integrationServers: Record<string, McpServerConfig> = {};
+  /** Public integration name → the SDK server key its tools are served under. */
+  private integrationKeys: Record<string, string> = {};
   /** Tool groups with no tool this turn: left out of the catalog, refused by attach. */
   private unavailableGroups = new Set<string>();
   /** One pending token refresh per connection-bound server. */
@@ -208,12 +210,18 @@ export class McpServerManager {
    *  external loaded at boot) — the static set passed to `options.mcpServers`,
    *  as opposed to the dynamic additions made via `attach()`. */
   isInSessionStart(name: string): boolean {
-    return name in this.sessionStart;
+    return this.keyOf(name) in this.sessionStart;
   }
 
   /** True if `name` is registered with the SDK by the session start or an attach. */
   isRegistered(name: string): boolean {
-    return name in this.attached || name in this.sessionStart;
+    const key = this.keyOf(name);
+    return key in this.attached || key in this.sessionStart;
+  }
+
+  /** The SDK server key for `name`: its registered integration key, or `name` itself. */
+  private keyOf(name: string): string {
+    return this.integrationKeys[name] ?? name;
   }
 
   recordTopicAttached(name: string): void {
@@ -299,8 +307,9 @@ export class McpServerManager {
     return Object.keys(this.attached);
   }
 
-  registerIntegrationServer(name: string, config: McpServerConfig): void {
-    this.integrationServers[name] = config;
+  registerIntegrationServer(publicName: string, serverKey: string, config: McpServerConfig): void {
+    this.integrationServers[publicName] = config;
+    this.integrationKeys[publicName] = serverKey;
   }
 
   getIntegrationServer(name: string): McpServerConfig | undefined {
@@ -319,8 +328,9 @@ export class McpServerManager {
   /**
    * Make `name` live and report whether it is. Reads the SDK's status for it; a
    * `pending` status settles first and is then handled as the status it settles into:
-   * `connected` → nothing; still `pending` → retryable failure; `failed` →
-   * `reconnectMcpServer`; `needs-auth` / `disabled` → fail, not retryable; absent →
+   * `connected` → nothing; still `pending` → retryable failure; `failed` → fail, not
+   * retryable, for an in-process (`type: "sdk"`) server, `reconnectMcpServer` for an
+   * external one; `needs-auth` / `disabled` → fail, not retryable; absent →
    * `setMcpServers(sessionStart ∪ attached ∪ {name})`; unreadable → success for a
    * registered name with no SDK call, otherwise `setMcpServers` decided by its own
    * result. After an SDK action it re-reads and settles the status, and succeeds only
@@ -330,7 +340,7 @@ export class McpServerManager {
    * nothing. Attaches run one at a time per manager.
    */
   attach(name: string, rawConfig?: McpServerConfig): Promise<AttachResult> {
-    return this.enqueue(() => this.attachNow(name, rawConfig));
+    return this.enqueue(() => this.attachNow(this.keyOf(name), rawConfig));
   }
 
   /** Run `task` on the attach queue, after every earlier queued task settles. */
@@ -373,8 +383,13 @@ export class McpServerManager {
       case "connected":
         this.recordIfUnregistered(name, rawConfig);
         return { ok: true, alreadyLive: true };
-      case "failed":
+      case "failed": {
+        const config = this.attached[name] ?? this.sessionStart[name] ?? rawConfig;
+        if (config?.type === "sdk") {
+          return { ...statusFailure(before.status, before.error), retryable: false };
+        }
         return this.reconnect(name, rawConfig);
+      }
       default:
         return statusFailure(before.status, before.error);
     }

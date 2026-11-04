@@ -694,6 +694,23 @@ describe("buildClackTools — integration-gated plugin tools", () => {
     assert.equal(result.toolNames.includes("mcp__trivia_foo__tool_a"), false);
   });
 
+  it("registers a plugin on-demand group under its SDK server key", () => {
+    setLoadedPlugins({ results: [pluginWithMixedTopics()] });
+    const manager = new McpServerManager({}, {});
+    const register = vi.spyOn(manager, "registerIntegrationServer");
+    buildClackTools(makeQueryCtx({ ...attached([]), mcpManager: manager }));
+    expect(register).toHaveBeenCalledWith(
+      "trivia:foo",
+      "trivia_foo",
+      expect.objectContaining({ name: "trivia_foo" }),
+    );
+    expect(register).toHaveBeenCalledWith(
+      "trivia:bar",
+      "trivia_bar",
+      expect.objectContaining({ name: "trivia_bar" }),
+    );
+  });
+
   function pluginWithCronGroup(): PluginLoadResult {
     const roundTool = tool("lock_round", "in rounds", { x: z.string().optional() }, async () => ({
       content: [{ type: "text" as const, text: "ok" }],
@@ -2189,6 +2206,7 @@ describe("buildClackTools — core tool groups", () => {
     expect(detached.mcpServers.clack_admin).toBeUndefined();
     expect(register).toHaveBeenCalledWith(
       "clack:admin",
+      "clack_admin",
       expect.objectContaining({ name: "clack_admin" }),
     );
 
