@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import { appendExecutionLog } from "../persistence.js";
 import { truncateBytesTail } from "../../text.js";
+import { buildCommandEnv } from "./commandEnv.js";
 import type { VerificationCheck } from "./config.js";
 
 /**
@@ -51,7 +52,7 @@ export interface SpawnOptions {
   shell: boolean;
   detached: boolean;
   stdio: ["ignore", "pipe", "pipe"];
-  env?: Record<string, string>;
+  env: Record<string, string>;
 }
 
 export type SpawnFn = (command: string, options: SpawnOptions) => SpawnedChild;
@@ -69,6 +70,8 @@ export interface RunVerificationChecksDeps {
   now: () => number;
   /** Override for `KILL_GRACE_MS` in tests so they don't sit on real timers. */
   killGraceMs?: number;
+  /** Source of the allowlisted variables checks run with. */
+  processEnv: Record<string, string | undefined>;
 }
 
 const defaultKillGroup: KillGroupFn = (pid, signal) => {
@@ -87,11 +90,12 @@ export const defaultRunVerificationChecksDeps: RunVerificationChecksDeps = {
       shell: options.shell,
       detached: options.detached,
       stdio: options.stdio,
-      ...(options.env ? { env: options.env } : {}),
+      env: options.env,
     }),
   killGroup: defaultKillGroup,
   appendExecutionLog,
   now: () => Date.now(),
+  processEnv: process.env,
 };
 
 export interface RunVerificationChecksOptions {
@@ -105,7 +109,7 @@ export interface RunShellCommandOptions {
   command: string;
   cwd: string;
   timeoutSeconds: number;
-  env?: Record<string, string>;
+  env: Record<string, string>;
 }
 
 export type RunShellCommandDeps = Pick<
@@ -124,6 +128,7 @@ function runSingleCheck(
       command: check.command,
       cwd: worktreePath,
       timeoutSeconds: check.timeoutSeconds,
+      env: buildCommandEnv({}, deps.processEnv),
     },
     deps,
   );
@@ -147,7 +152,7 @@ export function runShellCommand(
         shell: true,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
-        ...(opts.env ? { env: opts.env } : {}),
+        env: opts.env,
       });
     } catch (err) {
       resolve({

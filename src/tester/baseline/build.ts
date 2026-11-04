@@ -1,3 +1,4 @@
+import { buildCommandEnv } from "../../changes/verification/commandEnv.js";
 import type { RepositoryConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { t } from "../../i18n/t.js";
@@ -8,7 +9,7 @@ import {
   type MysqlSlotCredentials,
   resetBaselineDatabase,
 } from "../slotIsolation.js";
-import { BASELINE_PREFIX, buildAppEnv, buildCommandEnv } from "./commandEnv.js";
+import { BASELINE_PREFIX, buildAppEnv } from "./commandEnv.js";
 import { BUILD_TIMEOUT_SECONDS, PREPARE_TIMEOUT_SECONDS } from "./dataStep.js";
 import {
   type BaselineCommandResult,

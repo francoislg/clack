@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  type AppEnvInput,
-  buildAppEnv,
-  buildCommandEnv,
-  offsetPorts,
-  slotPrefix,
-} from "./commandEnv.js";
+import { type AppEnvInput, buildAppEnv, offsetPorts, slotPrefix } from "./commandEnv.js";
 
 function makeInput(overrides: Partial<AppEnvInput> = {}): AppEnvInput {
   return {
@@ -107,21 +101,5 @@ describe("offsetPorts / slotPrefix", () => {
 
   it("builds the slot prefix", () => {
     expect(slotPrefix(3)).toBe("s3");
-  });
-});
-
-describe("buildCommandEnv", () => {
-  it("keeps allowlisted keys, drops others and spreads the app env", () => {
-    const env = buildCommandEnv(
-      { PORT: "3041", PATH: "/app/bin" },
-      { PATH: "/usr/bin", HOME: "/home/u", SLACK_BOT_TOKEN: "secret", TZ: undefined },
-    );
-    expect(env).toEqual({ PATH: "/app/bin", HOME: "/home/u", PORT: "3041" });
-  });
-
-  it("keeps PATH from the source", () => {
-    expect(buildCommandEnv({}, { PATH: "/usr/bin", SLACK_BOT_TOKEN: "x" })).toEqual({
-      PATH: "/usr/bin",
-    });
   });
 });

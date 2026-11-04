@@ -1,6 +1,7 @@
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { buildCommandEnv } from "./commandEnv.js";
 import {
   runShellCommand,
   runVerificationChecks,
@@ -8,6 +9,12 @@ import {
   type SpawnFn,
   type SpawnedChild,
 } from "./runner.js";
+
+vi.mock("./commandEnv.js", () => ({ buildCommandEnv: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(buildCommandEnv).mockReset().mockReturnValue({ PATH: "/allowed" });
+});
 
 let nextPid = 1000;
 
@@ -45,6 +52,7 @@ interface SpawnedCall {
   shell: boolean;
   detached: boolean;
   stdio: ["ignore", "pipe", "pipe"];
+  env: Record<string, string>;
 }
 
 interface GroupKill {
@@ -75,6 +83,7 @@ function makeDeps(
       shell: opts.shell,
       detached: opts.detached,
       stdio: opts.stdio,
+      env: opts.env,
     });
     const idx = spawned.length - 1;
     const scenario = scenarios[idx] ?? { exitCode: 0 };
@@ -105,6 +114,7 @@ function makeDeps(
       return time;
     },
     killGraceMs: options.killGraceMs,
+    processEnv: { PATH: "/usr/bin", SLACK_BOT_TOKEN: "secret" },
   };
 
   return { deps, logs, spawned, children, groupKills };
@@ -286,6 +296,20 @@ describe("runVerificationChecks", () => {
     assert.deepEqual(spawned[0]!.stdio, ["ignore", "pipe", "pipe"]);
   });
 
+  it("runs each check with the allowlisted env", async () => {
+    const { deps, spawned } = makeDeps([{ exitCode: 0 }]);
+    await runVerificationChecks(
+      {
+        worktreePath: "/wt",
+        branchName: "b",
+        checks: [{ name: "a", command: "cmd-a", timeoutSeconds: 5 }],
+      },
+      deps,
+    );
+    expect(buildCommandEnv).toHaveBeenCalledWith({}, deps.processEnv);
+    assert.deepEqual(spawned[0]!.env, { PATH: "/allowed" });
+  });
+
   it("truncates output to the tail when over cap", async () => {
     const bigOutput = "X".repeat(200 * 1024);
     const { deps } = makeDeps([{ exitCode: 1, stdout: bigOutput }]);
@@ -311,6 +335,7 @@ describe("runVerificationChecks", () => {
       killGroup: () => true,
       appendExecutionLog: () => undefined,
       now: () => 0,
+      processEnv: {},
     };
     const result = await runVerificationChecks(
       {
@@ -339,6 +364,7 @@ describe("runVerificationChecks", () => {
       killGroup: () => true,
       appendExecutionLog: (_branch, message) => logs.push(message),
       now: () => 0,
+      processEnv: {},
     };
     const result = await runVerificationChecks(
       {
@@ -391,7 +417,7 @@ describe("runShellCommand", () => {
     return { spawn, deps: { spawn, killGroup: vi.fn(() => true), now: () => 0 } };
   }
 
-  it("passes env to spawn when given", async () => {
+  it("passes env to spawn", async () => {
     const { spawn, deps } = makeShellDeps();
     const result = await runShellCommand(
       { name: "n", command: "cmd", cwd: "/wt", timeoutSeconds: 5, env: { A: "1" } },
@@ -401,12 +427,5 @@ describe("runShellCommand", () => {
     const options = spawn.mock.calls[0]![1];
     assert.equal(options.cwd, "/wt");
     assert.deepEqual(options.env, { A: "1" });
-  });
-
-  it("passes no env key to spawn without env", async () => {
-    const { spawn, deps } = makeShellDeps();
-    await runShellCommand({ name: "n", command: "cmd", cwd: "/wt", timeoutSeconds: 5 }, deps);
-    const options = spawn.mock.calls[0]![1];
-    assert.equal("env" in options, false);
   });
 });

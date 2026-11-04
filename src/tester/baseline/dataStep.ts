@@ -1,4 +1,5 @@
 import { appendExecutionLog } from "../../changes/persistence.js";
+import { buildCommandEnv } from "../../changes/verification/commandEnv.js";
 import type { RepositoryConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { t } from "../../i18n/t.js";
@@ -12,7 +13,7 @@ import {
   resetTypesenseSlot,
 } from "../slotIsolation.js";
 import type { BuildBaselineDeps } from "./build.js";
-import { BASELINE_PREFIX, buildAppEnv, buildCommandEnv, slotPrefix } from "./commandEnv.js";
+import { BASELINE_PREFIX, buildAppEnv, slotPrefix } from "./commandEnv.js";
 import { listChangedFiles } from "./changedFiles.js";
 import { effectiveMode, maxMode, modeAfterCheck, resolveDataMode } from "./resolveMode.js";
 import { defaultRunBaselineCommandDeps, runBaselineCommand } from "./runCommand.js";
