@@ -1,7 +1,7 @@
-import { describe, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { KnownBlock } from "@slack/types";
-import { editInvalidatedIntoCard, editRevealIntoCard } from "./editCard.js";
+import { editInvalidatedIntoCard, editRevealIntoCard, type EditRevealParams } from "./editCard.js";
 import type { TriviaQuestion } from "../core/types.js";
 import type { ProcessRevealEntry } from "../tools/reveal/types.js";
 
@@ -70,6 +70,21 @@ interface Captured {
 
 function blockIds(blocks: KnownBlock[]): string[] {
   return blocks.map((b) => b.block_id ?? "");
+}
+
+type UpdateMessage = EditRevealParams["updateMessage"];
+
+const SLACK_DETAIL = "[ERROR] downloading image failed [json-pointer:/blocks/3/image_url]";
+
+/** A Slack Web API platform error: the generic message, with the detail on `data`. */
+function slackInvalidBlocksError(): Error {
+  return Object.assign(new Error("An API error occurred"), {
+    data: {
+      ok: false,
+      error: "invalid_blocks",
+      response_metadata: { messages: [SLACK_DETAIL] },
+    },
+  });
 }
 
 describe("editRevealIntoCard", () => {
@@ -217,18 +232,164 @@ describe("editRevealIntoCard", () => {
     );
   });
 
-  it("swallows an updateMessage failure (non-fatal)", async () => {
-    await assert.doesNotReject(
+  it('returns "edited" once updateMessage resolves', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editRevealIntoCard({
+      updateMessage,
+      question: makeQuestion(),
+      entry: makeEntry(),
+      actionId,
+      game: null,
+      config: null,
+    });
+    assert.equal(status, "edited");
+    expect(updateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns "skipped" without calling updateMessage when postedBlocks is missing', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editRevealIntoCard({
+      updateMessage,
+      question: makeQuestion({ postedBlocks: undefined }),
+      entry: makeEntry(),
+      actionId,
+      game: null,
+      config: null,
+    });
+    assert.equal(status, "skipped");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it('returns "skipped" without calling updateMessage when messageLink is missing', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editRevealIntoCard({
+      updateMessage,
+      question: makeQuestion({ messageLink: undefined }),
+      entry: makeEntry(),
+      actionId,
+      game: null,
+      config: null,
+    });
+    assert.equal(status, "skipped");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("rethrows an updateMessage failure with Slack's response_metadata detail", async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {
+      throw slackInvalidBlocksError();
+    });
+    await assert.rejects(
       editRevealIntoCard({
-        updateMessage: async () => {
-          throw new Error("rate limited");
-        },
+        updateMessage,
         question: makeQuestion(),
         entry: makeEntry(),
         actionId,
         game: null,
         config: null,
       }),
+      { message: `chat.update failed for question Q1: An API error occurred — ${SLACK_DETAIL}` },
+    );
+  });
+
+  it("joins every response_metadata message into the failure", async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {
+      throw Object.assign(new Error("An API error occurred"), {
+        data: { response_metadata: { messages: ["first", "second"] } },
+      });
+    });
+    await assert.rejects(
+      editRevealIntoCard({
+        updateMessage,
+        question: makeQuestion(),
+        entry: makeEntry(),
+        actionId,
+        game: null,
+        config: null,
+      }),
+      { message: "chat.update failed for question Q1: An API error occurred — first; second" },
+    );
+  });
+
+  it("rethrows an updateMessage failure without data as the plain message", async () => {
+    const original = new Error("rate limited");
+    const updateMessage = vi.fn<UpdateMessage>(async () => {
+      throw original;
+    });
+    await assert.rejects(
+      editRevealIntoCard({
+        updateMessage,
+        question: makeQuestion(),
+        entry: makeEntry(),
+        actionId,
+        game: null,
+        config: null,
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message, "chat.update failed for question Q1: rate limited");
+        assert.equal(err.cause, original);
+        return true;
+      },
+    );
+  });
+});
+
+describe("editInvalidatedIntoCard", () => {
+  it('returns "edited" once updateMessage resolves', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editInvalidatedIntoCard({
+      updateMessage,
+      question: makeQuestion({ invalidated: true, invalidatedReason: "dupe" }),
+    });
+    assert.equal(status, "edited");
+    expect(updateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns "skipped" without calling updateMessage when postedBlocks is missing', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editInvalidatedIntoCard({
+      updateMessage,
+      question: makeQuestion({ invalidated: true, postedBlocks: undefined }),
+    });
+    assert.equal(status, "skipped");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it('returns "skipped" without calling updateMessage when messageLink is missing', async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {});
+    const status = await editInvalidatedIntoCard({
+      updateMessage,
+      question: makeQuestion({ invalidated: true, messageLink: undefined }),
+    });
+    assert.equal(status, "skipped");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("rethrows an updateMessage failure with Slack's response_metadata detail", async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {
+      throw slackInvalidBlocksError();
+    });
+    await assert.rejects(
+      editInvalidatedIntoCard({
+        updateMessage,
+        question: makeQuestion({ invalidated: true }),
+      }),
+      {
+        message: `invalidated chat.update failed for question Q1: An API error occurred — ${SLACK_DETAIL}`,
+      },
+    );
+  });
+
+  it("rethrows an updateMessage failure without data as the plain message", async () => {
+    const updateMessage = vi.fn<UpdateMessage>(async () => {
+      throw new Error("rate limited");
+    });
+    await assert.rejects(
+      editInvalidatedIntoCard({
+        updateMessage,
+        question: makeQuestion({ invalidated: true }),
+      }),
+      { message: "invalidated chat.update failed for question Q1: rate limited" },
     );
   });
 });

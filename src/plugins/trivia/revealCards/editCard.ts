@@ -3,8 +3,9 @@
  * `freeform/roster.ts:editRosterIntoCard`, but run ONCE at reveal instead of on
  * every click. Like the roster editor it always rebuilds from the stored
  * `postedBlocks` (never from the message's current Slack state) so repeated
- * edits can't accumulate stale blocks, and every failure path logs and returns
- * rather than throwing back into the reveal flow.
+ * edits can't accumulate stale blocks. A row with no card to edit is logged and
+ * returns "skipped"; a `chat.update` rejection is rethrown with Slack's error detail,
+ * for the caller to log and report.
  *
  * The rebuild:
  *   1. drops the answer-actions block (vote / freeform-answer buttons, plus any
@@ -18,6 +19,7 @@
  */
 
 import type { KnownBlock } from "@slack/types";
+import { z } from "zod";
 import { triviaLogger as logger } from "../core/pluginLogger.js";
 import { getAnswerTypeHandler } from "../answerTypes/registry.js";
 import { t } from "../i18n/t.js";
@@ -63,10 +65,35 @@ function resolveCardTarget(
   return { channel, ts, bodyBlocks };
 }
 
+/** Slack Web API error payload (`err.data`), modelled permissively. */
+const slackErrorDataSchema = z
+  .object({
+    error: z.string().optional(),
+    response_metadata: z
+      .object({ messages: z.array(z.string()).optional() })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+/**
+ * Build the failure message for a rejected `chat.update`: the error's message plus,
+ * when Slack sent them, its `response_metadata.messages` (e.g. which block was invalid).
+ */
+export function describeUpdateFailure(prefix: string, questionId: string, err: unknown): string {
+  const base = `${prefix} failed for question ${questionId}: ${err instanceof Error ? err.message : String(err)}`;
+  const parsed =
+    typeof err === "object" && err !== null && "data" in err
+      ? slackErrorDataSchema.safeParse(err.data)
+      : null;
+  const messages = parsed?.success ? (parsed.data.response_metadata?.messages ?? []) : [];
+  return messages.length > 0 ? `${base} — ${messages.join("; ")}` : base;
+}
+
 export interface EditRevealParams {
   /**
-   * Message-update seam (mirrors the reveal tool's `RevealSlackDeps`). Throws
-   * are caught here and treated as non-fatal; the caller's payload is unaffected.
+   * Message-update seam (mirrors the reveal tool's `RevealSlackDeps`). A rejection
+   * is rethrown with Slack's error detail.
    */
   updateMessage: (channel: string, ts: string, blocks: KnownBlock[]) => Promise<void>;
   question: TriviaQuestion;
@@ -79,15 +106,16 @@ export interface EditRevealParams {
 }
 
 /**
- * Repaint a revealed question's card into its final, static state. Skips (with
- * a warning) when the question lacks `postedBlocks` (legacy row) or a parseable
- * `messageLink`; swallows `chat.update` failures.
+ * Repaint a revealed question's card into its final, static state. Returns "skipped"
+ * (with a warning) when the question lacks `postedBlocks` (legacy row) or a parseable
+ * `messageLink`, "edited" once `chat.update` resolves; a `chat.update` failure is
+ * rethrown.
  */
-export async function editRevealIntoCard(params: EditRevealParams): Promise<void> {
+export async function editRevealIntoCard(params: EditRevealParams): Promise<"edited" | "skipped"> {
   const { updateMessage, question, entry, actionId, game, config } = params;
 
   const target = resolveCardTarget(question);
-  if (target === null) return;
+  if (target === null) return "skipped";
   const { channel, ts, bodyBlocks } = target;
 
   const handler = getAnswerTypeHandler(question.answersFormat);
@@ -118,9 +146,9 @@ export async function editRevealIntoCard(params: EditRevealParams): Promise<void
   try {
     await updateMessage(channel, ts, updatedBlocks);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logger.warn(`[trivia:reveal-card] chat.update failed for question ${question.id}: ${msg}`);
+    throw new Error(describeUpdateFailure("chat.update", question.id, err), { cause: err });
   }
+  return "edited";
 }
 
 /**
@@ -132,10 +160,10 @@ export async function editRevealIntoCard(params: EditRevealParams): Promise<void
 export async function editInvalidatedIntoCard(params: {
   updateMessage: (channel: string, ts: string, blocks: KnownBlock[]) => Promise<void>;
   question: TriviaQuestion;
-}): Promise<void> {
+}): Promise<"edited" | "skipped"> {
   const { updateMessage, question } = params;
   const target = resolveCardTarget(question);
-  if (target === null) return;
+  if (target === null) return "skipped";
 
   const reason = question.invalidatedReason ?? "";
   const footer: KnownBlock[] = [
@@ -148,7 +176,9 @@ export async function editInvalidatedIntoCard(params: {
       renderQuestionMessage(question, target.bodyBlocks, { below: footer }),
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logger.warn(`[trivia:reveal-card] invalidated chat.update failed for ${question.id}: ${msg}`);
+    throw new Error(describeUpdateFailure("invalidated chat.update", question.id, err), {
+      cause: err,
+    });
   }
+  return "edited";
 }

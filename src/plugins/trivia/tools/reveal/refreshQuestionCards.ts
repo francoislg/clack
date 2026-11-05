@@ -11,7 +11,11 @@ import {
 import { requireWritableGame } from "../../core/gamesRegistry.js";
 import { getAnswerTypeHandler } from "../../answerTypes/registry.js";
 import { createIndividualAnswering } from "../../answering/individual.js";
-import { editRevealIntoCard, editInvalidatedIntoCard } from "../../revealCards/editCard.js";
+import {
+  describeUpdateFailure,
+  editRevealIntoCard,
+  editInvalidatedIntoCard,
+} from "../../revealCards/editCard.js";
 import { resolveLiveOrLockedCard } from "../../freeform/roster.js";
 import { findCurrentSeason } from "../../core/seasonTimeline.js";
 import { resolveTeamsConfig } from "../../domain/teams/resolveTeamsConfig.js";
@@ -33,9 +37,9 @@ Per card, the state is chosen from the record (first match wins):
 - LIVE (otherwise) → the vote/answer buttons restored from \`postedBlocks\` + the current live roster.
 The results footer is NEVER painted while \`processedAt\` is unset, so a keyed-but-unrevealed card repaints live/locked and its answer stays secret.
 
-Call this AFTER \`compute_answers\`, passing the question ids it revealed — \`reveals.map(r => r.questionId)\`. It performs NO scoring, NO freeform judging, NO season rollover, and posts NO new message — it only brings each named card in line with disk. It is idempotent (safe to re-run) and reconciling (re-run it after a re-score, an invalidate, or a reopen to refresh a card). A per-card \`chat.update\` failure (deleted message, rate limit) is logged and does not abort the rest.
+Call this AFTER \`compute_answers\`, passing the question ids it revealed — \`reveals.map(r => r.questionId)\`. It performs NO scoring, NO freeform judging, NO season rollover, and posts NO new message — it only brings each named card in line with disk. It is idempotent (safe to re-run) and reconciling (re-run it after a re-score, an invalidate, or a reopen to refresh a card). A per-card \`chat.update\` failure (deleted message, rate limit, \`invalid_blocks\`) is logged, listed in \`errors\` with Slack's detail, and does not abort the rest; \`edited\` lists only cards Slack accepted.
 
-\`questionIds\` is the set of cards to repaint, keyed by each question's own id. Every card is rebuilt INDEPENDENTLY, so name EXACTLY the cards you want changed and live siblings stay untouched: pass every \`reveals[].questionId\` for a normal full reveal, or a single id to repaint just one card (e.g. one invalidated mid-window, or one corrected by \`override_answer\`/\`settle_question\` — each mutator's \`refreshHint\` tells you the id to pass). A staged or legacy row with no \`postedBlocks\`/\`messageLink\` is skipped. Duplicate ids are de-duplicated; ids matching no question are reported in \`notFound\`.`;
+\`questionIds\` is the set of cards to repaint, keyed by each question's own id. Every card is rebuilt INDEPENDENTLY, so name EXACTLY the cards you want changed and live siblings stay untouched: pass every \`reveals[].questionId\` for a normal full reveal, or a single id to repaint just one card (e.g. one invalidated mid-window, or one corrected by \`override_answer\`/\`settle_question\` — each mutator's \`refreshHint\` tells you the id to pass). A staged or legacy row with no \`postedBlocks\`/\`messageLink\` is listed in \`skipped\`. Duplicate ids are de-duplicated; ids matching no question are reported in \`notFound\`.`;
 
 export function createRefreshQuestionCardsTool(
   data: TriviaDataLayer,
@@ -110,6 +114,7 @@ export function createRefreshQuestionCardsTool(
       };
 
       const edited: string[] = [];
+      const skipped: string[] = [];
       const errors: Array<{ questionId: string; error: string }> = [];
       for (const question of batch) {
         // Per-card isolation: a projection or edit failure (I/O, parse) records an
@@ -122,11 +127,11 @@ export function createRefreshQuestionCardsTool(
           // The footer is NEVER painted while processedAt is unset — a keyed-but-unrevealed
           // question repaints live/locked, so its answer stays secret.
           if (question.invalidated === true) {
-            await editInvalidatedIntoCard({
+            const status = await editInvalidatedIntoCard({
               updateMessage: (channel, ts, blocks) => slackDeps.updateMessage(channel, ts, blocks),
               question,
             });
-            edited.push(question.id);
+            (status === "edited" ? edited : skipped).push(question.id);
             continue;
           }
           const handler = getAnswerTypeHandler(question.answersFormat);
@@ -141,7 +146,7 @@ export function createRefreshQuestionCardsTool(
               const teamVoters = groupVotersByTeam(entry.voters, teamsConfig.roster);
               if (teamVoters !== undefined) entry.teamVoters = teamVoters;
             }
-            await editRevealIntoCard({
+            const status = await editRevealIntoCard({
               updateMessage: (channel, ts, blocks) => slackDeps.updateMessage(channel, ts, blocks),
               question,
               entry,
@@ -149,14 +154,23 @@ export function createRefreshQuestionCardsTool(
               game,
               config,
             });
-            edited.push(question.id);
+            (status === "edited" ? edited : skipped).push(question.id);
             continue;
           }
-          // LIVE / LOCKED — returns null (skips) for a staged/legacy row with no
-          // postedBlocks/messageLink, matching the prior untouched behavior.
+          // LIVE / LOCKED — returns null for a staged/legacy row with no
+          // postedBlocks/messageLink, which is listed in `skipped`.
           const resolved = await resolveLiveOrLockedCard({ scoped, data, question, handler });
-          if (resolved === null) continue;
-          await slackDeps.updateMessage(resolved.channel, resolved.ts, resolved.blocks);
+          if (resolved === null) {
+            skipped.push(question.id);
+            continue;
+          }
+          try {
+            await slackDeps.updateMessage(resolved.channel, resolved.ts, resolved.blocks);
+          } catch (err) {
+            throw new Error(describeUpdateFailure("chat.update", question.id, err), {
+              cause: err,
+            });
+          }
           edited.push(question.id);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -170,6 +184,7 @@ export function createRefreshQuestionCardsTool(
       return textResult({
         game: args.game,
         edited,
+        ...(skipped.length > 0 ? { skipped } : {}),
         ...(notFound.length > 0 ? { notFound } : {}),
         ...(errors.length > 0 ? { errors } : {}),
       });

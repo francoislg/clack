@@ -16,6 +16,7 @@ import type { TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
 import type { z } from "zod";
 import { BlockSchema } from "../../../../plugins-sdk/sdk.js";
 import type { SlackBlocks } from "../../../../plugins-sdk/sdk.js";
+import type { ImageBlock, KnownBlock } from "@slack/types";
 
 type ZodBlock = z.infer<typeof BlockSchema>;
 
@@ -504,17 +505,17 @@ function postItem(questionId: string, blocks: ZodBlock[] = SAMPLE_BLOCKS) {
   };
 }
 
+function isImageBlock(block: SlackBlocks[number]): block is ImageBlock {
+  return block.type === "image" && "alt_text" in block;
+}
+
 /** Find an image block in a posted block array, or undefined. */
-function findImageBlock(
-  blocks: SlackBlocks,
-): { image_url?: string; alt_text?: string } | undefined {
-  const hit = blocks.find((b) => (b as { type?: string }).type === "image");
-  if (hit === undefined) return undefined;
-  return hit as { image_url?: string; alt_text?: string };
+function findImageBlock(blocks: readonly SlackBlocks[number][]): ImageBlock | undefined {
+  return blocks.find(isImageBlock);
 }
 
 describe("post_questions is medium-agnostic for images", () => {
-  it("posts a Claude-supplied image block unchanged, exactly once, adding no second image", async () => {
+  it("posts a Claude-supplied image block exactly once, in place, adding no second image", async () => {
     const { sdk, dataLayer: data } = makeData();
     await seedQuestion(data, { id: "IMG1", promptMedium: "image" });
     const { deps, calls } = fakeSlackDeps();
@@ -528,11 +529,12 @@ describe("post_questions is medium-agnostic for images", () => {
     // Exactly one Slack post.
     assert.equal(calls.postBlocksCalls.length, 1);
     const posted = calls.postBlocksCalls[0].blocks;
-    // Exactly one image block — Claude's, untouched. The tool added none.
-    const imageBlocks = posted.filter((b) => (b as { type?: string }).type === "image");
-    assert.equal(imageBlocks.length, 1);
+    // Exactly one image block — Claude's, hosted on Slack. The tool added none.
+    assert.equal(posted.filter(isImageBlock).length, 1);
     const img = findImageBlock(posted);
-    assert.equal(img?.image_url, "https://upload.wikimedia.org/x/thumb.jpg");
+    assert.deepEqual(img && "slack_file" in img ? img.slack_file : undefined, {
+      id: "F-trivia-IMG1.png",
+    });
     assert.equal(img?.alt_text, "A landmark photo");
     // It sits where Claude placed it — right after the card.
     const cardIdx = posted.findIndex((b) => (b as { type?: string }).type === "card");
@@ -855,5 +857,120 @@ describe("post_questions question layout", () => {
 
     assert.equal(parsed.results[0].ok, true);
     assert.equal(calls.postBlocksCalls.length, 1);
+  });
+});
+
+const IMAGE_URL = "https://upload.wikimedia.org/x/thumb.jpg";
+
+function hasImageUrl(blocks: readonly SlackBlocks[number][]): boolean {
+  return blocks.some((b) => isImageBlock(b) && "image_url" in b);
+}
+
+function slackFileId(blocks: readonly SlackBlocks[number][]): string | undefined {
+  const img = findImageBlock(blocks);
+  return img && "slack_file" in img && "id" in img.slack_file ? img.slack_file.id : undefined;
+}
+
+describe("post_questions hosts images on Slack", () => {
+  it("uploads every image in the batch before the first question posts", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    await seedQuestion(data, { id: "Q2" });
+    const deps = createFakePostQuestionsSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+    const otherImage: ZodBlock[] = [
+      { type: "image", image_url: "https://example.test/other.png", alt_text: "other" },
+    ];
+
+    await tool.handler(
+      {
+        game: FIXTURE_GAME_NAME,
+        items: [
+          { questionId: "Q1", blocks: CARD_BLOCKS_WITH_IMAGE },
+          { questionId: "Q2", blocks: otherImage },
+        ],
+        appendToPreviousBatch: undefined,
+        suppress_unfurls: undefined,
+      },
+      SESSION,
+    );
+
+    const uploads = deps.uploadImage.mock.invocationCallOrder;
+    const posts = deps.postBlocks.mock.invocationCallOrder;
+    assert.equal(uploads.length, 2);
+    assert.equal(posts.length, 2);
+    assert.ok(Math.max(...uploads) < Math.min(...posts));
+  });
+
+  it("posts and stores the image as slack_file with no image_url", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    const deps = createFakePostQuestionsSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    await tool.handler(postItem("Q1", CARD_BLOCKS_WITH_IMAGE), SESSION);
+
+    assert.deepEqual(deps.fetchImage.mock.calls, [[IMAGE_URL]]);
+    const posted = deps.postBlocks.mock.calls[0][0].blocks;
+    assert.equal(slackFileId(posted), "F-trivia-Q1.png");
+    assert.equal(hasImageUrl(posted), false);
+    const update = data.forGame(FIXTURE_GAME_NAME).updateQuestion;
+    const stored: KnownBlock[] = update.mock.calls[0][1].postedBlocks ?? [];
+    assert.equal(slackFileId(stored), "F-trivia-Q1.png");
+    assert.equal(hasImageUrl(stored), false);
+  });
+
+  it("fetches nothing for an already-posted item", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1", postedAt: 1700000000000 });
+    const deps = createFakePostQuestionsSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    await tool.handler(postItem("Q1", CARD_BLOCKS_WITH_IMAGE), SESSION);
+
+    assert.equal(deps.fetchImage.mock.calls.length, 0);
+    assert.equal(deps.uploadImage.mock.calls.length, 0);
+  });
+
+  it("posts the item with its image_url when the download fails", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    await seedQuestion(data, { id: "Q1" });
+    const deps = createFakePostQuestionsSlackDeps({
+      fetchImage: async () => {
+        throw new Error("HTTP 404");
+      },
+    });
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    const parsed = parseToolResult(
+      await tool.handler(postItem("Q1", CARD_BLOCKS_WITH_IMAGE), SESSION),
+    );
+
+    assert.equal(parsed.results[0].ok, true);
+    const img = findImageBlock(deps.postBlocks.mock.calls[0][0].blocks);
+    assert.equal(img && "image_url" in img ? img.image_url : undefined, IMAGE_URL);
+    assert.equal(deps.uploadImage.mock.calls.length, 0);
+  });
+
+  it("puts the slack_file image inside the container in container layout", async () => {
+    const { sdk, dataLayer: data } = makeData();
+    primeTriviaConfig(sdk, { games: [], questionLayout: "container" });
+    await seedQuestion(data, { id: "Q1" });
+    const deps = createFakePostQuestionsSlackDeps();
+    const tool = createPostQuestionsTool(data, sdk, fixtureGetGames, deps);
+
+    await tool.handler(postItem("Q1", CARD_BLOCKS_WITH_IMAGE), SESSION);
+
+    const posted = deps.postBlocks.mock.calls[0][0].blocks;
+    const container = posted[2];
+    if (container.type !== "container" || !("child_blocks" in container)) {
+      throw new Error("expected a container block");
+    }
+    assert.deepEqual(
+      container.child_blocks.map((b) => b.type),
+      ["section", "image", "actions"],
+    );
+    assert.equal(slackFileId(container.child_blocks), "F-trivia-Q1.png");
+    assert.equal(hasImageUrl(container.child_blocks), false);
   });
 });

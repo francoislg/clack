@@ -8,7 +8,7 @@ The trivia plugin registers an `refresh_question_cards` MCP tool that projects f
 
 ### Requirement: Projection is idempotent and reconciling
 
-`refresh_question_cards` SHALL be safe to call repeatedly: each card SHALL be rebuilt deterministically from the question's stored `postedBlocks` plus the state-appropriate footer derived from current file state, and a re-run after the record or `answers.json` changed SHALL reconcile the card. A `chat.update` failure for one card SHALL be logged, SHALL NOT abort the rest of the named set, and SHALL leave the run retryable.
+`refresh_question_cards` SHALL be safe to call repeatedly: each card SHALL be rebuilt deterministically from the question's stored `postedBlocks` plus the state-appropriate footer derived from current file state, and a re-run after the record or `answers.json` changed SHALL reconcile the card. A `chat.update` failure for one card SHALL be logged, SHALL be reported in `errors`, SHALL NOT abort the rest of the named set, and SHALL leave the run retryable.
 
 #### Scenario: Re-projection after a disclosure re-stamp reconciles the card
 
@@ -38,7 +38,7 @@ The trivia plugin registers an `refresh_question_cards` MCP tool that projects f
 - **GIVEN** three named questions `Q1`, `Q2`, `Q3` where the `chat.update` for `Q2` fails (deleted message or rate limit)
 - **WHEN** `refresh_question_cards` runs
 - **THEN** `Q1` and `Q3` are still projected
-- **AND** the `Q2` failure is logged and swallowed by the card editor, the call still returns, and the run remains retryable (a re-run reconciles `Q2`)
+- **AND** the `Q2` failure is logged, `Q2` is listed in `errors` and not in `edited`, the call still returns, and the run remains retryable (a re-run reconciles `Q2`)
 
 #### Scenario: A projection failure is reported in `errors`
 
@@ -184,27 +184,6 @@ Selection SHALL be by question `id`: the tool repaints exactly the rows whose `i
 - **WHEN** the tool's input schema is inspected
 - **THEN** it takes `game` and `questionIds` only, and no `batchId`
 
-### Requirement: `refresh_question_cards` result shape
-
-On success the tool SHALL return `{ game, edited: string[], notFound?: string[], errors?: Array<{ questionId, error }> }`: `edited` lists the ids whose cards were projected, `notFound` (present only when non-empty) lists requested ids matching no row in the game, and `errors` (present only when non-empty) lists per-card PROJECTION failures.
-
-#### Scenario: Error result only when nothing can match
-
-- **WHEN** NONE of the requested ids match a row, or `questionIds` is empty
-- **THEN** the tool returns an error result and edits no card
-- **AND** in every other case it returns the success shape
-
-#### Scenario: Projection failures are cards whose target state cannot be built
-
-- **WHEN** a named card's target state could not be built (e.g. a missing/invalid answer key or an I/O error)
-- **THEN** it is listed in `errors`
-
-#### Scenario: chat.update failures stay out of errors
-
-- **WHEN** a `chat.update` call fails for a named card
-- **THEN** the failure is swallowed and logged by the card editor, not surfaced in `errors`
-- **AND** the run remains retryable
-
 ### Requirement: Projection is state-complete
 
 For each named question, `refresh_question_cards` SHALL determine the card's target state from the record alone, first match wins: (1) `invalidated: true` → INVALIDATED; (2) an answer key (per the answer-format handler's `hasAnswerKey`) AND `processedAt` set → REVEALED; (3) `answerLocked: true` → LOCKED; (4) otherwise → LIVE. The results footer SHALL NEVER be painted on a question whose `processedAt` is unset or whose answer key is absent.
@@ -288,3 +267,32 @@ When projecting a question in its REVEALED state whose record carries `revealBlo
 - **WHEN** `refresh_question_cards` is re-run for the question
 - **THEN** the card shows v2 narrative beneath the re-derived footer
 - **AND** the card is rebuilt from `postedBlocks` + footer + stored `revealBlocks`, never accumulating
+
+### Requirement: `refresh_question_cards` reports each card's edit outcome
+
+On success the tool SHALL return `{ game, edited: string[], skipped?: string[], notFound?: string[], errors?: Array<{ questionId, error }> }`. `edited` SHALL list only the ids whose `chat.update` Slack accepted. `skipped` lists named cards with no `postedBlocks` or `messageLink`. `notFound` lists ids matching no row. `errors` lists cards whose target state could not be built or whose `chat.update` failed. Optional fields appear only when non-empty.
+
+#### Scenario: Error result only when nothing can match
+
+- **WHEN** NONE of the requested ids match a row
+- **THEN** the tool returns an error result and edits no card
+- **AND** in every other case that passes input validation it returns the success shape (an empty `questionIds` fails input validation, as "Empty questionIds is rejected" states)
+
+#### Scenario: Projection failures are cards whose target state cannot be built
+
+- **WHEN** a named card's target state could not be built (e.g. a missing/invalid answer key or an I/O error)
+- **THEN** it is listed in `errors`
+
+#### Scenario: chat.update failures are reported in errors
+
+- **GIVEN** a named card whose `chat.update` Slack rejects with `invalid_blocks`
+- **WHEN** `refresh_question_cards` runs
+- **THEN** the card is listed in `errors` with an error naming `invalid_blocks` and Slack's detail messages when Slack returned any
+- **AND** the card is not listed in `edited`
+- **AND** the other named cards are still projected, and the run remains retryable
+
+#### Scenario: Cards without a posted message are skipped
+
+- **GIVEN** a named question with no stored `postedBlocks` or no `messageLink`
+- **WHEN** `refresh_question_cards` runs
+- **THEN** no `chat.update` is made for it and it is listed in `skipped`, not in `edited`

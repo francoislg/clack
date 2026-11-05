@@ -118,8 +118,7 @@ export interface RevealSlackDeps {
   fetchUserDisplayName(userId: string): Promise<string | null>;
   /**
    * Replace a posted message's blocks (`chat.update`). Used by `refresh_question_cards`
-   * to repaint each revealed question's card. Throws are caught by `editRevealIntoCard`
-   * and treated as non-fatal.
+   * to repaint each named card; a rejection is reported in that tool's `errors`.
    */
   updateMessage(channel: string, ts: string, blocks: KnownBlock[]): Promise<void>;
 }

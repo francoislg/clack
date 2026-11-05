@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import assert from "node:assert/strict";
 import type { KnownBlock } from "@slack/types";
 import { createRefreshQuestionCardsTool } from "./refreshQuestionCards.js";
@@ -53,10 +53,9 @@ interface UpdateCall {
   blocks: KnownBlock[];
 }
 
-function capturingSlackDeps(opts: { throwOnUpdate?: boolean } = {}) {
+function capturingSlackDeps() {
   const updates: UpdateCall[] = [];
   const updateMessage = async (channel: string, ts: string, blocks: KnownBlock[]) => {
-    if (opts.throwOnUpdate) throw new Error("rate limited");
     updates.push({ channel, ts, blockIds: blocks.map((b) => b.block_id ?? ""), blocks });
   };
   return {
@@ -153,25 +152,47 @@ describe("refresh_question_cards — deterministic card projection", () => {
     assert.ok(res.errors?.some((e: { questionId: string }) => e.questionId === "q1"));
   });
 
-  it("swallows a card's chat.update failure without aborting — call still returns", async () => {
+  it("reports a card's chat.update failure in errors without aborting the rest", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk);
     const { dataLayer: data } = createTriviaDataLayer(sdk);
     const scoped = data.forGame(FIXTURE_GAME_NAME);
-    await scoped.saveQuestion(makeQuestion({ id: "q1", postedBlocks: postedBooleanBlocks("q1") }));
+    for (const [i, id] of ["q1", "q2", "q3"].entries()) {
+      await scoped.saveQuestion(
+        makeQuestion({
+          id,
+          postedAt: 1_000 + i,
+          messageLink: `https://x.slack.com/archives/C100000000/p170000000000000${i}`,
+          postedBlocks: postedBooleanBlocks(id),
+        }),
+      );
+    }
 
-    const { deps } = capturingSlackDeps({ throwOnUpdate: true });
+    const detail = "[ERROR] downloading image failed [json-pointer:/blocks/3/image_url]";
+    const deps = createFakeRevealSlackDeps();
+    deps.updateMessage.mockImplementation(async (_channel, ts) => {
+      if (ts === "1700000000.000001") {
+        throw Object.assign(new Error("An API error occurred"), {
+          data: { error: "invalid_blocks", response_metadata: { messages: [detail] } },
+        });
+      }
+    });
     const res = parseToolResult(
       await makeTool(data, sdk, deps).handler(
-        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1", "q2", "q3"] },
         SESSION,
       ),
     );
 
-    // editRevealIntoCard swallows the chat.update failure (logged, not surfaced in
-    // `errors`); the card counts as projected and the tool returns normally.
-    assert.deepEqual(res.edited, ["q1"]);
-    assert.equal(res.errors, undefined);
+    expect(deps.updateMessage).toHaveBeenCalledTimes(3);
+    assert.deepEqual(res.edited, ["q1", "q3"]);
+    assert.deepEqual(res.errors, [
+      {
+        questionId: "q2",
+        error: `chat.update failed for question q2: An API error occurred — ${detail}`,
+      },
+    ]);
+    assert.equal(res.skipped, undefined);
   });
 
   it("is idempotent — re-running re-projects the same card", async () => {
@@ -618,7 +639,72 @@ describe("refresh_question_cards — state-complete projection", () => {
     assert.ok(ids.includes("vote-actions:q1"), "live card");
   });
 
-  it("skips a staged/legacy row with no postedBlocks", async () => {
+  it("reports a LIVE card's chat.update failure in errors with Slack's detail", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(
+      makeQuestion({
+        id: "q1",
+        isTrue: undefined,
+        processedAt: undefined,
+        postedBlocks: postedBooleanBlocks("q1"),
+      }),
+    );
+    const deps = createFakeRevealSlackDeps();
+    deps.updateMessage.mockImplementation(async () => {
+      throw Object.assign(new Error("An API error occurred"), {
+        data: {
+          error: "invalid_blocks",
+          response_metadata: { messages: ["[ERROR] downloading image failed"] },
+        },
+      });
+    });
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    expect(deps.updateMessage).toHaveBeenCalledTimes(1);
+    assert.deepEqual(res.edited, []);
+    assert.equal(res.errors?.[0]?.questionId, "q1");
+    assert.match(res.errors?.[0]?.error ?? "", /downloading image failed/);
+  });
+
+  it("reports an invalidated card's chat.update failure in errors", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(
+      makeQuestion({
+        id: "q1",
+        invalidated: true,
+        invalidatedReason: "dupe",
+        postedBlocks: postedBooleanBlocks("q1"),
+      }),
+    );
+    const deps = createFakeRevealSlackDeps();
+    deps.updateMessage.mockImplementation(async () => {
+      throw new Error("message_not_found");
+    });
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    expect(deps.updateMessage).toHaveBeenCalledTimes(1);
+    assert.deepEqual(res.edited, []);
+    assert.equal(res.errors?.[0]?.questionId, "q1");
+    assert.match(res.errors?.[0]?.error ?? "", /invalidated chat\.update failed/);
+  });
+
+  it("lists a staged/legacy live row with no postedBlocks in skipped", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk);
     const { dataLayer: data } = createTriviaDataLayer(sdk);
@@ -641,6 +727,74 @@ describe("refresh_question_cards — state-complete projection", () => {
 
     assert.equal(updates.length, 0);
     assert.deepEqual(res.edited, []);
+    assert.deepEqual(res.skipped, ["q1"]);
+  });
+
+  it("lists a live row with no messageLink in skipped", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(
+      makeQuestion({
+        id: "q1",
+        isTrue: undefined,
+        processedAt: undefined,
+        messageLink: undefined,
+        postedBlocks: postedBooleanBlocks("q1"),
+      }),
+    );
+    const deps = createFakeRevealSlackDeps();
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    expect(deps.updateMessage).not.toHaveBeenCalled();
+    assert.deepEqual(res.edited, []);
+    assert.deepEqual(res.skipped, ["q1"]);
+  });
+
+  it("lists a revealed legacy row with no postedBlocks in skipped, not edited", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(makeQuestion({ id: "q1", postedBlocks: undefined }));
+    const deps = createFakeRevealSlackDeps();
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    expect(deps.updateMessage).not.toHaveBeenCalled();
+    assert.deepEqual(res.edited, []);
+    assert.deepEqual(res.skipped, ["q1"]);
+  });
+
+  it("lists an invalidated legacy row with no postedBlocks in skipped, not edited", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    const scoped = data.forGame(FIXTURE_GAME_NAME);
+    await scoped.saveQuestion(
+      makeQuestion({ id: "q1", invalidated: true, postedBlocks: undefined }),
+    );
+    const deps = createFakeRevealSlackDeps();
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    expect(deps.updateMessage).not.toHaveBeenCalled();
+    assert.deepEqual(res.edited, []);
+    assert.deepEqual(res.skipped, ["q1"]);
   });
 });
 

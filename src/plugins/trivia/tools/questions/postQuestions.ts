@@ -34,6 +34,15 @@ import { applyHintRendering } from "./renderHint.js";
 import { applyPointsRendering } from "./renderPoints.js";
 import { layOutQuestionMessage } from "./questionLayout.js";
 import { resolveQuestionLayout } from "../../domain/questionLayout.js";
+import {
+  assertFetchableImageUrl,
+  collectImageUrls,
+  hostImages,
+  rewriteImageBlocks,
+  HOSTABLE_IMAGE_TYPES,
+  IMAGE_FETCH_TIMEOUT_MS,
+  MAX_HOSTED_IMAGE_BYTES,
+} from "./hostImages.js";
 
 const PER_FORMAT_AFFORDANCES = getAllAnswerTypeHandlers()
   .map((h) => `  - ${h.actionAffordanceDescription}`)
@@ -46,6 +55,7 @@ Per item:
 - Posts the supplied Block Kit blocks via chat.postMessage to the channel resolved from config.trivia.games[<game>].channel.
 - Appends an \`actions\` block to the message containing per-format answer buttons (Claude does NOT include them in the supplied \`blocks\`):
 ${PER_FORMAT_AFFORDANCES}
+- Hosts each top-level \`image\` block's \`image_url\` on Slack (unshared upload, file named \`trivia-<questionId>.<ext>\`) and posts it as \`slack_file\`; png/jpeg/gif up to 5 MB only — anything else, or a failed download/upload, keeps the original \`image_url\`. Every image in the batch is hosted before the first question posts.
 - Fetches the message's permalink via chat.getPermalink.
 - Stamps the question record with:
   - \`postedAt\` (epoch ms derived from the Slack ts)
@@ -164,6 +174,12 @@ const SLACK_UNAVAILABLE_ERROR =
  * `isAvailable()` returns null on success or a user-facing error message when Slack
  * is disconnected — used by the tool to short-circuit before any per-item work.
  * `postBlocks()` posts a Block Kit message and returns the Slack ts + permalink.
+ * `fetchImage()` downloads a png/jpeg/gif of at most 5 MB from an https URL on a public host,
+ * following at most 5 redirects (each hop re-checked), throwing an Error with a short reason
+ * (unsupported scheme, blocked host, too many redirects, bad status, unsupported type, too large,
+ * timeout) otherwise.
+ * `uploadImage()` uploads the bytes to Slack unshared and returns the file id, or null when Slack
+ * reports none.
  */
 export interface PostQuestionsSlackDeps {
   isAvailable(): string | null;
@@ -171,6 +187,17 @@ export interface PostQuestionsSlackDeps {
     ts: string;
     permalink: string;
   }>;
+  fetchImage(url: string): Promise<{ data: Buffer; mimeType: string }>;
+  uploadImage(opts: { filename: string; data: Buffer }): Promise<string | null>;
+}
+
+/** Most redirects one image download follows. */
+const MAX_IMAGE_REDIRECTS = 5;
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function tooLarge(bytes: number): Error {
+  return new Error(`too large (${bytes} bytes)`);
 }
 
 /** Build the production `PostQuestionsSlackDeps` by lazily resolving the Slack client from the SDK. */
@@ -185,6 +212,62 @@ export function defaultPostQuestionsSlackDeps(
       const client = sdk.getSlackClient();
       if (!client) throw new Error("Slack client became unavailable mid-run");
       return postStructuredMessage(client, opts);
+    },
+    async fetchImage(url) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS);
+      try {
+        let current = new URL(url);
+        let response: Response;
+        for (let redirects = 0; ; redirects++) {
+          assertFetchableImageUrl(current);
+          response = await fetch(current.href, { redirect: "manual", signal: controller.signal });
+          const location = response.headers.get("location");
+          if (!REDIRECT_STATUSES.has(response.status) || location === null) break;
+          if (redirects >= MAX_IMAGE_REDIRECTS) throw new Error("too many redirects");
+          current = new URL(location, current);
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const mimeType = (response.headers.get("content-type") ?? "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (!Object.hasOwn(HOSTABLE_IMAGE_TYPES, mimeType)) {
+          throw new Error(`unsupported type ${mimeType}`);
+        }
+        const declared = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+        if (declared > MAX_HOSTED_IMAGE_BYTES) throw tooLarge(declared);
+        // Streamed so a body without an honest content-length can't grow past the cap.
+        const reader = response.body?.getReader();
+        if (reader === undefined) throw new Error("empty body");
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_HOSTED_IMAGE_BYTES) {
+            await reader.cancel();
+            throw tooLarge(total);
+          }
+          chunks.push(value);
+        }
+        return { data: Buffer.concat(chunks), mimeType };
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error(`timed out after ${IMAGE_FETCH_TIMEOUT_MS / 1000}s`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async uploadImage(opts) {
+      const client = sdk.getSlackClient();
+      if (!client) throw new Error("Slack client became unavailable mid-run");
+      // Omitting channel_id uploads the file unshared — owned by the bot, not posted anywhere.
+      const result = await client.filesUploadV2({ file: opts.data, filename: opts.filename });
+      return result.files?.[0]?.files?.[0]?.id ?? null;
     },
   };
 }
@@ -333,6 +416,19 @@ export function createPostQuestionsTool(
         );
       }
 
+      const imageRequests: Array<{ url: string; questionId: string }> = [];
+      for (const item of args.items) {
+        const question = preflightQuestions.find((q) => q.id === item.questionId);
+        if (question === undefined || question.postedAt !== undefined) continue;
+        for (const url of collectImageUrls(item.blocks)) {
+          imageRequests.push({ url, questionId: item.questionId });
+        }
+      }
+      const hosted =
+        imageRequests.length > 0
+          ? await hostImages(imageRequests, slackDeps, sdk.logger)
+          : new Map<string, string>();
+
       const results: PostQuestionsItemResult[] = [];
 
       // Season state is loaded once for the whole batch — with the workspace config
@@ -385,7 +481,11 @@ export function createPostQuestionsTool(
             continue;
           }
 
-          const blocksToPost = composeQuestionBlocks(item.blocks as SlackBlocks, question, sdk);
+          const blocksToPost = composeQuestionBlocks(
+            rewriteImageBlocks(item.blocks, hosted),
+            question,
+            sdk,
+          );
           const laidOut = layOutQuestionMessage(
             {
               ...question,

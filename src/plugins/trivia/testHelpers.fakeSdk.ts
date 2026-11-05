@@ -541,5 +541,12 @@ export function createFakePostQuestionsSlackDeps(overrides: Partial<PostQuestion
           };
         }),
     ),
+    fetchImage: vi.fn<PostQuestionsSlackDeps["fetchImage"]>(
+      overrides.fetchImage ??
+        (async () => ({ data: Buffer.from("png-bytes"), mimeType: "image/png" })),
+    ),
+    uploadImage: vi.fn<PostQuestionsSlackDeps["uploadImage"]>(
+      overrides.uploadImage ?? (async ({ filename }) => `F-${filename}`),
+    ),
   };
 }

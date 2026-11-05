@@ -3,7 +3,9 @@
 ## Purpose
 
 When trivia questions are revealed, the plugin SHALL statically edit each question's original Slack message into a final, non-interactive state. The edit removes the voting interface, shows the correct answer and optional results footer per the question's disclosure mode, and provides a read-only modal for users to review their individual submission and verdict. All strings are localized.
+
 ## Requirements
+
 ### Requirement: Static reveal edit of the original question message
 
 The static reveal edit of a question's original Slack message SHALL be performed by the `refresh_question_cards` tool (`trivia-card-projection`): each projection SHALL edit the message exactly once (`chat.update`) into a final, static state rebuilt deterministically from the question's stored `postedBlocks`. The rebuilt message SHALL preserve the original card body and remove the answer-actions block.
@@ -22,7 +24,7 @@ The static reveal edit of a question's original Slack message SHALL be performed
 #### Scenario: Original card body is preserved
 
 - **WHEN** a question message is edited at reveal
-- **THEN** the blocks above the answer-actions block (header, warm-up, card, closer) are unchanged from `postedBlocks`
+- **THEN** the blocks above the answer-actions block (header, warm-up, card, image, closer) are unchanged from `postedBlocks`
 
 #### Scenario: Rebuild is from postedBlocks, not current Slack state
 
@@ -34,13 +36,14 @@ The static reveal edit of a question's original Slack message SHALL be performed
 #### Scenario: Legacy question without postedBlocks skips the edit
 
 - **WHEN** a processed question has no stored `postedBlocks`
-- **THEN** the reveal edit is skipped and a warning is logged
+- **THEN** the reveal edit is skipped, a warning is logged, and `refresh_question_cards` reports the question as skipped
 - **AND** reveal processing otherwise completes normally
 
 #### Scenario: Message update failure is non-fatal
 
-- **WHEN** the `chat.update` for the reveal edit fails (e.g. message deleted, rate limit)
-- **THEN** the failure is logged
+- **WHEN** the `chat.update` for the reveal edit fails (e.g. `invalid_blocks`, message deleted, rate limit)
+- **THEN** the failure is logged with the question id, the Slack error and Slack's detail messages when present
+- **AND** `refresh_question_cards` reports the question in `errors`, not in `edited`
 - **AND** the reveal payload, leaderboard, and season status still return successfully
 
 ### Requirement: Vote/answer affordance is replaced by a single "See your answer" button
@@ -169,4 +172,3 @@ When the reveal payload carries team-grouped voter buckets, the reveal footer SH
 
 - **WHEN** a question is open (pre-reveal) with teams mode on
 - **THEN** the live answer roster renders individual players exactly as today
-
