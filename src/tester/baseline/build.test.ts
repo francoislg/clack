@@ -62,7 +62,7 @@ beforeEach(() => {
 describe("buildBaseline", () => {
   it("returns null and does nothing when the lock is held", async () => {
     registry.tryLock("app");
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
     expect(result).toBeNull();
     expect(deps.prepareBaselineWorkspace).not.toHaveBeenCalled();
     expect(deps.resetBaselineDatabase).not.toHaveBeenCalled();
@@ -72,9 +72,9 @@ describe("buildBaseline", () => {
 
   it("builds the baseline and records a ready state", async () => {
     registry.markDirty("app");
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
 
-    expect(result).toEqual({ status: "ready", sha: "abc123", builtAt });
+    expect(result).toEqual({ status: "ready", sha: "abc123", builtAt, configFingerprint: "fp" });
     expect(registry.get("app")).toEqual(result);
     expect(registry.isDirty("app")).toBe(false);
     expect(registry.tryLock("app")).toBe(true);
@@ -121,8 +121,11 @@ describe("buildBaseline", () => {
   });
 
   it("skips the collection reset when there is no typesense target", async () => {
-    const result = await buildBaseline({ repo, baseline, targets: { mysql: targets.mysql } }, deps);
-    expect(result).toEqual({ status: "ready", sha: "abc123", builtAt });
+    const result = await buildBaseline(
+      { repo, baseline, targets: { mysql: targets.mysql }, configFingerprint: "fp" },
+      deps,
+    );
+    expect(result).toEqual({ status: "ready", sha: "abc123", builtAt, configFingerprint: "fp" });
     expect(deps.deleteTypesenseCollections).not.toHaveBeenCalled();
     expect(deps.runCommand.mock.calls[0][0].secrets).toEqual(["userpw", "rootpw"]);
   });
@@ -131,7 +134,7 @@ describe("buildBaseline", () => {
     deps.runCommand
       .mockResolvedValueOnce(ok)
       .mockResolvedValueOnce({ outcome: "failed", exitCode: 1, timedOut: true, durationMs: 5 });
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
 
     const expected = { status: "failed", error: "build exited 1 (timed out)" };
     expect(result).toEqual(expected);
@@ -155,7 +158,7 @@ describe("buildBaseline", () => {
       durationMs: 5,
       failure: { step: "export", excerpt: "Error: GET /export → 400" },
     });
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
 
     expect(result).toEqual({
       status: "failed",
@@ -177,7 +180,7 @@ describe("buildBaseline", () => {
       timedOut: false,
       durationMs: 5,
     });
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
 
     expect(result).toEqual({ status: "failed", error: "prepare exited 2" });
     expect(deps.runCommand).toHaveBeenCalledTimes(1);
@@ -198,7 +201,7 @@ describe("buildBaseline", () => {
   it("does not throw when notifying the owner fails", async () => {
     deps.prepareBaselineWorkspace.mockRejectedValue(new Error("fetch failed"));
     deps.notifyOwner.mockRejectedValue(new Error("slack down"));
-    const result = await buildBaseline({ repo, baseline, targets }, deps);
+    const result = await buildBaseline({ repo, baseline, targets, configFingerprint: "fp" }, deps);
 
     expect(result).toEqual({ status: "failed", error: "fetch failed" });
     expect(deps.notifyOwner).toHaveBeenCalledWith(

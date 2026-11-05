@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RepositoryConfig } from "../../config.js";
 import { stub } from "../../testStubs.js";
-import { prepareBaselineWorkspace, type WorkspaceDeps } from "./workspace.js";
+import {
+  fetchedDefaultBranchCommit,
+  prepareBaselineWorkspace,
+  type WorkspaceDeps,
+} from "./workspace.js";
 
 vi.mock("../../repositories.js", () => ({
   getGitInstance: vi.fn(),
@@ -89,5 +93,22 @@ describe("prepareBaselineWorkspace", () => {
     const { sha } = await prepareBaselineWorkspace(repo, deps);
     expect(revparse).toHaveBeenCalledWith(["HEAD"]);
     expect(sha).toBe("abc123");
+  });
+});
+
+describe("fetchedDefaultBranchCommit", () => {
+  it("reads the main clone's fetched default branch, trimmed", async () => {
+    const { deps, revparse } = makeDeps([]);
+    const sha = await fetchedDefaultBranchCommit(repo, deps);
+    expect(deps.getGitInstance).toHaveBeenCalledWith("/data/repositories/app");
+    expect(revparse).toHaveBeenCalledWith(["origin/develop"]);
+    expect(sha).toBe("abc123");
+    expect(deps.getAuthenticatedGit).not.toHaveBeenCalled();
+  });
+
+  it("defaults the branch to main", async () => {
+    const { deps, revparse } = makeDeps([]);
+    await fetchedDefaultBranchCommit({ ...repo, branch: undefined }, deps);
+    expect(revparse).toHaveBeenCalledWith(["origin/main"]);
   });
 });

@@ -51,3 +51,13 @@ export async function prepareBaselineWorkspace(
   const sha = (await deps.getGitInstance(path).revparse(["HEAD"])).trim();
   return { path, sha };
 }
+
+/** The default-branch commit the main clone last fetched, the one a build would reset to. */
+export async function fetchedDefaultBranchCommit(
+  repo: RepositoryConfig,
+  deps: Pick<WorkspaceDeps, "getGitInstance" | "getRepositoriesDir"> = defaultWorkspaceDeps,
+): Promise<string> {
+  const mainRepoPath = resolve(deps.getRepositoriesDir(), repo.name);
+  const branch = repo.branch || "main";
+  return (await deps.getGitInstance(mainRepoPath).revparse([`origin/${branch}`])).trim();
+}

@@ -33,7 +33,8 @@ import { restoreWorkerSessions, type InterruptedThread } from "./changes/restore
 import { announceInterruptedRuns } from "./slack/interruptedRunNotice.js";
 import { removeOrphanedServices } from "./tester/services.js";
 import { warmUpSharedServices } from "./tester/sharedWarmUp.js";
-import { startBootBaselineBuilds } from "./tester/baseline/runtime.js";
+import { invalidateBaselinesFor, startBootBaselineBuilds } from "./tester/baseline/runtime.js";
+import { onSharedServiceRecreated } from "./tester/sharedServices.js";
 import { runWorktreeInstall, runWorktreeSetup } from "./changes/execution.js";
 import { initializePoolForBoot, provisionMinimumWorkers } from "./workers/index.js";
 import { notifyOwnerOfQuarantine } from "./workers/quarantineNotifier.js";
@@ -360,6 +361,8 @@ async function main(): Promise<void> {
     getConfig().tester,
     getConfig().repositories.map((repo) => repo.name),
   );
+  // A replaced shared database loses every baseline stored in it.
+  onSharedServiceRecreated((event) => invalidateBaselinesFor(event));
   // Warm up the shared tester services in the background (boot does not wait; run start retries).
   warmUpSharedServices(getConfig().tester).catch((err) =>
     logger.warn("Shared tester service warm-up failed:", err),

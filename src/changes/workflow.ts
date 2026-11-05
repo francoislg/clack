@@ -80,6 +80,7 @@ import {
 } from "../tester/baseline/dataStep.js";
 import {
   baselineTargetsFrom,
+  isBaselineBuildInFlight,
   onTesterRunEnd,
   onTesterRunStart,
 } from "../tester/baseline/runtime.js";
@@ -822,7 +823,7 @@ async function provisionTesterServices(
             instances: sharedInstancesFor(uniqueSpecs, [slot]),
             declared: resolved.sharedDeclared,
             tester,
-            canRecreate: () => getActiveTesterRuns().length <= 1,
+            canRecreate: () => getActiveTesterRuns().length <= 1 && !isBaselineBuildInFlight(),
           })
         : [];
 

@@ -320,7 +320,7 @@ When the tester is enabled and the control plane is configured, the system SHALL
 
 ### Requirement: Changed settings re-create a shared container only while no run is active
 
-Each shared container SHALL carry a fingerprint of its declared settings (image, memoryMb, port, env, args, tmpfs, slotIsolation). When a run finds a fingerprint mismatch and no other tester run is active, the container SHALL be re-created; while another run is active, the existing container SHALL be reused and the mismatch logged.
+Each shared container SHALL carry a fingerprint of its declared settings (image, memoryMb, port, env, args, tmpfs, slotIsolation). When a run finds a fingerprint mismatch or a stopped container, and no other tester run is active and no baseline build is in flight, the container SHALL be re-created; a baseline build SHALL re-create one only while no tester run of any repo is active. Otherwise a reachable container SHALL be reused and the mismatch logged.
 
 #### Scenario: Settings edited between runs
 
@@ -331,6 +331,20 @@ Each shared container SHALL carry a fingerprint of its declared settings (image,
 
 - **WHEN** a run starts with a fingerprint mismatch while another tester run is active
 - **THEN** the existing container is reused, a warning names the service, and the active run's data is untouched
+
+#### Scenario: Baseline build while another repo's run is active
+
+- **WHEN** a repo's baseline build finds a fingerprint mismatch while another repo's tester run is active
+- **THEN** the existing container is reused and the running test's data is untouched
+
+### Requirement: A replaced shared container's state is logged
+
+Before an existing shared container is removed to be re-created, its state SHALL be inspected and logged with the service name, its status, exit code and finish time; an OOM kill SHALL be logged as a warning. A failed inspect SHALL be logged and SHALL NOT stop the replacement.
+
+#### Scenario: OOM-killed container
+
+- **WHEN** a shared container exited because it ran out of memory and is about to be re-created
+- **THEN** a warning names the service and says it was OOM-killed, with its exit code and finish time
 
 ### Requirement: Per-slot MySQL isolation
 

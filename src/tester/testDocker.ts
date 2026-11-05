@@ -28,6 +28,8 @@ export interface FakeDockerOptions {
   labels?: Record<string, Record<string, string>>;
   /** Pre-existing containers that are stopped (`State: "exited"`). */
   stopped?: string[];
+  /** Stopped containers whose inspect reports `OOMKilled: true` (exit 137). */
+  oomKilled?: string[];
   /** Image refs that are already present locally. */
   images?: string[];
   /** Fail the create call for this container name. */
@@ -38,6 +40,10 @@ export interface FakeDockerOptions {
   failPullFor?: string;
   /** Fail (500) the image inspect for this image ref. */
   failInspectFor?: string;
+  /** Fail (500) the container inspect for this container name. */
+  failContainerInspectFor?: string;
+  /** Reject the container inspect request for this container name, like a dropped connection. */
+  rejectContainerInspectFor?: string;
 }
 
 export interface FakeDocker {
@@ -51,7 +57,8 @@ export interface FakeDocker {
 export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
   const containers = new Set(options.existing ?? []);
   const labels = new Map(Object.entries(options.labels ?? {}));
-  const stopped = new Set(options.stopped ?? []);
+  const stopped = new Set([...(options.stopped ?? []), ...(options.oomKilled ?? [])]);
+  const oomKilled = new Set(options.oomKilled ?? []);
   const images = new Set(options.images ?? []);
   const calls: string[] = [];
   const removed: string[] = [];
@@ -73,6 +80,22 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
       }));
       return json(200, entries);
     }
+    const inspectMatch = method === "GET" ? path.match(/^\/containers\/([^/]+)\/json$/) : null;
+    if (inspectMatch) {
+      const name = decodeURIComponent(inspectMatch[1]);
+      if (options.rejectContainerInspectFor === name) throw new Error("socket hang up");
+      if (options.failContainerInspectFor === name) return json(500, { message: "daemon error" });
+      if (!containers.has(name)) return json(404, {});
+      const exited = stopped.has(name);
+      return json(200, {
+        State: {
+          Status: exited ? "exited" : "running",
+          OOMKilled: oomKilled.has(name),
+          ExitCode: oomKilled.has(name) ? 137 : 0,
+          FinishedAt: exited ? "2026-11-05T18:00:00Z" : "0001-01-01T00:00:00Z",
+        },
+      });
+    }
     const removeMatch = method === "DELETE" ? path.match(/^\/containers\/([^/]+)$/) : null;
     if (removeMatch) {
       const name = decodeURIComponent(removeMatch[1]);
@@ -80,6 +103,7 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
       removed.push(name);
       labels.delete(name);
       stopped.delete(name);
+      oomKilled.delete(name);
       const knew = containers.delete(name);
       return knew ? new Response(null, { status: 204 }) : json(404, {});
     }

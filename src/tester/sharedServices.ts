@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
 import type { TesterConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
@@ -35,35 +36,26 @@ export function sharedContainerName(name: string, slot?: number): string {
     : `${SHARED_CONTAINER_PREFIX}${name}-s${slot}`;
 }
 
-type CanonicalJson = string | number | boolean | null | CanonicalJson[] | CanonicalObject;
-interface CanonicalObject {
-  [key: string]: CanonicalJson;
-}
-
-function canonicalize(value: CanonicalJson): CanonicalJson {
+function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value !== null && typeof value === "object") {
-    const sorted: CanonicalObject = {};
-    for (const key of Object.keys(value).sort()) sorted[key] = canonicalize(value[key]);
-    return sorted;
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, val]) => [key, canonicalize(val)]),
+    );
   }
   return value;
 }
 
-function specToJson(spec: SharedTesterServiceSpec): CanonicalObject {
-  const json: CanonicalObject = {};
-  for (const [key, val] of Object.entries(spec)) {
-    if (val === undefined) continue;
-    json[key] = Array.isArray(val) ? [...val] : typeof val === "object" ? { ...val } : val;
-  }
-  return json;
+/** JSON with object keys sorted recursively (array order kept), so key order never changes it. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(canonicalize(value));
 }
 
-/** sha256 of the spec's canonical JSON (keys sorted recursively, array order kept). */
+/** sha256 of the spec's canonical JSON. */
 export function settingsFingerprint(spec: SharedTesterServiceSpec): string {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize(specToJson(spec))))
-    .digest("hex");
+  return createHash("sha256").update(canonicalJson(spec)).digest("hex");
 }
 
 export interface SharedInstance {
@@ -104,6 +96,82 @@ export interface EnsuredSharedService {
 
 const rootPasswords = new Map<string, string>();
 const chains = new Map<string, Promise<void>>();
+/** Containers this process has created; replacing one of them loses its data. */
+const startedContainers = new Set<string>();
+
+export interface SharedServiceRecreated {
+  name: string;
+  container: string;
+  slotIsolation: SharedTesterServiceSpec["slotIsolation"];
+}
+
+type RecreatedListener = (event: SharedServiceRecreated) => void;
+const recreatedListeners = new Set<RecreatedListener>();
+
+/** Calls `listener` each time a shared container this process had started is replaced. */
+export function onSharedServiceRecreated(listener: RecreatedListener): () => void {
+  recreatedListeners.add(listener);
+  return () => {
+    recreatedListeners.delete(listener);
+  };
+}
+
+function emitRecreated(container: string, spec: SharedTesterServiceSpec): void {
+  if (!startedContainers.has(container)) return;
+  startedContainers.delete(container);
+  const event = { name: spec.name, container, slotIsolation: spec.slotIsolation };
+  for (const listener of recreatedListeners) {
+    try {
+      listener(event);
+    } catch (err) {
+      logger.warn(
+        `Tester shared services: recreated listener failed for ${container}: ${errorMessage(err)}`,
+      );
+    }
+  }
+}
+
+const containerInspectSchema = z.object({
+  State: z
+    .object({
+      Status: z.string().optional(),
+      OOMKilled: z.boolean().optional(),
+      ExitCode: z.number().optional(),
+      FinishedAt: z.string().optional(),
+    })
+    .optional(),
+});
+
+/** Logs the state of a container about to be replaced, calling out an OOM kill. Never throws. */
+async function logReplacedContainer(
+  api: DockerApi,
+  container: string,
+  name: string,
+): Promise<void> {
+  try {
+    const response = await api.request("GET", `/containers/${container}/json`);
+    if (!response.ok) {
+      logger.warn(
+        `Tester shared service ${name} (${container}): inspect before replacing returned HTTP ${response.status}`,
+      );
+      return;
+    }
+    const parsed = containerInspectSchema.safeParse(await response.json());
+    const state = parsed.success ? parsed.data.State : undefined;
+    const detail = `status ${state?.Status ?? "unknown"}, exit code ${state?.ExitCode ?? "unknown"}, finished at ${state?.FinishedAt ?? "unknown"}`;
+    if (state?.OOMKilled) {
+      logger.warn(
+        `Tester shared service ${name} (${container}) was OOM-killed (${detail}); replacing it`,
+      );
+    } else {
+      logger.info(`Tester shared service ${name} (${container}): replacing it (${detail})`);
+    }
+  } catch (err) {
+    logger.warn(
+      `Tester shared service ${name} (${container}): inspect before replacing failed: ${errorMessage(err)}`,
+    );
+  }
+}
 
 /** Run `task` after every earlier task on the same container has settled. */
 function inContainerChain<T>(container: string, task: () => Promise<T>): Promise<T> {
@@ -152,6 +220,7 @@ async function createInstance(
     });
     if (password !== undefined) rootPasswords.set(container, password);
     await waitUntilReady(container, spec, ctx.deps);
+    startedContainers.add(container);
   } catch (err) {
     try {
       await removeContainer(ctx.api, container);
@@ -173,6 +242,10 @@ async function ensureInstance(ctx: InstanceContext, instance: SharedInstance): P
     (candidate) => candidate.name === container,
   );
   if (!entry) {
+    if (startedContainers.has(container)) {
+      logger.warn(`Tester shared service ${spec.name} (${container}) disappeared; recreating it`);
+    }
+    emitRecreated(container, spec);
     await createInstance(ctx, container, spec, fingerprint);
     return;
   }
@@ -187,8 +260,10 @@ async function ensureInstance(ctx: InstanceContext, instance: SharedInstance): P
   if (reachable && fingerprintMatches) return;
 
   if (ctx.canRecreate()) {
+    await logReplacedContainer(ctx.api, container, spec.name);
     await removeContainer(ctx.api, container);
     rootPasswords.delete(container);
+    emitRecreated(container, spec);
     await createInstance(ctx, container, spec, fingerprint);
     return;
   }

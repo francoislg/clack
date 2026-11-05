@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
+  canonicalJson,
   ensureSharedServices,
+  onSharedServiceRecreated,
   settingsFingerprint,
   sharedContainerName,
   sharedInstancesFor,
@@ -42,6 +44,15 @@ describe("sharedContainerName", () => {
   it("names unslotted and slotted containers", () => {
     assert.equal(sharedContainerName("mysql"), "clack-svc-shared-mysql");
     assert.equal(sharedContainerName("redis", 2), "clack-svc-shared-redis-s2");
+  });
+});
+
+describe("canonicalJson", () => {
+  it("sorts object keys at every depth and keeps array order", () => {
+    assert.equal(
+      canonicalJson({ b: 1, a: { d: [2, 1], c: undefined, b: null } }),
+      '{"a":{"b":null,"d":[2,1]},"b":1}',
+    );
   });
 });
 
@@ -277,5 +288,206 @@ describe("ensureSharedServices", () => {
     });
     assert.deepEqual(ensured, []);
     assert.deepEqual(docker.calls, []);
+  });
+});
+
+describe("onSharedServiceRecreated", () => {
+  function optsFor(spec: SharedTesterServiceSpec, docker: ReturnType<typeof fakeDocker>) {
+    return {
+      instances: [{ spec }],
+      declared: [spec],
+      tester: TESTER,
+      canRecreate: () => true,
+      deps: depsWith(docker),
+      randomPassword: () => "pw",
+    };
+  }
+
+  it("fires when a container this process started disappears", async () => {
+    const spec = mysqlSpec("event-replaced");
+    const docker = fakeDocker();
+    const listener = vi.fn();
+    const unsubscribe = onSharedServiceRecreated(listener);
+    try {
+      await ensureSharedServices(optsFor(spec, docker));
+      expect(listener).not.toHaveBeenCalled();
+
+      docker.containers.delete("clack-svc-shared-event-replaced");
+      await ensureSharedServices(optsFor(spec, docker));
+      expect(listener).toHaveBeenCalledWith({
+        name: "event-replaced",
+        container: "clack-svc-shared-event-replaced",
+        slotIsolation: "mysql",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Tester shared service event-replaced (clack-svc-shared-event-replaced) disappeared; recreating it",
+      );
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("fires when a container this process started is recreated for changed settings", async () => {
+    const spec = mysqlSpec("event-changed");
+    const docker = fakeDocker();
+    const listener = vi.fn();
+    const unsubscribe = onSharedServiceRecreated(listener);
+    try {
+      await ensureSharedServices(optsFor(spec, docker));
+      await ensureSharedServices(optsFor({ ...spec, memoryMb: spec.memoryMb + 1 }, docker));
+      assert.deepEqual(docker.removed, ["clack-svc-shared-event-changed"]);
+      expect(listener).toHaveBeenCalledWith({
+        name: "event-changed",
+        container: "clack-svc-shared-event-changed",
+        slotIsolation: "mysql",
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("fires when a container this process started stops answering", async () => {
+    const spec = mysqlSpec("event-unreachable");
+    const docker = fakeDocker();
+    const listener = vi.fn();
+    const unsubscribe = onSharedServiceRecreated(listener);
+    try {
+      await ensureSharedServices(optsFor(spec, docker));
+      await ensureSharedServices({
+        ...optsFor(spec, docker),
+        deps: depsWith(docker, {
+          probeTcp: vi.fn(async () => true).mockResolvedValueOnce(false),
+        }),
+      });
+      assert.deepEqual(docker.removed, ["clack-svc-shared-event-unreachable"]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not fire for a container another process left behind", async () => {
+    const spec = plainSpec("event-foreign");
+    const docker = fakeDocker({
+      existing: ["clack-svc-shared-event-foreign"],
+      labels: { "clack-svc-shared-event-foreign": { "clack.settings": "stale" } },
+    });
+    const listener = vi.fn();
+    const unsubscribe = onSharedServiceRecreated(listener);
+    try {
+      await ensureSharedServices(optsFor(spec, docker));
+      assert.deepEqual(docker.removed, ["clack-svc-shared-event-foreign"]);
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("stops calling a listener once unsubscribed", async () => {
+    const spec = plainSpec("event-unsubscribed");
+    const docker = fakeDocker();
+    const listener = vi.fn();
+    const unsubscribe = onSharedServiceRecreated(listener);
+    await ensureSharedServices(optsFor(spec, docker));
+    unsubscribe();
+    docker.containers.delete("clack-svc-shared-event-unsubscribed");
+    await ensureSharedServices(optsFor(spec, docker));
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("keeps notifying the other listeners when one throws", async () => {
+    const spec = plainSpec("event-throws");
+    const docker = fakeDocker();
+    const throwing = vi.fn(() => {
+      throw new Error("listener broke");
+    });
+    const listener = vi.fn();
+    const unsubscribers = [onSharedServiceRecreated(throwing), onSharedServiceRecreated(listener)];
+    try {
+      await ensureSharedServices(optsFor(spec, docker));
+      docker.containers.delete("clack-svc-shared-event-throws");
+      await ensureSharedServices(optsFor(spec, docker));
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Tester shared services: recreated listener failed for clack-svc-shared-event-throws: listener broke",
+      );
+    } finally {
+      for (const unsubscribe of unsubscribers) unsubscribe();
+    }
+  });
+});
+
+describe("replacing a stopped shared container", () => {
+  function optsFor(spec: SharedTesterServiceSpec, docker: ReturnType<typeof fakeDocker>) {
+    return {
+      instances: [{ spec }],
+      declared: [spec],
+      tester: TESTER,
+      canRecreate: () => true,
+      deps: depsWith(docker),
+    };
+  }
+
+  it("logs an OOM kill with its exit code and finish time", async () => {
+    const spec = plainSpec("oom");
+    const docker = fakeDocker({
+      existing: ["clack-svc-shared-oom"],
+      oomKilled: ["clack-svc-shared-oom"],
+      labels: { "clack-svc-shared-oom": { "clack.settings": settingsFingerprint(spec) } },
+    });
+    await ensureSharedServices(optsFor(spec, docker));
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Tester shared service oom (clack-svc-shared-oom) was OOM-killed (status exited, exit code 137, finished at 2026-11-05T18:00:00Z); replacing it",
+    );
+    assert.deepEqual(docker.removed, ["clack-svc-shared-oom"]);
+  });
+
+  it("logs a plain replacement at info level", async () => {
+    const spec = plainSpec("exited");
+    const docker = fakeDocker({
+      existing: ["clack-svc-shared-exited"],
+      stopped: ["clack-svc-shared-exited"],
+      labels: { "clack-svc-shared-exited": { "clack.settings": settingsFingerprint(spec) } },
+    });
+    await ensureSharedServices(optsFor(spec, docker));
+    expect(logger.info).toHaveBeenCalledWith(
+      "Tester shared service exited (clack-svc-shared-exited): replacing it (status exited, exit code 0, finished at 2026-11-05T18:00:00Z)",
+    );
+  });
+
+  it("still replaces the container when the inspect returns an error", async () => {
+    const spec = plainSpec("inspect-500");
+    const docker = fakeDocker({
+      existing: ["clack-svc-shared-inspect-500"],
+      stopped: ["clack-svc-shared-inspect-500"],
+      failContainerInspectFor: "clack-svc-shared-inspect-500",
+    });
+    await ensureSharedServices(optsFor(spec, docker));
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Tester shared service inspect-500 (clack-svc-shared-inspect-500): inspect before replacing returned HTTP 500",
+    );
+    assert.deepEqual(
+      docker.created.map((c) => c.name),
+      ["clack-svc-shared-inspect-500"],
+    );
+  });
+
+  it("still replaces the container when the inspect request fails", async () => {
+    const spec = plainSpec("inspect-dropped");
+    const docker = fakeDocker({
+      existing: ["clack-svc-shared-inspect-dropped"],
+      stopped: ["clack-svc-shared-inspect-dropped"],
+      rejectContainerInspectFor: "clack-svc-shared-inspect-dropped",
+    });
+    await ensureSharedServices(optsFor(spec, docker));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Tester shared service inspect-dropped \(clack-svc-shared-inspect-dropped\): inspect before replacing failed: /,
+      ),
+    );
+    assert.deepEqual(
+      docker.created.map((c) => c.name),
+      ["clack-svc-shared-inspect-dropped"],
+    );
   });
 });

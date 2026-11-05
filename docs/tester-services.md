@@ -59,7 +59,7 @@ fail-fast). Each entry takes the run-service fields plus an optional
     {
       "name": "mysql",
       "image": "mysql:8",
-      "memoryMb": 768,
+      "memoryMb": 1024,
       "port": 3306,
       "slotIsolation": "mysql",
       "args": ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"],
@@ -88,9 +88,14 @@ appears to that repo's runs under the entry name. An unknown reference aborts th
   touches shared containers.
 - **Reuse or recreate**: each container carries a `clack.settings` label, the sha256 of
   its declared settings. Ensure reuses a container that is running, has a matching label
-  and accepts TCP. Otherwise it recreates it only when no other tester run is active;
-  while another run is active, a settings mismatch reuses the container with a warning,
-  and a stopped or unreachable container fails the run.
+  and accepts TCP. Otherwise a run recreates it only when no other tester run is active
+  and no baseline build is in flight, and a baseline build only when no run of any repo
+  is active; otherwise a settings mismatch reuses the container with a warning, and a
+  stopped or unreachable container fails the run. Before removing a container, Clack
+  inspects it and logs its exit state, with a warning when the kernel OOM-killed it.
+- **Memory**: a `tmpfs` mount counts toward the container's `memoryMb` cap, so a MySQL
+  holding its data in tmpfs needs room for the buffer pool, the server and every
+  database it stores (each repo's baseline plus the slot databases).
 - **Slots**: every run holds the lowest free slot number in `1..maxConcurrent`, global
   across repos, so two repos sharing one MySQL never share a slot. A repo that declares
   any run service runs one at a time (its container names are per repo); a repo that
@@ -170,10 +175,16 @@ shared service.
   Redis hosts, and the prefix. Output is redacted and appended to the execution log;
   lines of `.worktree/results.tsv` are logged too. Timeouts: prepare and clone 300 s,
   check 120 s, build 900 s.
-- **Lifecycle**: every configured baseline builds in the background at boot; runs are
-  isolated until it is ready. A soft restart rebuilds each idle repo's baseline from the
-  reloaded config; a repo with active runs is marked dirty, so the idle reset rebuilds it.
-  A failed build DMs the owner. When a declared command failed
+- **Lifecycle**: every baseline build (boot, soft restart, idle reset, invalidation) goes
+  through one process-wide queue, so builds run one at a time and a repo is queued at
+  most once. Every configured baseline builds in the background at boot; runs are
+  isolated until it is ready. A soft restart rebuilds an idle repo's baseline only when
+  it is not ready, is dirty, or was built from another commit (the main clone's fetched
+  default branch) or another config (the `baseline` declaration and the settings of the
+  shared services it uses); a repo with active runs is marked dirty, so the idle reset
+  rebuilds it. When a shared MySQL or Typesense container this process started is
+  replaced, every ready baseline is marked failed and dirty, and each idle repo's
+  rebuild is queued. A failed build DMs the owner. When a declared command failed
   (`tester.baseline_build_failed`), the DM names the step (the first `FAIL` row of
   `.worktree/results.tsv`) and a redacted excerpt from the log that row's note names, else
   from the command output; it says isolated runs fail at that step too, since they run the

@@ -47,7 +47,12 @@ function makeInput(overrides: Partial<DataStepInput> = {}): DataStepInput {
   return {
     repo,
     baseline: makeBaseline(),
-    state: { status: "ready", sha: "abc", builtAt: new Date("2026-11-04T12:00:00Z") },
+    state: {
+      status: "ready",
+      sha: "abc",
+      builtAt: new Date("2026-11-04T12:00:00Z"),
+      configFingerprint: "fp",
+    },
     isolatedOverride: false,
     worktreePath: "/wt/app",
     logBranch: "feature-x",

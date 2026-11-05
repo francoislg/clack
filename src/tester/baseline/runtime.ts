@@ -17,13 +17,17 @@ import {
 import {
   type EnsuredSharedService,
   ensureSharedServices,
+  type SharedServiceRecreated,
   sharedInstancesFor,
   uniqueSharedSpecs,
 } from "../sharedServices.js";
 import { typesenseApiKey } from "../slotIsolation.js";
 import { buildBaseline, defaultBuildBaselineDeps } from "./build.js";
+import { baselineConfigFingerprint } from "./inputs.js";
+import { type BaselineQueue, baselineQueue } from "./queue.js";
 import { type BaselineRegistry, baselineRegistry } from "./state.js";
 import type { BaselineTargets } from "./types.js";
+import { fetchedDefaultBranchCommit } from "./workspace.js";
 
 type SharedEntries = ResolvedTesterServices["shared"];
 type SlotIsolation = NonNullable<SharedTesterServiceSpec["slotIsolation"]>;
@@ -80,7 +84,11 @@ export interface BaselineRuntimeDeps extends OwnerNotifierDeps {
   loadResolvedTesterServices: typeof loadResolvedTesterServices;
   ensureSharedServices: typeof ensureSharedServices;
   buildBaseline: typeof buildBaseline;
+  queue: BaselineQueue;
   activeRunsForRepo: (repo: string) => number;
+  /** Active tester runs across every repo. */
+  activeRunCount: () => number;
+  fetchedDefaultBranchCommit: (repo: RepositoryConfig) => Promise<string>;
 }
 
 export const defaultBaselineRuntimeDeps: BaselineRuntimeDeps = {
@@ -90,10 +98,48 @@ export const defaultBaselineRuntimeDeps: BaselineRuntimeDeps = {
   loadResolvedTesterServices,
   ensureSharedServices,
   buildBaseline,
+  queue: baselineQueue,
   activeRunsForRepo: (repo) => getActiveTesterRuns().filter((run) => run.repo === repo).length,
+  activeRunCount: () => getActiveTesterRuns().length,
+  fetchedDefaultBranchCommit: (repo) => fetchedDefaultBranchCommit(repo),
   getOwnerUserId,
   sendOwnerDm,
 };
+
+/** True while any repo's baseline build is running; a run must not recreate shared services then. */
+export function isBaselineBuildInFlight(
+  deps: Pick<BaselineRuntimeDeps, "queue"> = defaultBaselineRuntimeDeps,
+): boolean {
+  return deps.queue.isBusy();
+}
+
+interface BaselineInputs {
+  services: ResolvedTesterServices;
+  baseline: TesterBaseline;
+  sharedSpecs: SharedTesterServiceSpec[];
+  fingerprint: string;
+}
+
+/** A repo's current baseline inputs; `inputs` is null when it declares no baseline. */
+function loadBaselineInputs(
+  repoName: string,
+  deps: BaselineRuntimeDeps,
+): { ok: true; inputs: BaselineInputs | null } | { ok: false; error: string } {
+  const loaded = deps.loadResolvedTesterServices(repoName);
+  if (!loaded.ok) return loaded;
+  const { baseline } = loaded.services;
+  if (baseline === null) return { ok: true, inputs: null };
+  const sharedSpecs = uniqueSharedSpecs(loaded.services.shared);
+  return {
+    ok: true,
+    inputs: {
+      services: loaded.services,
+      baseline,
+      sharedSpecs,
+      fingerprint: baselineConfigFingerprint(baseline, sharedSpecs),
+    },
+  };
+}
 
 /**
  * Builds (or rebuilds) a repo's tester data baseline against its shared services.
@@ -110,26 +156,27 @@ export async function rebuildBaseline(
     const repo = deps.findRepoByName(repoName, config);
     if (!repo) return;
 
-    const loaded = deps.loadResolvedTesterServices(repoName);
+    const loaded = loadBaselineInputs(repoName, deps);
     if (!loaded.ok) {
       logger.warn(
         `Tester baseline ${repoName}: not built, services config is invalid: ${loaded.error}`,
       );
       return;
     }
-    const baseline = loaded.services.baseline;
-    if (baseline === null) return;
+    if (loaded.inputs === null) return;
+    const { services, baseline, sharedSpecs, fingerprint } = loaded.inputs;
     // Before the first await: a run starting meanwhile must not pick the about-to-reset baseline.
     deps.registry.set(repoName, { status: "building" });
 
     const ensured = await deps.ensureSharedServices({
-      instances: sharedInstancesFor(uniqueSharedSpecs(loaded.services.shared), []),
-      declared: loaded.services.sharedDeclared,
+      instances: sharedInstancesFor(sharedSpecs, []),
+      declared: services.sharedDeclared,
       tester,
-      canRecreate: () => deps.activeRunsForRepo(repoName) === 0,
+      // Shared containers serve every repo's runs.
+      canRecreate: () => deps.activeRunCount() === 0,
     });
 
-    const targets = baselineTargetsFrom(loaded.services.shared, ensured, undefined);
+    const targets = baselineTargetsFrom(services.shared, ensured, undefined);
     if (targets === null) {
       const error = "No MySQL root password known for the baseline's shared service";
       deps.registry.set(repoName, { status: "failed", error });
@@ -138,7 +185,12 @@ export async function rebuildBaseline(
     }
 
     await deps.buildBaseline(
-      { repo, baseline, targets },
+      {
+        repo,
+        baseline,
+        targets,
+        configFingerprint: fingerprint,
+      },
       {
         ...defaultBuildBaselineDeps,
         registry: deps.registry,
@@ -168,44 +220,108 @@ export function onTesterRunEnd(
 ): void {
   if (deps.activeRunsForRepo(repoName) > 0) return;
   deps.registry.armIdleReset(repoName, baseline.resetAfterIdleMinutes, () => {
-    if (!deps.registry.isDirty(repoName) || deps.activeRunsForRepo(repoName) > 0) return;
-    rebuildBaseline(repoName, deps).catch((err) =>
-      logger.warn(`Tester baseline ${repoName}: idle rebuild failed: ${errorMessage(err)}`),
-    );
+    deps.queue
+      .enqueue(repoName, async () => {
+        if (!deps.registry.isDirty(repoName) || deps.activeRunsForRepo(repoName) > 0) return;
+        await rebuildBaseline(repoName, deps);
+      })
+      .catch((err) =>
+        logger.warn(`Tester baseline ${repoName}: idle rebuild failed: ${errorMessage(err)}`),
+      );
   });
 }
 
 /**
- * Soft restart: rebuild each repo's baseline from the reloaded config, one repo at a time.
- * A repo with a build in flight is left alone. A repo with active runs is marked dirty instead,
+ * True when the repo's ready, clean baseline was built from its current config and from the
+ * commit its main clone last fetched. Any error reading those counts as out of date.
+ */
+async function baselineIsCurrent(
+  repo: RepositoryConfig,
+  deps: BaselineRuntimeDeps,
+): Promise<boolean> {
+  try {
+    const state = deps.registry.get(repo.name);
+    if (state?.status !== "ready" || deps.registry.isDirty(repo.name)) return false;
+    const loaded = loadBaselineInputs(repo.name, deps);
+    if (!loaded.ok || loaded.inputs === null) return false;
+    if (state.configFingerprint !== loaded.inputs.fingerprint) return false;
+    return state.sha === (await deps.fetchedDefaultBranchCommit(repo));
+  } catch (err) {
+    logger.warn(
+      `Tester baseline ${repo.name}: could not check whether the baseline is current: ${errorMessage(err)}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Soft restart: queue a rebuild of each repo's baseline whose commit or config changed. A repo
+ * already building or queued is left alone. A repo with active runs is marked dirty instead,
  * so the idle reset rebuilds it once its runs end. Never throws.
  */
 export async function startSoftRestartBaselineBuilds(
   deps: BaselineRuntimeDeps = defaultBaselineRuntimeDeps,
 ): Promise<void> {
   try {
+    const builds: Promise<void>[] = [];
     for (const repo of deps.getConfig().repositories) {
-      if (deps.registry.get(repo.name)?.status === "building") continue;
+      if (deps.registry.get(repo.name)?.status === "building" || deps.queue.isQueued(repo.name)) {
+        continue;
+      }
       if (deps.activeRunsForRepo(repo.name) > 0) {
         deps.registry.markDirty(repo.name);
         continue;
       }
-      await rebuildBaseline(repo.name, deps);
+      if (await baselineIsCurrent(repo, deps)) {
+        logger.info(`Tester baseline ${repo.name}: commit and config unchanged; keeping it`);
+        continue;
+      }
+      builds.push(deps.queue.enqueue(repo.name, () => rebuildBaseline(repo.name, deps)));
     }
+    await Promise.all(builds);
   } catch (err) {
     logger.warn(`Tester baseline: soft-restart builds failed: ${errorMessage(err)}`);
   }
 }
 
-/** Boot: build every configured repo's baseline, one repo at a time. Never throws. */
+/** Boot: queue a build of every configured repo's baseline. Never throws. */
 export async function startBootBaselineBuilds(
   deps: BaselineRuntimeDeps = defaultBaselineRuntimeDeps,
 ): Promise<void> {
   try {
-    for (const repo of deps.getConfig().repositories) {
-      await rebuildBaseline(repo.name, deps);
-    }
+    await Promise.all(
+      deps
+        .getConfig()
+        .repositories.map((repo) =>
+          deps.queue.enqueue(repo.name, () => rebuildBaseline(repo.name, deps)),
+        ),
+    );
   } catch (err) {
     logger.warn(`Tester baseline: boot builds failed: ${errorMessage(err)}`);
+  }
+}
+
+/**
+ * A shared MySQL or Typesense container was replaced, losing every baseline stored in it: mark
+ * each ready baseline failed and dirty, and queue a rebuild for each repo without active runs.
+ * A repo whose build is in flight is skipped; that build writes into the new container.
+ */
+export function invalidateBaselinesFor(
+  event: SharedServiceRecreated,
+  deps: BaselineRuntimeDeps = defaultBaselineRuntimeDeps,
+): void {
+  if (event.slotIsolation !== "mysql" && event.slotIsolation !== "typesense") return;
+  const error = `Shared service ${event.name} was recreated`;
+  for (const repo of deps.getConfig().repositories) {
+    if (deps.registry.get(repo.name)?.status !== "ready") continue;
+    deps.registry.set(repo.name, { status: "failed", error });
+    deps.registry.markDirty(repo.name);
+    logger.warn(`Tester baseline ${repo.name}: invalidated, ${error} (${event.container})`);
+    if (deps.activeRunsForRepo(repo.name) > 0) continue;
+    deps.queue
+      .enqueue(repo.name, () => rebuildBaseline(repo.name, deps))
+      .catch((err) =>
+        logger.warn(`Tester baseline ${repo.name}: rebuild failed: ${errorMessage(err)}`),
+      );
   }
 }

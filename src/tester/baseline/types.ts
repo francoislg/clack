@@ -10,7 +10,7 @@ export type DataMode = (typeof DATA_MODES)[number];
 
 export type BaselineState =
   | { status: "building" }
-  | { status: "ready"; sha: string; builtAt: Date }
+  | { status: "ready"; sha: string; builtAt: Date; configFingerprint: string }
   | { status: "failed"; error: string };
 
 /** Where the shared services the baseline uses are reachable, with their admin secrets. */

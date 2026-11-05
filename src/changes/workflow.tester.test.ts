@@ -14,6 +14,14 @@ import {
   type TesterBaseline,
 } from "../tester/servicesConfig.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
+import type { BaselineState } from "../tester/baseline/types.js";
+
+const READY_BASELINE: BaselineState = {
+  status: "ready",
+  sha: "abc",
+  builtAt: new Date(0),
+  configFingerprint: "fp",
+};
 
 const checkSidecarReachableMock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../tester/sidecar.js", async (importOriginal) => {
@@ -34,6 +42,12 @@ vi.mock("../tester/concurrency.js", async (importOriginal) => {
   };
 });
 
+const isBaselineBuildInFlightMock = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../tester/baseline/runtime.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tester/baseline/runtime.js")>();
+  return { ...original, isBaselineBuildInFlight: isBaselineBuildInFlightMock };
+});
+
 const isQuiescingMock = vi.hoisted(() => vi.fn(() => false));
 vi.mock("../shutdown.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../shutdown.js")>();
@@ -42,6 +56,7 @@ vi.mock("../shutdown.js", async (importOriginal) => {
 
 beforeEach(() => {
   isQuiescingMock.mockReturnValue(false);
+  isBaselineBuildInFlightMock.mockReturnValue(false);
 });
 
 // ============================================================================
@@ -733,6 +748,22 @@ describe("startChangeWorkflow — shared tester services", () => {
     assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
   });
 
+  it("lets a run recreate shared services only while no baseline build is in flight", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        ENSURED_MYSQL,
+      ]),
+    });
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    const { canRecreate } = vi.mocked(deps.ensureSharedTesterServices).mock.calls[0][0];
+    assert.equal(canRecreate(), true);
+    isBaselineBuildInFlightMock.mockReturnValue(true);
+    assert.equal(canRecreate(), false);
+  });
+
   it("resets the slot's redis and tears down run services once in a mixed run", async () => {
     tryAcquireTesterSlotMock.mockReturnValue(2);
     const deps = makeDeps({
@@ -902,7 +933,7 @@ describe("startChangeWorkflow — shared tester services", () => {
 
     it("grants the slot user the baseline database and runs the data step in the worktree", async () => {
       const deps = baselineDeps();
-      deps.baselineRegistry.set("my-repo", { status: "ready", sha: "abc", builtAt: new Date(0) });
+      deps.baselineRegistry.set("my-repo", READY_BASELINE);
 
       const result = await startChangeWorkflow(
         makeRequest(),
@@ -925,7 +956,7 @@ describe("startChangeWorkflow — shared tester services", () => {
       assert.deepEqual(input.targets, {
         mysql: { host: "clack-svc-shared-mysql", port: 3306, rootPassword: "root-secret" },
       });
-      assert.deepEqual(input.state, { status: "ready", sha: "abc", builtAt: new Date(0) });
+      assert.deepEqual(input.state, READY_BASELINE);
       assert.deepEqual(vi.mocked(deps.executeChange).mock.calls[0][0].testerDataSetup, setup);
     });
 

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import {
   baselineTargetsFrom,
+  invalidateBaselinesFor,
+  isBaselineBuildInFlight,
   onTesterRunEnd,
   onTesterRunStart,
   rebuildBaseline,
@@ -10,6 +12,9 @@ import {
   type BaselineRuntimeDeps,
 } from "./runtime.js";
 import { createBaselineRegistry, type BaselineRegistry } from "./state.js";
+import { createBaselineQueue, type BaselineQueue } from "./queue.js";
+import { baselineConfigFingerprint } from "./inputs.js";
+import type { BaselineState } from "./types.js";
 import {
   testerBaselineSchema,
   type ResolvedTesterServices,
@@ -23,6 +28,7 @@ import { stub } from "../../testStubs.js";
 vi.mock("../../logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock("./inputs.js", () => ({ baselineConfigFingerprint: vi.fn(() => "fp") }));
 
 const REPO: RepositoryConfig = {
   name: "my-repo",
@@ -91,10 +97,23 @@ function entries(...specs: SharedTesterServiceSpec[]): ResolvedTesterServices["s
   return specs.map((spec) => ({ entryName: spec.name, spec }));
 }
 
+const READY: BaselineState = {
+  status: "ready",
+  sha: "abc",
+  builtAt: new Date(0),
+  configFingerprint: "fp",
+};
+
 let baseline: TesterBaseline;
 let registry: BaselineRegistry;
+let queue: BaselineQueue;
 let deps: {
   registry: BaselineRegistry;
+  queue: BaselineQueue;
+  activeRunCount: ReturnType<typeof vi.fn<BaselineRuntimeDeps["activeRunCount"]>>;
+  fetchedDefaultBranchCommit: ReturnType<
+    typeof vi.fn<BaselineRuntimeDeps["fetchedDefaultBranchCommit"]>
+  >;
   getConfig: ReturnType<typeof vi.fn<BaselineRuntimeDeps["getConfig"]>>;
   findRepoByName: ReturnType<typeof vi.fn<BaselineRuntimeDeps["findRepoByName"]>>;
   loadResolvedTesterServices: ReturnType<
@@ -110,8 +129,15 @@ let deps: {
 beforeEach(() => {
   baseline = testerBaselineSchema.parse({ build: "b", check: "c" });
   registry = createBaselineRegistry();
+  queue = createBaselineQueue();
+  vi.mocked(baselineConfigFingerprint).mockReturnValue("fp");
   deps = {
     registry,
+    queue,
+    activeRunCount: vi.fn<BaselineRuntimeDeps["activeRunCount"]>(() => 0),
+    fetchedDefaultBranchCommit: vi.fn<BaselineRuntimeDeps["fetchedDefaultBranchCommit"]>(
+      async () => "abc",
+    ),
     getConfig: vi.fn<BaselineRuntimeDeps["getConfig"]>(() => ENABLED),
     findRepoByName: vi.fn<BaselineRuntimeDeps["findRepoByName"]>(() => REPO),
     loadResolvedTesterServices: vi.fn<BaselineRuntimeDeps["loadResolvedTesterServices"]>(() => ({
@@ -222,7 +248,7 @@ describe("rebuildBaseline", () => {
   });
 
   it("marks the baseline building before ensuring the shared services", async () => {
-    registry.set("my-repo", { status: "ready", sha: "abc", builtAt: new Date(0) });
+    registry.set("my-repo", READY);
     deps.ensureSharedServices.mockImplementation(async () => {
       assert.deepEqual(registry.get("my-repo"), { status: "building" });
       return [MYSQL_UP, TYPESENSE_UP];
@@ -271,9 +297,19 @@ describe("rebuildBaseline", () => {
           mysql: { host: "clack-svc-shared-mysql", port: 3306, rootPassword: "root-pw" },
           typesense: { host: "clack-svc-shared-typesense", port: 8108, apiKey: "env-key" },
         },
+        configFingerprint: "fp",
       },
       expect.objectContaining({ registry }),
     );
+    expect(baselineConfigFingerprint).toHaveBeenCalledWith(baseline, [MYSQL, TYPESENSE]);
+  });
+
+  it("lets the shared services be recreated only while no repo has an active run", async () => {
+    await rebuildBaseline("my-repo", deps);
+    const { canRecreate } = deps.ensureSharedServices.mock.calls[0][0];
+    assert.equal(canRecreate(), true);
+    deps.activeRunCount.mockReturnValue(1);
+    assert.equal(canRecreate(), false);
   });
 
   it("records a failed state when ensuring throws", async () => {
@@ -305,18 +341,78 @@ describe("rebuildBaseline", () => {
 });
 
 describe("startBootBaselineBuilds", () => {
-  it("rebuilds each configured repo", async () => {
+  it("rebuilds each configured repo through the queue", async () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
     await startBootBaselineBuilds(deps);
+    expect(enqueue).toHaveBeenCalledWith("my-repo", expect.any(Function));
     expect(deps.findRepoByName).toHaveBeenCalledWith("my-repo", ENABLED);
     expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("startSoftRestartBaselineBuilds", () => {
-  it("rebuilds an idle repo's ready baseline", async () => {
-    registry.set("my-repo", { status: "ready", sha: "abc", builtAt: new Date(0) });
+  it("keeps a clean ready baseline whose commit and config are unchanged", async () => {
+    registry.set("my-repo", READY);
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.fetchedDefaultBranchCommit).toHaveBeenCalledWith(REPO);
+    expect(deps.buildBaseline).not.toHaveBeenCalled();
+    assert.deepEqual(registry.get("my-repo"), READY);
+  });
+
+  it("rebuilds a ready baseline when the fetched commit moved", async () => {
+    registry.set("my-repo", READY);
+    deps.fetchedDefaultBranchCommit.mockResolvedValue("def");
     await startSoftRestartBaselineBuilds(deps);
     expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds a ready baseline when its config changed", async () => {
+    registry.set("my-repo", READY);
+    vi.mocked(baselineConfigFingerprint).mockReturnValue("other");
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds a dirty ready baseline", async () => {
+    registry.set("my-repo", READY);
+    registry.markDirty("my-repo");
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds when the fetched commit can't be read", async () => {
+    registry.set("my-repo", READY);
+    deps.fetchedDefaultBranchCommit.mockRejectedValue(new Error("no ref"));
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds a repo whose config check throws and still checks the next repo", async () => {
+    const other: RepositoryConfig = { ...REPO, name: "other-repo" };
+    deps.getConfig.mockReturnValue(stub<Config>({ ...ENABLED, repositories: [REPO, other] }));
+    registry.set("my-repo", READY);
+    registry.set("other-repo", READY);
+    vi.mocked(baselineConfigFingerprint).mockImplementationOnce(() => {
+      throw new Error("bad config");
+    });
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.fetchedDefaultBranchCommit).toHaveBeenCalledWith(other);
+    assert.deepEqual(registry.get("other-repo"), READY);
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds a failed baseline", async () => {
+    registry.set("my-repo", { status: "failed", error: "x" });
+    await startSoftRestartBaselineBuilds(deps);
+    expect(deps.fetchedDefaultBranchCommit).not.toHaveBeenCalled();
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a repo whose build is already queued alone", async () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
+    vi.spyOn(queue, "isQueued").mockReturnValue(true);
+    await startSoftRestartBaselineBuilds(deps);
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it("leaves a baseline that is already building alone", async () => {
@@ -353,27 +449,104 @@ describe("onTesterRunEnd / onTesterRunStart", () => {
     assert.equal(registry.hasIdleReset("my-repo"), false);
   });
 
-  it("rebuilds a dirty baseline after the idle delay", () => {
+  it("queues a rebuild of a dirty baseline after the idle delay", async () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
     registry.markDirty("my-repo");
     onTesterRunEnd("my-repo", baseline, deps);
-    vi.advanceTimersByTime(baseline.resetAfterIdleMinutes * 60_000 - 1);
-    expect(deps.getConfig).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(baseline.resetAfterIdleMinutes * 60_000 - 1);
+    expect(enqueue).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(enqueue).toHaveBeenCalledWith("my-repo", expect.any(Function));
     expect(deps.getConfig).toHaveBeenCalled();
   });
 
-  it("does not rebuild a clean baseline", () => {
+  it("does not rebuild a clean baseline", async () => {
     onTesterRunEnd("my-repo", baseline, deps);
-    vi.advanceTimersByTime(baseline.resetAfterIdleMinutes * 60_000);
+    await vi.advanceTimersByTimeAsync(baseline.resetAfterIdleMinutes * 60_000);
     expect(deps.getConfig).not.toHaveBeenCalled();
   });
 
-  it("cancels the idle timer when a run starts", () => {
+  it("does not rebuild when a run started while the reset waited in the queue", async () => {
+    registry.markDirty("my-repo");
+    onTesterRunEnd("my-repo", baseline, deps);
+    deps.activeRunsForRepo.mockReturnValue(1);
+    await vi.advanceTimersByTimeAsync(baseline.resetAfterIdleMinutes * 60_000);
+    expect(deps.getConfig).not.toHaveBeenCalled();
+  });
+
+  it("cancels the idle timer when a run starts", async () => {
     registry.markDirty("my-repo");
     onTesterRunEnd("my-repo", baseline, deps);
     onTesterRunStart("my-repo", deps);
     assert.equal(registry.hasIdleReset("my-repo"), false);
-    vi.advanceTimersByTime(baseline.resetAfterIdleMinutes * 60_000);
+    await vi.advanceTimersByTimeAsync(baseline.resetAfterIdleMinutes * 60_000);
     expect(deps.getConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe("isBaselineBuildInFlight", () => {
+  it("reports whether the queue is running a build", () => {
+    const isBusy = vi.spyOn(queue, "isBusy").mockReturnValue(true);
+    assert.equal(isBaselineBuildInFlight(deps), true);
+    isBusy.mockReturnValue(false);
+    assert.equal(isBaselineBuildInFlight(deps), false);
+  });
+});
+
+describe("invalidateBaselinesFor", () => {
+  const MYSQL_RECREATED = {
+    name: "mysql",
+    container: "clack-svc-shared-mysql",
+    slotIsolation: "mysql",
+  } as const;
+  const OTHER: RepositoryConfig = { ...REPO, name: "other-repo" };
+
+  beforeEach(() => {
+    deps.getConfig.mockReturnValue(stub<Config>({ ...ENABLED, repositories: [REPO, OTHER] }));
+  });
+
+  it("marks every ready baseline failed and dirty, and queues its rebuild", async () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
+    registry.set("my-repo", READY);
+    registry.set("other-repo", READY);
+    invalidateBaselinesFor(MYSQL_RECREATED, deps);
+    for (const name of ["my-repo", "other-repo"]) {
+      assert.deepEqual(registry.get(name), {
+        status: "failed",
+        error: "Shared service mysql was recreated",
+      });
+      assert.equal(registry.isDirty(name), true);
+      expect(enqueue).toHaveBeenCalledWith(name, expect.any(Function));
+    }
+    await Promise.all(enqueue.mock.results.map((result) => result.value));
+    expect(deps.buildBaseline).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves building, failed and unbuilt baselines alone", () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
+    registry.set("my-repo", { status: "building" });
+    invalidateBaselinesFor(MYSQL_RECREATED, deps);
+    assert.deepEqual(registry.get("my-repo"), { status: "building" });
+    assert.equal(registry.get("other-repo"), undefined);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("queues no rebuild for a repo with active runs", () => {
+    const enqueue = vi.spyOn(queue, "enqueue");
+    registry.set("my-repo", READY);
+    deps.activeRunsForRepo.mockReturnValue(1);
+    invalidateBaselinesFor(MYSQL_RECREATED, deps);
+    assert.equal(registry.get("my-repo")?.status, "failed");
+    assert.equal(registry.isDirty("my-repo"), true);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("ignores a recreated service that holds no baseline data", () => {
+    registry.set("my-repo", READY);
+    invalidateBaselinesFor(
+      { name: "redis", container: "clack-svc-shared-redis-s1", slotIsolation: "redis" },
+      deps,
+    );
+    assert.deepEqual(registry.get("my-repo"), READY);
   });
 });

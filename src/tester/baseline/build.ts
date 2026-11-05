@@ -25,6 +25,8 @@ export interface BuildBaselineInput {
   repo: RepositoryConfig;
   baseline: TesterBaseline;
   targets: BaselineTargets;
+  /** Recorded on the `ready` state; see `baselineConfigFingerprint`. */
+  configFingerprint: string;
 }
 
 export interface BuildBaselineDeps {
@@ -73,7 +75,7 @@ export async function buildBaseline(
   input: BuildBaselineInput,
   deps: BuildBaselineDeps = defaultBuildBaselineDeps,
 ): Promise<BaselineState | null> {
-  const { repo, baseline, targets } = input;
+  const { repo, baseline, targets, configFingerprint } = input;
   const { registry } = deps;
   if (!registry.tryLock(repo.name)) return null;
   registry.set(repo.name, { status: "building" });
@@ -140,7 +142,12 @@ export async function buildBaseline(
     }
     await run("build", baseline.build, BUILD_TIMEOUT_SECONDS);
 
-    const state: BaselineState = { status: "ready", sha: workspace.sha, builtAt: deps.now() };
+    const state: BaselineState = {
+      status: "ready",
+      sha: workspace.sha,
+      builtAt: deps.now(),
+      configFingerprint,
+    };
     registry.set(repo.name, state);
     registry.clearDirty(repo.name);
     logger.info(`Tester baseline for ${repo.name} built at ${workspace.sha}`);

@@ -9,7 +9,12 @@ import {
 } from "./resolveMode.js";
 import type { DataMode } from "./types.js";
 
-const READY = { status: "ready", sha: "abc", builtAt: new Date(0) } as const;
+const READY = {
+  status: "ready",
+  sha: "abc",
+  builtAt: new Date(0),
+  configFingerprint: "fp",
+} as const;
 
 function makeInput(overrides: Partial<ResolveModeInput> = {}): ResolveModeInput {
   return {
