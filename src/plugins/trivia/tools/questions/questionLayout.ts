@@ -40,34 +40,8 @@ function isCardBlock(block: KnownBlock): block is CardBlock {
   return block.type === "card";
 }
 
-type RenderedQuestion = Pick<TriviaQuestion, "id" | "questionLayout" | "media">;
-
-/**
- * Points every image block that references a Slack file at the question's `media.url`, keeping
- * its `alt_text`, `title` and `block_id`. A Slack file uploaded without a channel doesn't render
- * for channel members, so a card stored with one shows its upstream image instead.
- */
-function withUpstreamImages(
-  question: RenderedQuestion,
-  blocks: readonly KnownBlock[],
-): readonly KnownBlock[] {
-  const url = question.media?.url;
-  if (url === undefined) return blocks;
-  return blocks.map((block) =>
-    block.type === "image" && "slack_file" in block
-      ? {
-          type: "image",
-          image_url: url,
-          alt_text: block.alt_text,
-          ...(block.title ? { title: block.title } : {}),
-          ...(block.block_id ? { block_id: block.block_id } : {}),
-        }
-      : block,
-  );
-}
-
 export function renderQuestionMessage(
-  question: RenderedQuestion,
+  question: Pick<TriviaQuestion, "id" | "questionLayout">,
   base: readonly KnownBlock[],
   extras: QuestionMessageExtras = {},
 ): KnownBlock[] {
@@ -76,11 +50,10 @@ export function renderQuestionMessage(
 
 /** Renders the question message and reports the layout it produced (`"card"` on every fallback). */
 export function layOutQuestionMessage(
-  question: RenderedQuestion,
-  storedBase: readonly KnownBlock[],
+  question: Pick<TriviaQuestion, "id" | "questionLayout">,
+  base: readonly KnownBlock[],
   extras: QuestionMessageExtras = {},
 ): { blocks: KnownBlock[]; layout: QuestionLayout } {
-  const base = withUpstreamImages(question, storedBase);
   const inside = extras.inside ?? [];
   const below = extras.below ?? [];
   const cardLayout = () => ({
