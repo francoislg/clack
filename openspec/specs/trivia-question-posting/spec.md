@@ -877,6 +877,45 @@ In all 6 visual paths, the duplicate-detection step SHALL call `find_previous_su
 - **WHEN** an image+choice or image+freeform question with a templated prompt ("Who is this?", "What animal is this?") is dedup-checked
 - **THEN** no statement-text dedup runs, because those prompts would always match and produce false positives
 
+### Requirement: image-medium questions carry a Claude-built image block
+
+For image-medium questions, the question-generation prompt SHALL build a Block Kit `image` block — `{ type: "image", image_url: <media.url>, alt_text: <media.altText> }` — directly into the `blocks` array it hands to `post_questions`, positioned immediately AFTER the question `card` block. The `image_url` SHALL be the upstream public URL stored on the record (`media.url`), which Slack fetches and renders directly.
+
+#### Scenario: Image+freeform block order
+
+- **GIVEN** an image+freeform question
+- **WHEN** it is posted
+- **THEN** the message also carries the `[Answer]` button (action_id `plugin:trivia:freeform-answer:<questionId>`) appended by the existing freeform flow
+- **AND** the per-question block order is `card` → `image` → … → `actions` (buttons)
+
+#### Scenario: Card keeps its category title and prompt body, without attribution
+
+- **WHEN** an image-medium question is posted
+- **THEN** the card's `title` is still the category line and the card's `body` still carries the question prompt
+- **AND** no attribution is shown at post time (it renders on reveal — see the visual-questions capability)
+
+#### Scenario: Claude-built image block is posted unchanged
+
+- **GIVEN** an image-medium question whose supplied `blocks` include an `image` block with `image_url` = `media.url`, placed after the card
+- **WHEN** `post_questions` processes the item
+- **THEN** the posted message contains exactly that one `image` block (untouched, in its supplied position), the message is posted exactly once, and `post_questions` adds no image block of its own
+
+#### Scenario: post_questions does not inject an image block
+
+- **WHEN** `post_questions` processes any item — image-medium or text-medium
+- **THEN** it posts exactly the supplied blocks (plus the appended answer buttons) and never injects an `image` block; an image-medium question whose blocks omit the image block is posted without one (no compensation)
+
+### Requirement: post_questions never re-hosts images
+
+`post_questions` SHALL be medium-agnostic: it posts whatever blocks it is given, appends the per-format answer buttons, and SHALL NOT inject, move, download, re-upload, or otherwise re-host any image, nor set `channel_id` on any file API. It SHALL NOT compensate for a missing image block.
+
+#### Scenario: Image URL is posted as supplied
+
+- **GIVEN** an image-medium item whose `image` block points at `media.url`
+- **WHEN** `post_questions` posts it
+- **THEN** the `image` block keeps its supplied position and `image_url`
+- **AND** no image is downloaded or re-uploaded, and no file API call sets `channel_id`
+
 ### Requirement: reveal renders attribution context block for image media
 
 When `process_reveal_answers` returns a reveal entry whose question has `media`, the rendered reveal Block Kit SHALL include exactly one extra `context` block above the closer, reading `"📷 Image: <attribution> · <license>"` when both `media.attribution` and `media.license` are present, `"📷 Image: <attribution>"` when only attribution is present, and omitted entirely when neither is present.
@@ -1130,31 +1169,3 @@ Before posting any item, `post_questions` SHALL count each item's message as it 
 - **GIVEN** an item whose posted message counts 12 blocks
 - **WHEN** `post_questions` is called with it
 - **THEN** the item is posted
-
-### Requirement: image-medium questions carry a Claude-built image block that post_questions hosts
-
-For image-medium questions, the question-generation prompt SHALL build a Block Kit `image` block — `{ type: "image", image_url: <media.url>, alt_text: <media.altText> }` — directly into the `blocks` array it hands to `post_questions`, positioned immediately AFTER the question `card` block. `post_questions` SHALL keep the block in its supplied position and SHALL only replace its image source with the Slack-hosted file (`trivia-visual-questions`).
-
-#### Scenario: Image+freeform block order
-
-- **GIVEN** an image+freeform question
-- **WHEN** it is posted
-- **THEN** the message also carries the `[Answer]` button (action_id `plugin:trivia:freeform-answer:<questionId>`) appended by the existing freeform flow
-- **AND** the per-question block order is `card` → `image` → … → `actions` (buttons)
-
-#### Scenario: Card keeps its category title and prompt body, without attribution
-
-- **WHEN** an image-medium question is posted
-- **THEN** the card's `title` is still the category line and the card's `body` still carries the question prompt
-- **AND** no attribution is shown at post time (it renders on reveal — see the visual-questions capability)
-
-#### Scenario: Claude-built image block keeps its position
-
-- **GIVEN** an image-medium question whose supplied `blocks` include an `image` block with `image_url` = `media.url`, placed after the card
-- **WHEN** `post_questions` processes the item
-- **THEN** the posted message contains exactly that one `image` block, in its supplied position with its `alt_text`, the message is posted exactly once, and `post_questions` adds no image block of its own
-
-#### Scenario: post_questions does not inject an image block
-
-- **WHEN** `post_questions` processes any item — image-medium or text-medium
-- **THEN** it posts the supplied blocks (plus the appended answer buttons) and never injects an `image` block; an image-medium question whose blocks omit the image block is posted without one (no compensation)

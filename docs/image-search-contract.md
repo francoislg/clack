@@ -112,10 +112,9 @@ On success, return a multimodal MCP tool result with **both** content blocks:
    }
    ```
 
-   `imageUrl` MUST always be populated — trivia saves it as the question's `media.url`, and
-   `post_questions` downloads it from there and uploads it to Slack (falling back to the `image`
-   block's `image_url` when it can't), so `imageUrl` must be a public URL that a plain anonymous
-   GET can fetch (the inline bytes are for Claude's inspection only). `format` is always `"data"`.
+   `imageUrl` MUST always be populated — trivia saves it as the question's `media.url` and puts it
+   straight into the posted message's Slack `image` block as `image_url` (the inline bytes are for
+   Claude's inspection only). `format` is always `"data"`.
 
 ### Source-namespaced `subjectId`
 
