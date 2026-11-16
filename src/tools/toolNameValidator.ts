@@ -37,10 +37,12 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "edit_canvas",
   "read_list",
   "get_list_item",
+  "read_list_item_comments",
   "add_list_items",
   "update_list_items",
   "delete_list_items",
   "create_list",
+  "comment_on_list_item",
   "view_slack_file",
   // Read-only query tools
   "find_recent_interactions",

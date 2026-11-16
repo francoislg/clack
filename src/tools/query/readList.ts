@@ -14,6 +14,7 @@ export const MAX_LIST_PAGE_SIZE = 100;
 
 interface RenderedItem {
   item_id: string;
+  parent_item_id?: string;
   fields: ListFieldPair[];
 }
 
@@ -27,7 +28,11 @@ function renderColumn(column: ListColumn) {
 }
 
 function renderItem(columns: ListColumn[], item: ListItem): RenderedItem {
-  return { item_id: item.id, fields: fromFields(columns, item.fields) };
+  return {
+    item_id: item.id,
+    ...(item.parentId !== undefined && { parent_item_id: item.parentId }),
+    fields: fromFields(columns, item.fields),
+  };
 }
 
 /** The leading items whose serialized sizes add up to at most `maxChars`. */
@@ -46,7 +51,7 @@ export function capItems<T>(items: T[], maxChars: number = MAX_LIST_RESULT_CHARS
 export function createReadListTool(ctx: QueryToolContext, api: ListApi = defaultListApi) {
   return tool(
     "read_list",
-    "Read a Slack List: its columns (name, type, select options) and one page of items, each cell keyed by column name. Pass the List id (F…) or its Slack URL. Use it whenever the user links or names a List, and before changing one. Refused when the requester cannot see the List.",
+    "Read a Slack List: its columns (name, type, select options) and one page of items, each cell keyed by column name. Pass the List id (F…) or its Slack URL. Use it whenever the user links or names a List, and before changing one. Sub-task rows carry parent_item_id. Refused when the requester cannot see the List.",
     {
       list: listRefField,
       limit: z

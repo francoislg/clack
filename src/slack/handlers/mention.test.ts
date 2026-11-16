@@ -4,6 +4,9 @@ import type { App } from "@slack/bolt";
 import type { AttentionLevel, SessionContext } from "../../sessions.js";
 import { registerMentionHandler, type MentionDeps } from "./mention.js";
 import { createSlackClientMock } from "../testSlackClient.js";
+import { getChannelInfo } from "../channelCache.js";
+
+vi.mock("../channelCache.js", () => ({ getChannelInfo: vi.fn() }));
 
 // ============================================================================
 // Helpers
@@ -356,6 +359,45 @@ describe("registerMentionHandler", () => {
     });
 
     assert.equal(mockProcessMessage.mock.calls.length, 0);
+  });
+});
+
+describe("registerMentionHandler — file conversations", () => {
+  it("ignores a mention in a file conversation", async () => {
+    vi.mocked(getChannelInfo).mockClear();
+    vi.mocked(getChannelInfo).mockResolvedValue({ id: "C001", name: "list-item", isFile: true });
+    const client = makeClient("B001");
+
+    await capturedHandler({
+      event: {
+        user: "U001",
+        channel: "C001",
+        text: "<@B001>",
+        ts: "1700000000.000001",
+      },
+      client,
+    });
+
+    assert.deepEqual(vi.mocked(getChannelInfo).mock.calls[0], [client, "C001"]);
+    assert.equal(mockProcessMessage.mock.calls.length, 0);
+    assert.equal(vi.mocked(client.chat.postMessage).mock.calls.length, 0);
+  });
+
+  it("processes a mention in a regular channel", async () => {
+    vi.mocked(getChannelInfo).mockResolvedValue({ id: "C001", name: "general" });
+    const client = makeClient("B001");
+
+    await capturedHandler({
+      event: {
+        user: "U001",
+        channel: "C001",
+        text: "<@B001> hello",
+        ts: "1700000000.000001",
+      },
+      client,
+    });
+
+    assert.equal(mockProcessMessage.mock.calls.length, 1);
   });
 });
 

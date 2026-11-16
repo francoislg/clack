@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { RichTextBlock } from "@slack/types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fromFields,
   isWritableColumnType,
@@ -7,8 +8,23 @@ import {
   WRITABLE_COLUMN_TYPES,
 } from "./listCells.js";
 import type { ListColumn, ListFieldValue } from "./listTypes.js";
-import { toRichText } from "./richText.js";
+import { mrkdwnToRichText, richTextToMrkdwn, toRichText } from "./richText.js";
 import { realShapeListInfo, realShapeParsedItems } from "./testListApi.js";
+
+vi.mock("./richText.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./richText.js")>();
+  return {
+    ...actual,
+    mrkdwnToRichText: vi.fn<typeof actual.mrkdwnToRichText>(),
+    richTextToMrkdwn: vi.fn<typeof actual.richTextToMrkdwn>(),
+  };
+});
+
+beforeEach(async () => {
+  const actual = await vi.importActual<typeof import("./richText.js")>("./richText.js");
+  vi.mocked(mrkdwnToRichText).mockReset().mockImplementation(actual.mrkdwnToRichText);
+  vi.mocked(richTextToMrkdwn).mockReset().mockImplementation(actual.richTextToMrkdwn);
+});
 
 function column(overrides: Partial<ListColumn> & Pick<ListColumn, "name" | "type">): ListColumn {
   return {
@@ -300,6 +316,17 @@ describe("toCells", () => {
     });
   });
 
+  it("writes a text value as the rich_text block mrkdwnToRichText returns", () => {
+    const block: RichTextBlock = { type: "rich_text", elements: [] };
+    vi.mocked(mrkdwnToRichText).mockReturnValue(block);
+
+    expect(write("text", "*bold* <https://x.co|x>")).toEqual({
+      ok: true,
+      cells: [{ column_id: "C1", rich_text: [block] }],
+    });
+    expect(mrkdwnToRichText).toHaveBeenCalledWith("*bold* <https://x.co|x>");
+  });
+
   it("returns every problem together", () => {
     const schema = [
       column({ name: "Title", type: "text", id: "C1" }),
@@ -375,6 +402,26 @@ describe("fromFields", () => {
     expect(fromFields(schema, [{ columnId: "C1", text: "rendered", ...typed }])).toEqual([
       { column: "Field", value: expected },
     ]);
+  });
+
+  it("renders a text field with rich text as richTextToMrkdwn's output", () => {
+    const block: RichTextBlock = { type: "rich_text", elements: [] };
+    vi.mocked(richTextToMrkdwn).mockReturnValue("<https://x.co|x>");
+    const schema = [column({ name: "Field", type: "text", id: "C1" })];
+
+    expect(fromFields(schema, [{ columnId: "C1", text: "x", richText: block }])).toEqual([
+      { column: "Field", value: "<https://x.co|x>" },
+    ]);
+    expect(richTextToMrkdwn).toHaveBeenCalledWith(block);
+  });
+
+  it("renders a text field without rich text as its plain text", () => {
+    const schema = [column({ name: "Field", type: "text", id: "C1" })];
+
+    expect(fromFields(schema, [{ columnId: "C1", text: "plain" }])).toEqual([
+      { column: "Field", value: "plain" },
+    ]);
+    expect(richTextToMrkdwn).not.toHaveBeenCalled();
   });
 
   it("falls back to text for an unmodelled type", () => {

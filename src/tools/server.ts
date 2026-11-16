@@ -88,6 +88,8 @@ import { createAddListItemsTool } from "./actions/addListItems.js";
 import { createUpdateListItemsTool } from "./actions/updateListItems.js";
 import { createDeleteListItemsTool } from "./actions/deleteListItems.js";
 import { createCreateListTool } from "./actions/createList.js";
+import { createReadListItemCommentsTool } from "./query/readListItemComments.js";
+import { createCommentOnListItemTool } from "./actions/commentOnListItem.js";
 import { createRemoveReactionTool } from "./query/removeReaction.js";
 import { createGetSessionTraceTool } from "./query/getSessionTrace.js";
 import { createAttachIntegrationTool } from "./query/attachIntegration.js";
@@ -689,11 +691,13 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     if (lists && lists.mode !== "off") {
       tools.push(createReadListTool(ctx));
       tools.push(createGetListItemTool(ctx));
+      tools.push(createReadListItemCommentsTool(ctx));
       if (lists.mode === "write" && meetsMinimumRole(ctx.role, slackFileWriteRole(lists))) {
         tools.push(createAddListItemsTool(ctx));
         tools.push(createUpdateListItemsTool(ctx));
         tools.push(createDeleteListItemsTool(ctx, intentStore));
         tools.push(createCreateListTool(ctx));
+        tools.push(createCommentOnListItemTool(ctx));
       }
     }
   }

@@ -108,6 +108,7 @@ describe("add_list_items", () => {
           { column_id: "Col1", rich_text: [toRichText("Buy milk")] },
           { column_id: "Col2", select: ["done"] },
         ],
+        undefined,
       ],
       [
         client,
@@ -117,12 +118,123 @@ describe("add_list_items", () => {
           { column_id: "Col3", user: ["U2"] },
           { column_id: "Col4", date: ["2026-01-15"] },
         ],
+        undefined,
       ],
     ]);
     expect(parseToolResult(result)).toEqual({
       list_id: LIST_ID,
       created_item_ids: ["Rec1", "Rec2"],
     });
+  });
+
+  it("creates an item with parent_item_id as a sub-task of that item", async () => {
+    api.createItem.mockResolvedValueOnce("Rec9");
+
+    const result = await createAddListItemsTool(ctx, api).handler(
+      { list: LIST_ID, items: [{ ...titled("Sub"), parent_item_id: "Rec1" }] },
+      extra,
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(api.createItem).toHaveBeenCalledWith(
+      client,
+      LIST_ID,
+      [{ column_id: "Col1", rich_text: [toRichText("Sub")] }],
+      "Rec1",
+    );
+    expect(parseToolResult(result)).toEqual({ list_id: LIST_ID, created_item_ids: ["Rec9"] });
+  });
+
+  it("creates an item with a blank parent_item_id as a top-level item", async () => {
+    api.createItem.mockResolvedValueOnce("Rec9");
+
+    const result = await createAddListItemsTool(ctx, api).handler(
+      { list: LIST_ID, items: [{ ...titled("Top"), parent_item_id: "   " }] },
+      extra,
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(api.createItem).toHaveBeenCalledWith(
+      client,
+      LIST_ID,
+      [{ column_id: "Col1", rich_text: [toRichText("Top")] }],
+      undefined,
+    );
+    expect(parseToolResult(result)).toEqual({ list_id: LIST_ID, created_item_ids: ["Rec9"] });
+  });
+
+  it("creates a top-level item and a sub-task in order", async () => {
+    api.createItem.mockResolvedValueOnce("Rec1").mockResolvedValueOnce("Rec2");
+
+    const result = await createAddListItemsTool(ctx, api).handler(
+      {
+        list: LIST_ID,
+        items: [titled("Parent"), { ...titled("Child"), parent_item_id: "Rec0" }],
+      },
+      extra,
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(api.createItem.mock.calls).toEqual([
+      [client, LIST_ID, [{ column_id: "Col1", rich_text: [toRichText("Parent")] }], undefined],
+      [client, LIST_ID, [{ column_id: "Col1", rich_text: [toRichText("Child")] }], "Rec0"],
+    ]);
+    expect(parseToolResult(result)).toEqual({
+      list_id: LIST_ID,
+      created_item_ids: ["Rec1", "Rec2"],
+    });
+  });
+
+  it("passes a sub-task's cells beyond the title", async () => {
+    api.createItem.mockResolvedValueOnce("Rec5");
+
+    await createAddListItemsTool(ctx, api).handler(
+      {
+        list: LIST_ID,
+        items: [
+          {
+            fields: [
+              { column: "Title", value: "Sub" },
+              { column: "Status", value: "Done" },
+              { column: "Owner", value: "U2" },
+            ],
+            parent_item_id: "Rec1",
+          },
+        ],
+      },
+      extra,
+    );
+
+    expect(api.createItem).toHaveBeenCalledWith(
+      client,
+      LIST_ID,
+      [
+        { column_id: "Col1", rich_text: [toRichText("Sub")] },
+        { column_id: "Col2", select: ["done"] },
+        { column_id: "Col3", user: ["U2"] },
+      ],
+      "Rec1",
+    );
+  });
+
+  it("stops when Slack refuses a sub-task and names the failed item", async () => {
+    api.createItem
+      .mockResolvedValueOnce("Rec1")
+      .mockRejectedValueOnce(slackError("invalid_parent"));
+
+    const result = await createAddListItemsTool(ctx, api).handler(
+      {
+        list: LIST_ID,
+        items: [titled("A"), { ...titled("B"), parent_item_id: "Rec0" }, titled("C")],
+      },
+      extra,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(api.createItem).toHaveBeenCalledTimes(2);
+    expect(parseToolResult(result).error).toBe(
+      "Slack rejected add item: invalid_parent. Item 2 of 3 failed; created before it: Rec1. The remaining items were not attempted.",
+    );
   });
 
   it("refuses more than the per-call maximum before any Slack call", async () => {

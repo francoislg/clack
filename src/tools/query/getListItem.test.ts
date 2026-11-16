@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createGetListItemTool, NO_ITEM_ID_MESSAGE } from "./getListItem.js";
+import { createGetListItemTool } from "./getListItem.js";
+import { NO_ITEM_ID_MESSAGE } from "../listTools.js";
 import { parseToolResult } from "../testHelpers.js";
 import type { QueryToolContext } from "../types.js";
 import type { ListInfo } from "../../slack/lists.js";
-import type { ListItem } from "../../slack/listTypes.js";
+import type { ListItemDetail } from "../../slack/listTypes.js";
 import { checkFileAccess, FILE_ACCESS_DENIED_MESSAGE } from "../../slack/requesterAccess.js";
 import { slackError } from "../../slack/testCanvasApi.js";
 import { createListApiMock, type MockListApi } from "../../slack/testListApi.js";
@@ -60,12 +61,13 @@ const INFO: ListInfo = {
   ],
 };
 
-const ITEM: ListItem = {
+const ITEM: ListItemDetail = {
   id: "Rec1",
   fields: [
     { columnId: "Col1", text: "Write docs" },
     { columnId: "Col2", select: ["opt_done"] },
   ],
+  subtasks: [],
 };
 
 describe("get_list_item", () => {
@@ -104,7 +106,58 @@ describe("get_list_item", () => {
         { column: "Name", value: "Write docs" },
         { column: "Status", value: "Done" },
       ],
+      subtasks: [],
     });
+  });
+
+  it("returns the item's sub-tasks, each cell keyed by column name", async () => {
+    api.getItem.mockResolvedValue({
+      ...ITEM,
+      subtasks: [
+        {
+          id: "Rec2",
+          parentId: "Rec1",
+          fields: [
+            { columnId: "Col1", text: "Proofread" },
+            { columnId: "Col2", select: ["opt_done"] },
+          ],
+        },
+      ],
+    });
+
+    const parsed = parseToolResult(
+      await createGetListItemTool(ctx, api).handler({ list: LIST_ID, item_id: "Rec1" }, extra),
+    );
+
+    expect(parsed).not.toHaveProperty("parent_item_id");
+    expect(parsed.subtasks).toEqual([
+      {
+        item_id: "Rec2",
+        fields: [
+          { column: "Name", value: "Proofread" },
+          { column: "Status", value: "Done" },
+        ],
+      },
+    ]);
+  });
+
+  it("returns a sub-task's parent_item_id", async () => {
+    api.getItem.mockResolvedValue({ ...ITEM, id: "Rec2", parentId: "Rec1" });
+
+    const parsed = parseToolResult(
+      await createGetListItemTool(ctx, api).handler({ list: LIST_ID, item_id: "Rec2" }, extra),
+    );
+
+    expect(parsed.parent_item_id).toBe("Rec1");
+    expect(parsed.subtasks).toEqual([]);
+  });
+
+  it("returns an empty subtasks array for an item without sub-tasks", async () => {
+    const parsed = parseToolResult(
+      await createGetListItemTool(ctx, api).handler({ list: LIST_ID, item_id: "Rec1" }, extra),
+    );
+
+    expect(parsed.subtasks).toEqual([]);
   });
 
   it("takes the item id from the URL's record_id when item_id is absent", async () => {

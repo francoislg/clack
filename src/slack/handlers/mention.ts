@@ -2,6 +2,7 @@ import type { App } from "@slack/bolt";
 import { getConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import { t } from "../../i18n/t.js";
+import { getChannelInfo } from "../channelCache.js";
 import { resolveChannelLabel, resolveUserLabel, slackLink } from "../logContext.js";
 import { extractAttachments } from "../fileExtractor.js";
 import { isImageFile } from "../slackRefs.js";
@@ -42,6 +43,11 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
 
     // Skip if no user (shouldn't happen for app_mention)
     if (!event.user) {
+      return;
+    }
+
+    if ((await getChannelInfo(client, event.channel))?.isFile === true) {
+      logger.debug(`Ignoring app mention in file conversation ${event.channel}`);
       return;
     }
 

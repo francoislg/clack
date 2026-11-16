@@ -1,3 +1,4 @@
+import type { RichTextBlock } from "@slack/types";
 import type {
   SlackListsItemsCreateArguments,
   SlackListsItemsUpdateArguments,
@@ -36,11 +37,22 @@ export interface ListField {
   email?: string[];
   phone?: string[];
   checkbox?: boolean;
+  /** The cell's first rich_text block, for text columns. */
+  richText?: RichTextBlock;
 }
 
 export interface ListItem {
   id: string;
   fields: ListField[];
+  /** The parent item's id when the item is a sub-task. */
+  parentId?: string;
+  /** Slack's `date_created`, in epoch seconds. */
+  dateCreated?: number;
+}
+
+/** An item as `items.info` returns it, with its sub-tasks. */
+export interface ListItemDetail extends ListItem {
+  subtasks: ListItem[];
 }
 
 /** A value Claude sends for, or reads from, one cell. */

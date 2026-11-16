@@ -15,6 +15,7 @@ import {
   getWorktreeSessionsDir,
   getClaudeConfigDir,
   loadConfig,
+  loadSlackAuth,
   getConfig,
   getTaskCardMaxDetails,
   getCronMaxRunHistory,
@@ -185,6 +186,84 @@ describe("path helpers", () => {
 
   it("getClaudeConfigDir falls back to ~/.claude when CLAUDE_CONFIG_DIR is unset", () => {
     assert.equal(getClaudeConfigDir({}, "/home/u"), "/home/u/.claude");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// loadSlackAuth
+// ---------------------------------------------------------------------------
+
+describe("loadSlackAuth", () => {
+  beforeEach(() => {
+    if (existsSync(tmpBase)) {
+      rmSync(tmpBase, { recursive: true });
+    }
+    mkdirSync(tmpAuthDir, { recursive: true });
+  });
+
+  it("loads a valid slack.json, allowing unknown keys", () => {
+    writeFileSync(
+      slackAuthPath,
+      JSON.stringify({
+        botToken: "xoxb-111-222-abc",
+        appToken: "xapp-1-A111-222-xyz",
+        signingSecret: "s3cr3t",
+        extra: "ignored",
+      }),
+    );
+
+    assert.deepEqual(loadSlackAuth(), {
+      botToken: "xoxb-111-222-abc",
+      appToken: "xapp-1-A111-222-xyz",
+      signingSecret: "s3cr3t",
+    });
+  });
+
+  it("throws naming botToken when it has the wrong prefix", () => {
+    writeFileSync(
+      slackAuthPath,
+      JSON.stringify({
+        botToken: "xapp-wrong",
+        appToken: "xapp-1-A111-222-xyz",
+        signingSecret: "s3cr3t",
+      }),
+    );
+
+    assert.throws(
+      () => loadSlackAuth(),
+      /'slack\.json\.botToken' must be a valid bot token \(starts with xoxb-\)/,
+    );
+  });
+
+  it("throws when signingSecret is missing", () => {
+    writeFileSync(
+      slackAuthPath,
+      JSON.stringify({ botToken: "xoxb-111-222-abc", appToken: "xapp-1-A111-222-xyz" }),
+    );
+
+    assert.throws(() => loadSlackAuth(), /'slack\.json\.signingSecret' is required/);
+  });
+
+  it("throws naming appToken when it has the wrong prefix", () => {
+    writeFileSync(
+      slackAuthPath,
+      JSON.stringify({
+        botToken: "xoxb-111-222-abc",
+        appToken: "xoxb-wrong",
+        signingSecret: "s3cr3t",
+      }),
+    );
+
+    assert.throws(
+      () => loadSlackAuth(),
+      /'slack\.json\.appToken' must be a valid app token \(starts with xapp-\)/,
+    );
+  });
+
+  it("throws when slack.json holds a non-object JSON value", () => {
+    writeFileSync(slackAuthPath, JSON.stringify([]));
+
+    assert.throws(() => loadSlackAuth(), /Slack auth file is invalid/);
   });
 });
 

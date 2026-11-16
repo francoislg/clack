@@ -6,6 +6,8 @@ import { type Lang } from "./i18n/languages.js";
 import { validateConfig } from "./configZod.js";
 import { getAuthDirSync } from "./secureDir.js";
 import { registerSecret } from "./secretRedaction.js";
+import { zodErrorToResult } from "./plugins-sdk/zodResult.js";
+import { z } from "zod";
 import type {
   SlackAccessMode,
   SlackFileFeatureConfig,
@@ -555,6 +557,20 @@ export interface Config {
   language?: Lang;
 }
 
+const BOT_TOKEN_MESSAGE = "must be a valid bot token (starts with xoxb-)";
+const APP_TOKEN_MESSAGE = "must be a valid app token (starts with xapp-)";
+const SIGNING_SECRET_MESSAGE = "is required";
+
+/** Shape of `<CLACK_SECURE_DIR>/auth/slack.json`. Unknown keys are allowed. */
+const slackAuthSchema = z.object(
+  {
+    botToken: z.string({ error: BOT_TOKEN_MESSAGE }).startsWith("xoxb-", BOT_TOKEN_MESSAGE),
+    appToken: z.string({ error: APP_TOKEN_MESSAGE }).startsWith("xapp-", APP_TOKEN_MESSAGE),
+    signingSecret: z.string({ error: SIGNING_SECRET_MESSAGE }).min(1, SIGNING_SECRET_MESSAGE),
+  },
+  { error: "must be an object" },
+);
+
 export function loadSlackAuth(): SlackAuthConfig {
   const authDir = getAuthDirSync();
   const authPath = join(authDir, "slack.json");
@@ -575,21 +591,13 @@ export function loadSlackAuth(): SlackAuthConfig {
     throw new Error(`Slack auth file is not valid JSON: ${authPath}`);
   }
 
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Slack auth file must be an object");
+  const result = slackAuthSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error(
+      `Slack auth file is invalid (${authPath}): ${zodErrorToResult(result.error, "slack.json").error}`,
+    );
   }
-
-  const auth = parsed as Record<string, unknown>;
-
-  if (typeof auth.botToken !== "string" || !auth.botToken.startsWith("xoxb-")) {
-    throw new Error("Slack auth 'botToken' must be a valid bot token (starts with xoxb-)");
-  }
-  if (typeof auth.appToken !== "string" || !auth.appToken.startsWith("xapp-")) {
-    throw new Error("Slack auth 'appToken' must be a valid app token (starts with xapp-)");
-  }
-  if (typeof auth.signingSecret !== "string" || auth.signingSecret.length === 0) {
-    throw new Error("Slack auth 'signingSecret' is required");
-  }
+  const auth = result.data;
 
   registerSecret(auth.botToken);
   registerSecret(auth.appToken);
@@ -599,7 +607,7 @@ export function loadSlackAuth(): SlackAuthConfig {
     botToken: auth.botToken,
     appToken: auth.appToken,
     signingSecret: auth.signingSecret,
-  } as SlackAuthConfig;
+  };
 }
 
 // JSON value tree for validator inputs — a real type rather than `unknown`.

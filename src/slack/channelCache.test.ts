@@ -122,6 +122,21 @@ describe("channelCache", () => {
     const info = await getChannelInfo(client, "C444");
     assert.deepEqual(info, { id: "C444", name: "general" });
   });
+
+  it("captures is_file=true as isFile", async () => {
+    // `is_file` is absent from the web-api channel type, so the channel is built outside the literal.
+    const channel = { name: "list-item-comments", is_file: true };
+    const client = makeClient({ ok: true, channel });
+    const info = await getChannelInfo(client, "C555");
+    assert.deepEqual(info, { id: "C555", name: "list-item-comments", isFile: true });
+  });
+
+  it("omits isFile when is_file is absent", async () => {
+    const client = makeClient();
+    const info = await getChannelInfo(client, "C666");
+    assert.deepEqual(info, { id: "C666", name: "general" });
+    assert.equal(info !== undefined && "isFile" in info, false);
+  });
 });
 
 describe("conversationKind", () => {

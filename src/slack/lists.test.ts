@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import type { RichTextBlock } from "@slack/types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createItem,
   createList,
@@ -13,6 +14,7 @@ import {
   updateCells,
 } from "./lists.js";
 import { isDirectConversation } from "./fileRef.js";
+import { parseRichTextBlock } from "./richText.js";
 import { slackError } from "./testCanvasApi.js";
 import {
   REAL_SHAPE_LIST_ID,
@@ -22,6 +24,19 @@ import {
   realShapeParsedItems,
 } from "./testListApi.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
+
+vi.mock("./richText.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./richText.js")>();
+  return {
+    ...actual,
+    parseRichTextBlock: vi.fn<typeof actual.parseRichTextBlock>(),
+  };
+});
+
+beforeEach(async () => {
+  const actual = await vi.importActual<typeof import("./richText.js")>("./richText.js");
+  vi.mocked(parseRichTextBlock).mockReset().mockImplementation(actual.parseRichTextBlock);
+});
 
 const LIST_ID = "F0LIST123";
 
@@ -280,6 +295,79 @@ describe("list API calls", () => {
 
       expect(page.items).toEqual([{ id: "Rec1", fields: [{ columnId: "Col1", text: "x" }] }]);
     });
+
+    it("sets richText to the block parseRichTextBlock returns for the cell's first rich_text", async () => {
+      const raw = { type: "rich_text", elements: [] };
+      const second = { type: "rich_text", elements: [] };
+      const parsed: RichTextBlock = { type: "rich_text", elements: [] };
+      vi.mocked(parseRichTextBlock).mockReturnValue(parsed);
+      client.slackLists.items.list.mockResolvedValue({
+        ok: true,
+        items: [
+          { id: "Rec1", fields: [{ column_id: "Col1", text: "docs", rich_text: [raw, second] }] },
+        ],
+      });
+
+      const page = await listItems(client, LIST_ID, { limit: 50 });
+
+      expect(parseRichTextBlock).toHaveBeenCalledWith(raw);
+      expect(page.items[0]?.fields[0]).toEqual({
+        columnId: "Col1",
+        text: "docs",
+        richText: parsed,
+      });
+      expect(page.items[0]?.fields[0]?.richText).toBe(parsed);
+    });
+
+    it("leaves richText off a cell whose rich_text parseRichTextBlock rejects", async () => {
+      vi.mocked(parseRichTextBlock).mockReturnValue(undefined);
+      client.slackLists.items.list.mockResolvedValue({
+        ok: true,
+        items: [
+          {
+            id: "Rec1",
+            fields: [{ column_id: "Col2", text: "bad", rich_text: [{ type: "nope" }] }],
+          },
+        ],
+      });
+
+      const page = await listItems(client, LIST_ID, { limit: 50 });
+
+      expect(page.items[0]?.fields[0]).toEqual({ columnId: "Col2", text: "bad" });
+      expect(page.items[0]?.fields[0]).not.toHaveProperty("richText");
+    });
+
+    it("sets parentId only on a sub-task", async () => {
+      // The SDK's response type does not declare `parent_record_id`.
+      const response = {
+        ok: true,
+        items: [
+          { id: "Rec1", fields: [] },
+          { id: "Rec2", parent_record_id: "Rec1", fields: [] },
+        ],
+      };
+      client.slackLists.items.list.mockResolvedValue(response);
+
+      const page = await listItems(client, LIST_ID, { limit: 50 });
+
+      expect(page.items).toEqual([
+        { id: "Rec1", fields: [] },
+        { id: "Rec2", parentId: "Rec1", fields: [] },
+      ]);
+      expect(Object.keys(page.items[0])).toEqual(["id", "fields"]);
+    });
+
+    it("parses date_created into dateCreated", async () => {
+      const response = {
+        ok: true,
+        items: [{ id: "Rec1", date_created: 1_763_300_000, fields: [] }],
+      };
+      client.slackLists.items.list.mockResolvedValue(response);
+
+      const page = await listItems(client, LIST_ID, { limit: 50 });
+
+      expect(page.items).toEqual([{ id: "Rec1", dateCreated: 1_763_300_000, fields: [] }]);
+    });
   });
 
   describe("getItem", () => {
@@ -292,8 +380,28 @@ describe("list API calls", () => {
       await expect(getItem(client, LIST_ID, "Rec1")).resolves.toEqual({
         id: "Rec1",
         fields: [{ columnId: "Col1", text: "Ship it" }],
+        subtasks: [],
       });
       expect(client.slackLists.items.info).toHaveBeenCalledWith({ list_id: LIST_ID, id: "Rec1" });
+    });
+
+    it("parses the subtasks and drops an unparseable one", async () => {
+      // The SDK's response type does not declare `subtasks`.
+      const response = {
+        ok: true,
+        record: { id: "Rec1", fields: [] },
+        subtasks: [
+          { id: "Rec2", parent_record_id: "Rec1", fields: [{ column_id: "Col1", text: "Sub" }] },
+          { fields: [] },
+        ],
+      };
+      client.slackLists.items.info.mockResolvedValue(response);
+
+      await expect(getItem(client, LIST_ID, "Rec1")).resolves.toEqual({
+        id: "Rec1",
+        fields: [],
+        subtasks: [{ id: "Rec2", parentId: "Rec1", fields: [{ columnId: "Col1", text: "Sub" }] }],
+      });
     });
 
     it("throws when the response has no record", async () => {
@@ -317,6 +425,18 @@ describe("list API calls", () => {
       expect(client.slackLists.items.create).toHaveBeenCalledWith({
         list_id: LIST_ID,
         initial_fields: cells,
+      });
+    });
+
+    it("sends parent_item_id when given a parent", async () => {
+      client.slackLists.items.create.mockResolvedValue({ ok: true, item: { id: "Rec9" } });
+      const cells = [{ column_id: "Col2", select: ["todo"] }];
+
+      await expect(createItem(client, LIST_ID, cells, "Rec1")).resolves.toBe("Rec9");
+      expect(client.slackLists.items.create).toHaveBeenCalledWith({
+        list_id: LIST_ID,
+        initial_fields: cells,
+        parent_item_id: "Rec1",
       });
     });
 

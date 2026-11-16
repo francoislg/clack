@@ -93,17 +93,19 @@ export const CORE_TOOL_GROUPS: readonly CoreToolGroup[] = [
   {
     key: "slack-files",
     description:
-      "Slack canvases and Lists (read, create, edit, add, update or remove List items): read_canvas, create_canvas, edit_canvas, read_list, get_list_item, add_list_items, update_list_items, delete_list_items, create_list.",
+      "Slack canvases and Lists (read, create, edit, add, update or remove List items and sub-tasks, read and post item comments): read_canvas, create_canvas, edit_canvas, read_list, get_list_item, read_list_item_comments, add_list_items, update_list_items, delete_list_items, create_list, comment_on_list_item.",
     tools: [
       "read_canvas",
       "create_canvas",
       "edit_canvas",
       "read_list",
       "get_list_item",
+      "read_list_item_comments",
       "add_list_items",
       "update_list_items",
       "delete_list_items",
       "create_list",
+      "comment_on_list_item",
     ],
   },
   {

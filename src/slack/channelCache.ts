@@ -1,4 +1,5 @@
 import type { App } from "@slack/bolt";
+import { z } from "zod";
 import { isChannellessChannelId } from "../channelless.js";
 import { logger } from "../logger.js";
 
@@ -8,11 +9,16 @@ export interface ChannelInfo {
   isDm?: boolean;
   /** True for a group DM (`is_mpim`). */
   isGroupDm?: boolean;
+  /** True for a conversation that belongs to a file, such as a Slack List's item-comment conversation (`is_file`). */
+  isFile?: boolean;
   /** True if the channel is private. Undefined for DMs. */
   isPrivate?: boolean;
   /** The channel's Slack purpose text. Omitted when absent or empty. */
   purpose?: string;
 }
+
+/** `conversations.info` returns `is_file`, which the web-api channel type does not declare. */
+const fileConversationZod = z.object({ is_file: z.boolean().optional().catch(undefined) });
 
 const channelCache = new Map<string, ChannelInfo>();
 
@@ -60,6 +66,9 @@ export async function getChannelInfo(
     }
     if (result.channel.is_mpim === true) {
       channelInfo.isGroupDm = true;
+    }
+    if (fileConversationZod.safeParse(result.channel).data?.is_file === true) {
+      channelInfo.isFile = true;
     }
     const purpose = result.channel.purpose?.value;
     if (purpose) {

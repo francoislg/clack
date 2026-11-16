@@ -8,9 +8,10 @@ import type {
   ListColumnChoice,
   ListField,
   ListItem,
+  ListItemDetail,
 } from "./listTypes.js";
 import { isDirectConversation } from "./fileRef.js";
-import { toRichText } from "./richText.js";
+import { parseRichTextBlock, toRichText } from "./richText.js";
 import { createSlackErrorMessage, type SlackErrorFormatter } from "./slackErrorMessage.js";
 
 /**
@@ -71,17 +72,23 @@ const fieldSchema = z.object({
   number: optionalNumbers,
   rating: optionalNumbers,
   checkbox: z.boolean().optional().catch(undefined),
+  rich_text: z.array(z.unknown()).optional().catch(undefined),
 });
 
 const itemSchema = z.object({
   id: z.string(),
   fields: z.array(z.unknown()).optional().catch(undefined),
+  parent_record_id: optionalString,
+  date_created: z.number().optional().catch(undefined),
 });
 
 const itemsResponseSchema = z.object({
   items: z.array(z.unknown()).optional().catch(undefined),
 });
-const recordResponseSchema = z.object({ record: z.unknown() });
+const recordResponseSchema = z.object({
+  record: z.unknown(),
+  subtasks: z.array(z.unknown()).optional().catch(undefined),
+});
 const createdItemResponseSchema = z.object({ item: z.object({ id: z.string() }) });
 const createdListResponseSchema = z.object({
   list_id: optionalString,
@@ -123,6 +130,8 @@ function parseField(raw: unknown): ListField | undefined {
   if (values.email !== undefined) field.email = values.email;
   if (values.phone !== undefined) field.phone = values.phone;
   if (values.checkbox !== undefined) field.checkbox = values.checkbox;
+  const richText = values.rich_text ? parseRichTextBlock(values.rich_text[0]) : undefined;
+  if (richText) field.richText = richText;
   return field;
 }
 
@@ -134,7 +143,10 @@ function parseItem(raw: unknown): ListItem | undefined {
     const field = parseField(rawField);
     if (field !== undefined) fields.push(field);
   }
-  return { id: parsed.data.id, fields };
+  const item: ListItem = { id: parsed.data.id, fields };
+  if (parsed.data.parent_record_id !== undefined) item.parentId = parsed.data.parent_record_id;
+  if (parsed.data.date_created !== undefined) item.dateCreated = parsed.data.date_created;
+  return item;
 }
 
 export interface ListInfo {
@@ -197,22 +209,31 @@ export async function getItem(
   client: SlackClient,
   listId: string,
   itemId: string,
-): Promise<ListItem> {
+): Promise<ListItemDetail> {
   const response = await client.slackLists.items.info({ list_id: listId, id: itemId });
   const parsed = recordResponseSchema.safeParse(response);
   const item = parsed.success ? parseItem(parsed.data.record) : undefined;
-  if (item === undefined) throw new Error("slackLists.items.info returned no item");
-  return item;
+  if (item === undefined || !parsed.success) {
+    throw new Error("slackLists.items.info returned no item");
+  }
+  const subtasks: ListItem[] = [];
+  for (const rawSubtask of parsed.data.subtasks ?? []) {
+    const subtask = parseItem(rawSubtask);
+    if (subtask !== undefined) subtasks.push(subtask);
+  }
+  return { ...item, subtasks };
 }
 
 export async function createItem(
   client: SlackClient,
   listId: string,
   cells: ListCell[],
+  parentId?: string,
 ): Promise<string> {
   const response = await client.slackLists.items.create({
     list_id: listId,
     initial_fields: cells,
+    ...(parentId === undefined ? {} : { parent_item_id: parentId }),
   });
   const parsed = createdItemResponseSchema.safeParse(response);
   if (!parsed.success) throw new Error("slackLists.items.create returned no item id");

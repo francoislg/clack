@@ -866,7 +866,7 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
     lists: {
       type: "object",
       description:
-        "Slack Lists. mode 'read' adds the lists:read bot scope and the read_list / get_list_item tools; 'write' also adds lists:write and the add_list_items / update_list_items / delete_list_items / create_list tools for roles at or above writeRole. Changing the mode requires re-uploading the manifest AND reinstalling the app to the workspace.",
+        "Slack Lists. mode 'read' adds the lists:read bot scope and the read_list / get_list_item / read_list_item_comments tools; 'write' also adds lists:write and the add_list_items / update_list_items / delete_list_items / create_list / comment_on_list_item tools for roles at or above writeRole. Changing the mode requires re-uploading the manifest AND reinstalling the app to the workspace.",
       required: false,
       fields: {
         mode: {

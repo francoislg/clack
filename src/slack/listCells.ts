@@ -6,7 +6,13 @@ import type {
   ListFieldPair,
   ListFieldValue,
 } from "./listTypes.js";
-import { toRichText } from "./richText.js";
+import {
+  CHANNEL_ID_SOURCE,
+  CHANNEL_MENTION_SOURCE,
+  USER_ID_SOURCE,
+  USER_MENTION_SOURCE,
+} from "./mrkdwnPatterns.js";
+import { mrkdwnToRichText, richTextToMrkdwn } from "./richText.js";
 
 /** Column types a tool may write. */
 export const WRITABLE_COLUMN_TYPES: readonly string[] = [
@@ -46,10 +52,10 @@ const TYPE_ALIASES = new Map<string, string>([
 ]);
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const USER_ID_PATTERN = /^[UW][A-Z0-9]+$/;
-const USER_MENTION_PATTERN = /^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/;
-const CHANNEL_ID_PATTERN = /^[CGD][A-Z0-9]+$/;
-const CHANNEL_MENTION_PATTERN = /^<#([CGD][A-Z0-9]+)(?:\|[^>]*)?>$/;
+const USER_ID_PATTERN = new RegExp(`^${USER_ID_SOURCE}$`);
+const USER_MENTION_PATTERN = new RegExp(`^${USER_MENTION_SOURCE}$`);
+const CHANNEL_ID_PATTERN = new RegExp(`^${CHANNEL_ID_SOURCE}$`);
+const CHANNEL_MENTION_PATTERN = new RegExp(`^${CHANNEL_MENTION_SOURCE}$`);
 
 function ok<T>(value: T): Coerced<T> {
   return { ok: true, value };
@@ -146,7 +152,7 @@ function toIds(
 
 function coerceText(column: ListColumn, value: ListFieldValue): Coerced<ListCell> {
   if (typeof value !== "string") return fail("needs a string");
-  return ok({ column_id: column.id, rich_text: [toRichText(value)] });
+  return ok({ column_id: column.id, rich_text: [mrkdwnToRichText(value)] });
 }
 
 function coerceNumber(column: ListColumn, value: ListFieldValue): Coerced<ListCell> {
@@ -317,6 +323,7 @@ function readMultiSelect(column: ListColumn, field: ListField): ListFieldValue |
 }
 
 const READERS = new Map<string, Reader>([
+  ["text", (_column, field) => (field.richText ? richTextToMrkdwn(field.richText) : field.text)],
   ["select", readSelect],
   ["multi_select", readMultiSelect],
   ["user", (_column, field) => field.user],

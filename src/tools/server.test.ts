@@ -1841,13 +1841,14 @@ describe("buildClackTools — List tools gating", () => {
     setLoadedPlugins({ results: [] });
   });
 
-  const READ_TOOLS = ["read_list", "get_list_item"];
+  const READ_TOOLS = ["read_list", "get_list_item", "read_list_item_comments"];
   const LIST_TOOLS = [
     ...READ_TOOLS,
     "add_list_items",
     "update_list_items",
     "delete_list_items",
     "create_list",
+    "comment_on_list_item",
   ];
 
   const registered = (
@@ -2094,10 +2095,12 @@ describe("buildClackTools — core tool groups", () => {
       "edit_canvas",
       "read_list",
       "get_list_item",
+      "read_list_item_comments",
       "add_list_items",
       "update_list_items",
       "delete_list_items",
       "create_list",
+      "comment_on_list_item",
     ],
     clack_history: [
       "find_sessions",

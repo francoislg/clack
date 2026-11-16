@@ -137,6 +137,29 @@ describe("read_list", () => {
     });
   });
 
+  it("marks only a sub-task row with its parent_item_id", async () => {
+    api.listItems.mockResolvedValue({
+      items: [
+        { id: "Rec1", fields: [{ columnId: "Col1", text: "Write docs" }] },
+        { id: "Rec2", parentId: "Rec1", fields: [{ columnId: "Col1", text: "Proofread" }] },
+      ],
+      nextCursor: undefined,
+    });
+
+    const parsed = parseToolResult(
+      await createReadListTool(ctx, api).handler({ list: LIST_ID, ...NO_OPTIONS }, extra),
+    );
+
+    expect(parsed.items).toEqual([
+      { item_id: "Rec1", fields: [{ column: "Name", value: "Write docs" }] },
+      {
+        item_id: "Rec2",
+        parent_item_id: "Rec1",
+        fields: [{ column: "Name", value: "Proofread" }],
+      },
+    ]);
+  });
+
   it("omits the permalink when the List has none", async () => {
     api.getListInfo.mockResolvedValue({ ...INFO, permalink: undefined });
 

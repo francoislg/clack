@@ -147,9 +147,29 @@ export function realShapeParsedItems(): ListItem[] {
     {
       id: "Rec0FILLED",
       fields: [
-        { columnId: "Col0BSP4Q5HNX", key: "name", text: "Ship it" },
+        {
+          columnId: "Col0BSP4Q5HNX",
+          key: "name",
+          text: "Ship it",
+          richText: {
+            type: "rich_text",
+            elements: [
+              { type: "rich_text_section", elements: [{ type: "text", text: "Ship it" }] },
+            ],
+          },
+        },
         { columnId: "Col00", key: "todo_completed", checkbox: false },
-        { columnId: "Col0BSVF85HFU", key: "Col0BTPSMN90Q", text: "Before Friday" },
+        {
+          columnId: "Col0BSVF85HFU",
+          key: "Col0BTPSMN90Q",
+          text: "Before Friday",
+          richText: {
+            type: "rich_text",
+            elements: [
+              { type: "rich_text_section", elements: [{ type: "text", text: "Before Friday" }] },
+            ],
+          },
+        },
       ],
     },
   ];
