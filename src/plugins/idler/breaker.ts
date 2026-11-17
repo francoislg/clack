@@ -74,56 +74,79 @@ export function evaluateBreaker(
   return { tripped: consecutiveEmpty >= threshold, consecutiveEmpty, threshold };
 }
 
-export async function recordEmptyFire(
+let updateChain: Promise<void> = Promise.resolve();
+
+/**
+ * Runs breaker read-modify-writes one at a time, so a tool call and a change-outcome listener
+ * updating the state together never drop each other's change.
+ */
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = updateChain.then(fn);
+  updateChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export function recordEmptyFire(
   sdk: BreakerSdk,
   window: IdlerWindow,
   now: Date,
 ): Promise<BreakerState> {
-  const state = await loadBreakerState(sdk);
-  const key = windowKeyFor(window, now);
+  return serialized(async () => {
+    const state = await loadBreakerState(sdk);
+    const key = windowKeyFor(window, now);
 
-  if (state.windowKey !== key) {
-    const next: BreakerState = { windowKey: key, consecutiveEmpty: 1, pendingAsync: [] };
+    if (state.windowKey !== key) {
+      const next: BreakerState = { windowKey: key, consecutiveEmpty: 1, pendingAsync: [] };
+      await saveBreakerState(sdk, next);
+      return next;
+    }
+    if (state.pendingAsync.length > 0) {
+      // Freeze: the fire found nothing, but the idler's own async output is still expected.
+      return state;
+    }
+    const next: BreakerState = { ...state, consecutiveEmpty: state.consecutiveEmpty + 1 };
     await saveBreakerState(sdk, next);
     return next;
-  }
-  if (state.pendingAsync.length > 0) {
-    // Freeze: the fire found nothing, but the idler's own async output is still expected.
-    return state;
-  }
-  const next: BreakerState = { ...state, consecutiveEmpty: state.consecutiveEmpty + 1 };
-  await saveBreakerState(sdk, next);
-  return next;
+  });
 }
 
 /** Register a pending async trigger (e.g. "owner/repo#123") with set semantics; no counter change. */
-export async function recordAsyncTriggered(
+export function recordAsyncTriggered(
   sdk: BreakerSdk,
   window: IdlerWindow,
   now: Date,
   asyncKey: string,
 ): Promise<BreakerState> {
-  const state = await loadBreakerState(sdk);
-  const key = windowKeyFor(window, now);
-  const base: BreakerState =
-    state.windowKey === key ? state : { windowKey: key, consecutiveEmpty: 0, pendingAsync: [] };
-  const pendingAsync = base.pendingAsync.includes(asyncKey)
-    ? base.pendingAsync
-    : [...base.pendingAsync, asyncKey];
-  const next: BreakerState = { ...base, pendingAsync };
-  await saveBreakerState(sdk, next);
-  return next;
+  return serialized(async () => {
+    const state = await loadBreakerState(sdk);
+    const key = windowKeyFor(window, now);
+    const base: BreakerState =
+      state.windowKey === key ? state : { windowKey: key, consecutiveEmpty: 0, pendingAsync: [] };
+    const pendingAsync = base.pendingAsync.includes(asyncKey)
+      ? base.pendingAsync
+      : [...base.pendingAsync, asyncKey];
+    const next: BreakerState = { ...base, pendingAsync };
+    await saveBreakerState(sdk, next);
+    return next;
+  });
 }
 
 /** Lift the empty counter (sync surfaced work) — resets consecutiveEmpty but leaves pendingAsync. */
-export async function recordLift(sdk: BreakerSdk): Promise<void> {
-  const state = await loadBreakerState(sdk);
-  if (state.consecutiveEmpty === 0) return;
-  await saveBreakerState(sdk, { ...state, consecutiveEmpty: 0 });
+export function recordLift(sdk: BreakerSdk): Promise<void> {
+  return serialized(async () => {
+    const state = await loadBreakerState(sdk);
+    if (state.consecutiveEmpty === 0) return;
+    await saveBreakerState(sdk, { ...state, consecutiveEmpty: 0 });
+  });
 }
 
-export async function recordProductive(sdk: BreakerSdk): Promise<void> {
-  const state = await loadBreakerState(sdk);
-  if (state.consecutiveEmpty === 0 && state.pendingAsync.length === 0) return;
-  await saveBreakerState(sdk, { ...state, consecutiveEmpty: 0, pendingAsync: [] });
+export function recordProductive(sdk: BreakerSdk): Promise<void> {
+  return serialized(async () => {
+    const state = await loadBreakerState(sdk);
+    if (state.consecutiveEmpty === 0 && state.pendingAsync.length === 0) return;
+    await saveBreakerState(sdk, { ...state, consecutiveEmpty: 0, pendingAsync: [] });
+  });
 }

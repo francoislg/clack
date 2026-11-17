@@ -28,6 +28,8 @@ import {
   cancelDelayedBootDispatch,
   clearDelayedBootHandlers,
 } from "./cronCatchUp.js";
+import { clearCronFireGates } from "./cronFireGates.js";
+import { clearChangeOutcomeListeners } from "./changeOutcomeListeners.js";
 import { resetMcpCache } from "./mcp.js";
 import { installAllPinnedMcpServers } from "./mcpInstaller.js";
 import { resetToolMappingCache } from "./streaming/toolMappingLoader.js";
@@ -96,6 +98,8 @@ export interface LifecycleDeps {
   armDelayedBootDispatch: typeof armDelayedBootDispatch;
   cancelDelayedBootDispatch: typeof cancelDelayedBootDispatch;
   clearDelayedBootHandlers: typeof clearDelayedBootHandlers;
+  clearCronFireGates: typeof clearCronFireGates;
+  clearChangeOutcomeListeners: typeof clearChangeOutcomeListeners;
   getCronCatchUpDelayMinutes: typeof getCronCatchUpDelayMinutes;
   resetMcpCache: typeof resetMcpCache;
   installAllPinnedMcpServers: typeof installAllPinnedMcpServers;
@@ -153,6 +157,8 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   armDelayedBootDispatch,
   cancelDelayedBootDispatch,
   clearDelayedBootHandlers,
+  clearCronFireGates,
+  clearChangeOutcomeListeners,
   getCronCatchUpDelayMinutes,
   resetMcpCache,
   installAllPinnedMcpServers,
@@ -198,6 +204,8 @@ function resetAllCaches(deps: LifecycleDeps = defaultLifecycleDeps): void {
   // Handlers re-register during the plugin reload that follows this reset — clearing
   // here prevents the prior plugin generation's handlers from accumulating.
   deps.clearDelayedBootHandlers();
+  deps.clearCronFireGates();
+  deps.clearChangeOutcomeListeners();
 }
 
 // ---------------------------------------------------------------------------

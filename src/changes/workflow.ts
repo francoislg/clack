@@ -104,6 +104,7 @@ import { buildClackTools } from "../tools/server.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { fetchPRReviewContext } from "./pr.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
+import { notifyChangeOutcome, type PluginChangeOutcome } from "../changeOutcomeListeners.js";
 import type { StreamEvent } from "../streaming/types.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -198,6 +199,7 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   onTesterRunStart: (repoName: string) => void;
   onTesterRunEnd: (repoName: string, baseline: TesterBaseline) => void;
   stopTesterServices: typeof stopServices;
+  notifyChangeOutcome: typeof notifyChangeOutcome;
 }
 
 export const defaultWorkflowDeps: WorkflowDeps = {
@@ -242,6 +244,7 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   onTesterRunStart: (repoName) => onTesterRunStart(repoName),
   onTesterRunEnd: (repoName, baseline) => onTesterRunEnd(repoName, baseline),
   stopTesterServices: stopServices,
+  notifyChangeOutcome,
   getOwnerUserId,
   sendOwnerDm,
 };
@@ -388,9 +391,30 @@ async function settleTestResult(
 // Main Workflow Orchestration
 // ============================================================================
 
+interface StartChangeOptions {
+  /**
+   * Skip the per-user active-change cap. Set for orchestrator-initiated spinoff siblings:
+   * a sibling is a continuation of already-approved work, not a new user request, so it
+   * should not be blocked by the cap (pool capacity still applies). See design D5.
+   */
+  bypassUserCap?: boolean;
+}
+
+function changeOutcomeOf(plan: ChangePlan, result: ChangeResult): PluginChangeOutcome {
+  const status = result.success ? "succeeded" : result.refused ? "refused" : "failed";
+  return {
+    repo: plan.targetRepo,
+    branch: plan.branchName,
+    status,
+    ...(result.prUrl && { prUrl: result.prUrl }),
+    ...(!result.success && result.error && { error: result.error }),
+  };
+}
+
 /**
  * Start a new change request workflow.
- * Attaches an activeChange to the existing unified thread session.
+ * Attaches an activeChange to the existing unified thread session. However it ends (a result
+ * or a throw), the outcome reaches the change-outcome listeners of the plugin that requested it.
  *
  * `onAck` is an optional Slack-side hook used to post out-of-band acks (e.g.,
  * "you're queued at position N") that don't fit cleanly into the StreamEvent
@@ -403,14 +427,32 @@ export async function startChangeWorkflow(
   onEvent?: (event: StreamEvent) => void | Promise<void>,
   deps: WorkflowDeps = defaultWorkflowDeps,
   onAck?: (text: string) => Promise<void>,
-  options?: {
-    /**
-     * Skip the per-user active-change cap. Set for orchestrator-initiated spinoff siblings:
-     * a sibling is a continuation of already-approved work, not a new user request, so it
-     * should not be blocked by the cap (pool capacity still applies). See design D5.
-     */
-    bypassUserCap?: boolean;
-  },
+  options?: StartChangeOptions,
+): Promise<ChangeResult> {
+  let result: ChangeResult;
+  try {
+    result = await runChangeWorkflowStart(request, plan, sessionId, onEvent, deps, onAck, options);
+  } catch (error) {
+    await deps.notifyChangeOutcome(request.userId, {
+      repo: plan.targetRepo,
+      branch: plan.branchName,
+      status: "errored",
+      error: errorMessage(error),
+    });
+    throw error;
+  }
+  await deps.notifyChangeOutcome(request.userId, changeOutcomeOf(plan, result));
+  return result;
+}
+
+async function runChangeWorkflowStart(
+  request: ChangeRequest,
+  plan: ChangePlan,
+  sessionId: string,
+  onEvent: ((event: StreamEvent) => void | Promise<void>) | undefined,
+  deps: WorkflowDeps,
+  onAck: ((text: string) => Promise<void>) | undefined,
+  options: StartChangeOptions | undefined,
 ): Promise<ChangeResult> {
   if (isQuiescing()) {
     return { success: false, error: t("shutdown.restarting_notice") };
@@ -450,7 +492,7 @@ export async function startChangeWorkflow(
   if (plan.resumeRemoteBranch && !isTest) {
     const adoption = await maybeAdoptChangeSession(request, plan, sessionId, deps, onAck);
     if (adoption.kind === "refused") {
-      return { success: false, error: adoption.error };
+      return { success: false, error: adoption.error, refused: true };
     }
     if (adoption.kind === "adopted") {
       return runAdoptedContinuation(plan, sessionId, deps, onEvent);
@@ -617,6 +659,11 @@ async function acquireWithStaleClaimFallback(
 
 type AdoptionOutcome = { kind: "none" } | { kind: "refused"; error: string } | { kind: "adopted" };
 
+/** Plugin-managed cron jobs run as `plugin:<ownerKey>`. */
+function isPluginSystemActor(userId: string): boolean {
+  return userId.startsWith("plugin:");
+}
+
 /**
  * Try to re-home an existing change session for this branch into the requesting
  * conversation. Returns "none" when there is nothing to adopt (no session, own
@@ -651,7 +698,8 @@ async function maybeAdoptChangeSession(
   if (terminalStatuses.includes(existing.change.status)) return { kind: "none" };
 
   const ownerRef = deps.getActiveChangeRef(existing.sessionId);
-  if (ownerRef && ownerRef.userId !== request.userId) {
+  // Plugin system actors already passed the dev-tier change-request gate and own no changes themselves.
+  if (ownerRef && ownerRef.userId !== request.userId && !isPluginSystemActor(request.userId)) {
     const role = await deps.getUserRole(request.userId);
     if (!meetsMinimumRole(role, "admin")) {
       return {

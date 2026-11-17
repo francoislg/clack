@@ -156,6 +156,7 @@ const mockApplySlicePatch = vi.fn<(worktreePath: string, patchPath: string) => P
   async () => {},
 );
 const mockGetUserRecord = vi.fn<(userId: string) => Promise<UserRecord | null>>(async () => null);
+const mockNotifyChangeOutcome = vi.fn<WorkflowDeps["notifyChangeOutcome"]>();
 const mockFindActiveChangeByBranch = vi.fn<WorkflowDeps["findActiveChangeByBranch"]>(
   () => undefined,
 );
@@ -232,6 +233,7 @@ function makeDeps(): WorkflowDeps {
     onTesterRunStart: vi.fn<WorkflowDeps["onTesterRunStart"]>(),
     onTesterRunEnd: vi.fn<WorkflowDeps["onTesterRunEnd"]>(),
     stopTesterServices: vi.fn(async () => {}),
+    notifyChangeOutcome: mockNotifyChangeOutcome,
     getOwnerUserId: vi.fn(async () => null),
     sendOwnerDm: vi.fn(async () => true),
   };
@@ -353,6 +355,7 @@ function resetMocks(): void {
   mockGetUserRole.mockClear();
   mockReassignWorkerClaim.mockClear();
   mockDetachStaleClaimedWorker.mockClear();
+  mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
 
   // Reset default implementations
   mockFindActiveChangeByBranch.mockImplementation(() => undefined);
@@ -743,6 +746,81 @@ describe("startChangeWorkflow", () => {
     assert.equal(result.success, true);
     assert.equal(result.prUrl, "https://github.com/org/my-repo/pull/99");
     assert.equal(result.summary, "Changes implemented");
+  });
+
+  it("notifies a succeeded outcome with the PR URL", async () => {
+    mockGetSession.mockImplementation(async () =>
+      makeSessionContext({
+        activeChange: makeActiveChangeState({ prUrl: "https://github.com/org/my-repo/pull/99" }),
+      }),
+    );
+
+    await startChangeWorkflow(
+      makeRequest({ userId: "plugin:idler" }),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(mockNotifyChangeOutcome.mock.calls).toEqual([
+      [
+        "plugin:idler",
+        {
+          repo: "my-repo",
+          branch: "feat/test-branch",
+          status: "succeeded",
+          prUrl: "https://github.com/org/my-repo/pull/99",
+        },
+      ],
+    ]);
+  });
+
+  it("notifies a failed outcome with the workflow error", async () => {
+    mockCountActiveChangesForUser.mockImplementation(() => 1);
+
+    const result = await startChangeWorkflow(
+      makeRequest({ userId: "plugin:idler" }),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(mockNotifyChangeOutcome.mock.calls).toEqual([
+      [
+        "plugin:idler",
+        { repo: "my-repo", branch: "feat/test-branch", status: "failed", error: result.error },
+      ],
+    ]);
+  });
+
+  it("notifies an errored outcome and rethrows when the workflow throws", async () => {
+    mockGetConfig.mockImplementation(() => {
+      throw new Error("config exploded");
+    });
+
+    await expect(
+      startChangeWorkflow(
+        makeRequest({ userId: "plugin:idler" }),
+        makePlan(),
+        "session-123",
+        undefined,
+        makeDeps(),
+      ),
+    ).rejects.toThrow("config exploded");
+
+    expect(mockNotifyChangeOutcome.mock.calls).toEqual([
+      [
+        "plugin:idler",
+        {
+          repo: "my-repo",
+          branch: "feat/test-branch",
+          status: "errored",
+          error: "config exploded",
+        },
+      ],
+    ]);
   });
 
   it("returns failure when execution succeeds but PR was not created", async () => {
@@ -1813,9 +1891,16 @@ describe("startChangeWorkflow adoption", () => {
     );
 
     assert.equal(result.success, false);
+    assert.equal(result.refused, true);
     assert.ok(result.error?.includes("C-OLD"));
     assert.equal(mockAdoptActiveChange.mock.calls.length, 0);
     assert.equal(mockReassignWorkerClaim.mock.calls.length, 0);
+    expect(mockNotifyChangeOutcome).toHaveBeenCalledWith("U001", {
+      repo: "my-repo",
+      branch: "feat/test-branch",
+      status: "refused",
+      error: result.error,
+    });
   });
 
   it("refuses adoption by a non-owner dev, naming the owner", async () => {
@@ -1831,6 +1916,7 @@ describe("startChangeWorkflow adoption", () => {
     );
 
     assert.equal(result.success, false);
+    assert.equal(result.refused, true);
     assert.ok(result.error?.includes("U999"));
     assert.equal(mockAdoptActiveChange.mock.calls.length, 0);
   });
@@ -1849,6 +1935,40 @@ describe("startChangeWorkflow adoption", () => {
 
     assert.equal(result.success, true);
     assert.equal(mockAdoptActiveChange.mock.calls.length, 1);
+  });
+
+  it("lets a plugin system actor adopt another user's parked change without a role lookup", async () => {
+    makeAdoptableSetup({ ownerUserId: "U999" });
+
+    const result = await startChangeWorkflow(
+      makeRequest({ userId: "plugin:idler", channel: "C-DM" }),
+      makePlan({ resumeRemoteBranch: true }),
+      "session-dm",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(mockAdoptActiveChange.mock.calls.length, 1);
+    assert.equal(mockGetUserRole.mock.calls.length, 0);
+  });
+
+  it("refuses a plugin system actor while the owning session is live", async () => {
+    makeAdoptableSetup({ ownerUserId: "U999", liveness: "live" });
+
+    const result = await startChangeWorkflow(
+      makeRequest({ userId: "plugin:idler", channel: "C-DM" }),
+      makePlan({ resumeRemoteBranch: true }),
+      "session-dm",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.success, false);
+    assert.equal(result.refused, true);
+    assert.ok(result.error?.includes("C-OLD"));
+    assert.equal(mockAdoptActiveChange.mock.calls.length, 0);
+    assert.equal(mockReassignWorkerClaim.mock.calls.length, 0);
   });
 
   it("routes an adopted failed change through the continue recovery command", async () => {

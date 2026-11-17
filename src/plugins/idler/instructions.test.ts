@@ -69,4 +69,20 @@ describe("BEHAVIOR_INSTRUCTION", () => {
     assert.match(BEHAVIOR_INSTRUCTION, /nightBreaker\.tripped: true/);
     assert.match(BEHAVIOR_INSTRUCTION, /outcome: "async-triggered"/);
   });
+
+  it("stages changes through submit_response actions and leaves their outcomes to core", () => {
+    assert.match(BEHAVIOR_INSTRUCTION, /## Staged changes/);
+    assert.match(BEHAVIOR_INSTRUCTION, /submit_response WITHOUT skip_response/);
+    assert.match(BEHAVIOR_INSTRUCTION, /\{ type: "change", ref, auto: true \}/);
+    assert.match(BEHAVIOR_INSTRUCTION, /recentChangeOutcomes/);
+    assert.match(
+      BEHAVIOR_INSTRUCTION,
+      /Never record a staged change as launched, pushed or done yourself/,
+    );
+    assert.ok(!BEHAVIOR_INSTRUCTION.includes("(PR opened, comments addressed"));
+  });
+
+  it("notes code skips the work fire when the breaker is tripped", () => {
+    assert.match(BEHAVIOR_INSTRUCTION, /Code normally skips the work fire before you run/);
+  });
 });

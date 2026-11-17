@@ -13,6 +13,7 @@ import {
 } from "./changeAction.js";
 import { trackShutdownWork } from "../../shutdown.js";
 import { deferred } from "../../testDeferred.js";
+import { logger } from "../../logger.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -69,6 +70,7 @@ const mockProvisionSpinoffSiblings = vi.fn<ChangeActionDeps["provisionSpinoffSib
   async () => {},
 );
 const mockSetAttentionLevel = vi.fn<ChangeActionDeps["setAttentionLevel"]>(async () => {});
+const mockNotifyChangeOutcome = vi.fn<ChangeActionDeps["notifyChangeOutcome"]>(async () => {});
 const mockPostEphemeralFn = vi.fn<
   (args: { channel: string; user: string; text: string }) => Promise<{ ok: boolean }>
 >(async () => ({ ok: true }));
@@ -90,6 +92,7 @@ function makeDeps(): ChangeActionDeps {
     finalizeStreamedWorkflow: mockFinalizeStreamedWorkflow,
     setAttentionLevel: mockSetAttentionLevel,
     provisionSpinoffSiblings: mockProvisionSpinoffSiblings,
+    notifyChangeOutcome: mockNotifyChangeOutcome,
   };
 }
 
@@ -246,6 +249,7 @@ beforeEach(() => {
   }));
   mockFinalizeStreamedWorkflow.mockImplementation(async () => {});
   mockProvisionSpinoffSiblings.mockImplementation(async () => {});
+  mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
   vi.mocked(trackShutdownWork)
     .mockReset()
     .mockImplementation((_label, work) => work);
@@ -580,6 +584,12 @@ describe("triggerChangeWorkflow", () => {
         typeof msgArg.text === "string" &&
         msgArg.text.includes("Could not find an active session"),
     );
+    expect(mockNotifyChangeOutcome).toHaveBeenCalledWith("U001", {
+      repo: "org/repo",
+      branch: "feat/x",
+      status: "failed",
+      error: "No active session was found for the thread that staged this change.",
+    });
   });
 
   it("starts streamer, calls startChangeWorkflow, and finalizes on success", async () => {
@@ -945,6 +955,86 @@ describe("triggerChangeWorkflow", () => {
         "text" in msgArg &&
         typeof msgArg.text === "string" &&
         msgArg.text.includes("workflow exploded"),
+    );
+  });
+});
+
+describe("triggerChangeWorkflow — change outcome", () => {
+  const intent: StagedChangeIntent = {
+    type: "change",
+    branch: "feat/outcome",
+    description: "desc",
+    repo: "org/repo",
+  };
+
+  function run(silent = false): Promise<void> {
+    return triggerChangeWorkflow(
+      intent,
+      {
+        channelId: "C001",
+        threadTs: "1700000000.000001",
+        userId: "plugin:idler",
+        client: makeClient(),
+        ...(silent && { silent: true }),
+      },
+      makeDeps(),
+    );
+  }
+
+  it("notifies a failed outcome and posts nothing when a silent run finds no session", async () => {
+    mockFindSessionByThread.mockResolvedValue(null);
+    const client = makeClient();
+
+    await triggerChangeWorkflow(
+      intent,
+      {
+        channelId: "C001",
+        threadTs: "1700000000.000001",
+        userId: "plugin:idler",
+        client,
+        silent: true,
+      },
+      makeDeps(),
+    );
+
+    expect(mockNotifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+      repo: "org/repo",
+      branch: "feat/outcome",
+      status: "failed",
+      error: "No active session was found for the thread that staged this change.",
+    });
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("leaves the outcome to startChangeWorkflow once it ran", async () => {
+    mockStartChangeWorkflow.mockResolvedValue({ success: false, error: "worker crashed" });
+
+    await run();
+
+    expect(mockStartChangeWorkflow).toHaveBeenCalledOnce();
+    expect(mockNotifyChangeOutcome).not.toHaveBeenCalled();
+  });
+
+  it("logs a warning when a silent run does not succeed", async () => {
+    mockStartChangeWorkflow.mockResolvedValue({ success: false, error: "live elsewhere" });
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await run(true);
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Silent change workflow did not run for feat/outcome: live elsewhere",
+    );
+  });
+
+  it("logs no warning when a silent run succeeds", async () => {
+    mockStartChangeWorkflow.mockResolvedValue({ success: true });
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await run(true);
+
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining("Silent change workflow did not run"),
     );
   });
 });

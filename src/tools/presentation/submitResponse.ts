@@ -915,7 +915,7 @@ const skipResponseField = z
   .optional()
   .describe(
     "Set to true to decline answering. Use when the conversation doesn't need a Clack response " +
-      "(e.g., users talking to each other, question already answered). When true, blocks and actions are not required.",
+      "(e.g., users talking to each other, question already answered). When true, blocks are not required and actions must be omitted: a skip discards every action.",
   );
 
 // No `.min(1)` here: a skip commonly arrives as `{ skip_response: true, blocks: [] }`, and a
@@ -929,7 +929,7 @@ const skipOptionalBlocks = z
 const skipOptionalActions = z
   .array(actionSchema, stringifiedParamHint("actions"))
   .optional()
-  .describe("Interactive buttons for the user to click (not required when skip_response is true)");
+  .describe("Interactive buttons for the user to click (omit when skip_response is true)");
 
 // Schema with skip_response AND disengage — used by autoRespond / threadReply triggers where
 // both signals are meaningful (tracked conversations).
@@ -1369,6 +1369,25 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
 
       // --- Skip path ---
       if (submitResponseMode === "skipped" || ("skip_response" in args && args.skip_response)) {
+        // A skip discards every action, `auto: true` change actions included, so a skip that
+        // carries actions is rejected instead of dropping them silently. The "skipped" mode's
+        // schema strips actions, so this only fires on an explicit `skip_response: true`.
+        if (
+          submitResponseMode !== "skipped" &&
+          "skip_response" in args &&
+          args.skip_response &&
+          "actions" in args &&
+          Array.isArray(args.actions) &&
+          args.actions.length > 0
+        ) {
+          return recordError(recorder, args, {
+            error:
+              `skip_response: true discards every action, so the ${args.actions.length} action(s) ` +
+              "in this call would never run. To run or offer an action, call submit_response " +
+              "again WITHOUT skip_response, with the actions and a short blocks message. To " +
+              "decline, call it with skip_response: true and no actions.",
+          });
+        }
         // Cannot skip after a response was already delivered
         if (responseCapture.get()) {
           return recordError(recorder, args, {

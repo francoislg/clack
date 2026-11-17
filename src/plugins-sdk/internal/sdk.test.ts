@@ -1874,6 +1874,48 @@ describe("ClackSdk", () => {
       assert.deepEqual(registerDelayedBootHandler.mock.calls[0], ["test-plugin", handler]);
     });
 
+    it("onBeforeCronFire registers the gate under the plugin's name and specKey", () => {
+      const registerCronFireGate = vi.fn<NonNullable<ClackSdkDeps["registerCronFireGate"]>>();
+      const { sdk } = makeSdk("test-plugin", { registerCronFireGate });
+      const handler = () => ({ skip: false as const });
+
+      sdk.onBeforeCronFire("daily:question", handler);
+
+      expect(registerCronFireGate).toHaveBeenCalledWith("test-plugin", "daily:question", handler);
+    });
+
+    it("onBeforeCronFire throws when the handler is not a function", () => {
+      const registerCronFireGate = vi.fn<NonNullable<ClackSdkDeps["registerCronFireGate"]>>();
+      const { sdk } = makeSdk("test-plugin", { registerCronFireGate });
+
+      // @ts-expect-error -- exercising the runtime guard against a non-function handler
+      expect(() => sdk.onBeforeCronFire("daily:question", "nope")).toThrow(
+        "onBeforeCronFire: handler must be a function",
+      );
+      expect(registerCronFireGate).not.toHaveBeenCalled();
+    });
+
+    it("onChangeOutcome registers the listener under the plugin's name", () => {
+      const registerChangeOutcomeListener =
+        vi.fn<NonNullable<ClackSdkDeps["registerChangeOutcomeListener"]>>();
+      const { sdk } = makeSdk("test-plugin", { registerChangeOutcomeListener });
+      const handler = async () => {};
+
+      sdk.onChangeOutcome(handler);
+
+      expect(registerChangeOutcomeListener).toHaveBeenCalledWith("test-plugin", handler);
+    });
+
+    it("onChangeOutcome throws when the handler is not a function", () => {
+      const registerChangeOutcomeListener =
+        vi.fn<NonNullable<ClackSdkDeps["registerChangeOutcomeListener"]>>();
+      const { sdk } = makeSdk("test-plugin", { registerChangeOutcomeListener });
+
+      // @ts-expect-error -- exercising the runtime guard against a non-function handler
+      expect(() => sdk.onChangeOutcome(42)).toThrow("onChangeOutcome: handler must be a function");
+      expect(registerChangeOutcomeListener).not.toHaveBeenCalled();
+    });
+
     it("missedRuns resolves the plugin's own job and returns computed dates", async () => {
       const dates = [new Date("2026-06-10T10:00:00.000Z")];
       const computeMissedRuns = vi.fn<(job: CronJob, now?: Date) => Date[]>(() => dates);

@@ -189,6 +189,7 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     onTesterRunStart: vi.fn<WorkflowDeps["onTesterRunStart"]>(),
     onTesterRunEnd: vi.fn<WorkflowDeps["onTesterRunEnd"]>(),
     stopTesterServices: vi.fn(async () => {}),
+    notifyChangeOutcome: vi.fn<WorkflowDeps["notifyChangeOutcome"]>(async () => {}),
     getOwnerUserId: vi.fn(async () => "UOWNER"),
     sendOwnerDm: vi.fn(async () => true),
     ...overrides,

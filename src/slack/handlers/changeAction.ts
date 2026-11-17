@@ -28,6 +28,7 @@ import type { StreamEvent } from "../../streaming/types.js";
 import type { UserRole } from "../../roles.js";
 import { getUserInfo } from "../userCache.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { notifyChangeOutcome } from "../../changeOutcomeListeners.js";
 
 export interface ChangeActionDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -63,6 +64,7 @@ export interface ChangeActionDeps {
     context: string,
   ) => Promise<void>;
   provisionSpinoffSiblings: typeof provisionSpinoffSiblings;
+  notifyChangeOutcome: typeof notifyChangeOutcome;
 }
 
 export const defaultChangeActionDeps: ChangeActionDeps = {
@@ -78,6 +80,7 @@ export const defaultChangeActionDeps: ChangeActionDeps = {
   createStreamer: createConfiguredStreamer,
   finalizeStreamedWorkflow,
   provisionSpinoffSiblings,
+  notifyChangeOutcome,
 };
 
 /** Slack delivery context shared by change workflow triggers. */
@@ -117,9 +120,20 @@ async function runChangeWorkflow(
 ): Promise<void> {
   const { channelId, threadTs, userId, client } = slack;
 
-  // Find the unified session for this thread
+  // Find the unified session for this thread. Without one, startChangeWorkflow never runs, so
+  // the requesting plugin hears the outcome from here.
   const session = await deps.findSessionByThread(channelId, threadTs);
   if (!session) {
+    await deps.notifyChangeOutcome(userId, {
+      repo: intent.repo,
+      branch: intent.branch,
+      status: "failed",
+      error: "No active session was found for the thread that staged this change.",
+    });
+    if (slack.silent) {
+      logger.warn(`Silent change workflow did not run for ${intent.branch}: no active session`);
+      return;
+    }
     await client.chat.postMessage({
       channel: channelId,
       thread_ts: threadTs,
@@ -204,6 +218,12 @@ async function runChangeWorkflow(
       undefined,
       onAck,
     );
+
+    if (silent && !result.success) {
+      logger.warn(
+        `Silent change workflow did not run for ${intent.branch}: ${result.error ?? "unknown error"}`,
+      );
+    }
 
     if (!silent) {
       await deps.finalizeStreamedWorkflow(

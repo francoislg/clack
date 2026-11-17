@@ -10,6 +10,7 @@ import {
 } from "./heuristic.js";
 import { loadFetchInstructions } from "./fetchInstructions.js";
 import { BEHAVIOR_INSTRUCTION } from "./instructions.js";
+import { recordChangeOutcome, workFireDecision } from "./changeOutcomes.js";
 import {
   buildSyncDeepPrompt,
   buildSyncDiscoveryPrompt,
@@ -69,6 +70,11 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     const slot = parseSlot(entry.plugins?.idler);
     return slot?.open === true ? { vetoed: true } : { vetoed: false };
   });
+
+  // The night breaker skips the work fire before Claude runs.
+  sdk.onBeforeCronFire("work", () => workFireDecision(sdk));
+  // Changes the work fire stages run after its turn ends; their outcomes land in the activity log.
+  sdk.onChangeOutcome((outcome) => recordChangeOutcome(sdk, outcome));
 
   // Behavior/contract — a plugin instruction, loaded with every idler fire.
   sdk.addPluginInstruction("dev", "behavior", BEHAVIOR_INSTRUCTION);

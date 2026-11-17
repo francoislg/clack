@@ -1,0 +1,49 @@
+import type { ClackSdk, CronFireDecision, PluginChangeOutcome } from "../../plugins-sdk/sdk.js";
+import { appendActivity, type CHANGE_OUTCOME_KINDS } from "./activity.js";
+import { evaluateBreaker, loadBreakerState, recordProductive } from "./breaker.js";
+import { loadConfig } from "./config.js";
+
+/**
+ * The work fire's gate: skips the fire before Claude runs when the night breaker is tripped.
+ * A config load error never blocks the fire.
+ */
+export async function workFireDecision(sdk: ClackSdk): Promise<CronFireDecision> {
+  let config;
+  try {
+    config = await loadConfig(sdk);
+  } catch {
+    return { skip: false };
+  }
+  const state = await loadBreakerState(sdk);
+  const breaker = evaluateBreaker(config, state, new Date());
+  if (breaker?.tripped) {
+    return {
+      skip: true,
+      reason: `night breaker tripped (${breaker.consecutiveEmpty} consecutive empty fires)`,
+    };
+  }
+  return { skip: false };
+}
+
+const OUTCOME_KINDS: Record<PluginChangeOutcome["status"], (typeof CHANGE_OUTCOME_KINDS)[number]> =
+  {
+    succeeded: "change_succeeded",
+    failed: "change_failed",
+    errored: "change_failed",
+    refused: "change_refused",
+  };
+
+/** Log how an idler-requested change ended; a succeeded change (a PR landed) is productive. */
+export async function recordChangeOutcome(
+  sdk: ClackSdk,
+  outcome: PluginChangeOutcome,
+): Promise<void> {
+  await appendActivity(sdk, {
+    at: new Date().toISOString(),
+    kind: OUTCOME_KINDS[outcome.status],
+    detail: `${outcome.repo} ${outcome.branch}: ${outcome.prUrl ?? outcome.error ?? outcome.status}`,
+  });
+  if (outcome.status === "succeeded") {
+    await recordProductive(sdk);
+  }
+}

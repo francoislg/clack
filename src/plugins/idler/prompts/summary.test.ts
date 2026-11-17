@@ -76,4 +76,18 @@ describe("buildSummaryPrompt", () => {
   it("instructs suppressing unfurls on delivery", () => {
     expect(prompt).toContain("suppress_unfurls: true");
   });
+
+  it("reports changes only from their change_* entries", () => {
+    expect(prompt).toContain("`change_succeeded` entries");
+    expect(prompt).toContain("`change_failed` and `change_refused` entries, each with its reason");
+    expect(prompt).toContain(
+      "Report a change only from its change_* entry — a unit's own notes or a staged proposal are not outcomes; never say a worker launched or pushed unless a change_* entry shows it.",
+    );
+  });
+
+  it("separates human-approved PRs from self-reviewed ones", () => {
+    expect(prompt).toContain("**Ready to merge** — PRs a human reviewer approved");
+    expect(prompt).toContain("Awaiting human review — PRs only self-reviewed by the idler");
+    expect(prompt).not.toContain("approved PRs awaiting a human");
+  });
 });

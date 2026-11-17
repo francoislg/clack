@@ -27,6 +27,8 @@ import { getSlackClient as defaultGetSlackClient } from "../../slack/slackClient
 import type { PluginActionHandler, PluginViewHandler } from "../../slack/pluginActionRegistry.js";
 import { findByPluginOwner, createJob, updateJob, deleteJob } from "../../cronJobs.js";
 import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
+import { registerCronFireGate } from "../../cronFireGates.js";
+import { registerChangeOutcomeListener } from "../../changeOutcomeListeners.js";
 import { registerThreadSession } from "../../sessions.js";
 import { clackQuery as defaultClackQuery } from "../../claude/query.js";
 import { getConfig } from "../../config.js";
@@ -129,6 +131,8 @@ export const defaultClackSdkDeps: ClackSdkDeps = {
   updateJob,
   deleteJob,
   registerDelayedBootHandler,
+  registerCronFireGate,
+  registerChangeOutcomeListener,
   computeMissedRuns,
   clackQuery: defaultClackQuery,
   createFile,
@@ -300,6 +304,13 @@ export function createClackSdk(
 
     logger: pluginLogger,
     capabilities,
+    onChangeOutcome(handler): void {
+      if (typeof handler !== "function") {
+        throw new Error("onChangeOutcome: handler must be a function");
+      }
+      const register = deps.registerChangeOutcomeListener ?? registerChangeOutcomeListener;
+      register(pluginName, handler);
+    },
     registerToolGroup(name: string, options: { description: string }): ToolGroupHandle {
       assertGroupName("registerToolGroup", name);
       if (typeof options?.description !== "string" || options.description.trim().length === 0) {

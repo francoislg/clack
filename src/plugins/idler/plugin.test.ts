@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi, type Mock } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,7 +7,12 @@ import { createTestClackSdk } from "../../plugins-sdk/testHelpers.js";
 import { idlerPlugin } from "./index.js";
 import { DEFAULT_CONFIG, saveConfig } from "./config.js";
 import type { IdlerConfig } from "./types.js";
-import type { CronJob, CreateCronJobParams, UpdateCronJobParams } from "../../plugins-sdk/sdk.js";
+import type {
+  ClackSdkDeps,
+  CronJob,
+  CreateCronJobParams,
+  UpdateCronJobParams,
+} from "../../plugins-sdk/sdk.js";
 
 interface FakeStore {
   jobs: CronJob[];
@@ -79,8 +84,34 @@ describe("idler plugin reconcile", () => {
     return createTestClackSdk("idler", tempDir, {
       capabilities,
       ...makeFakeStoreDeps(store),
+      registerCronFireGate,
+      registerChangeOutcomeListener,
     });
   }
+
+  let registerCronFireGate: Mock<NonNullable<ClackSdkDeps["registerCronFireGate"]>>;
+  let registerChangeOutcomeListener: Mock<
+    NonNullable<ClackSdkDeps["registerChangeOutcomeListener"]>
+  >;
+  beforeEach(() => {
+    registerCronFireGate = vi.fn();
+    registerChangeOutcomeListener = vi.fn();
+  });
+
+  it("registers the work-fire gate and the change-outcome listener once at init", async () => {
+    const store = makeFakeStore();
+    const { sdk } = buildSdk(store);
+    await saveConfig(
+      sdk,
+      operationalConfig({ channel: "C123", tickUpdates: "optional", summary: true }),
+    );
+    await idlerPlugin(sdk);
+
+    expect(registerCronFireGate).toHaveBeenCalledTimes(1);
+    expect(registerCronFireGate).toHaveBeenCalledWith("idler", "work", expect.any(Function));
+    expect(registerChangeOutcomeListener).toHaveBeenCalledTimes(1);
+    expect(registerChangeOutcomeListener).toHaveBeenCalledWith("idler", expect.any(Function));
+  });
 
   it("reconciles NO specs when dormant (no reporting channel)", async () => {
     const store = makeFakeStore();

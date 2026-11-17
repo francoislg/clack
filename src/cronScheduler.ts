@@ -31,6 +31,7 @@ import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
 import { slackGrant, type AccessGrant } from "./accessGrants.js";
 import { coreToolFullName } from "./tools/coreToolGroups.js";
+import { getCronFireGate } from "./cronFireGates.js";
 
 // ============================================================================
 // Injectable deps (for tests; production uses module-level imports)
@@ -47,6 +48,7 @@ export interface CronSchedulerDeps {
     client: App["client"],
     errorMessage: string,
   ) => Promise<void>;
+  getCronFireGate: typeof getCronFireGate;
 }
 
 // ============================================================================
@@ -280,7 +282,37 @@ const defaultDeps: CronSchedulerDeps = {
   updateJobRunStatus,
   deleteJob,
   notifyCreatorOfError,
+  getCronFireGate,
 };
+
+/** The reason a plugin's fire gate gives for skipping `job`, or `null` to fire. */
+async function fireGateSkipReason(job: CronJob, deps: CronSchedulerDeps): Promise<string | null> {
+  if (!job.pluginManaged || !job.plugin || !job.specKey) return null;
+  const gate = deps.getCronFireGate(pluginOfOwnerKey(job.plugin), job.specKey);
+  if (!gate) return null;
+  try {
+    const decision = await gate();
+    return decision.skip ? decision.reason : null;
+  } catch (error) {
+    logger.warn(`Cron job ${job.id} fire gate threw — firing normally:`, error);
+    return null;
+  }
+}
+
+/** Record a fire skipped before any Claude session opened; a one-shot job is deleted. */
+async function recordPreFireSkip(
+  job: CronJob,
+  cause: string,
+  replayOf: string | undefined,
+  deps: CronSchedulerDeps,
+): Promise<void> {
+  await deps.updateJobRunStatus(job.id, "skipped", undefined, replayOf);
+  logger.info(`Cron job ${job.id} skipped by ${cause}`);
+  if (job.oneShot) {
+    await deps.deleteJob(job.id);
+    logger.info(`Cron job ${job.id} deleted (one-shot)`);
+  }
+}
 
 export async function executeJob(
   job: CronJob,
@@ -312,12 +344,13 @@ export async function executeJob(
     // (which still runs inside `executeDynamicJob` when no skipDates entry matches).
     const skipMatch = matchesSkipDate(job.skipDates, asOf ?? new Date(), job.timezone);
     if (skipMatch) {
-      await deps.updateJobRunStatus(job.id, "skipped", undefined, replayOf);
-      logger.info(`Cron job ${job.id} skipped by skipDates (${skipMatch.label})`);
-      if (job.oneShot) {
-        await deps.deleteJob(job.id);
-        logger.info(`Cron job ${job.id} deleted (one-shot)`);
-      }
+      await recordPreFireSkip(job, `skipDates (${skipMatch.label})`, replayOf, deps);
+      return;
+    }
+
+    const gateSkipReason = await fireGateSkipReason(job, deps);
+    if (gateSkipReason !== null) {
+      await recordPreFireSkip(job, `plugin fire gate (${gateSkipReason})`, replayOf, deps);
       return;
     }
 

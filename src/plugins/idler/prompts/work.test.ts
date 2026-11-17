@@ -42,4 +42,35 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("leave the unit open for retry");
     expect(prompt).not.toContain("let priority sink");
   });
+
+  it("stages a change via submit_response actions, never skip_response, and leaves its outcome to core", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("submit_response WITHOUT skip_response");
+    expect(prompt).toContain('actions [{ type: "change", ref, auto: true }]');
+    expect(prompt).toContain("skip_response discards actions");
+    expect(prompt).toContain("The change executes after this fire ends");
+    expect(prompt).toContain("Never record the change as launched, pushed or done yourself");
+    expect(prompt).toContain("once a change_succeeded entry shows its PR URL");
+  });
+
+  it("checks recentChangeOutcomes before re-staging a unit's change", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("check list_top_ideas' recentChangeOutcomes for this unit's branch");
+    expect(prompt).toContain("change_refused or change_failed entry exists for it this window");
+    expect(prompt).toContain("it may still be running — do not re-stage; end the fire");
+  });
+
+  it("notes code normally skips the fire when the breaker is tripped", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("Code normally skips the fire before you run");
+  });
+
+  it("keeps a blocks message when submitting actions while per-tick reporting is off", () => {
+    const prompt = buildWorkPrompt(
+      { ...DEFAULT_CONFIG, reporting: { ...DEFAULT_CONFIG.reporting, tickUpdates: "none" } },
+      "fetch",
+    );
+    expect(prompt).toContain("any blocks message you submit is suppressed");
+    expect(prompt).toContain("Still include a one-line blocks message when submitting actions");
+  });
 });

@@ -6,7 +6,13 @@ import { computePriority, WORK_KINDS } from "../priority.js";
 import { idlerSlotSchema, type IdlerSlot } from "../slice.js";
 import { loadConfig } from "../config.js";
 import { evaluateBreaker, loadBreakerState, recordLift } from "../breaker.js";
-import { appendActivities, appendActivity, type IdlerActivityEntry } from "../activity.js";
+import {
+  appendActivities,
+  appendActivity,
+  CHANGE_OUTCOME_KINDS,
+  loadActivity,
+  type IdlerActivityEntry,
+} from "../activity.js";
 import { DAY_MS, findExpired, stageFor, stageOf } from "../lifecycle.js";
 import { isWorkable, loadLedger } from "../ledger.js";
 
@@ -17,10 +23,15 @@ const referenceArg = z.object({
   howToComment: z.string().describe("Exact recipe to comment back on this surface (tool + args)"),
 });
 
+const CHANGE_OUTCOME_KIND_SET: ReadonlySet<IdlerActivityEntry["kind"]> = new Set(
+  CHANGE_OUTCOME_KINDS,
+);
+const RECENT_CHANGE_OUTCOMES_CAP = 10;
+
 export function createListTopIdeasTool(sdk: ClackSdk) {
   return tool(
     "list_top_ideas",
-    'List OPEN idler work units. Each call first closes the open units whose stage TTL has passed (reported as `expiredNow`). `sort_by: "priority"` (default) returns only WORKABLE units (stage `candidate` or `idler`, never `human`), highest priority first — use it in a WORK fire to pick the single unit to advance. `sort_by: "coldest"` returns open units of every stage, least-recently-attended first (oldest `updatedAt`) — use it in a SYNC fire to rotate through what needs a re-check (re-verifying a unit bumps its `updatedAt`, rotating it to the back). Returns at most `limit` units (default 5), each merging the entry\'s core knowledge with the idler work-state plus its `stage`, `progressAt` (start of its expiry clock), `updatedAt`, `staleAfter`, and a computed `overdue` flag. `workable` counts every open workable unit.',
+    'List OPEN idler work units. Each call first closes the open units whose stage TTL has passed (reported as `expiredNow`). `sort_by: "priority"` (default) returns only WORKABLE units (stage `candidate` or `idler`, never `human`), highest priority first — use it in a WORK fire to pick the single unit to advance. `sort_by: "coldest"` returns open units of every stage, least-recently-attended first (oldest `updatedAt`) — use it in a SYNC fire to rotate through what needs a re-check (re-verifying a unit bumps its `updatedAt`, rotating it to the back). Returns at most `limit` units (default 5), each merging the entry\'s core knowledge with the idler work-state plus its `stage`, `progressAt` (start of its expiry clock), `updatedAt`, `staleAfter`, and a computed `overdue` flag. `workable` counts every open workable unit. `recentChangeOutcomes` (omitted when none) lists this window\'s latest change outcomes (kind change_succeeded / change_failed / change_refused, newest last, at most 10), each `{ at, kind, detail }` naming the repo and branch.',
     {
       limit: z.number().int().min(1).max(50).optional().describe("Max units to return (default 5)"),
       sort_by: z
@@ -101,12 +112,17 @@ export function createListTopIdeasTool(sdk: ClackSdk) {
       }));
       const breakerState = await loadBreakerState(sdk);
       const nightBreaker = evaluateBreaker(config, breakerState, now);
+      const recentChangeOutcomes = (await loadActivity(sdk)).entries
+        .filter((e) => CHANGE_OUTCOME_KIND_SET.has(e.kind))
+        .slice(-RECENT_CHANGE_OUTCOMES_CAP)
+        .map(({ at, kind, detail }) => ({ at, kind, detail }));
       return textResult({
         count: ideas.length,
         workable: workable.length,
         ...(expired.length > 0 ? { expiredNow: expired.length } : {}),
         ideas,
         ...(nightBreaker ? { nightBreaker } : {}),
+        ...(recentChangeOutcomes.length > 0 ? { recentChangeOutcomes } : {}),
       });
     },
   );

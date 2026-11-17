@@ -68,6 +68,8 @@ function createMockDeps() {
   const mockArmDelayedBootDispatch = vi.fn<LifecycleDeps["armDelayedBootDispatch"]>();
   const mockCancelDelayedBootDispatch = vi.fn<LifecycleDeps["cancelDelayedBootDispatch"]>();
   const mockClearDelayedBootHandlers = vi.fn<LifecycleDeps["clearDelayedBootHandlers"]>();
+  const mockClearCronFireGates = vi.fn<LifecycleDeps["clearCronFireGates"]>();
+  const mockClearChangeOutcomeListeners = vi.fn<LifecycleDeps["clearChangeOutcomeListeners"]>();
   const mockGetCronCatchUpDelayMinutes = vi.fn<LifecycleDeps["getCronCatchUpDelayMinutes"]>(
     () => 3,
   );
@@ -135,6 +137,8 @@ function createMockDeps() {
     mockArmDelayedBootDispatch,
     mockCancelDelayedBootDispatch,
     mockClearDelayedBootHandlers,
+    mockClearCronFireGates,
+    mockClearChangeOutcomeListeners,
     mockGetCronCatchUpDelayMinutes,
     mockLoadAndInstallPlugins,
     mockCheckServedToolServers,
@@ -184,6 +188,8 @@ function createMockDeps() {
     armDelayedBootDispatch: mockArmDelayedBootDispatch,
     cancelDelayedBootDispatch: mockCancelDelayedBootDispatch,
     clearDelayedBootHandlers: mockClearDelayedBootHandlers,
+    clearCronFireGates: mockClearCronFireGates,
+    clearChangeOutcomeListeners: mockClearChangeOutcomeListeners,
     getCronCatchUpDelayMinutes: mockGetCronCatchUpDelayMinutes,
     resetMcpCache: mockResetMcpCache,
     installAllPinnedMcpServers: mockInstallAllPinnedMcpServers,
@@ -275,6 +281,8 @@ describe("restartAll", () => {
     assert.equal(mocks.mockClearAutoRespondCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearCronJobsCache.mock.calls.length, 1);
     assert.equal(mocks.mockClearDelayedBootHandlers.mock.calls.length, 1);
+    assert.equal(mocks.mockClearCronFireGates.mock.calls.length, 1);
+    assert.equal(mocks.mockClearChangeOutcomeListeners.mock.calls.length, 1);
   });
 
   it("starts the tester baseline rebuilds after syncing repositories", async () => {

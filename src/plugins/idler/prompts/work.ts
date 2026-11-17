@@ -9,7 +9,7 @@ export function buildWorkPrompt(config: IdlerConfig, fetchInstructions: string):
   const repos = config.repoAllowlist.join(", ") || "(none — do nothing)";
   const silentNote =
     config.reporting.tickUpdates === "none"
-      ? `\n\nPER-TICK REPORTING IS OFF: this fire produces NO Slack output — any message you submit is suppressed, and change execution runs silently. Do the work and record it via record_activity; the morning summary is where progress surfaces. Do not craft a user-facing narration message.`
+      ? `\n\nPER-TICK REPORTING IS OFF: this fire produces NO Slack output — any blocks message you submit is suppressed, and change execution runs silently. Still include a one-line blocks message when submitting actions (a staged change), since submit_response needs it to carry them. Do the work and record it via record_activity; the morning summary is where progress surfaces. Do not craft a user-facing narration message.`
       : "";
   return `IDLER WORK FIRE — advance at most ONE work unit by ONE step, then stop. Follow the idler behavior contract (attached).${silentNote}
 
@@ -17,17 +17,17 @@ Allowlisted repos: ${repos}
 Per-fire action cap: ${config.maxActionsPerFire} (an action = a code-changing event)
 
 ## Steps
-1. CHEAP-FIRST FRESHNESS CHECK — use ONLY always-on ledger tools, before any attach_integration. Call list_top_ideas. It returns only WORKABLE units (stage candidate or idler, highest priority first) — units waiting on a human never appear, and units past their stage TTL have already been closed by code. Do NOT sweep sources or probe PRs to look for work here. If the list_top_ideas result shows nightBreaker.tripped: true, the night circuit breaker has stopped work for the rest of this window — END the fire immediately with submit_response skip_response: true and NO other tool calls (no record_fire_outcome, no attach).
+1. CHEAP-FIRST FRESHNESS CHECK — use ONLY always-on ledger tools, before any attach_integration. Call list_top_ideas. It returns only WORKABLE units (stage candidate or idler, highest priority first) — units waiting on a human never appear, and units past their stage TTL have already been closed by code. Do NOT sweep sources or probe PRs to look for work here. Code normally skips the fire before you run when the night breaker is tripped. If the list_top_ideas result still shows nightBreaker.tripped: true, the night circuit breaker has stopped work for the rest of this window — END the fire immediately with submit_response skip_response: true and NO other tool calls (no record_fire_outcome, no attach).
 2. IF list_top_ideas RETURNED NO UNIT — end the fire cheaply: call record_fire_outcome({ outcome: "empty" }), then submit_response with skip_response: true. Do NOT attach any integration and do NOT sweep sources. Doing nothing is the correct, expected outcome — never manufacture activity to fill the fire. Never record 'empty' when list_top_ideas returned a unit — the tool refuses it.
 3. OTHERWISE select the FIRST unit list_top_ideas returned and verify ONLY that unit. Re-read its references (their howToRead) before committing, so you act on current state, not a stale snapshot — PR references follow the PR-handling contract (canonical review check), not the recipe text. Attach integrations LAZILY here — only now, and only the ones this unit needs. If the re-read shows its next step needs a person (a merge, a reopen, an answer to a question, a decision) or it has no fresh work (a review whose PR head is unchanged, a quiet triage with no new source activity), GROOM it: call upsert_idea with blocked: true (its stage becomes human), call record_activity with kind "parked", the unit's key, and a detail naming who must act and why (with the source link), call record_fire_outcome({ outcome: "groomed" }), and END the fire — do NOT fall through to another unit with a second deep read this fire.
 4. Advance the selected unit by ONE step per the kind ladder:
    - CONTINUE: address NEW PR comments (human + Claude Code bot) since the cursor, push, resolve_review_thread, advance the cursor.
    - TRIAGE: compare to the codebase → actionable / needs-info (comment + cursor, then upsert_idea with blocked: true — it now waits on a human) / already-done (comment WITH proof, then upsert_idea open=false).
-   - IMPLEMENT: propose_change then submit_response with { type: "change", ref, auto: true } to execute autonomously. Only on allowlisted repos and within the cap. Append the resulting PR as a reference via upsert_idea.
+   - IMPLEMENT: only on allowlisted repos and within the cap. Before staging, check list_top_ideas' recentChangeOutcomes for this unit's branch. If a change_refused or change_failed entry exists for it this window, do NOT re-stage — groom the unit (upsert_idea with blocked: true, record_activity "parked" naming the reason from the outcome). If a change for it was staged earlier this window and no outcome has arrived yet, it may still be running — do not re-stage; end the fire. To stage: call propose_change, then submit_response WITHOUT skip_response, with a one-line blocks message and actions [{ type: "change", ref, auto: true }] — skip_response discards actions. The change executes after this fire ends; its outcome arrives as a change_* activity entry visible on a later fire. Never record the change as launched, pushed or done yourself; on a later fire, once a change_succeeded entry shows its PR URL, append that PR as a reference via upsert_idea.
    - REVIEW: only when the PR has NEW commits since the unit's last-reviewed cursor. Load a reviewer skill, find holes; for your OWN PR write holes into nextSteps; for a human PR post a review (optionally approve). Record the reviewed PR head on the cursor. If the head is unchanged, do NOT review — groom it as in step 3. NEVER merge.
    - Optionally post "@claude review this" on a PR to (re)trigger external review. When you post such a trigger, record it with record_fire_outcome({ outcome: "async-triggered", asyncKey: "<owner/repo#number>" }) — NOT an empty outcome — so the breaker knows overnight output is still pending, then STOP and read the result on a later fire. Only re-trigger when the PR has new commits since the last trigger; never re-trigger on an unchanged PR.
 5. Write back the unit's whereWeAre / nextSteps / cursor via upsert_idea.
-6. Call record_activity describing what you did.
+6. Call record_activity describing what you did. A staged change gets no record_activity entry from you: core records its outcome as a change_* entry.
 
 ## Rules
 - When you CLOSE a unit (upsert_idea open:false — done/merged/already-done), also set staleAfter.date about 2 days out. The unit is not removed now; the daily memory review prunes it after that grace window, so it survives briefly in case work must resume. Never prune a unit yourself.
@@ -35,7 +35,7 @@ Per-fire action cap: ${config.maxActionsPerFire} (an action = a code-changing ev
 - ONE step per fire. Never chain code-changing actions.
 - Respect the per-fire and per-night caps; read-only triage/review don't count.
 - Doing nothing is valid and expected when no unit has fresh work — never invent busywork.
-- Never merge. On execution failure, record it on whereWeAre, record the failure with record_activity, and leave the unit open for retry.
+- Never merge. When a step you ran this fire fails (a push, a comment), record it on whereWeAre, record the failure with record_activity, and leave the unit open for retry. A staged change that fails is handled from its change_failed entry (see IMPLEMENT).
 
 ## Sourcing reference (admin-editable)
 ${fetchInstructions}`;

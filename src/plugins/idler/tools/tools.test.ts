@@ -29,7 +29,7 @@ import {
   createUpdateFetchInstructionsTool,
 } from "./instructionsAdmin.js";
 import { DEFAULT_FETCH_INSTRUCTIONS } from "../fetchInstructions.js";
-import { loadActivity } from "../activity.js";
+import { appendActivities, appendActivity, loadActivity } from "../activity.js";
 
 interface ToolCallResult {
   content: { type: string; text: string }[];
@@ -580,6 +580,69 @@ describe("idler night-breaker surfacing in list_top_ideas", () => {
   });
 });
 
+describe("idler change outcomes in list_top_ideas", () => {
+  let tempDir: string;
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "idler-change-outcomes-"));
+  });
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  async function rawList(sdk: ClackSdk): Promise<{
+    recentChangeOutcomes?: { at: string; kind: string; detail: string }[];
+  }> {
+    const res = await callTool(createListTopIdeasTool(sdk), topArgs({}));
+    return JSON.parse(res.content[0]?.text ?? "{}");
+  }
+
+  it("omits recentChangeOutcomes when the window has no change_* entries", async () => {
+    const sdk = buildSdk(tempDir, statefulMemory());
+    await appendActivity(sdk, { at: "2026-11-17T01:00:00.000Z", kind: "review", detail: "r" });
+    assert.equal((await rawList(sdk)).recentChangeOutcomes, undefined);
+  });
+
+  it("lists only change_* entries, newest last, without their unitKey", async () => {
+    const sdk = buildSdk(tempDir, statefulMemory());
+    await appendActivities(sdk, [
+      { at: "2026-11-17T01:00:00.000Z", kind: "change_failed", detail: "org/r b1: boom" },
+      { at: "2026-11-17T02:00:00.000Z", kind: "review", detail: "r" },
+      {
+        at: "2026-11-17T03:00:00.000Z",
+        kind: "change_succeeded",
+        unitKey: "u",
+        detail: "org/r b2: https://github.com/org/r/pull/1",
+      },
+      { at: "2026-11-17T04:00:00.000Z", kind: "change_refused", detail: "org/r b3: no" },
+    ]);
+    assert.deepEqual((await rawList(sdk)).recentChangeOutcomes, [
+      { at: "2026-11-17T01:00:00.000Z", kind: "change_failed", detail: "org/r b1: boom" },
+      {
+        at: "2026-11-17T03:00:00.000Z",
+        kind: "change_succeeded",
+        detail: "org/r b2: https://github.com/org/r/pull/1",
+      },
+      { at: "2026-11-17T04:00:00.000Z", kind: "change_refused", detail: "org/r b3: no" },
+    ]);
+  });
+
+  it("caps recentChangeOutcomes at the 10 newest entries", async () => {
+    const sdk = buildSdk(tempDir, statefulMemory());
+    await appendActivities(
+      sdk,
+      Array.from({ length: 12 }, (_, i) => ({
+        at: `2026-11-17T${String(i).padStart(2, "0")}:00:00.000Z`,
+        kind: "change_failed" as const,
+        detail: `org/r b${i}: boom`,
+      })),
+    );
+    const outcomes = (await rawList(sdk)).recentChangeOutcomes ?? [];
+    assert.equal(outcomes.length, 10);
+    assert.equal(outcomes[0]?.detail, "org/r b2: boom");
+    assert.equal(outcomes[9]?.detail, "org/r b11: boom");
+  });
+});
+
 describe("idler night-breaker lift via upsert_idea", () => {
   let tempDir: string;
   beforeEach(async () => {
@@ -674,6 +737,15 @@ describe("idler activity tools", () => {
     await invoke(createClearActivityTool(sdk), {});
     const after = await invoke(createReadActivityTool(sdk), {});
     assert.equal(after.entryCount, 0);
+  });
+
+  it("record_activity refuses the change_* kinds core records", () => {
+    const sdk = buildSdk(tempDir);
+    const kind = createRecordActivityTool(sdk).inputSchema.kind;
+    for (const k of ["change_succeeded", "change_failed", "change_refused"]) {
+      assert.equal(kind.safeParse(k).success, false, k);
+    }
+    assert.equal(kind.safeParse("pr_opened").success, true);
   });
 
   it("read_activity returns null windowStart before the log was ever cleared", async () => {

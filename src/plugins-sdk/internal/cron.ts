@@ -15,6 +15,7 @@ import {
   type CronJob,
 } from "../../cronJobs.js";
 import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
+import { registerCronFireGate, type CronFireDecision } from "../../cronFireGates.js";
 import type { ClackSdk, ClackSdkDeps, CronJobSpec } from "../sdk.js";
 
 function validateCronJobSpec(spec: CronJobSpec): string | null {
@@ -92,6 +93,7 @@ export function createCronSurface(
     | "updateJob"
     | "deleteJob"
     | "registerDelayedBootHandler"
+    | "registerCronFireGate"
     | "computeMissedRuns"
     | "getSlackClient"
     | "executeCronJob"
@@ -99,7 +101,12 @@ export function createCronSurface(
   onReconciled?: (reconciledSpecCount: number, toolGroupNames: string[]) => void,
 ): Pick<
   ClackSdk,
-  "reconcileCronJobs" | "findOwnedCronJobs" | "onDelayedBoot" | "missedRuns" | "runCronJobNow"
+  | "reconcileCronJobs"
+  | "findOwnedCronJobs"
+  | "onDelayedBoot"
+  | "onBeforeCronFire"
+  | "missedRuns"
+  | "runCronJobNow"
 > {
   async function resolveOwnedCronJob(specKey: string): Promise<CronJob> {
     const find = deps.findByPluginOwner ?? findByPluginOwner;
@@ -259,6 +266,17 @@ export function createCronSurface(
       }
       const register = deps.registerDelayedBootHandler ?? registerDelayedBootHandler;
       register(pluginName, handler);
+    },
+
+    onBeforeCronFire(
+      specKey: string,
+      handler: () => Promise<CronFireDecision> | CronFireDecision,
+    ): void {
+      if (typeof handler !== "function") {
+        throw new Error("onBeforeCronFire: handler must be a function");
+      }
+      const register = deps.registerCronFireGate ?? registerCronFireGate;
+      register(pluginName, specKey, handler);
     },
 
     async missedRuns(specKey: string): Promise<{ lastExpectedRuns: Date[] }> {

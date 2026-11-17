@@ -112,6 +112,7 @@ describe("scheduled runs use the job creator's connection end to end", () => {
       updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
       deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
       notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+      getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
     };
   });
 

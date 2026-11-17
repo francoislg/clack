@@ -52,6 +52,11 @@ import type {
   SkipDate,
 } from "../cronJobs.js";
 import type { registerDelayedBootHandler, computeMissedRuns } from "../cronCatchUp.js";
+import type { registerCronFireGate, CronFireDecision } from "../cronFireGates.js";
+import type {
+  registerChangeOutcomeListener,
+  PluginChangeOutcome,
+} from "../changeOutcomeListeners.js";
 import type { registerThreadSession } from "../sessions.js";
 import type {
   SettableAttentionLevel,
@@ -744,6 +749,27 @@ export interface ClackSdk {
    */
   onDelayedBoot(handler: () => void | Promise<void>): void;
   /**
+   * Register the fire gate for one of this plugin's own jobs. The scheduler calls it on
+   * every fire of that job, after the `skipDates` gate and before the slot is marked
+   * started: `{ skip: true, reason }` records the run as skipped without opening a Claude
+   * session (a one-shot job is deleted, as on a `skipDates` skip); `{ skip: false }` fires
+   * normally. A throwing gate is logged and the job fires. One gate per specKey:
+   * registering again replaces it. Registrations are cleared and re-collected on soft
+   * restart.
+   */
+  onBeforeCronFire(
+    specKey: string,
+    handler: () => Promise<CronFireDecision> | CronFireDecision,
+  ): void;
+  /**
+   * Register a listener called when a change workflow this plugin requested (requester
+   * `plugin:<name>`) ends: `succeeded` (with `prUrl` when a PR exists), `failed` or `refused`
+   * (with `error`), or `errored` when the workflow threw. Listeners run in registration
+   * order; a throwing listener is logged and does not affect the workflow or later
+   * listeners. Registrations are cleared and re-collected on soft restart.
+   */
+  onChangeOutcome(handler: (outcome: PluginChangeOutcome) => void | Promise<void>): void;
+  /**
    * Cron occurrences of one of this plugin's own jobs that were expected but never
    * started: canonical slot times strictly after `max(lastRunAt ?? createdAt, now − 14d)`
    * and at or before now, capped at 100 entries. Disabled jobs report none. Owner-scoped:
@@ -1053,6 +1079,10 @@ export interface ClackSdkDeps {
   deleteJob?: typeof deleteJob;
   /** Backs `sdk.onDelayedBoot` — optional in tests that don't exercise catch-up. */
   registerDelayedBootHandler?: typeof registerDelayedBootHandler;
+  /** Backs `sdk.onBeforeCronFire` — optional; defaults to the real `registerCronFireGate`. */
+  registerCronFireGate?: typeof registerCronFireGate;
+  /** Backs `sdk.onChangeOutcome` — optional; defaults to the real `registerChangeOutcomeListener`. */
+  registerChangeOutcomeListener?: typeof registerChangeOutcomeListener;
   /** Backs `sdk.missedRuns` — optional in tests that don't exercise catch-up. */
   computeMissedRuns?: typeof computeMissedRuns;
   /**
@@ -1133,3 +1163,5 @@ export type {
 } from "../slack/messagePoster.js";
 export type { SlackBlocks } from "../slack/blocks.js";
 export type { CronJob, SkipDate, CreateCronJobParams, UpdateCronJobParams } from "../cronJobs.js";
+export type { CronFireDecision } from "../cronFireGates.js";
+export type { PluginChangeOutcome } from "../changeOutcomeListeners.js";

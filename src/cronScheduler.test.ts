@@ -468,6 +468,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
       return { deps };
     }
@@ -677,6 +678,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
       return { deps };
     }
@@ -778,6 +780,124 @@ describe("cronScheduler", () => {
     });
   });
 
+  describe("executeJob (plugin fire gate)", () => {
+    function fakeClient(): WebClient {
+      const client = new WebClient();
+      vi.spyOn(client.auth, "test").mockImplementation(async () => ({
+        ok: true,
+        url: "https://t.slack.com/",
+      }));
+      vi.spyOn(client.conversations, "info").mockImplementation(async () => ({
+        ok: true,
+        channel: { id: "C456", name: "ops", is_im: false },
+      }));
+      return client;
+    }
+
+    function pluginJob(overrides: Partial<CronJob> = {}): CronJob {
+      return {
+        id: "job-gate-1",
+        cronExpression: "0 9 * * *",
+        channel: "C456",
+        prompt: "Light sync",
+        createdBy: null,
+        systemActor: "plugin:idler:sub",
+        createdAt: new Date().toISOString(),
+        enabled: true,
+        timezone: "UTC",
+        plugin: "idler:sub",
+        pluginManaged: true,
+        specKey: "light",
+        ...overrides,
+      };
+    }
+
+    function makeDeps(): { deps: MockedCronDeps } {
+      const deps: MockedCronDeps = {
+        processMessage: vi.fn<CronSchedulerDeps["processMessage"]>(async () => ({
+          success: true,
+          answer: "",
+        })),
+        findSessionByMessage: vi.fn<CronSchedulerDeps["findSessionByMessage"]>(async () => null),
+        markJobStarted: vi.fn<CronSchedulerDeps["markJobStarted"]>(async () => {}),
+        updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
+        deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
+        notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
+      };
+      return { deps };
+    }
+
+    it("records a skip without starting the job when the gate skips", async () => {
+      const { deps } = makeDeps();
+      const gate = vi.fn(async () => ({ skip: true as const, reason: "nothing to do" }));
+      deps.getCronFireGate.mockReturnValue(gate);
+      const asOf = new Date("2026-12-26T09:00:00.000Z");
+
+      await executeJob(pluginJob(), fakeClient(), deps, asOf);
+
+      expect(deps.getCronFireGate).toHaveBeenCalledWith("idler", "light");
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(deps.markJobStarted).not.toHaveBeenCalled();
+      expect(deps.processMessage).not.toHaveBeenCalled();
+      expect(deps.updateJobRunStatus.mock.calls).toEqual([
+        ["job-gate-1", "skipped", undefined, "2026-12-26T09:00:00.000Z"],
+      ]);
+    });
+
+    it("deletes a one-shot job the gate skips", async () => {
+      const { deps } = makeDeps();
+      deps.getCronFireGate.mockReturnValue(() => ({ skip: true, reason: "nothing to do" }));
+
+      await executeJob(pluginJob({ oneShot: true }), fakeClient(), deps);
+
+      expect(deps.deleteJob).toHaveBeenCalledWith("job-gate-1");
+    });
+
+    it("fires normally when the gate passes", async () => {
+      const { deps } = makeDeps();
+      deps.getCronFireGate.mockReturnValue(() => ({ skip: false }));
+
+      await executeJob(pluginJob(), fakeClient(), deps);
+
+      expect(deps.markJobStarted).toHaveBeenCalledWith("job-gate-1");
+      expect(deps.processMessage).toHaveBeenCalledTimes(1);
+      expect(deps.updateJobRunStatus.mock.calls[0]?.[1]).toBe("success");
+    });
+
+    it("fires normally when the gate throws", async () => {
+      const { deps } = makeDeps();
+      deps.getCronFireGate.mockReturnValue(async () => {
+        throw new Error("gate broke");
+      });
+
+      await executeJob(pluginJob(), fakeClient(), deps);
+
+      expect(deps.markJobStarted).toHaveBeenCalledWith("job-gate-1");
+      expect(deps.processMessage).toHaveBeenCalledTimes(1);
+      expect(deps.updateJobRunStatus.mock.calls[0]?.[1]).toBe("success");
+    });
+
+    it("does not consult a gate for a job that is not plugin-managed", async () => {
+      const { deps } = makeDeps();
+
+      await executeJob(
+        pluginJob({
+          createdBy: "U123",
+          systemActor: undefined,
+          pluginManaged: undefined,
+          plugin: undefined,
+          specKey: undefined,
+        }),
+        fakeClient(),
+        deps,
+      );
+
+      expect(deps.getCronFireGate).not.toHaveBeenCalled();
+      expect(deps.processMessage).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("shouldSkipUserJob", () => {
     function userJob(): CronJob {
       return {
@@ -869,6 +989,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
       return { deps };
     }
@@ -971,6 +1092,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
       return { deps };
     }
@@ -1078,6 +1200,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus,
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
       vi.mocked(checkConversationAccess).mockReset();
     });
@@ -1231,6 +1354,7 @@ describe("cronScheduler", () => {
         updateJobRunStatus: vi.fn<CronSchedulerDeps["updateJobRunStatus"]>(async () => {}),
         deleteJob: vi.fn<CronSchedulerDeps["deleteJob"]>(async () => true),
         notifyCreatorOfError: vi.fn<CronSchedulerDeps["notifyCreatorOfError"]>(async () => {}),
+        getCronFireGate: vi.fn<CronSchedulerDeps["getCronFireGate"]>(() => undefined),
       };
     });
 

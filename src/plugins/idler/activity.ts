@@ -6,6 +6,13 @@ export type ActivitySdk = Pick<ClackSdk, "readFile" | "writeFile">;
 
 const ACTIVITY_PATH = "activity.json";
 
+/** The kinds core writes when a change the idler staged ends; Claude never writes them. */
+export const CHANGE_OUTCOME_KINDS = [
+  "change_succeeded",
+  "change_failed",
+  "change_refused",
+] as const;
+
 const entrySchema = z.object({
   /** ISO timestamp the action was logged (caller-stamped — scripts have no clock). */
   at: z.string(),
@@ -18,6 +25,7 @@ const entrySchema = z.object({
     "failure",
     "expired",
     "closed",
+    ...CHANGE_OUTCOME_KINDS,
   ]),
   /** Unit key the action relates to, when applicable. */
   unitKey: z.string().optional(),

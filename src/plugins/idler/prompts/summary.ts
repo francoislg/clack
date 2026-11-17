@@ -16,14 +16,16 @@ export function buildSummaryPrompt(): string {
 1. Call read_activity to get this window's entries and its \`windowStart\`.
 2. Tally this window's spend: call find_recent_interactions with \`plugin: "idler"\`, \`trigger_type: "scheduled"\`, \`include: ["usage", "context"]\`, and — when read_activity returned a non-null \`windowStart\` — \`since: <that windowStart, copied verbatim>\`; when \`windowStart\` is null, pass \`since_hours: 24\` instead. Never compute or adjust a timestamp yourself. Read \`totalUsage\` and \`contextUsage\` from the result (both are always present: \`totalUsage\` is zero and \`contextUsage.sessions\` is 0 when the window had no sessions). Asking for only these two sections keeps the result small, so this call will not exceed the tool-result size cap.
 3. If there are no activity entries, post a brief "nothing to report" line followed by the ledger-health line. Otherwise compose a concise digest grouped as:
-   - PRs opened
+   - PRs opened — the \`change_succeeded\` entries (their detail carries the PR URL) and \`pr_opened\` entries
    - Comments addressed / threads resolved
    - Reviews & approvals posted
    - Units handed to a human (kind \`parked\`, with who must act and why)
-   - **Ready to merge** (approved PRs awaiting a human)
-   - Failures (with the error)
+   - **Ready to merge** — PRs a human reviewer approved
+   - Awaiting human review — PRs only self-reviewed by the idler
+   - Failures (with the error) — \`failure\` entries plus \`change_failed\` and \`change_refused\` entries, each with its reason
    - Expired units (closed automatically) — the entries with kind \`expired\`, each with its reason; when there are more than 10, summarize them by count per reason instead of listing them
    Do not list entries with kind \`closed\` — they are counted in the ledger-health line only.
+   Report a change only from its change_* entry — a unit's own notes or a staged proposal are not outcomes; never say a worker launched or pushed unless a change_* entry shows it.
    Render each item as a Slack hyperlink to its artifact whenever the activity entry's \`detail\` carries a link: \`<url|label>\` (e.g. \`Approved <https://github.com/org/repo/pull/123|PR #123>\`, \`Addressed comments on <permalink|the thread>\`). Use the link from \`detail\` as-is — PR URL, Slack thread permalink, or external surface URL. Items without a link render as plain text.
    Just before the context line, add one ledger-health line built from read_activity's \`ledger\` object, copying its numbers verbatim: \`📒 Ledger: <candidate + idler + human> open (<candidate> to triage · <idler> idler-owned · <human> waiting on a human) · <closed> closed · <expired> expired\`.
    Just before the spend line, add a context line: \`🧱 Context: <contextUsage.summary>\` — copy \`contextUsage.summary\` verbatim; do not compute or reformat any number. Omit this line when \`contextUsage.sessions\` is 0 or the find_recent_interactions call failed.

@@ -1925,6 +1925,48 @@ describe("createSubmitResponseTool", () => {
       assert.equal(vi.mocked(deps.responseCapture.setSkipped).mock.calls.length, 1);
     });
 
+    it("rejects a skip that carries actions and records no skip", async () => {
+      const deps = makeDeps({ allowSkip: true });
+      const result = await callToolRaw(deps, {
+        skip_response: true,
+        message:
+          "I acknowledge that responding to this would serve no purpose, so I am skipping it.",
+        actions: [
+          { type: "change", ref: "ref-1", auto: true },
+          { type: "update", ref: "ref-2" },
+        ],
+      });
+
+      assert.equal(result.isError, true);
+      assert.ok(
+        toolResultText(result).includes(
+          "skip_response: true discards every action, so the 2 action(s)",
+        ),
+      );
+      assert.equal(vi.mocked(deps.responseCapture.setSkipped).mock.calls.length, 0);
+    });
+
+    it("records a skip that carries an empty `actions` array", async () => {
+      const deps = makeDeps({ allowSkip: true });
+      const result = await callToolRaw(deps, {
+        skip_response: true,
+        message:
+          "I acknowledge that responding to this would serve no purpose, so I am skipping it.",
+        actions: [],
+      });
+
+      assert.equal(parseToolResult(result).skipped, true);
+      assert.equal(vi.mocked(deps.responseCapture.setSkipped).mock.calls.length, 1);
+    });
+
+    it("records a skip that carries no `actions` field", async () => {
+      const deps = makeDeps({ allowSkip: true, skipWithoutAcknowledgment: true });
+      const result = await callToolRaw(deps, { skip_response: true });
+
+      assert.equal(parseToolResult(result).skipped, true);
+      assert.equal(vi.mocked(deps.responseCapture.setSkipped).mock.calls.length, 1);
+    });
+
     it("still rejects an empty `blocks` array when not skipping", async () => {
       const deliver = vi.fn(async () => ({ ok: true as const }));
       const deps = makeDeps({ deliver, allowSkip: true });
