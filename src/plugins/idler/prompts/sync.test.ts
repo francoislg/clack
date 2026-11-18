@@ -196,4 +196,15 @@ describe("deep-tier session discipline (warm-up + result budget)", () => {
     expect(prompt).not.toContain("batched ToolSearch calls");
     expect(prompt).toContain("at most 2 recall calls");
   });
+
+  it("skips one-off noise at intake on the discovery fire", () => {
+    const prompt = buildSyncDiscoveryPrompt(config(true), "fetch");
+    expect(prompt).toContain("Skip noise at intake");
+  });
+
+  it("sends waiting units held only on the fix-or-ignore call back to the idler", () => {
+    const prompt = buildSyncMaintenancePrompt(config(true));
+    expect(prompt).toContain("goes back as kind implement (blocked: false)");
+    expect(prompt).toContain("THE WORK IS DONE OR IS NOISE");
+  });
 });

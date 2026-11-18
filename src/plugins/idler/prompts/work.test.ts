@@ -73,4 +73,13 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("any blocks message you submit is suppressed");
     expect(prompt).toContain("Still include a one-line blocks message when submitting actions");
   });
+
+  it("keeps the fix-or-ignore call with the idler instead of handing it to a human", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("never the fix-or-ignore call, which is yours");
+    expect(prompt).toContain("worth a reviewer's time");
+    expect(prompt).toContain("when unsure it is noise");
+    expect(prompt).toContain("noise (not worth a change: upsert_idea open=false");
+    expect(prompt).not.toContain("a quiet triage with no new source activity");
+  });
 });

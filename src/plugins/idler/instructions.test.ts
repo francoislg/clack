@@ -85,4 +85,15 @@ describe("BEHAVIOR_INSTRUCTION", () => {
   it("notes code skips the work fire when the breaker is tripped", () => {
     assert.match(BEHAVIOR_INSTRUCTION, /Code normally skips the work fire before you run/);
   });
+
+  it("makes the idler own the fix-or-ignore triage verdict", () => {
+    assert.match(BEHAVIOR_INSTRUCTION, /whether to fix or ignore an issue is your call/);
+    assert.match(BEHAVIOR_INSTRUCTION, /\*\*Noise\*\* — not worth a change/);
+    assert.match(BEHAVIOR_INSTRUCTION, /Never open a PR for speculative hardening/);
+    assert.match(
+      BEHAVIOR_INSTRUCTION,
+      /When unsure whether a PR is worth a reviewer's time, it is not/,
+    );
+    assert.match(BEHAVIOR_INSTRUCTION, /never the fix-or-ignore call, which is yours/);
+  });
 });
