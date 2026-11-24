@@ -60,6 +60,12 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("it may still be running — do not re-stage; end the fire");
   });
 
+  it("quotes a refused or failed change's outcome verbatim when parking the unit", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("whereWeAre quotes the outcome's kind and detail verbatim");
+    expect(prompt).toContain('"change_refused: <detail>"');
+  });
+
   it("notes code normally skips the fire when the breaker is tripped", () => {
     const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
     expect(prompt).toContain("Code normally skips the fire before you run");

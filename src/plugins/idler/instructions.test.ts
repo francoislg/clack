@@ -80,6 +80,7 @@ describe("BEHAVIOR_INSTRUCTION", () => {
       /Never record a staged change as launched, pushed or done yourself/,
     );
     assert.ok(!BEHAVIOR_INSTRUCTION.includes("(PR opened, comments addressed"));
+    assert.match(BEHAVIOR_INSTRUCTION, /quoting the outcome's kind and detail verbatim/);
   });
 
   it("notes code skips the work fire when the breaker is tripped", () => {

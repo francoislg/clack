@@ -207,4 +207,11 @@ describe("deep-tier session discipline (warm-up + result budget)", () => {
     expect(prompt).toContain("goes back as kind implement (blocked: false)");
     expect(prompt).toContain("THE WORK IS DONE OR IS NOISE");
   });
+
+  it("retries a unit blocked on Clack's own change failure once instead of waiting on a human", () => {
+    const prompt = buildSyncMaintenancePrompt(config(true));
+    expect(prompt).toContain("BLOCKED ON CLACK'S OWN FAILURE");
+    expect(prompt).toContain("return it once as its previous kind");
+    expect(prompt).toContain("the same outcome came back, keep it blocked");
+  });
 });
