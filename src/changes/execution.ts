@@ -224,6 +224,9 @@ export async function runClaude(options: {
       ...(options.mcpServers && {
         mcpServers: options.mcpServers as Record<string, McpServerConfig>,
       }),
+      // Only the servers above: a worktree's own `.mcp.json` would otherwise start too, and an
+      // unreachable one holds the run's start for the CLI's MCP timeout.
+      strictMcpConfig: true,
       env: {
         GIT_AUTHOR_NAME: botName,
         GIT_AUTHOR_EMAIL: botEmail,

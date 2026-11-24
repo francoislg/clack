@@ -105,12 +105,14 @@ export async function createWorktree(
   // Network commands authenticate through the instance's environment
   const git = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
 
-  // Fetch latest changes first
-  try {
-    await git.fetch(["--all"]);
-  } catch (error) {
-    logger.warn(`Failed to fetch latest changes: ${errorMessage(error)}`);
-    // Continue anyway with existing local state
+  // A resume fetches the default branch together with the PR branch (resolveRemoteBase).
+  if (!resumeRemoteBranch) {
+    try {
+      await git.fetch(["--all"]);
+    } catch (error) {
+      logger.warn(`Failed to fetch latest changes: ${errorMessage(error)}`);
+      // Continue anyway with existing local state
+    }
   }
 
   // Check if branch already exists (from a previous failed attempt) and delete it
@@ -129,7 +131,7 @@ export async function createWorktree(
   // otherwise branch fresh from the default branch.
   const defaultBranch = repo.branch || "main";
   const base = resumeRemoteBranch
-    ? await resolveRemoteBase(git, repo.name, branchName)
+    ? await resolveRemoteBase(git, repo.name, branchName, defaultBranch)
     : `origin/${defaultBranch}`;
 
   await git.raw(["worktree", "add", "-b", branchName, worktreePath, base]);

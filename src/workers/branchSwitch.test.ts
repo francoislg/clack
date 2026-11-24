@@ -12,13 +12,15 @@ const gitState = vi.hoisted(() => ({
   remotes: [] as string[],
   checkoutBase: "",
   fetchError: null as Error | null,
+  fetch: vi.fn<(args: string[]) => Promise<string>>(),
 }));
 
 vi.mock("../repositories.js", () => {
   const makeFakeGit = () => ({
-    fetch: async (remote?: unknown, ref?: unknown) => {
-      // Only the targeted resume fetch (origin <branch>:...) honors the error knob.
-      if (gitState.fetchError && remote === "origin" && typeof ref === "string") {
+    fetch: async (args: string[]) => {
+      await gitState.fetch(args);
+      // Only the targeted resume fetch (origin <refspecs>) honors the error knob.
+      if (gitState.fetchError && args[0] === "origin") {
         throw gitState.fetchError;
       }
       return "";
@@ -74,11 +76,27 @@ describe("switchBranch resume-from-remote-branch", () => {
     gitState.remotes = [];
     gitState.checkoutBase = "";
     gitState.fetchError = null;
+    gitState.fetch = vi.fn<(args: string[]) => Promise<string>>().mockResolvedValue("");
   });
 
   it("default (no resume) bases the branch on origin/<default>", async () => {
     await switchBranch(makeWorker(), repo, "clack/feat/new");
     assert.equal(gitState.checkoutBase, "origin/main");
+    assert.deepEqual(gitState.fetch.mock.calls, [[["--all"]]]);
+  });
+
+  it("resume fetches the default branch and the PR branch in one force-updating fetch", async () => {
+    gitState.remotes = ["origin/main", "origin/clack/fix/pr-88"];
+    await switchBranch(makeWorker(), repo, "clack/fix/pr-88", true);
+    assert.deepEqual(gitState.fetch.mock.calls, [
+      [
+        [
+          "origin",
+          "+main:refs/remotes/origin/main",
+          "+clack/fix/pr-88:refs/remotes/origin/clack/fix/pr-88",
+        ],
+      ],
+    ]);
   });
 
   it("resume bases on the branch's own remote head when it exists", async () => {

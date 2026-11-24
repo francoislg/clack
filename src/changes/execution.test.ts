@@ -321,6 +321,22 @@ describe("runClaude — worker settings forwarding", () => {
     assert.equal(getOptions()?.settings, undefined);
   });
 
+  it("runs only its own MCP servers, ignoring the worktree's project config", async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    const { deps, getOptions } = captureOptions();
+
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      dataAccess: ACCESS,
+      _deps: deps,
+    });
+
+    assert.equal(getOptions()?.strictMcpConfig, true);
+  });
+
   it("keeps the bash guard hook registered regardless of settings presence", async () => {
     for (const present of [true, false]) {
       vi.mocked(existsSync).mockReturnValue(present);

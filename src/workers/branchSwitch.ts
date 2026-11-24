@@ -42,10 +42,13 @@ export async function switchBranch(
   const defaultBranch = repo.branch || "main";
 
   const fetchStartedAt = Date.now();
-  try {
-    await git.fetch(["--all"]);
-  } catch (err) {
-    logger.warn(`fetch failed in ${worker.worktreePath}: ${errorMessage(err)}`);
+  // A resume fetches the default branch together with the PR branch, in one round-trip.
+  if (!resumeRemoteBranch) {
+    try {
+      await git.fetch(["--all"]);
+    } catch (err) {
+      logger.warn(`fetch failed in ${worker.worktreePath}: ${errorMessage(err)}`);
+    }
   }
   const checkoutStartedAt = Date.now();
 
@@ -60,36 +63,46 @@ export async function switchBranch(
   }
 
   const base = resumeRemoteBranch
-    ? await resolveRemoteBase(git, repo.name, newBranch)
+    ? await resolveRemoteBase(git, repo.name, newBranch, defaultBranch)
     : `origin/${defaultBranch}`;
   await git.raw(["checkout", "-B", newBranch, base]);
   worker.currentBranch = newBranch;
   const seconds = (from: number, to: number) => `${((to - from) / 1000).toFixed(1)}s`;
   const doneAt = Date.now();
+  const fetchPhase = resumeRemoteBranch
+    ? `resolve (fetch ${defaultBranch} + branch) + checkout ${seconds(checkoutStartedAt, doneAt)}`
+    : `fetch --all ${seconds(fetchStartedAt, checkoutStartedAt)}, checkout ${seconds(checkoutStartedAt, doneAt)}`;
   logger.info(
-    `Switched ${worker.id} to ${newBranch}: dirty check ${seconds(startedAt, fetchStartedAt)}, ` +
-      `fetch --all ${seconds(fetchStartedAt, checkoutStartedAt)}, ` +
-      `resolve + checkout ${seconds(checkoutStartedAt, doneAt)}`,
+    `Switched ${worker.id} to ${newBranch}: dirty check ${seconds(startedAt, fetchStartedAt)}, ${fetchPhase}`,
   );
 }
 
 /**
  * Resolve `origin/<branch>` for a resume, asserting it exists rather than clobbering from default.
  *
- * Shallow clones imply `--single-branch`, so a blanket `fetch --all` never refreshes other
- * branches' remote-tracking refs — the branch can be alive on the remote yet invisible here.
- * Fetch the target branch by name to populate `origin/<branch>` before resolving it, and
- * distinguish a genuinely deleted branch (`RemoteBranchNotFound`) from an unreachable remote
- * (`RemoteBranchUnreachable`) so the user gets an accurate message.
+ * Clones fetch only the default branch (single-branch refspec), so a blanket `fetch --all`
+ * never refreshes other branches' remote-tracking refs — the branch can be alive on the remote
+ * yet invisible here. Fetch the target branch by name to populate `origin/<branch>` before
+ * resolving it, and distinguish a genuinely deleted branch (`RemoteBranchNotFound`) from an
+ * unreachable remote (`RemoteBranchUnreachable`) so the user gets an accurate message.
+ *
+ * The same fetch refreshes `origin/<defaultBranch>` (diffs against it must stay current), so
+ * the caller needs no separate fetch of the default branch.
  */
 export async function resolveRemoteBase(
   git: ReturnType<typeof getGitInstance>,
   repoName: string,
   branch: string,
+  defaultBranch: string,
 ): Promise<string> {
   let fetchError: unknown;
   try {
-    await git.fetch("origin", `${branch}:refs/remotes/origin/${branch}`);
+    // `+` accepts force-pushed heads; without it a rewritten PR branch keeps its stale ref.
+    await git.fetch([
+      "origin",
+      `+${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
+      `+${branch}:refs/remotes/origin/${branch}`,
+    ]);
   } catch (err) {
     fetchError = err;
   }
