@@ -13,7 +13,7 @@ import {
   setCodeChannelView,
   setContextBar,
 } from "./slackApi.js";
-import { baseContextBar, planView } from "./views.js";
+import { idleBar, planView } from "./views.js";
 import { parsePlanSteps, planStepsView } from "./planSteps.js";
 
 export interface CodeChannelOrigin {
@@ -171,7 +171,7 @@ export async function openCodeChannel(
     return await abandon(client, channelId, err);
   }
 
-  await setContextBar(client, channelId, baseContextBar(repo, branch));
+  await setContextBar(client, channelId, idleBar(repo, branch));
   const planCanvasId = plan ? await attachPlan(client, channelId, branch, plan) : undefined;
 
   const entry: CodeChannelEntry = {

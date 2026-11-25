@@ -67,6 +67,10 @@ describe("forward_to_worker", () => {
       "The worker is busy and not accepting input right now; ask the user to retry shortly.",
     ],
     ["no_change", "This channel has no active change to forward to."],
+    [
+      "recording",
+      "A recording of this change is running; the worker can't take requests until it ends. Tell the user.",
+    ],
   ] as const)("reports the %s outcome", async (outcome, message) => {
     forward.mockResolvedValue(outcome);
     const result = await createForwardToWorkerTool(

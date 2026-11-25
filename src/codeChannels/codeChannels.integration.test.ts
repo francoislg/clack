@@ -2,10 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearActiveChange, getActiveChange, setActiveChange } from "../changes/activeState.js";
+import type { ChangeResult } from "../changes/types.js";
 import { getConfig, type Config } from "../config.js";
 import { t } from "../i18n/t.js";
 import { saveRoles } from "../roles.js";
 import { getSession } from "../sessions.js";
+import { trackedWork } from "../shutdown.js";
+import { _resetForTesting as resetAgentSessionStatus } from "../slack/agentSessionStatus.js";
 import { _resetForTesting as resetBotIdentity } from "../slack/botIdentity.js";
 import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
 import { encodeIntentRefValue } from "../slack/blocks.js";
@@ -26,14 +30,17 @@ import { registerCodeChannelRoute } from "./frontRoute.js";
 import { codeChannelSessionId } from "./naming.js";
 import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { setCodeChannelPorts, type CodeChannelPorts } from "./ports.js";
+import { requestRecording } from "./record.js";
 import {
   _resetCodeChannelIndexForTesting,
   findCodeChannelByChannel,
   isCodeChannel,
   type CodeChannelEntry,
 } from "./registry.js";
+import { runCodeChannelStart } from "./run.js";
+import type { ContextBarItem } from "./slackApi.js";
 import { startInCodeChannel } from "./start.js";
-import { baseContextBar, prContextBar, setPrStage } from "./views.js";
+import { CONTEXT_BAR_ACTION_KEYS, idleBar, setPrStage } from "./views.js";
 
 vi.mock("../config.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../config.js")>();
@@ -101,7 +108,14 @@ function messageListener(): (args: MessageEventArgs) => Promise<void> {
 async function runCommand(command: string, userId: string): Promise<SlashCommandArgs> {
   const listener = app.command.mock.calls[0]?.[1];
   if (typeof listener !== "function") throw new Error("no command listener registered");
-  const args = createSlashCommandArgs({ command, userId, channelId: CODE_CHANNEL, client });
+  const [name = command, ...words] = command.split(" ");
+  const args = createSlashCommandArgs({
+    command: name,
+    text: words.join(" "),
+    userId,
+    channelId: CODE_CHANNEL,
+    client,
+  });
   await listener(args);
   return args;
 }
@@ -140,6 +154,8 @@ beforeEach(async () => {
     runCodeChannelStart: vi
       .fn<CodeChannelPorts["runCodeChannelStart"]>()
       .mockResolvedValue({ success: true }),
+    runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
+    requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
   };
   setCodeChannelPorts(ports);
 
@@ -176,7 +192,7 @@ describe("code channel flow", () => {
     });
     expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
       channel_id: CODE_CHANNEL,
-      code_channel: { context_bar_items: baseContextBar(REPO, BRANCH) },
+      code_channel: { context_bar_items: idleBar(REPO, BRANCH) },
     });
     expect(client.canvases.create).toHaveBeenCalledWith({
       title: `Plan: ${BRANCH}`,
@@ -283,9 +299,9 @@ describe("code channel flow", () => {
 
     await setPrStage(client, entry, PR_URL, "Add a login form");
 
-    expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
+    expect(client.agents.conversations.setProperties).not.toHaveBeenCalledWith({
       channel_id: CODE_CHANNEL,
-      code_channel: { context_bar_items: prContextBar(REPO, BRANCH, PR_URL) },
+      code_channel: { context_bar_items: idleBar(REPO, BRANCH, PR_URL) },
     });
     expect(client.agents.conversations.setView).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "pull_request" }),
@@ -389,6 +405,188 @@ describe("code channel flow", () => {
       channel: ORIGIN_CHANNEL,
       thread_ts: ORIGIN_THREAD,
       text: t("codeChannels.origin_merged", { branch: BRANCH, channel: CODE_CHANNEL }),
+    });
+  });
+});
+
+describe("recording", () => {
+  const RECORD_RESULT: ChangeResult = { success: true, summary: "recorded" };
+  let frontSessionId: string | undefined;
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  function lastContextBar(): ContextBarItem[] | undefined {
+    const bars = client.agents.conversations.setProperties.mock.calls.flatMap(([args]) =>
+      args.code_channel ? [args.code_channel.context_bar_items] : [],
+    );
+    return bars.at(-1);
+  }
+
+  function actionKeys(bar: ContextBarItem[] | undefined): string[] {
+    return (bar ?? []).filter((item) => item.item_type === "action").map((item) => item.key);
+  }
+
+  /**
+   * Opens a channel with a PR and starts a front-session run whose workflow stays open until the
+   * returned `finish` is called. Resolves once the workflow is running.
+   */
+  async function startHeldFrontRun(): Promise<{
+    entry: CodeChannelEntry;
+    finish: (result: ChangeResult) => Promise<void>;
+  }> {
+    const opened = await openChannel();
+    frontSessionId = opened.frontSessionId;
+    await setPrStage(client, opened, PR_URL);
+    const entry = await findCodeChannelByChannel(CODE_CHANNEL);
+    if (!entry) throw new Error("code channel not recorded");
+
+    const frontResult = deferred<ChangeResult>();
+    const frontStarted = deferred<undefined>();
+    ports.startChangeWorkflow
+      .mockImplementationOnce(async (request, plan, sessionId) => {
+        setActiveChange(
+          sessionId,
+          {
+            branch: plan.branchName,
+            repo: plan.targetRepo,
+            description: plan.description,
+            status: "executing",
+            startedAt: new Date(),
+            lastActivityAt: new Date(),
+          },
+          { userId: request.userId, channelId: request.channel, threadTs: request.messageTs },
+        );
+        frontStarted.resolve(undefined);
+        return frontResult.promise;
+      })
+      .mockImplementationOnce(async (_request, _plan, _sessionId, onEvent) => {
+        await onEvent?.({ type: "tool_end", taskId: "t1" });
+        return RECORD_RESULT;
+      });
+    ports.requestRecording.mockImplementation(requestRecording);
+
+    const frontRun = runCodeChannelStart(
+      client,
+      entry,
+      {
+        userId: DEV,
+        message: "Add a login form",
+        triggerType: "mentions",
+        channel: CODE_CHANNEL,
+        messageTs: KICKOFF_TS,
+      },
+      { branchName: BRANCH, description: "Add a login form", targetRepo: REPO, plan: PLAN },
+    );
+    await frontStarted.promise;
+    client.chat.postMessage.mockClear();
+
+    return {
+      entry,
+      finish: async (result) => {
+        frontResult.resolve(result);
+        await frontRun;
+        await Promise.all(trackedWork().map((work) => work.work));
+      },
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    frontSessionId = undefined;
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({
+        codeChannels: { enabled: true, privacy: "origin" },
+        repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+        tester: { enabled: true },
+      }),
+    );
+  });
+
+  afterEach(() => {
+    if (frontSessionId) clearActiveChange(frontSessionId);
+    resetAgentSessionStatus();
+    vi.useRealTimers();
+  });
+
+  it("queues /record behind the front run and starts it when the run succeeds", async () => {
+    const { entry, finish } = await startHeldFrontRun();
+
+    const args = await runCommand("/record the signup flow", DEV);
+
+    expect(args.ack).toHaveBeenCalled();
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.record_queued", { user: DEV }),
+    });
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
+    const frontChange = getActiveChange(entry.frontSessionId);
+    const frontSnapshot = { ...frontChange };
+
+    await finish({ success: true, summary: "done" });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
+    expect(ports.startChangeWorkflow).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ userId: DEV, channel: CODE_CHANNEL }),
+      expect.objectContaining({
+        kind: "test",
+        description: "the signup flow",
+        branchName: BRANCH,
+        targetRepo: REPO,
+      }),
+      `${entry.frontSessionId}:record`,
+      expect.any(Function),
+      undefined,
+      expect.any(Function),
+      expect.objectContaining({ claimAs: entry.frontSessionId }),
+    );
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.record_started", { user: DEV, focus: "the signup flow" }),
+    });
+    const after = getActiveChange(entry.frontSessionId);
+    expect(after).toBe(frontChange);
+    expect({ ...after }).toEqual(frontSnapshot);
+  });
+
+  it("hides the context bar's actions during runs and shows them once the runs end", async () => {
+    const { finish } = await startHeldFrontRun();
+
+    expect(actionKeys(lastContextBar())).toEqual([]);
+    await runCommand("/record the signup flow", DEV);
+    expect(actionKeys(lastContextBar())).toEqual([]);
+
+    await finish({ success: true, summary: "done" });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
+    expect(lastContextBar()).toEqual(idleBar(REPO, BRANCH, PR_URL));
+    expect(actionKeys(lastContextBar())).toEqual([
+      CONTEXT_BAR_ACTION_KEYS.rebase,
+      CONTEXT_BAR_ACTION_KEYS.reviews,
+      CONTEXT_BAR_ACTION_KEYS.record,
+    ]);
+  });
+
+  it("drops a pending /record when the front run fails", async () => {
+    const { finish } = await startHeldFrontRun();
+    await runCommand("/record the signup flow", DEV);
+
+    await finish({ success: false, error: "boom" });
+
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.record_dropped", { user: DEV }),
+    });
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
+    expect(client.chat.postMessage).not.toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.record_started", { user: DEV, focus: "the signup flow" }),
     });
   });
 });

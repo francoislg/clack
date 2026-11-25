@@ -8,14 +8,22 @@ import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
 import { forwardContextAction } from "./contextActions.js";
 import { stageAndPostPrConfirm } from "./confirm.js";
+import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText } from "./progressText.js";
-import { findCodeChannelByChannel, isCodeChannel } from "./registry.js";
+import type { RecordRequestOutcome } from "./record.js";
+import { isRecording } from "./recordingState.js";
+import {
+  findCodeChannelByChannel,
+  isCodeChannel,
+  listOpenCodeChannels,
+  type CodeChannelEntry,
+} from "./registry.js";
 import { setCodeChannelCommands, type CodeChannelCommand } from "./slackApi.js";
 import { recentCodeChannelMilestones } from "./stepBuffers.js";
 import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
 
 // `close` is a reserved Slack command (`setCommands` returns `colliding_with_builtin`).
-type CodeChannelCommandName = "progress" | "rebase" | "reviews" | "merge" | "close-pr";
+type CodeChannelCommandName = "progress" | "rebase" | "reviews" | "record" | "merge" | "close-pr";
 
 /** The commands every code channel registers, with their user-facing descriptions. */
 export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
@@ -25,11 +33,12 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   { name: "progress", description: () => t("codeChannels.cmd_progress_desc") },
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
   { name: "reviews", description: () => t("codeChannels.cmd_reviews_desc") },
+  { name: "record", description: () => t("codeChannels.cmd_record_desc") },
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
   { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
 ];
 
-const COMMAND_PATTERN = /^\/(progress|rebase|reviews|merge|close-pr)$/;
+const COMMAND_PATTERN = /^\/(progress|rebase|reviews|record|merge|close-pr)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
@@ -46,6 +55,42 @@ export async function registerCodeChannelCommands(
   }
 }
 
+/**
+ * Registers the commands of every open code channel again, one channel at a time, so a channel
+ * opened before a command existed gets it. Failures are logged; this never throws.
+ */
+export async function reregisterOpenCodeChannelCommands(
+  client: WebClient,
+  deps = { listOpenCodeChannels, registerCodeChannelCommands },
+): Promise<void> {
+  let entries: CodeChannelEntry[];
+  try {
+    entries = await deps.listOpenCodeChannels();
+  } catch (err) {
+    logger.warn(`Could not list the open code channels to register commands: ${errorMessage(err)}`);
+    return;
+  }
+  for (const entry of entries) {
+    try {
+      await deps.registerCodeChannelCommands(client, entry.channelId);
+    } catch (err) {
+      logger.warn(
+        `Could not register commands in code channel ${entry.channelId}: ${errorMessage(err)}`,
+      );
+    }
+  }
+}
+
+/** The ephemeral notice for each `/record` outcome; started and queued post in the channel. */
+const RECORD_NOTICES = {
+  started: undefined,
+  queued: undefined,
+  recording: "codeChannels.recording_running",
+  tester_disabled: "codeChannels.record_disabled",
+  no_pr: "codeChannels.record_no_pr",
+  refused_role: "codeChannels.dev_only",
+} as const satisfies Record<RecordRequestOutcome, string | undefined>;
+
 export interface CodeChannelCommandDeps {
   isCodeChannel: typeof isCodeChannel;
   findCodeChannelByChannel: typeof findCodeChannelByChannel;
@@ -54,6 +99,7 @@ export interface CodeChannelCommandDeps {
   recentCodeChannelMilestones: typeof recentCodeChannelMilestones;
   forwardContextAction: typeof forwardContextAction;
   stageAndPostPrConfirm: typeof stageAndPostPrConfirm;
+  requestRecording: CodeChannelPorts["requestRecording"];
 }
 
 export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
@@ -64,9 +110,15 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   recentCodeChannelMilestones,
   forwardContextAction,
   stageAndPostPrConfirm,
+  requestRecording: (...args) => codeChannelPorts().requestRecording(...args),
 };
 
-/** Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/merge` and `/close-pr`. */
+/**
+ * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/record`, `/merge` and
+ * `/close-pr`. Every command but `/progress` is dev+. `/rebase`, `/reviews`, `/merge` and
+ * `/close-pr` are refused while a recording runs. `/record` answers ephemerally only when no recording starts or queues; a
+ * started or queued recording posts in the channel.
+ */
 export function registerCodeChannelCommandListener(
   app: App,
   deps: CodeChannelCommandDeps = defaultCodeChannelCommandDeps,
@@ -96,6 +148,23 @@ export function registerCodeChannelCommandListener(
 
       if (!canRequestChanges(await deps.getRole(body.user_id))) {
         await respond({ response_type: "ephemeral", text: t("codeChannels.dev_only") });
+        return;
+      }
+
+      if (name === "record") {
+        const outcome = await deps.requestRecording(
+          client,
+          entry,
+          body.user_id,
+          body.text?.trim() || undefined,
+        );
+        const notice = RECORD_NOTICES[outcome];
+        if (notice) await respond({ response_type: "ephemeral", text: t(notice) });
+        return;
+      }
+
+      if (isRecording(entry.channelId)) {
+        await respond({ response_type: "ephemeral", text: t("codeChannels.recording_running") });
         return;
       }
 

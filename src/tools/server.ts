@@ -114,6 +114,7 @@ import { createRequestUpdateTool } from "./actions/requestUpdate.js";
 import { createConfirmPrActionTool } from "./codeChannel/confirmPrAction.js";
 import { createCodeChannelProgressTool } from "./codeChannel/codeChannelProgress.js";
 import { createForwardToWorkerTool } from "./codeChannel/forwardToWorker.js";
+import { createRequestRecordingTool } from "./codeChannel/requestRecording.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "../codeChannels/ports.js";
 import { createScheduleReminderTool } from "./actions/scheduleReminder.js";
 import { createCancelReminderTool } from "./actions/cancelReminder.js";
@@ -793,6 +794,9 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
       tools.push(createConfirmPrActionTool(ctx, intentStore));
       if (hasCodeChannelPorts()) {
         tools.push(createForwardToWorkerTool(ctx, codeChannelPorts().forwardToCodeChannelWorker));
+        if (ctx.config.tester?.enabled) {
+          tools.push(createRequestRecordingTool(ctx, codeChannelPorts().requestRecording));
+        }
       }
     }
   }

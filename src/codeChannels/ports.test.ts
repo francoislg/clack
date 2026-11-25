@@ -14,6 +14,8 @@ function fakePorts(): CodeChannelPorts {
     processMessage: vi.fn<CodeChannelPorts["processMessage"]>(),
     forwardToCodeChannelWorker: vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>(),
     runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
+    runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
+    requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
   };
 }
 

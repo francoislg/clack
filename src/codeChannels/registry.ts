@@ -64,6 +64,12 @@ export async function findCodeChannelByChannel(
   return entries.find((e) => e.channelId === channelId) ?? null;
 }
 
+/** Every code channel not yet archived. */
+export async function listOpenCodeChannels(): Promise<CodeChannelEntry[]> {
+  const entries = await store.load();
+  return entries.filter((e) => e.archivedAt === undefined);
+}
+
 export async function countArchivedCodeChannels(repo: string, branch: string): Promise<number> {
   const entries = await store.load();
   return entries.filter((e) => e.repo === repo && e.branch === branch && e.archivedAt !== undefined)

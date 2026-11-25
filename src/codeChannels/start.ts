@@ -7,6 +7,7 @@ import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
 import type { StagedChangeIntent } from "../tools/types.js";
 import { openCodeChannel, type CodeChannelOrigin } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
+import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
 
 /** Tail of each repo+branch's find-or-open chain, so two starts never both open a channel. */
@@ -35,12 +36,28 @@ async function forwardToOpenChannel(
   description: string,
 ): Promise<boolean> {
   const { client, userId } = slack;
+  const postRecordingNotice = async (): Promise<void> => {
+    await client.chat.postMessage({
+      channel: existing.channelId,
+      text: t("codeChannels.recording_running"),
+    });
+  };
   try {
+    if (isRecording(existing.channelId)) {
+      await postRecordingNotice();
+      return true;
+    }
     await client.chat.postMessage({
       channel: existing.channelId,
       text: t("codeChannels.forwarded_request", { user: userId, request: description }),
     });
-    await codeChannelPorts().forwardToCodeChannelWorker(client, existing, description, userId);
+    const outcome = await codeChannelPorts().forwardToCodeChannelWorker(
+      client,
+      existing,
+      description,
+      userId,
+    );
+    if (outcome === "recording") await postRecordingNotice();
     return true;
   } catch (err) {
     logger.warn(

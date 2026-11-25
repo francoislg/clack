@@ -8,12 +8,14 @@ import {
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import type { CodeChannelEntry } from "./registry.js";
 import { parsePlanSteps } from "./planSteps.js";
+import { isRecording } from "./recordingState.js";
 import { registerCodeChannelStepsListener, type CodeChannelStepsDeps } from "./stepsListener.js";
 
 vi.mock("./planSteps.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./planSteps.js")>();
   return { ...actual, parsePlanSteps: vi.fn() };
 });
+vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
 vi.mock("../logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -62,6 +64,7 @@ beforeEach(() => {
       .mockResolvedValue("joined_live_run"),
   };
   vi.mocked(parsePlanSteps).mockReturnValue(["Read", "Fix"]);
+  vi.mocked(isRecording).mockReturnValue(false);
   registerCodeChannelStepsListener(app, deps);
 });
 
@@ -167,6 +170,39 @@ describe("registerCodeChannelStepsListener", () => {
       "Do this plan step next: Fix it",
       "U_DEV",
     );
+  });
+
+  it("tells the clicker a recording is running and forwards nothing", async () => {
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    await click("code_channel_step_next", value(1));
+
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      user: "U_DEV",
+      text: t("codeChannels.recording_running"),
+    });
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+    expect(deps.forwardToCodeChannelWorker).not.toHaveBeenCalled();
+  });
+
+  it("tells the clicker a recording is running when the forward reports one", async () => {
+    deps.forwardToCodeChannelWorker.mockResolvedValue("recording");
+
+    await click("code_channel_step_next", value(1));
+
+    expect(deps.forwardToCodeChannelWorker).toHaveBeenCalledWith(
+      client,
+      ENTRY,
+      "Do this plan step next: Fix",
+      "U_DEV",
+    );
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      user: "U_DEV",
+      text: t("codeChannels.recording_running"),
+    });
   });
 
   it("refuses a member ephemerally", async () => {

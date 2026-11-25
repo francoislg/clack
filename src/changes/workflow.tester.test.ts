@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { ChangeRequest, ChangePlan, ExecutionResult } from "./types.js";
 import type { ActiveChangeState } from "./activeState.js";
@@ -344,6 +344,127 @@ describe("startChangeWorkflow — tester runs", () => {
     assert.equal(result.success, true);
     assert.equal(checkSidecarReachableMock.mock.calls.length, 0);
     assert.equal(tryAcquireTesterSlotMock.mock.calls.length, 0);
+  });
+});
+
+describe("startChangeWorkflow — tester runs on a borrowed worker", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSidecarReachableMock.mockResolvedValue(true);
+    tryAcquireTesterSlotMock.mockReturnValue(1);
+  });
+
+  it("claims under claimAs, keeps the worker after success, and sets the change under its own session", async () => {
+    const deps = makeDeps();
+    const acquire = vi.spyOn(deps.pool, "acquire");
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makeTestPlan(),
+      "s1",
+      undefined,
+      deps,
+      undefined,
+      { claimAs: "front-session" },
+    );
+
+    assert.equal(result.success, true);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    assert.equal(acquire.mock.calls[0][2], "front-session");
+    assert.equal(deps.poolCalls.released.length, 0);
+    assert.equal(vi.mocked(deps.setActiveChange).mock.calls[0][0], "s1");
+    const statuses = vi.mocked(deps.updateActiveChangeStatus).mock.calls.map(([, s]) => s);
+    assert.ok(statuses.includes("completed"));
+  });
+
+  it("keeps the borrowed worker after a failed run", async () => {
+    const deps = makeDeps({
+      executeChange: vi.fn(async (): Promise<ExecutionResult> => ({
+        success: false,
+        error: "app never became healthy",
+      })),
+    });
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makeTestPlan(),
+      "s1",
+      undefined,
+      deps,
+      undefined,
+      { claimAs: "front-session" },
+    );
+
+    assert.equal(result.success, false);
+    assert.equal(deps.poolCalls.released.length, 0);
+    const statuses = vi.mocked(deps.updateActiveChangeStatus).mock.calls.map(([, s]) => s);
+    assert.ok(statuses.includes("failed"));
+  });
+
+  it("keeps the borrowed worker when the data step fails", async () => {
+    const sharedMysql = {
+      name: "mysql",
+      image: "mysql:8",
+      memoryMb: 512,
+      port: 3306,
+      slotIsolation: "mysql" as const,
+    };
+    const shared = [{ entryName: "db", spec: sharedMysql }];
+    const deps = makeDeps({
+      loadResolvedTesterServices: vi.fn<WorkflowDeps["loadResolvedTesterServices"]>(() => ({
+        ok: true,
+        services: {
+          run: [],
+          shared,
+          sharedDeclared: [sharedMysql],
+          baseline: testerBaselineSchema.parse({ build: "pnpm seed", check: "pnpm check" }),
+        },
+      })),
+      ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => [
+        {
+          name: "mysql",
+          host: "clack-svc-shared-mysql",
+          port: 3306,
+          image: "mysql:8",
+          tmpfs: false,
+          slotIsolation: "mysql",
+          rootPassword: "root-secret",
+        },
+      ]),
+      resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => ({
+        database: "tester_s1",
+        user: "tester_s1",
+        password: "slot-pw",
+      })),
+      runTesterDataStep: vi.fn<WorkflowDeps["runTesterDataStep"]>(async () => ({
+        ok: false,
+        error: "Data step build failed (exit 1)",
+      })),
+    });
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makeTestPlan(),
+      "s1",
+      undefined,
+      deps,
+      undefined,
+      { claimAs: "front-session" },
+    );
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("Data step build failed (exit 1)"));
+    assert.equal(deps.poolCalls.released.length, 0);
+  });
+
+  it("claims under the run's own session and releases the worker without claimAs", async () => {
+    const deps = makeDeps();
+    const acquire = vi.spyOn(deps.pool, "acquire");
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(acquire.mock.calls[0][2], "s1");
+    assert.equal(deps.poolCalls.released.length, 1);
   });
 });
 

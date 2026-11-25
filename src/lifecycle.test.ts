@@ -9,7 +9,12 @@ import {
   stopAll,
 } from "./lifecycle.js";
 import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
-import { forwardToCodeChannelWorker, runCodeChannelStart } from "./codeChannels/run.js";
+import {
+  forwardToCodeChannelWorker,
+  runCodeChannelRecording,
+  runCodeChannelStart,
+} from "./codeChannels/run.js";
+import { requestRecording } from "./codeChannels/record.js";
 import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
 import { processMessage } from "./slack/handlers/core.js";
 import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
@@ -109,6 +114,9 @@ function createMockDeps() {
   const mockDiscardWarmSpares = vi.fn<LifecycleDeps["discardWarmSpares"]>();
   const mockInitCodeChannelIndex = vi.fn<LifecycleDeps["initCodeChannelIndex"]>(async () => {});
   const mockInstallCodeChannelPorts = vi.fn<LifecycleDeps["installCodeChannelPorts"]>();
+  const mockReregisterOpenCodeChannelCommands = vi.fn<
+    LifecycleDeps["reregisterOpenCodeChannelCommands"]
+  >(async () => {});
 
   const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
   const mockClearPluginRefKinds = vi.fn<LifecycleDeps["clearPluginRefKinds"]>();
@@ -170,6 +178,7 @@ function createMockDeps() {
     mockDiscardWarmSpares,
     mockInitCodeChannelIndex,
     mockInstallCodeChannelPorts,
+    mockReregisterOpenCodeChannelCommands,
   };
 
   const deps: LifecycleDeps = {
@@ -231,6 +240,7 @@ function createMockDeps() {
     startSoftRestartBaselineBuilds: mockStartSoftRestartBaselineBuilds,
     initCodeChannelIndex: mockInitCodeChannelIndex,
     installCodeChannelPorts: mockInstallCodeChannelPorts,
+    reregisterOpenCodeChannelCommands: mockReregisterOpenCodeChannelCommands,
   };
 
   return { deps, mocks };
@@ -257,6 +267,8 @@ describe("installCodeChannelPorts", () => {
       processMessage,
       forwardToCodeChannelWorker,
       runCodeChannelStart,
+      runCodeChannelRecording,
+      requestRecording,
     });
   });
 
@@ -391,6 +403,43 @@ describe("restartAll", () => {
 
     assert.equal(mocks.mockInitCodeChannelIndex.mock.calls.length, 0);
     assert.equal(mocks.mockInstallCodeChannelPorts.mock.calls.length, 0);
+  });
+
+  it("registers the open code channels' commands again after checking the token scopes", async () => {
+    const { deps, mocks } = createMockDeps();
+    const client = createSlackClientMock();
+    mocks.mockGetSlackClient.mockImplementation(() => client);
+    mocks.mockGetConfig.mockReturnValue(
+      stub<Config>({ ...defaultConfig(), codeChannels: { enabled: true } }),
+    );
+
+    await restartAll(deps);
+
+    assert.deepEqual(mocks.mockReregisterOpenCodeChannelCommands.mock.calls, [[client]]);
+    assert.ok(
+      mocks.mockCheckTokenScopes.mock.invocationCallOrder[0] <
+        mocks.mockReregisterOpenCodeChannelCommands.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("does not register code channel commands when code channels are off", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockGetSlackClient.mockImplementation(() => createSlackClientMock());
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockReregisterOpenCodeChannelCommands.mock.calls.length, 0);
+  });
+
+  it("does not register code channel commands without a Slack client", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockGetConfig.mockReturnValue(
+      stub<Config>({ ...defaultConfig(), codeChannels: { enabled: true } }),
+    );
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockReregisterOpenCodeChannelCommands.mock.calls.length, 0);
   });
 
   it("completes the restart when rebuilding the code channel index fails", async () => {

@@ -5,6 +5,9 @@ import { PR_FEEDBACK_REQUEST } from "../changes/prFeedbackRequest.js";
 import { forwardContextAction } from "./contextActions.js";
 import type { CodeChannelEntry } from "./registry.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
+import { isRecording } from "./recordingState.js";
+
+vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
 
 const USER = "U_DEV";
 const REBASE_REQUEST =
@@ -25,7 +28,8 @@ describe("forwardContextAction", () => {
 
   beforeEach(() => {
     client = createSlackClientMock();
-    forward = vi.fn<typeof forwardToCodeChannelWorker>();
+    forward = vi.fn<typeof forwardToCodeChannelWorker>().mockResolvedValue("joined_live_run");
+    vi.mocked(isRecording).mockReturnValue(false);
   });
 
   it("posts the rebase note and forwards the rebase request", async () => {
@@ -54,6 +58,36 @@ describe("forwardContextAction", () => {
       }),
     });
     expect(forward).toHaveBeenCalledWith(client, ENTRY, PR_FEEDBACK_REQUEST, USER);
+  });
+
+  it("tells the clicker a recording is running and forwards nothing", async () => {
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    const handled = await forwardContextAction(client, ENTRY, "rebase", USER, forward);
+
+    expect(handled).toBe(true);
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      user: USER,
+      text: t("codeChannels.recording_running"),
+    });
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it("tells the clicker a recording is running when the forward reports one", async () => {
+    forward.mockResolvedValue("recording");
+
+    const handled = await forwardContextAction(client, ENTRY, "rebase", USER, forward);
+
+    expect(handled).toBe(true);
+    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER);
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      user: USER,
+      text: t("codeChannels.recording_running"),
+    });
   });
 
   it("returns false and does nothing for an unknown key", async () => {

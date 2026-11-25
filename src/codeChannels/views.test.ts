@@ -8,11 +8,12 @@ import { updateCodeChannel, type CodeChannelEntry } from "./registry.js";
 import { setAgentResource, setCodeChannelView, setContextBar } from "./slackApi.js";
 import {
   archivedContextBar,
-  baseContextBar,
   CONTEXT_BAR_ACTION_KEYS,
+  idleBar,
+  MAX_CONTEXT_BAR_LABEL,
   planView,
-  prContextBar,
   refreshDiffView,
+  runningBar,
   setPrStage,
 } from "./views.js";
 
@@ -55,19 +56,40 @@ beforeEach(() => {
   };
 });
 
-const repoItem = { key: "repo", label: "app", icon: "folder" };
-const branchItem = { key: "branch", label: "fix-login", icon: "branch" };
+const changeItem = { key: "change", label: "app · fix-login", icon: "branch" };
 const prItem = { key: "pr", label: t("codeChannels.bar_pr"), icon: "link", url: PR_URL };
 
 describe("context bars", () => {
-  it("baseContextBar shows the repo and branch", () => {
-    expect(baseContextBar("app", "fix-login")).toEqual([repoItem, branchItem]);
+  it("merges the repo and branch into one change item", () => {
+    expect(idleBar("app", "fix-login")[0]).toEqual({
+      key: "change",
+      label: "app · fix-login",
+      icon: "branch",
+    });
   });
 
-  it("prContextBar adds the PR link and the rebase and reviews actions", () => {
-    expect(prContextBar("app", "fix-login", PR_URL)).toEqual([
-      repoItem,
-      branchItem,
+  it("caps the change label at 128 characters ending in an ellipsis", () => {
+    const [item] = runningBar("app", "b".repeat(200));
+    expect(MAX_CONTEXT_BAR_LABEL).toBe(128);
+    expect(item?.label).toHaveLength(128);
+    expect(item?.label.endsWith("…")).toBe(true);
+    expect(item?.label.startsWith("app · bbb")).toBe(true);
+  });
+
+  it("keeps a label of exactly 128 characters whole", () => {
+    const branch = "b".repeat(128 - "app · ".length);
+    expect(runningBar("app", branch)[0]?.label).toBe(`app · ${branch}`);
+  });
+
+  it("idleBar without a PR shows only the change", () => {
+    expect(idleBar("app", "fix-login")).toEqual([changeItem]);
+  });
+
+  it("idleBar with a PR adds the PR link and the rebase, reviews and record actions", () => {
+    const bar = idleBar("app", "fix-login", PR_URL);
+    expect(bar.map((item) => item.key)).toEqual(["change", "pr", "rebase", "reviews", "record"]);
+    expect(bar).toEqual([
+      changeItem,
       prItem,
       {
         key: CONTEXT_BAR_ACTION_KEYS.rebase,
@@ -81,15 +103,31 @@ describe("context bars", () => {
         icon: "search",
         item_type: "action",
       },
+      {
+        key: CONTEXT_BAR_ACTION_KEYS.record,
+        label: t("codeChannels.bar_record"),
+        icon: "globe",
+        item_type: "action",
+      },
     ]);
   });
 
-  it("archivedContextBar keeps the PR link and drops the actions", () => {
-    expect(archivedContextBar("app", "fix-login", PR_URL)).toEqual([repoItem, branchItem, prItem]);
+  it("runningBar without a PR shows only the change", () => {
+    expect(runningBar("app", "fix-login")).toEqual([changeItem]);
   });
 
-  it("archivedContextBar without a PR shows only repo and branch", () => {
-    expect(archivedContextBar("app", "fix-login")).toEqual([repoItem, branchItem]);
+  it("runningBar with a PR shows the change and the PR link, no actions", () => {
+    const bar = runningBar("app", "fix-login", PR_URL);
+    expect(bar).toEqual([changeItem, prItem]);
+    expect(bar.some((item) => item.item_type === "action")).toBe(false);
+  });
+
+  it("archivedContextBar keeps the PR link and drops the actions", () => {
+    expect(archivedContextBar("app", "fix-login", PR_URL)).toEqual([changeItem, prItem]);
+  });
+
+  it("archivedContextBar without a PR shows only the change", () => {
+    expect(archivedContextBar("app", "fix-login")).toEqual([changeItem]);
   });
 });
 
@@ -207,14 +245,10 @@ describe("refreshDiffView", () => {
 });
 
 describe("setPrStage", () => {
-  it("sets the PR bar and the agent resource and saves the PR url", async () => {
+  it("sets the agent resource and saves the PR url without touching the bar", async () => {
     await setPrStage(client, entry, PR_URL);
 
-    expect(setContextBar).toHaveBeenCalledWith(
-      client,
-      "C_CODE",
-      prContextBar("app", "fix-login", PR_URL),
-    );
+    expect(setContextBar).not.toHaveBeenCalled();
     expect(setCodeChannelView).not.toHaveBeenCalled();
     expect(setAgentResource).toHaveBeenCalledWith(client, "C_CODE", {
       url: PR_URL,

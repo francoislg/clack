@@ -17,6 +17,7 @@ import {
   initCodeChannelIndex,
   isCodeChannel,
   claimCodeChannelArchive,
+  listOpenCodeChannels,
   recordCodeChannel,
   updateCodeChannel,
   type CodeChannelEntry,
@@ -78,6 +79,19 @@ describe("code channel registry", () => {
     await expect(findCodeChannelByChannel("C1")).resolves.toEqual(
       entry("C1", { archivedAt: "2026-01-02T00:00:00.000Z" }),
     );
+  });
+
+  it("lists only the open channels", async () => {
+    await seed([
+      entry("C1", { archivedAt: "2026-01-02T00:00:00.000Z" }),
+      entry("C2"),
+      entry("C3", { branch: "feat/y" }),
+    ]);
+
+    await expect(listOpenCodeChannels()).resolves.toEqual([
+      entry("C2"),
+      entry("C3", { branch: "feat/y" }),
+    ]);
   });
 
   it("returns null when only archived entries match", async () => {

@@ -340,7 +340,9 @@ async function settleRecoveryResult(
 /**
  * Settle a tester run terminally. The workspace holds nothing to follow up on (no PR,
  * no commits), so the worker is released immediately — completed on success,
- * cancelled/failed otherwise. The tester slot itself is freed by the caller's finally.
+ * cancelled/failed otherwise. A borrowed worker (claimed under another session) is not
+ * released: it stays claimed by the session it was borrowed from. The tester slot
+ * itself is freed by the caller's finally.
  */
 async function settleTestResult(
   deps: WorkflowDeps,
@@ -349,18 +351,20 @@ async function settleTestResult(
   worker: Worker,
   activeChange: ActiveChangeState,
   execResult: ExecutionResult,
-  interrupted: boolean,
+  flags: { interrupted: boolean; borrowed: boolean },
 ): Promise<ChangeResult> {
-  try {
-    await deps.pool.release(worker, "discarded");
-  } catch (err) {
-    deps.appendExecutionLog(
-      plan.branchName,
-      `Failed to release tester workspace: ${errorMessage(err)}`,
-    );
+  if (!flags.borrowed) {
+    try {
+      await deps.pool.release(worker, "discarded");
+    } catch (err) {
+      deps.appendExecutionLog(
+        plan.branchName,
+        `Failed to release tester workspace: ${errorMessage(err)}`,
+      );
+    }
   }
   activeChange.worktree = undefined;
-  if (interrupted) {
+  if (flags.interrupted) {
     return buildInterruptedResult(deps, sessionId, execResult.error, "failed");
   }
   if (!execResult.success) {
@@ -390,6 +394,8 @@ interface StartChangeOptions {
    * should not be blocked by the cap (pool capacity still applies). See design D5.
    */
   bypassUserCap?: boolean;
+  /** Session id the worker pool claim is made under, when it differs from the run's own session (a recording borrows its code channel change's worker). */
+  claimAs?: string;
 }
 
 function changeOutcomeOf(plan: ChangePlan, result: ChangeResult): PluginChangeOutcome {
@@ -599,8 +605,7 @@ async function runChangeWorkflowStart(
       deps,
       onEvent,
       onAck,
-      testerServices,
-      testerData,
+      { services: testerServices, data: testerData, claimAs: options?.claimAs },
     );
   } finally {
     if (isTest) {
@@ -997,9 +1002,10 @@ async function runAcquiredChangeWorkflow(
   deps: WorkflowDeps,
   onEvent?: (event: StreamEvent) => void | Promise<void>,
   onAck?: (text: string) => Promise<void>,
-  testerServices?: StartedService[],
-  testerData?: TesterDataContext,
+  tester: { services?: StartedService[]; data?: TesterDataContext; claimAs?: string } = {},
 ): Promise<ChangeResult> {
+  const { services: testerServices, data: testerData, claimAs } = tester;
+  const borrowed = claimAs !== undefined;
   // Reserve the active change slot early to prevent concurrent triggers
   // (e.g., auto-execute + button click racing). The worktree field is set
   // after creation, but the slot blocks duplicate startChangeWorkflow calls.
@@ -1046,27 +1052,36 @@ async function runAcquiredChangeWorkflow(
 
   try {
     const acquireStartedAt = Date.now();
-    worker = await acquireWithStaleClaimFallback(repo, plan.branchName, sessionId, deps, {
-      resumeRemoteBranch: plan.resumeRemoteBranch,
-      onQueued: (position) => {
-        activeChange.waiting = { since: new Date() };
-        deps.appendExecutionLog(
-          plan.branchName,
-          `Queued for worker (position ${position}) — waiting for a slot to free up`,
-        );
-        // Surface to the user too — they'd otherwise see no feedback while parked.
-        if (onAck) {
-          const text =
-            position === 1
-              ? t("changes.queue.next_in_line", { repo: plan.targetRepo })
-              : t("changes.queue.queued_at", { position, repo: plan.targetRepo });
-          // Fire-and-forget: a Slack hiccup must not cause the queued acquire to fail.
-          onAck(text).catch((err) =>
-            deps.appendExecutionLog(plan.branchName, `Queue ack post failed: ${errorMessage(err)}`),
+    worker = await acquireWithStaleClaimFallback(
+      repo,
+      plan.branchName,
+      claimAs ?? sessionId,
+      deps,
+      {
+        resumeRemoteBranch: plan.resumeRemoteBranch,
+        onQueued: (position) => {
+          activeChange.waiting = { since: new Date() };
+          deps.appendExecutionLog(
+            plan.branchName,
+            `Queued for worker (position ${position}) — waiting for a slot to free up`,
           );
-        }
+          // Surface to the user too — they'd otherwise see no feedback while parked.
+          if (onAck) {
+            const text =
+              position === 1
+                ? t("changes.queue.next_in_line", { repo: plan.targetRepo })
+                : t("changes.queue.queued_at", { position, repo: plan.targetRepo });
+            // Fire-and-forget: a Slack hiccup must not cause the queued acquire to fail.
+            onAck(text).catch((err) =>
+              deps.appendExecutionLog(
+                plan.branchName,
+                `Queue ack post failed: ${errorMessage(err)}`,
+              ),
+            );
+          }
+        },
       },
-    });
+    );
     activeChange.waiting = undefined;
     deps.appendExecutionLog(
       plan.branchName,
@@ -1126,7 +1141,7 @@ async function runAcquiredChangeWorkflow(
         worker,
         activeChange,
         { success: false, error: prepared.error },
-        false,
+        { interrupted: false, borrowed },
       );
     }
     testerDataSetup = prepared.setup;
@@ -1172,7 +1187,10 @@ async function runAcquiredChangeWorkflow(
   const interrupted = isShutdownInterrupted(execResult.success, activeChange, runHandle);
 
   if (isTest) {
-    return settleTestResult(deps, sessionId, plan, worker, activeChange, execResult, interrupted);
+    return settleTestResult(deps, sessionId, plan, worker, activeChange, execResult, {
+      interrupted,
+      borrowed,
+    });
   }
 
   if (!execResult.success) {

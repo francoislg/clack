@@ -503,6 +503,11 @@ describe("buildPrompt", () => {
       ),
     );
     assert.ok(prompt.includes("forward_to_worker"));
+    assert.ok(
+      prompt.includes(
+        "When someone asks to record or film the change, call request_recording (with what to exercise, if they said); without that tool, recording is turned off.",
+      ),
+    );
     assert.ok(prompt.includes("confirm_pr_action"));
     assert.ok(prompt.includes("Don't call propose_change or request_update here."));
   });
@@ -511,6 +516,7 @@ describe("buildPrompt", () => {
     const prompt = buildPrompt(makeSession({ triggerType: "mentions" }));
     assert.ok(!prompt.includes("CODE CHANNEL"));
     assert.ok(!prompt.includes("forward_to_worker"));
+    assert.ok(!prompt.includes("request_recording"));
   });
 
   // ---- active change ----

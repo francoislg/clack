@@ -226,8 +226,10 @@ export function adoptActiveChange(
   adoptedAway.set(oldSessionId, newRef);
   adoptedAway.delete(newSessionId);
   change.lastActivityAt = new Date();
-  const cs = buildChangeSessionForPersistence(newSessionId, change, newRef);
-  deps.writeSessionState(cs, `Adopted into ${newRef.channelId}`);
+  if (change.kind !== "test") {
+    const cs = buildChangeSessionForPersistence(newSessionId, change, newRef);
+    deps.writeSessionState(cs, `Adopted into ${newRef.channelId}`);
+  }
   deps.appendExecutionLog(
     change.branch,
     `Session adopted: ${oldSessionId} -> ${newSessionId} (channel ${newRef.channelId})`,
@@ -245,8 +247,10 @@ export function setActiveChange(
 ): void {
   activeChanges.set(sessionId, change);
   sessionRefs.set(sessionId, ref);
-  const cs = buildChangeSessionForPersistence(sessionId, change, ref);
-  deps.createSessionFolder(cs);
+  if (change.kind !== "test") {
+    const cs = buildChangeSessionForPersistence(sessionId, change, ref);
+    deps.createSessionFolder(cs);
+  }
   deps.appendExecutionLog(change.branch, "Phase: starting");
 }
 
@@ -254,7 +258,7 @@ export function clearActiveChange(sessionId: string, cleanupFolder: boolean = fa
   const change = activeChanges.get(sessionId);
   activeChanges.delete(sessionId);
   sessionRefs.delete(sessionId);
-  if (cleanupFolder && change) {
+  if (cleanupFolder && change && change.kind !== "test") {
     deps.removeSessionFolder(change.branch);
   }
 }
@@ -269,9 +273,11 @@ export function updateActiveChangeStatus(
   if (change && ref) {
     change.status = status;
     change.lastActivityAt = new Date();
-    const message = lastMessage ?? `Status changed to: ${status}`;
-    const cs = buildChangeSessionForPersistence(sessionId, change, ref);
-    deps.writeSessionState(cs, message);
+    if (change.kind !== "test") {
+      const message = lastMessage ?? `Status changed to: ${status}`;
+      const cs = buildChangeSessionForPersistence(sessionId, change, ref);
+      deps.writeSessionState(cs, message);
+    }
     deps.appendExecutionLog(change.branch, `Phase: ${deps.statusToPhase(status)}`);
   }
 }
@@ -295,8 +301,10 @@ export function updateActiveChangePrUrl(sessionId: string, prUrl: string): void 
   if (change && ref) {
     change.prUrl = prUrl;
     change.lastActivityAt = new Date();
-    const cs = buildChangeSessionForPersistence(sessionId, change, ref);
-    deps.writeSessionState(cs, `PR created: ${prUrl}`);
+    if (change.kind !== "test") {
+      const cs = buildChangeSessionForPersistence(sessionId, change, ref);
+      deps.writeSessionState(cs, `PR created: ${prUrl}`);
+    }
     deps.appendExecutionLog(change.branch, `PR URL: ${prUrl}`);
   }
 }

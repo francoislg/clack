@@ -7,6 +7,7 @@ import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "./ports.js";
+import { isRecording } from "./recordingState.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
 import { getPlanCanvas } from "./slackApi.js";
 import {
@@ -112,6 +113,17 @@ async function handleStepAction(
   }
 
   if (!deps.hasCodeChannelPorts()) return;
+  const postRecordingNotice = async (): Promise<void> => {
+    await client.chat.postEphemeral({
+      channel: channelId,
+      user: userId,
+      text: t("codeChannels.recording_running"),
+    });
+  };
+  if (isRecording(entry.channelId)) {
+    await postRecordingNotice();
+    return;
+  }
   const step = await stepText(client, entry, body, index, deps);
   const next = action.action_id === STEP_NEXT_ACTION_ID;
   const label = next ? t("codeChannels.step_next") : t("codeChannels.step_skip");
@@ -120,7 +132,8 @@ async function handleStepAction(
     text: t("codeChannels.forwarded_request", { user: userId, request: `${label}: ${step}` }),
   });
   const request = next ? `Do this plan step next: ${step}` : `Skip this plan step: ${step}`;
-  await deps.forwardToCodeChannelWorker(client, entry, request, userId);
+  const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId);
+  if (outcome === "recording") await postRecordingNotice();
 }
 
 /** Runs a plan-steps view's "Do next" and "Skip" buttons through the channel's worker. */

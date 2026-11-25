@@ -1,0 +1,121 @@
+# Spec Delta
+
+## Purpose
+
+Record a code channel's change in action with a tester run. A recording starts on request or when the worker's run finishes, and its videos are delivered into the code channel.
+
+## ADDED Requirements
+
+### Requirement: Record starts a recording when the worker is idle
+
+When a dev+ user asks to record (the Record action or `/record [text]`) and the channel's worker is idle, the system SHALL start a tester run on the channel's branch at once. The command text SHALL be what the tester exercises; without text, the change's description SHALL be used. The channel's change SHALL keep its status, PR, worker conversation and worker through the recording.
+
+#### Scenario: Record with a focus
+
+- **WHEN** a dev+ user runs `/record the signup flow` while the worker is idle
+- **THEN** a tester run starts on the channel's branch with "the signup flow" as what to exercise
+
+#### Scenario: Record clicked
+
+- **WHEN** a dev+ user clicks Record while the worker is idle
+- **THEN** a tester run starts with the change's description as what to exercise
+
+#### Scenario: Change state after recording
+
+- **WHEN** a recording finishes
+- **THEN** the channel's change keeps its status, PR, worker conversation and worker, and a later forwarded request runs in the same worktree
+
+### Requirement: A request during a run waits for the run to end
+
+A record request made while the channel's worker runs SHALL be kept, with a notice in the channel that it runs when the work finishes. A channel SHALL hold at most one pending request, and a later request SHALL replace the earlier one's text. When the run ends successfully, the system SHALL start the recording. When the run fails or is stopped, it SHALL drop the request and post a notice to ask again.
+
+#### Scenario: Request while running
+
+- **WHEN** a dev+ user runs `/record` while the worker runs
+- **THEN** the channel gets a notice that the recording will run when the work finishes, and no tester run starts yet
+
+#### Scenario: Second request replaces the first
+
+- **WHEN** a dev+ user runs `/record` with new text while an earlier request is pending
+- **THEN** the pending request's text is replaced and only one request remains
+
+#### Scenario: Run ends successfully
+
+- **WHEN** the worker's run ends successfully and a request is pending
+- **THEN** the recording starts with the pending request's text, and the request is cleared
+
+#### Scenario: Run fails
+
+- **WHEN** the worker's run fails or is stopped and a request is pending
+- **THEN** no recording starts, the request is cleared, and the channel gets a notice to ask again
+
+### Requirement: Clack can request a recording from a message
+
+In a code channel turn, Clack SHALL have a tool that makes a record request for the requester, under the same rules as `/record`. The tool SHALL be available only in code channel turns, and only to dev+ requesters.
+
+#### Scenario: Asked in words
+
+- **WHEN** a dev+ user writes "record it when you're done" in a code channel while the worker runs
+- **THEN** Clack makes a record request and the channel gets the waiting notice
+
+#### Scenario: Member asks
+
+- **WHEN** a user below dev asks Clack to record
+- **THEN** no request is made
+
+### Requirement: Recording delivery in the code channel
+
+A recording's videos, with their titles and descriptions, and its final result SHALL post top-level in the code channel. While the recording runs, the channel status SHALL show that Clack is working.
+
+#### Scenario: Videos delivered
+
+- **WHEN** the tester finishes recording a flow
+- **THEN** the video posts top-level in the code channel with its title and description
+
+#### Scenario: Recording result and status
+
+- **WHEN** a recording runs and then ends
+- **THEN** the channel status shows Clack working until it ends, and its result posts top-level in the code channel
+
+### Requirement: The worker is busy while recording
+
+While a recording runs, the system SHALL treat the channel's worker as busy. A forwarded request or a slash-command action SHALL get a notice that a recording is running and SHALL start nothing. The Stop button SHALL stop the recording.
+
+#### Scenario: Request during a recording
+
+- **WHEN** a dev+ user asks for a change while a recording runs
+- **THEN** they get a notice that a recording is running and no worker run starts
+
+#### Scenario: Slash command during a recording
+
+- **WHEN** a dev+ user runs `/rebase`, `/merge` or `/close-pr`, or confirms a merge or close, while a recording runs
+- **THEN** they get the recording-running notice and nothing is forwarded or run
+
+#### Scenario: Stop during a recording
+
+- **WHEN** someone presses Stop while a recording runs
+- **THEN** the recording stops and its app process is torn down
+
+### Requirement: Record is gated
+
+A record request SHALL require a dev+ requester, an enabled tester and an existing PR. A refused request SHALL get a private notice and SHALL store nothing. A recording that cannot start because every tester slot is taken SHALL NOT start, and the channel SHALL get a notice saying so.
+
+#### Scenario: Member runs /record
+
+- **WHEN** a user below dev runs `/record`
+- **THEN** they get a private notice and nothing is recorded or stored
+
+#### Scenario: No PR yet
+
+- **WHEN** a dev+ user runs `/record` before the channel's worker has opened a PR
+- **THEN** they get a private notice that recording needs a PR, and nothing is recorded or stored
+
+#### Scenario: Tester disabled
+
+- **WHEN** a dev+ user runs `/record` while `tester.enabled` is off
+- **THEN** they get a private notice that recording is not enabled
+
+#### Scenario: No tester slot
+
+- **WHEN** a recording is due to start and every tester slot is taken
+- **THEN** no recording starts and the channel gets a notice that the tester is busy

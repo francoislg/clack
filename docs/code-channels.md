@@ -11,18 +11,38 @@ Code lives in `src/codeChannels/`.
 - **Work requests go to the worker.** A dev+ request is passed on with `forward_to_worker`: it joins a live run without interrupting it (`ClaudeRunHandle.sendUpdate`), or starts an `update` run when the worker is idle. Users below dev get answers only.
 - **Merge and close need a click.** `confirm_pr_action` stages the intent and posts a confirm button that the existing `clack_merge` / `clack_close` handlers consume.
 - **No progress card.** The channel status (`processing`, `active`, `suspended`, `closed`) shows whether the worker is busy. `report_status` milestones and each run's result post top-level; a failed run carries the recovery buttons.
-- **Context bar and views.** The bar shows the repository and branch; once the PR exists it adds the PR link and the **Rebase** and **Read reviews** actions, each forwarded to the worker. Views: the diff against the base branch (refreshed on each milestone and at run end, cut at a file boundary over 1 MB) and the plan. Slack rejects a `pull_request` view (`invalid_view_type`), so the PR shows through the context bar and the agent resource only.
+- **Context bar and views.** The bar is described under "Context bar" below. Views: the diff against the base branch (refreshed on each milestone and at run end, cut at a file boundary over 1 MB) and the plan. Slack rejects a `pull_request` view (`invalid_view_type`), so the PR shows through the context bar and the agent resource only.
 - **Repo access.** A user below the repository's `read` threshold gets a refusal and no change detail.
 
 ## Slack built-ins
 
 - **Stop button:** a channel-level `agent_session_stopped` stops the worker's live run; the channel stays open.
 - **Summary message:** each run result becomes the channel's summary message. Once the PR exists it is the channel's agent resource.
-- **Slash commands:** `/progress` (private reply with the worker state, recent milestones and the PR), `/rebase`, `/reviews`, `/merge` and `/close-pr` (Slack reserves `/close`: `setCommands` rejects it with `colliding_with_builtin`), registered with `setCommands` when the channel opens. Everything but `/progress` needs dev+.
+- **Slash commands:** `/progress` (private reply with the worker state, recent milestones and the PR), `/rebase`, `/reviews`, `/record [text]` (a record request, see "Record"), `/merge` and `/close-pr` (Slack reserves `/close`: `setCommands` rejects it with `colliding_with_builtin`), registered with `setCommands` when the channel opens. At boot and on every soft restart, `reregisterOpenCodeChannelCommands` (`src/codeChannels/commands.ts`) registers the full set again for every open code channel; a failure is logged per channel and never blocks boot or the other channels. Everything but `/progress` needs dev+.
 - **Plan canvas:** a change with a plan gets it as a canvas view open to comments. Each follow-up run receives the unresolved comments, and the worker rewrites the plan with `update_plan`. If the canvas can't be attached, the plan shows as a Block Kit view.
 - **Plan steps:** a Block Kit view lists the plan's steps with **Do next** and **Skip** buttons; a dev+ click is forwarded to the worker.
 
 Context-bar action clicks and slash commands both arrive in Socket Mode as slash-command requests (`command: "/<key>"`, empty `text`), handled by the command listener. The command log line names the command, user, channel and text, never the request's verification token or `response_url`.
+
+## Context bar
+
+Set with `agents.conversations.setProperties`, replaced in full on each call (`src/codeChannels/views.ts`):
+
+- **Change item:** one `repo · branch` item (icon `branch`). A label over 128 characters is cut to 127 plus `…`.
+- **Idle** (`idleBar`): without a PR, the change item only. With a PR, the change item, the PR link and the **Rebase**, **Read reviews** and **Record** (icon `globe`) actions.
+- **Running** (`runningBar`): the change item and the PR link, no action. `runInChannel` sets it before a worker run or a recording and sets the idle bar in its `finally`, with the PR URL from the fresh registry entry.
+- **Archived** (`archivedContextBar`): the change item and the PR link, no action.
+
+## Record
+
+A recording is a tester run on the channel's branch whose videos post in the channel. `/record [text]`, the Record click (which arrives as `/record`) and the `request_recording` tool all go through `requestRecording` (`src/codeChannels/record.ts`). The text is what the tester exercises; without it, the change's description is used.
+
+- **Gates, in order:** a dev+ requester, `tester.enabled`, an existing PR, no recording already running. A refused request gets a private notice and stores nothing.
+- **Idle worker:** the recording starts at once (`runCodeChannelRecording`, `src/codeChannels/run.ts`).
+- **Running worker:** the request is queued with a notice in the channel. A channel holds one pending request; a later one replaces it (last one wins). When the run ends, `handlePendingRecording` takes the request: a successful run starts the recording, a failed or stopped run drops it with a notice to ask again. A run that merged, closed or discarded the change drops it silently and the channel archives. Pending requests live in memory only (`src/codeChannels/recordingState.ts`) and do not survive a restart.
+- **Busy while recording:** the channel is marked recording. A forwarded request, `/rebase`, `/reviews`, `/merge`, `/close-pr` and a confirmed merge or close get an "a recording is running" notice and start nothing. The recording's start notice posts once the tester run emits its first event, so a run refused for lack of a tester slot posts only the "tester busy" notice. The Stop button stops the recording.
+- **Delivery:** the recording runs through `runInChannel` with no thread, so its videos (with titles and descriptions) and its result post top-level, and the channel status shows Clack working. No tester slot free: the channel gets a "tester busy" notice and the recording does not start.
+- **The change's state:** the recording keeps its own active change and borrows the change's worker (see "Tester runs" in [`changes-workflow.md`](changes-workflow.md)), so the change keeps its status, PR, worker conversation and worktree.
 
 ## Opening and fallback
 
@@ -40,4 +60,4 @@ Enabling the feature declares `features.code_channels`, requests `code_channels:
 
 ## Out of scope
 
-Tester runs, HTML views, and moving changes that were already running when the feature was turned on.
+Tester runs started from a thread, HTML views, and moving changes that were already running when the feature was turned on.

@@ -58,8 +58,14 @@ import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 import { warmPool } from "./claude/warmPool.js";
 import { startSoftRestartBaselineBuilds } from "./tester/baseline/runtime.js";
 import { initCodeChannelIndex } from "./codeChannels/registry.js";
+import { reregisterOpenCodeChannelCommands } from "./codeChannels/commands.js";
 import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
-import { forwardToCodeChannelWorker, runCodeChannelStart } from "./codeChannels/run.js";
+import {
+  forwardToCodeChannelWorker,
+  runCodeChannelRecording,
+  runCodeChannelStart,
+} from "./codeChannels/run.js";
+import { requestRecording } from "./codeChannels/record.js";
 import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
 import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
 
@@ -73,6 +79,8 @@ export function installCodeChannelPorts(): void {
     processMessage,
     forwardToCodeChannelWorker,
     runCodeChannelStart,
+    runCodeChannelRecording,
+    requestRecording,
   });
 }
 
@@ -139,6 +147,7 @@ export interface LifecycleDeps {
   startSoftRestartBaselineBuilds: () => Promise<void>;
   initCodeChannelIndex: typeof initCodeChannelIndex;
   installCodeChannelPorts: typeof installCodeChannelPorts;
+  reregisterOpenCodeChannelCommands: typeof reregisterOpenCodeChannelCommands;
 }
 
 export const defaultLifecycleDeps: LifecycleDeps = {
@@ -200,6 +209,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   startSoftRestartBaselineBuilds: () => startSoftRestartBaselineBuilds(),
   initCodeChannelIndex,
   installCodeChannelPorts,
+  reregisterOpenCodeChannelCommands,
 };
 
 /**
@@ -494,6 +504,13 @@ export async function restartAll(
     const missingScopes = await deps.checkTokenScopes(config, deps.getSlackClient() ?? undefined);
     for (const scope of missingScopes) {
       warnings.push(`Bot token is missing scope ${scope}`);
+    }
+
+    // Step 4.85: Register every open code channel's commands again, so channels opened before a
+    // command existed get it.
+    const codeChannelClient = deps.getSlackClient();
+    if (config.codeChannels?.enabled && codeChannelClient) {
+      await deps.reregisterOpenCodeChannelCommands(codeChannelClient);
     }
 
     // Step 5: Reload GitHub credentials (skipped entirely when GitHub is not

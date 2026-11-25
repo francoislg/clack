@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 
 import {
@@ -717,5 +717,55 @@ describe("snapshotExecutingHandles", () => {
 
     const handles = snapshotExecutingHandles();
     assert.deepEqual(handles, []);
+  });
+});
+
+// ============================================================================
+// Tester-run persistence
+// ============================================================================
+
+describe("persistence of a test-kind change", () => {
+  it("never touches the session folder or state file, but still logs", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+
+    setActiveChange("session-1", makeChange({ kind: "test" }), makeRef());
+    updateActiveChangeStatus("session-1", "completed");
+    clearActiveChange("session-1", true);
+
+    expect(depsSpy.createSessionFolder).not.toHaveBeenCalled();
+    expect(depsSpy.writeSessionState).not.toHaveBeenCalled();
+    expect(depsSpy.removeSessionFolder).not.toHaveBeenCalled();
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith("feat/test-branch", "Phase: starting");
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith("feat/test-branch", "Phase: completed");
+  });
+
+  it("skips the state write on PR-created and adoption for a test change", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+
+    setActiveChange("adopt-test-old", makeChange({ kind: "test" }), makeRef());
+    updateActiveChangePrUrl("adopt-test-old", "https://github.com/org/repo/pull/1");
+    adoptActiveChange("adopt-test-old", "adopt-test-new", makeRef({ channelId: "C-T" }));
+
+    expect(depsSpy.writeSessionState).not.toHaveBeenCalled();
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith(
+      "feat/test-branch",
+      "PR URL: https://github.com/org/repo/pull/1",
+    );
+    clearActiveChange("adopt-test-new");
+  });
+
+  it("still persists an implement change", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+
+    setActiveChange("session-1", makeChange(), makeRef());
+    updateActiveChangeStatus("session-1", "completed");
+    clearActiveChange("session-1", true);
+
+    expect(depsSpy.createSessionFolder).toHaveBeenCalledTimes(1);
+    expect(depsSpy.writeSessionState).toHaveBeenCalledTimes(1);
+    expect(depsSpy.removeSessionFolder).toHaveBeenCalledWith("feat/test-branch");
   });
 });

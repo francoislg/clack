@@ -9,6 +9,7 @@ import type { StagedChangeIntent } from "../tools/types.js";
 import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
 import { openCodeChannel } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
+import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
 import { startInCodeChannel } from "./start.js";
 
@@ -23,6 +24,7 @@ vi.mock("./ports.js", () => {
 });
 vi.mock("./open.js", () => ({ openCodeChannel: vi.fn() }));
 vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn() }));
+vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
 
 const { provisionSpinoffSiblings, forwardToCodeChannelWorker, runCodeChannelStart } =
   codeChannelPorts();
@@ -65,6 +67,7 @@ beforeEach(() => {
   vi.mocked(runCodeChannelStart).mockResolvedValue({ success: true });
   vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("joined_live_run");
   vi.mocked(provisionSpinoffSiblings).mockResolvedValue();
+  vi.mocked(isRecording).mockReturnValue(false);
 });
 
 function withoutOriginTs(): SlackDeliveryContext {
@@ -87,6 +90,35 @@ describe("startInCodeChannel", () => {
     expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(client, entry, "Fix login", "U1");
     expect(openCodeChannel).not.toHaveBeenCalled();
     expect(runCodeChannelStart).not.toHaveBeenCalled();
+  });
+
+  it("posts the recording notice to the open channel and forwards nothing while recording", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    const handled = await startInCodeChannel(intent, slack);
+
+    expect(handled).toBe(true);
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(client.chat.postMessage.mock.calls).toEqual([
+      [{ channel: "C_CODE", text: t("codeChannels.recording_running") }],
+    ]);
+    expect(forwardToCodeChannelWorker).not.toHaveBeenCalled();
+    expect(openCodeChannel).not.toHaveBeenCalled();
+  });
+
+  it("posts the recording notice when the forward reports a recording", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+    vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("recording");
+
+    const handled = await startInCodeChannel(intent, slack);
+
+    expect(handled).toBe(true);
+    expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(client, entry, "Fix login", "U1");
+    expect(client.chat.postMessage).toHaveBeenLastCalledWith({
+      channel: "C_CODE",
+      text: t("codeChannels.recording_running"),
+    });
   });
 
   it("opens a new channel and starts the change in it", async () => {

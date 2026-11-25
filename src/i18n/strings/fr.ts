@@ -796,6 +796,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.bar_pr": "Demande de tirage",
   "codeChannels.bar_rebase": "Rebaser",
   "codeChannels.bar_reviews": "Lire les revues",
+  "codeChannels.bar_record": "Enregistrer",
   "codeChannels.plan_steps_view": "Étapes du plan",
   "codeChannels.step_next": "Faire ensuite",
   "codeChannels.step_skip": "Passer",
@@ -804,6 +805,19 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_reviews_desc": "Traiter les commentaires de revue de la PR",
   "codeChannels.cmd_merge_desc": "Fusionner la PR (demande une confirmation)",
   "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
+  "codeChannels.cmd_record_desc":
+    "Enregistrer le changement en action (précisez au besoin quoi filmer)",
+  "codeChannels.record_started": "<@{user}> a lancé un enregistrement : {focus}",
+  "codeChannels.record_queued":
+    "<@{user}> a demandé un enregistrement. Il commencera quand le travail en cours sera terminé.",
+  "codeChannels.record_dropped":
+    "L'exécution ne s'est pas terminée, donc l'enregistrement demandé par <@{user}> a été annulé. Utilisez Enregistrer de nouveau quand le travail sera terminé.",
+  "codeChannels.recording_running":
+    "Un enregistrement est en cours. Réessayez quand il sera terminé.",
+  "codeChannels.record_disabled":
+    "L'enregistrement n'est pas disponible : le testeur est désactivé.",
+  "codeChannels.record_no_pr":
+    "L'enregistrement nécessite une PR. Réessayez quand le worker en aura ouvert une.",
   "codeChannels.progress_worker_running": "Le worker est en cours d'exécution.",
   "codeChannels.progress_worker_waiting": "Le worker attend de la capacité.",
   "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",

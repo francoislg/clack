@@ -12,17 +12,36 @@ import { holdChannelStatus, setChannelReleaseStatus } from "../slack/agentSessio
 import { findRepoByName, getConfig, type Config } from "../config.js";
 import { trackShutdownWork } from "../shutdown.js";
 import { errorMessage } from "../errors.js";
+import { logger } from "../logger.js";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import type { StreamerLike } from "../slack/handlers/delivery/types.js";
 import { getToolLabel } from "../streaming/toolLabels.js";
 import { createCodeChannelSink } from "./sink.js";
-import { refreshDiffView, setPrStage } from "./views.js";
+import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { archiveCodeChannel } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
-import { getPlanCanvas, setSummaryMessage } from "./slackApi.js";
+import {
+  getPlanCanvas,
+  setContextBar,
+  setSummaryMessage,
+  type ContextBarItem,
+} from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
-import { forwardToCodeChannelWorker, runCodeChannelFollowUp, runCodeChannelStart } from "./run.js";
+import {
+  clearRecording,
+  isRecording,
+  markRecording,
+  recordingSessionId,
+  takePendingRecording,
+} from "./recordingState.js";
+import {
+  forwardToCodeChannelWorker,
+  isWorkerBusy,
+  runCodeChannelFollowUp,
+  runCodeChannelRecording,
+  runCodeChannelStart,
+} from "./run.js";
 
 vi.mock("./ports.js", () => {
   const ports = { startChangeWorkflow: vi.fn(), handleFollowUp: vi.fn() };
@@ -42,17 +61,35 @@ vi.mock("../logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("./sink.js", () => ({ createCodeChannelSink: vi.fn() }));
-vi.mock("./views.js", () => ({ refreshDiffView: vi.fn(), setPrStage: vi.fn() }));
+vi.mock("./views.js", () => ({
+  idleBar: vi.fn(),
+  refreshDiffView: vi.fn(),
+  runningBar: vi.fn(),
+  setPrStage: vi.fn(),
+}));
 vi.mock("./registry.js", () => ({ findCodeChannelByChannel: vi.fn() }));
 vi.mock("./archive.js", () => ({ archiveCodeChannel: vi.fn() }));
-vi.mock("./slackApi.js", () => ({ getPlanCanvas: vi.fn(), setSummaryMessage: vi.fn() }));
+vi.mock("./slackApi.js", () => ({
+  getPlanCanvas: vi.fn(),
+  setContextBar: vi.fn(),
+  setSummaryMessage: vi.fn(),
+}));
 vi.mock("./planSteps.js", () => ({ unresolvedPlanCommentLines: vi.fn() }));
+vi.mock("./recordingState.js", () => ({
+  clearRecording: vi.fn(),
+  isRecording: vi.fn(),
+  markRecording: vi.fn(),
+  recordingSessionId: vi.fn(),
+  takePendingRecording: vi.fn(),
+}));
 
 const { startChangeWorkflow, handleFollowUp } = codeChannelPorts();
 
 type Hold = ReturnType<typeof holdChannelStatus>;
 
 const PR_URL = "https://github.com/org/app/pull/7";
+const RUNNING_BAR: ContextBarItem[] = [{ key: "change", label: "running" }];
+const IDLE_BAR: ContextBarItem[] = [{ key: "change", label: "idle" }];
 
 let client: MockSlackClient;
 let entry: CodeChannelEntry;
@@ -94,8 +131,14 @@ beforeEach(() => {
   vi.mocked(setPrStage).mockResolvedValue();
   vi.mocked(trackShutdownWork).mockImplementation((_label, work) => work);
   vi.mocked(setSummaryMessage).mockResolvedValue({ ok: true });
+  vi.mocked(setContextBar).mockResolvedValue({ ok: true });
+  vi.mocked(runningBar).mockReturnValue(RUNNING_BAR);
+  vi.mocked(idleBar).mockReturnValue(IDLE_BAR);
   request = stub<ChangeRequest>({ userId: "U1" });
   plan = stub<ChangePlan>({ targetRepo: "app" });
+  vi.mocked(isRecording).mockReturnValue(false);
+  vi.mocked(takePendingRecording).mockReturnValue(undefined);
+  vi.mocked(recordingSessionId).mockReturnValue("s1:record");
 });
 
 /** Lets every already-queued promise continuation run, with no timers. */
@@ -297,6 +340,95 @@ describe("runCodeChannelStart", () => {
   });
 });
 
+describe("runInChannel context bar", () => {
+  function barCalls(): ContextBarItem[][] {
+    return vi.mocked(setContextBar).mock.calls.map((call) => call[2]);
+  }
+
+  it("sets the running bar before the run and the idle bar with the fresh PR after it", async () => {
+    const withPr = { ...entry, prUrl: PR_URL };
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(withPr);
+    vi.mocked(startChangeWorkflow).mockImplementation(async () => {
+      expect(barCalls()).toEqual([RUNNING_BAR]);
+      return { success: true };
+    });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined);
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", PR_URL);
+    expect(setContextBar).toHaveBeenNthCalledWith(1, client, "C_CODE", RUNNING_BAR);
+    expect(setContextBar).toHaveBeenNthCalledWith(2, client, "C_CODE", IDLE_BAR);
+    expect(vi.mocked(setContextBar).mock.invocationCallOrder[1]).toBeLessThan(
+      vi.mocked(setChannelReleaseStatus).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("passes the entry's PR to the running bar", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, { ...entry, prUrl: PR_URL }, request, plan);
+
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", PR_URL);
+  });
+
+  it("sets the idle bar after a failed result", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: false, error: "tests broke" });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(barCalls()).toEqual([RUNNING_BAR, IDLE_BAR]);
+  });
+
+  it("sets the idle bar after a thrown run", async () => {
+    vi.mocked(startChangeWorkflow).mockRejectedValue(new Error("exploded"));
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(barCalls()).toEqual([RUNNING_BAR, IDLE_BAR]);
+  });
+
+  it("falls back to the given entry when the fresh lookup finds none", async () => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(null);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined);
+    expect(barCalls()).toEqual([RUNNING_BAR, IDLE_BAR]);
+  });
+
+  it("logs a failing bar update without breaking the run", async () => {
+    vi.mocked(setContextBar).mockRejectedValue(new Error("slack down"));
+    vi.mocked(errorMessage).mockReturnValue("slack down");
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Fixed it" });
+
+    const result = await runCodeChannelStart(client, entry, request, plan);
+
+    expect(result).toEqual({ success: true, summary: "Fixed it" });
+    expect(startChangeWorkflow).toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Code channel C_CODE context bar update failed: slack down",
+    );
+    expect(vi.mocked(logger.warn).mock.calls).toHaveLength(2);
+    expect(setChannelReleaseStatus).toHaveBeenCalledWith(client, "C_CODE", "active");
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets no idle bar when the fresh entry is archived", async () => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue({
+      ...entry,
+      archivedAt: "2026-01-02T00:00:00.000Z",
+    });
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(idleBar).not.toHaveBeenCalled();
+    expect(barCalls()).toEqual([RUNNING_BAR]);
+  });
+});
+
 describe("runCodeChannelFollowUp", () => {
   it("passes the command, instructions and feedback to handleFollowUp", async () => {
     const session = stub<SessionContext>({
@@ -317,6 +449,22 @@ describe("runCodeChannelFollowUp", () => {
     );
     expect(postedArgs()).toEqual([
       { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Reviewed" }) },
+    ]);
+  });
+
+  it("posts recording_running and runs nothing while a recording is running", async () => {
+    const session = stub<SessionContext>({
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    const result = await runCodeChannelFollowUp(client, session, "update", "do it");
+
+    expect(result).toEqual({ success: false, error: "A recording is running" });
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(handleFollowUp).not.toHaveBeenCalled();
+    expect(postedArgs()).toEqual([
+      { channel: "C_CODE", text: t("codeChannels.recording_running") },
     ]);
   });
 
@@ -500,5 +648,303 @@ describe("forwardToCodeChannelWorker", () => {
       undefined,
       undefined,
     );
+  });
+});
+
+describe("forwardToCodeChannelWorker while recording", () => {
+  it("reports recording without touching the change", async () => {
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+    expect(outcome).toBe("recording");
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(getActiveChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("isWorkerBusy", () => {
+  it("is false without an active change", () => {
+    expect(isWorkerBusy(entry)).toBe(false);
+    expect(getActiveChange).toHaveBeenCalledWith("s1");
+  });
+
+  it("is true with a live run handle", () => {
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "pr_created", handle: stub<ClaudeRunHandle>({}) }),
+    );
+
+    expect(isWorkerBusy(entry)).toBe(true);
+  });
+
+  it.each(["executing", "reviewing", "merging"] as const)("is true while %s", (status) => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status }));
+
+    expect(isWorkerBusy(entry)).toBe(true);
+  });
+
+  it("is false on an idle change", () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+
+    expect(isWorkerBusy(entry)).toBe(false);
+  });
+});
+
+describe("runCodeChannelRecording", () => {
+  function recordingPlan(description: string): ChangePlan {
+    return {
+      branchName: "fix-login",
+      targetRepo: "app",
+      kind: "test",
+      resumeRemoteBranch: true,
+      description,
+    };
+  }
+
+  it("runs a test plan under the recording session, claiming the front session's worker", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Filmed" });
+
+    const result = await runCodeChannelRecording(client, entry, "U2", "  the login  ");
+
+    expect(result).toEqual({ success: true, summary: "Filmed" });
+    expect(markRecording).toHaveBeenCalledWith("C_CODE");
+    expect(recordingSessionId).toHaveBeenCalledWith("s1");
+    expect(startChangeWorkflow).toHaveBeenCalledWith(
+      {
+        userId: "U2",
+        message: "the login",
+        triggerType: "mentions",
+        channel: "C_CODE",
+        messageTs: "1.1",
+      },
+      recordingPlan("the login"),
+      "s1:record",
+      expect.any(Function),
+      undefined,
+      expect.any(Function),
+      { claimAs: "s1", bypassUserCap: true },
+    );
+    expect(clearRecording).toHaveBeenCalledWith("C_CODE");
+  });
+
+  it("posts record_started once, on the first stream event, and forwards every event", async () => {
+    vi.mocked(startChangeWorkflow).mockImplementation(async (_req, _plan, _sid, onEvent) => {
+      await onEvent?.({ type: "text", text: "one" });
+      await onEvent?.({ type: "text", text: "two" });
+      return { success: true, summary: "Filmed" };
+    });
+
+    await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    const started = {
+      channel: "C_CODE",
+      text: t("codeChannels.record_started", { user: "U2", focus: "the login" }),
+    };
+    expect(postedArgs()).toEqual([
+      started,
+      { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Filmed" }) },
+    ]);
+    expect(handleEvent).toHaveBeenNthCalledWith(1, { type: "text", text: "one" });
+    expect(handleEvent).toHaveBeenNthCalledWith(2, { type: "text", text: "two" });
+  });
+
+  it("posts no record_started when the run fails before any event", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: false, error: "tester busy" });
+
+    await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    expect(postedArgs()).not.toContainEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.record_started", { user: "U2", focus: "the login" }),
+    });
+  });
+
+  it("describes the recording with the change's description when no text is given", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "pr_created", description: "Fix the login" }),
+    );
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2", "   ");
+
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(recordingPlan("Fix the login"));
+  });
+
+  it("falls back to the branch name without text or a change", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2");
+
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(recordingPlan("fix-login"));
+  });
+
+  it("skips the PR stage and the pending recording", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, prUrl: PR_URL });
+
+    await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    expect(setPrStage).not.toHaveBeenCalled();
+    expect(takePendingRecording).not.toHaveBeenCalled();
+  });
+
+  it("acks top-level in the channel", async () => {
+    vi.mocked(startChangeWorkflow).mockImplementation(
+      async (_req, _plan, _sid, _onEvent, _deps, onAck) => {
+        await onAck?.("queued");
+        return { success: true };
+      },
+    );
+
+    await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    expect(postedArgs()[0]).toEqual({ channel: "C_CODE", text: "queued" });
+  });
+
+  it("keeps the run going and logs when the record_started post throws", async () => {
+    client.chat.postMessage.mockRejectedValue(new Error("slack down"));
+    vi.mocked(errorMessage).mockReturnValue("slack down msg");
+    vi.mocked(startChangeWorkflow).mockImplementation(async (_req, _plan, _sid, onEvent) => {
+      await onEvent?.({ type: "text", text: "hi" });
+      return { success: true };
+    });
+
+    const result = await runCodeChannelRecording(client, entry, "U2", "the login");
+    await drainMicrotasks();
+
+    expect(result).toEqual({ success: true });
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Code channel C_CODE record_started post failed: slack down msg",
+    );
+    expect(clearRecording).toHaveBeenCalledWith("C_CODE");
+  });
+
+  it("clears the recording mark when the run throws", async () => {
+    vi.mocked(startChangeWorkflow).mockRejectedValue(new Error("exploded"));
+    vi.mocked(errorMessage).mockReturnValue("exploded msg");
+
+    const result = await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    expect(result).toEqual({ success: false, error: "exploded msg" });
+    expect(clearRecording).toHaveBeenCalledWith("C_CODE");
+    expect(vi.mocked(clearRecording).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(markRecording).mock.invocationCallOrder[0],
+    );
+  });
+});
+
+describe("pending recording after a front-session run", () => {
+  const followUpSession = (): SessionContext =>
+    stub<SessionContext>({
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+
+  it("starts the pending recording after a successful start run", async () => {
+    vi.mocked(takePendingRecording).mockReturnValue({ text: "the login", requesterId: "U2" });
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
+    const [label, work] = vi.mocked(trackShutdownWork).mock.calls[0];
+    expect(label).toBe("code-channel-record:fix-login");
+    await work;
+    expect(markRecording).toHaveBeenCalledWith("C_CODE");
+    expect(vi.mocked(startChangeWorkflow).mock.calls[1][2]).toBe("s1:record");
+    expect(vi.mocked(startChangeWorkflow).mock.calls[1][1].description).toBe("the login");
+    expect(vi.mocked(startChangeWorkflow).mock.calls[1][0].userId).toBe("U2");
+  });
+
+  it("starts the pending recording after a successful follow-up run", async () => {
+    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelFollowUp(client, followUpSession(), "update", "do it");
+
+    const [label, work] = vi.mocked(trackShutdownWork).mock.calls[0];
+    expect(label).toBe("code-channel-record:fix-login");
+    await work;
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][2]).toBe("s1:record");
+  });
+
+  it.each([
+    ["failed", { success: false, error: "tests broke" }],
+    ["cancelled", { success: false, cancelled: true }],
+  ])("posts record_dropped and starts nothing after a %s run", async (_label, result) => {
+    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    vi.mocked(startChangeWorkflow).mockResolvedValue(result);
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
+    expect(postedArgs().at(-1)).toEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.record_dropped", { user: "U2" }),
+    });
+  });
+
+  it("posts record_dropped when the channel was archived", async () => {
+    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue({
+      ...entry,
+      archivedAt: "2026-01-02T00:00:00.000Z",
+    });
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(postedArgs().at(-1)).toEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.record_dropped", { user: "U2" }),
+    });
+  });
+
+  it("drops the pending recording silently and archives after a successful merge", async () => {
+    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    const fresh = { ...entry, prUrl: PR_URL };
+    vi.mocked(findCodeChannelByChannel).mockResolvedValueOnce(entry).mockResolvedValue(fresh);
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+    vi.mocked(archiveCodeChannel).mockResolvedValue();
+
+    await runCodeChannelFollowUp(client, followUpSession(), "merge");
+
+    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).not.toHaveBeenCalled();
+    expect(markRecording).not.toHaveBeenCalled();
+    expect(postedArgs()).not.toContainEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.record_dropped", { user: "U2" }),
+    });
+    expect(archiveCodeChannel).toHaveBeenCalledWith(client, fresh, "merged");
+  });
+
+  it("posts record_dropped after a failed merge with a pending recording", async () => {
+    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "conflict" });
+
+    await runCodeChannelFollowUp(client, followUpSession(), "merge");
+
+    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(archiveCodeChannel).not.toHaveBeenCalled();
+    expect(postedArgs().at(-1)).toEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.record_dropped", { user: "U2" }),
+    });
+  });
+
+  it("does nothing more without a pending recording", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Fixed it" });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(markRecording).not.toHaveBeenCalled();
+    expect(postedArgs()).toEqual([
+      { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Fixed it" }) },
+    ]);
   });
 });

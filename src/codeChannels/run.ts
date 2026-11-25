@@ -12,12 +12,19 @@ import { logger } from "../logger.js";
 import { t } from "../i18n/t.js";
 import { getToolLabel } from "../streaming/toolLabels.js";
 import { createCodeChannelSink } from "./sink.js";
-import { refreshDiffView, setPrStage } from "./views.js";
+import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { archiveCodeChannel, type CodeChannelOutcome } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
-import { getPlanCanvas, setSummaryMessage } from "./slackApi.js";
+import { getPlanCanvas, setContextBar, setSummaryMessage } from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
+import {
+  clearRecording,
+  isRecording,
+  markRecording,
+  recordingSessionId,
+  takePendingRecording,
+} from "./recordingState.js";
 
 type OnEvent = (event: StreamEvent) => void;
 
@@ -96,10 +103,25 @@ async function postResult(
   }
 }
 
+function logBarFailure(channelId: string, err: unknown): void {
+  logger.warn(`Code channel ${channelId} context bar update failed: ${errorMessage(err)}`);
+}
+
+async function setIdleBar(client: WebClient, entry: CodeChannelEntry): Promise<void> {
+  try {
+    const fresh = (await findCodeChannelByChannel(entry.channelId)) ?? entry;
+    if (fresh.archivedAt !== undefined) return;
+    await setContextBar(client, entry.channelId, idleBar(fresh.repo, fresh.branch, fresh.prUrl));
+  } catch (err) {
+    logBarFailure(entry.channelId, err);
+  }
+}
+
 async function runInChannel(
   client: WebClient,
   entry: CodeChannelEntry,
   run: (onEvent: OnEvent) => Promise<ChangeResult>,
+  options: { recording?: boolean } = {},
 ): Promise<ChangeResult> {
   const hold = holdChannelStatus(client, entry.channelId);
   try {
@@ -108,6 +130,15 @@ async function runInChannel(
       toolLabel: getToolLabel,
       onMilestone: () => queueDiffRefresh(client, entry.channelId, entry.frontSessionId),
     });
+    try {
+      await setContextBar(
+        client,
+        entry.channelId,
+        runningBar(entry.repo, entry.branch, entry.prUrl),
+      );
+    } catch (err) {
+      logBarFailure(entry.channelId, err);
+    }
     let result: ChangeResult;
     try {
       result = await run((event) => sink.handleEvent(event));
@@ -117,7 +148,7 @@ async function runInChannel(
 
     await postResult(client, entry, result);
 
-    if (result.prUrl) {
+    if (result.prUrl && !options.recording) {
       try {
         const fresh = await findCodeChannelByChannel(entry.channelId);
         if (fresh) await setPrStage(client, fresh, result.prUrl);
@@ -128,6 +159,7 @@ async function runInChannel(
     await queueDiffRefresh(client, entry.channelId, entry.frontSessionId);
     return result;
   } finally {
+    await setIdleBar(client, entry);
     setChannelReleaseStatus(
       client,
       entry.channelId,
@@ -137,16 +169,57 @@ async function runInChannel(
   }
 }
 
+/** Starts the recording queued during a front-session run, or drops it when the run didn't finish. */
+async function handlePendingRecording(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  result: ChangeResult,
+): Promise<void> {
+  const pending = takePendingRecording(entry.channelId);
+  if (!pending) return;
+  try {
+    const fresh =
+      result.success && !result.cancelled ? await findCodeChannelByChannel(entry.channelId) : null;
+    if (fresh && fresh.archivedAt === undefined) {
+      trackShutdownWork(
+        `code-channel-record:${entry.branch}`,
+        runCodeChannelRecording(client, fresh, pending.requesterId, pending.text),
+      ).catch((err: unknown) => {
+        logger.warn(
+          `Code channel ${entry.channelId} queued recording failed: ${errorMessage(err)}`,
+        );
+      });
+      return;
+    }
+  } catch (err) {
+    logger.warn(
+      `Code channel ${entry.channelId} pending recording lookup failed: ${errorMessage(err)}`,
+    );
+  }
+  try {
+    await client.chat.postMessage({
+      channel: entry.channelId,
+      text: t("codeChannels.record_dropped", { user: pending.requesterId }),
+    });
+  } catch (err) {
+    logger.warn(`Code channel ${entry.channelId} record_dropped post failed: ${errorMessage(err)}`);
+  }
+}
+
+function channelAck(client: WebClient, channelId: string): (text: string) => Promise<void> {
+  return async (text) => {
+    await client.chat.postMessage({ channel: channelId, text });
+  };
+}
+
 export async function runCodeChannelStart(
   client: WebClient,
   entry: CodeChannelEntry,
   request: ChangeRequest,
   plan: ChangePlan,
 ): Promise<ChangeResult> {
-  const onAck = async (text: string): Promise<void> => {
-    await client.chat.postMessage({ channel: entry.channelId, text });
-  };
-  return runInChannel(client, entry, (onEvent) =>
+  const onAck = channelAck(client, entry.channelId);
+  const result = await runInChannel(client, entry, (onEvent) =>
     codeChannelPorts().startChangeWorkflow(
       request,
       plan,
@@ -156,6 +229,71 @@ export async function runCodeChannelStart(
       onAck,
     ),
   );
+  await handlePendingRecording(client, entry, result);
+  return result;
+}
+
+/** Runs a tester recording of the channel's branch under its own session, borrowing the front session's worker. */
+export async function runCodeChannelRecording(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  requesterId: string,
+  text?: string,
+): Promise<ChangeResult> {
+  markRecording(entry.channelId);
+  try {
+    const plan: ChangePlan = {
+      branchName: entry.branch,
+      targetRepo: entry.repo,
+      kind: "test",
+      resumeRemoteBranch: true,
+      description:
+        text?.trim() || getActiveChange(entry.frontSessionId)?.description || entry.branch,
+    };
+    const request: ChangeRequest = {
+      userId: requesterId,
+      message: plan.description,
+      triggerType: "mentions",
+      channel: entry.channelId,
+      messageTs: entry.kickoffTs,
+    };
+    const onAck = channelAck(client, entry.channelId);
+    let started = false;
+    const announceStart = (): void => {
+      if (started) return;
+      started = true;
+      client.chat
+        .postMessage({
+          channel: entry.channelId,
+          text: t("codeChannels.record_started", { user: requesterId, focus: plan.description }),
+        })
+        .catch((err: unknown) => {
+          logger.warn(
+            `Code channel ${entry.channelId} record_started post failed: ${errorMessage(err)}`,
+          );
+        });
+    };
+    return await runInChannel(
+      client,
+      entry,
+      (onEvent) =>
+        codeChannelPorts().startChangeWorkflow(
+          request,
+          plan,
+          recordingSessionId(entry.frontSessionId),
+          (event) => {
+            announceStart();
+            onEvent(event);
+          },
+          undefined,
+          onAck,
+          { claimAs: entry.frontSessionId, bypassUserCap: true },
+        ),
+      { recording: true },
+    );
+  } finally {
+    clearRecording(entry.channelId);
+  }
 }
 
 /** The plan canvas's unresolved comment threads as an English instructions block, or null. */
@@ -181,6 +319,19 @@ export async function runCodeChannelFollowUp(
   if (!session.codeChannel) return null;
   const entry = await findCodeChannelByChannel(session.codeChannel.channelId);
   if (!entry) return null;
+  if (isRecording(entry.channelId)) {
+    try {
+      await client.chat.postMessage({
+        channel: entry.channelId,
+        text: t("codeChannels.recording_running"),
+      });
+    } catch (err) {
+      logger.warn(
+        `Code channel ${entry.channelId} recording_running post failed: ${errorMessage(err)}`,
+      );
+    }
+    return { success: false, error: "A recording is running" };
+  }
   const comments = await planCommentsBlock(client, entry);
   const fullInstructions = comments
     ? instructions
@@ -198,7 +349,11 @@ export async function runCodeChannelFollowUp(
     ),
   );
   const outcome = ARCHIVE_OUTCOMES[command];
-  if (result.success && outcome) {
+  if (!result.success || !outcome) {
+    await handlePendingRecording(client, entry, result);
+  } else {
+    // The change ended, so a recording queued during the run has nothing left to record.
+    takePendingRecording(entry.channelId);
     const fresh = await findCodeChannelByChannel(entry.channelId);
     await archiveCodeChannel(client, fresh ?? entry, outcome);
   }
@@ -212,9 +367,21 @@ const ARCHIVE_OUTCOMES: Partial<Record<FollowUpCommand, CodeChannelOutcome>> = {
   discard: "discarded",
 };
 
-export type ForwardOutcome = "joined_live_run" | "started_update" | "busy" | "no_change";
+export type ForwardOutcome =
+  | "joined_live_run"
+  | "started_update"
+  | "busy"
+  | "no_change"
+  | "recording";
 
 const BUSY_STATUSES = new Set(["executing", "reviewing", "merging"]);
+
+/** Whether the channel's front-session worker is running or mid-operation. */
+export function isWorkerBusy(entry: CodeChannelEntry): boolean {
+  const active = getActiveChange(entry.frontSessionId);
+  if (!active) return false;
+  return active.handle !== undefined || BUSY_STATUSES.has(active.status);
+}
 
 export async function forwardToCodeChannelWorker(
   client: WebClient,
@@ -222,6 +389,7 @@ export async function forwardToCodeChannelWorker(
   request: string,
   requesterId: string,
 ): Promise<ForwardOutcome> {
+  if (isRecording(entry.channelId)) return "recording";
   const active = getActiveChange(entry.frontSessionId);
   if (!active) return "no_change";
   const text = t("codeChannels.forwarded_request", { user: requesterId, request });

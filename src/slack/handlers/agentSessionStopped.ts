@@ -7,8 +7,8 @@
  * conversation open, and queued turns untouched. The session status returns to `active`
  * through the working indicator once the stopped work releases its holds.
  *
- * At the top level of a code channel, the button stops the channel's worker run and leaves the
- * channel as it is.
+ * At the top level of a code channel, the button stops the channel's worker run and its tester
+ * recording, and leaves the channel as it is.
  */
 import type { App } from "@slack/bolt";
 import { logger } from "../../logger.js";
@@ -17,6 +17,7 @@ import { requestStop } from "../agentSessionStatus.js";
 import { stopSessionWorker } from "../stopPipeline.js";
 import { findSessionByThread } from "../../sessions.js";
 import { findCodeChannelByChannel, isCodeChannel } from "../../codeChannels/registry.js";
+import { recordingSessionId } from "../../codeChannels/recordingState.js";
 
 const STOP_REASON = "stopped via Slack stop button";
 
@@ -45,9 +46,24 @@ async function stopCodeChannelWorker(
 ): Promise<void> {
   const entry = await deps.findCodeChannelByChannel(channelId);
   if (!entry) return;
-  if (await deps.stopSessionWorker(entry.frontSessionId, userId, STOP_REASON)) {
-    logger.info(`Worker run cancelled by ${userId} in code channel ${channelId}`);
-  }
+  const stops = [
+    { sessionId: entry.frontSessionId, label: "Worker run" },
+    { sessionId: recordingSessionId(entry.frontSessionId), label: "Recording" },
+  ];
+  const results = await Promise.allSettled(
+    stops.map((stop) => deps.stopSessionWorker(stop.sessionId, userId, STOP_REASON)),
+  );
+  results.forEach((result, index) => {
+    const { label } = stops[index];
+    if (result.status === "rejected") {
+      logger.warn(
+        `Agent session Stop failed to stop the ${label.toLowerCase()} in code channel ${channelId}`,
+        result.reason,
+      );
+    } else if (result.value) {
+      logger.info(`${label} cancelled by ${userId} in code channel ${channelId}`);
+    }
+  });
 }
 
 async function stopThreadWorker(

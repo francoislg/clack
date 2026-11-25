@@ -765,6 +765,7 @@ export const en = {
   "codeChannels.bar_pr": "Pull request",
   "codeChannels.bar_rebase": "Rebase",
   "codeChannels.bar_reviews": "Read reviews",
+  "codeChannels.bar_record": "Record",
   "codeChannels.plan_steps_view": "Plan steps",
   "codeChannels.step_next": "Do next",
   "codeChannels.step_skip": "Skip",
@@ -773,6 +774,15 @@ export const en = {
   "codeChannels.cmd_reviews_desc": "Address the review comments on the PR",
   "codeChannels.cmd_merge_desc": "Merge the PR (asks for confirmation)",
   "codeChannels.cmd_close_desc": "Close the PR without merging (asks for confirmation)",
+  "codeChannels.cmd_record_desc": "Record the change in action (optionally say what to film)",
+  "codeChannels.record_started": "<@{user}> started a recording: {focus}",
+  "codeChannels.record_queued":
+    "<@{user}> asked for a recording. It starts when the current work finishes.",
+  "codeChannels.record_dropped":
+    "The run didn't finish, so the recording <@{user}> asked for was dropped. Use Record again when the work is done.",
+  "codeChannels.recording_running": "A recording is running. Try again when it finishes.",
+  "codeChannels.record_disabled": "Recording isn't available: the tester is turned off.",
+  "codeChannels.record_no_pr": "Recording needs a PR. Try again once the worker has opened one.",
   "codeChannels.progress_worker_running": "The worker is running.",
   "codeChannels.progress_worker_waiting": "The worker is waiting for capacity.",
   "codeChannels.progress_worker_failed": "The worker's last run failed.",

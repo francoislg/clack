@@ -12,6 +12,8 @@ const OUTCOME_MESSAGES: Record<ForwardOutcome, string> = {
   started_update: "The worker was idle; an update run started.",
   busy: "The worker is busy and not accepting input right now; ask the user to retry shortly.",
   no_change: "This channel has no active change to forward to.",
+  recording:
+    "A recording of this change is running; the worker can't take requests until it ends. Tell the user.",
 };
 
 export function createForwardToWorkerTool(

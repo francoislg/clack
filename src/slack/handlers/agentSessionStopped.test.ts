@@ -166,8 +166,41 @@ describe("registerAgentSessionStoppedHandler at a channel's top level", () => {
     expect(deps.isCodeChannel).toHaveBeenCalledWith(CHANNEL);
     expect(deps.findCodeChannelByChannel).toHaveBeenCalledWith(CHANNEL);
     expect(deps.stopSessionWorker).toHaveBeenCalledWith("front-session", "U_TEST", REASON);
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith("front-session:record", "U_TEST", REASON);
     expect(deps.requestStop).not.toHaveBeenCalled();
     expect(deps.getActiveRunByThread).not.toHaveBeenCalled();
+  });
+
+  it("stops the recording even when the front worker had nothing to stop", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    deps.stopSessionWorker.mockResolvedValueOnce(null).mockResolvedValueOnce("stopped");
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(deps.stopSessionWorker.mock.calls).toEqual([
+      ["front-session", "U_TEST", REASON],
+      ["front-session:record", "U_TEST", REASON],
+    ]);
+  });
+
+  it("still stops and logs the recording when the front stop rejects", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    const failure = new Error("front stop failed");
+    deps.stopSessionWorker.mockRejectedValueOnce(failure).mockResolvedValueOnce("stopped");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith("front-session:record", "U_TEST", REASON);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      `Agent session Stop failed to stop the worker run in code channel ${CHANNEL}`,
+      failure,
+    );
+    expect(info).toHaveBeenCalledWith(`Recording cancelled by U_TEST in code channel ${CHANNEL}`);
   });
 
   it("does nothing when the channel isn't registered", async () => {

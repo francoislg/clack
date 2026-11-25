@@ -8,32 +8,44 @@ import { updateCodeChannel, type CodeChannelEntry } from "./registry.js";
 import {
   setAgentResource,
   setCodeChannelView,
-  setContextBar,
   type CodeChannelView,
   type ContextBarItem,
 } from "./slackApi.js";
 
-export const CONTEXT_BAR_ACTION_KEYS = { rebase: "rebase", reviews: "reviews" } as const;
+export const CONTEXT_BAR_ACTION_KEYS = {
+  rebase: "rebase",
+  reviews: "reviews",
+  record: "record",
+} as const;
 
+/** Slack caps a context bar item's label at this many characters. */
+export const MAX_CONTEXT_BAR_LABEL = 128;
 /** Slack caps a diff view's content at this many bytes. */
 const MAX_DIFF_BYTES = 1_000_000;
 /** Slack's limit on a section block's text. */
 const MAX_SECTION_CHARS = 3000;
 
-export function baseContextBar(repo: string, branch: string): ContextBarItem[] {
-  return [
-    { key: "repo", label: repo, icon: "folder" },
-    { key: "branch", label: branch, icon: "branch" },
-  ];
+function changeItem(repo: string, branch: string): ContextBarItem {
+  const label = `${repo} · ${branch}`;
+  return {
+    key: "change",
+    label:
+      label.length > MAX_CONTEXT_BAR_LABEL
+        ? `${label.slice(0, MAX_CONTEXT_BAR_LABEL - 1)}…`
+        : label,
+    icon: "branch",
+  };
 }
 
 function prLinkItem(prUrl: string): ContextBarItem {
   return { key: "pr", label: t("codeChannels.bar_pr"), icon: "link", url: prUrl };
 }
 
-export function prContextBar(repo: string, branch: string, prUrl: string): ContextBarItem[] {
+/** The bar while no worker run is going: the change, and with a PR its link and actions. */
+export function idleBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {
+  if (!prUrl) return [changeItem(repo, branch)];
   return [
-    ...baseContextBar(repo, branch),
+    changeItem(repo, branch),
     prLinkItem(prUrl),
     {
       key: CONTEXT_BAR_ACTION_KEYS.rebase,
@@ -47,11 +59,22 @@ export function prContextBar(repo: string, branch: string, prUrl: string): Conte
       icon: "search",
       item_type: "action",
     },
+    {
+      key: CONTEXT_BAR_ACTION_KEYS.record,
+      label: t("codeChannels.bar_record"),
+      icon: "globe",
+      item_type: "action",
+    },
   ];
 }
 
+/** The bar while a worker run is going: the change and its PR link, no actions. */
+export function runningBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {
+  return [changeItem(repo, branch), ...(prUrl ? [prLinkItem(prUrl)] : [])];
+}
+
 export function archivedContextBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {
-  return [...baseContextBar(repo, branch), ...(prUrl ? [prLinkItem(prUrl)] : [])];
+  return runningBar(repo, branch, prUrl);
 }
 
 export function planView(plan: string): CodeChannelView {
@@ -133,7 +156,6 @@ export async function setPrStage(
   prTitle?: string,
 ): Promise<void> {
   if (entry.prUrl === prUrl) return;
-  await setContextBar(client, entry.channelId, prContextBar(entry.repo, entry.branch, prUrl));
   await setAgentResource(client, entry.channelId, { url: prUrl, title: prTitle ?? "Pull request" });
   await updateCodeChannel(entry.channelId, { prUrl });
 }

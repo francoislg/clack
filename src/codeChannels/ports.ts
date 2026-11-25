@@ -4,7 +4,12 @@
 import type { handleFollowUp, startChangeWorkflow } from "../changes/workflow.js";
 import type { processMessage } from "../slack/handlers/core.js";
 import type { provisionSpinoffSiblings } from "../slack/handlers/spinoffSiblings.js";
-import type { forwardToCodeChannelWorker, runCodeChannelStart } from "./run.js";
+import type { requestRecording } from "./record.js";
+import type {
+  forwardToCodeChannelWorker,
+  runCodeChannelRecording,
+  runCodeChannelStart,
+} from "./run.js";
 
 /** The functions the code-channel modules call outside their own closure. */
 export interface CodeChannelPorts {
@@ -14,6 +19,8 @@ export interface CodeChannelPorts {
   processMessage: typeof processMessage;
   forwardToCodeChannelWorker: typeof forwardToCodeChannelWorker;
   runCodeChannelStart: typeof runCodeChannelStart;
+  runCodeChannelRecording: typeof runCodeChannelRecording;
+  requestRecording: typeof requestRecording;
 }
 
 let ports: CodeChannelPorts | undefined;

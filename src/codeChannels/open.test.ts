@@ -12,7 +12,7 @@ import {
   setCodeChannelView,
   setContextBar,
 } from "./slackApi.js";
-import { baseContextBar, planView } from "./views.js";
+import { idleBar, planView } from "./views.js";
 import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { registerCodeChannelCommands } from "./commands.js";
 import { codeChannelSessionId } from "./naming.js";
@@ -130,11 +130,7 @@ describe("openCodeChannel", () => {
     expect(updateSession).toHaveBeenCalledWith("SID", {
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "clack/fix-login" },
     });
-    expect(setContextBar).toHaveBeenCalledWith(
-      client,
-      "C_CODE",
-      baseContextBar("app", "clack/fix-login"),
-    );
+    expect(setContextBar).toHaveBeenCalledWith(client, "C_CODE", idleBar("app", "clack/fix-login"));
     expect(setCodeChannelView).not.toHaveBeenCalled();
     expect(createPlanCanvas).not.toHaveBeenCalled();
     expect(entry).toEqual({

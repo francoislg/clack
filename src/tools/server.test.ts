@@ -2318,12 +2318,16 @@ describe("buildClackTools — code-channel tools", () => {
     inCodeChannel?: boolean;
     slackClient?: boolean;
     changesWorkflowEnabled?: boolean;
+    testerEnabled?: boolean;
   }): QueryToolContext {
     const base = makeQueryCtx();
     return makeQueryCtx({
       role: opts.role,
       changesWorkflowEnabled: opts.changesWorkflowEnabled ?? false,
-      config: Object.assign({} as Config, { codeChannels: { enabled: opts.enabled ?? true } }),
+      config: Object.assign({} as Config, {
+        codeChannels: { enabled: opts.enabled ?? true },
+        tester: { enabled: opts.testerEnabled ?? false },
+      }),
       ...(opts.slackClient !== false && { slackClient: new WebClient("xoxb-test") }),
       session: {
         ...base.session,
@@ -2358,6 +2362,8 @@ describe("buildClackTools — code-channel tools", () => {
       processMessage: vi.fn<CodeChannelPorts["processMessage"]>(),
       forwardToCodeChannelWorker: vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>(),
       runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
+      runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
+      requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
     });
   }
 
@@ -2379,6 +2385,33 @@ describe("buildClackTools — code-channel tools", () => {
     setPorts();
     const names = buildClackTools(ctxFor({ role: "member" })).toolNames;
     expect(names).not.toContain("forward_to_worker");
+  });
+
+  it("registers request_recording for a dev in a code channel when the tester is enabled", () => {
+    setPorts();
+    const names = buildClackTools(ctxFor({ role: "dev", testerEnabled: true })).toolNames;
+    expect(names).toContain("request_recording");
+  });
+
+  it("does not register request_recording when the tester is disabled", () => {
+    setPorts();
+    const names = buildClackTools(ctxFor({ role: "dev", testerEnabled: false })).toolNames;
+    expect(names).toContain("forward_to_worker");
+    expect(names).not.toContain("request_recording");
+  });
+
+  it("does not register request_recording for a member", () => {
+    setPorts();
+    const names = buildClackTools(ctxFor({ role: "member", testerEnabled: true })).toolNames;
+    expect(names).not.toContain("request_recording");
+  });
+
+  it("does not register request_recording outside a code channel", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", testerEnabled: true, inCodeChannel: false }),
+    ).toolNames;
+    expect(names).not.toContain("request_recording");
   });
 
   it("drops propose_change and request_update in a code channel", () => {
