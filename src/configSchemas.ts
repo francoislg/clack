@@ -1119,6 +1119,7 @@ export const connectionsZod = z
 
 export const CODE_CHANNEL_PRIVACY = ["origin", "private"] as const;
 export type CodeChannelPrivacy = (typeof CODE_CHANNEL_PRIVACY)[number];
+export const CODE_CHANNEL_RECORDING_DELIVERY = ["channel", "thread"] as const;
 
 /**
  * Slack code channels. `enabled` on: the manifest declares the `code_channels` feature, requests
@@ -1132,6 +1133,11 @@ export const codeChannelsZod = z
       privacy: z
         .enum(CODE_CHANNEL_PRIVACY, {
           error: `Config 'codeChannels.privacy' must be one of: ${CODE_CHANNEL_PRIVACY.join(", ")}`,
+        })
+        .optional(),
+      recordingDelivery: z
+        .enum(CODE_CHANNEL_RECORDING_DELIVERY, {
+          error: `Config 'codeChannels.recordingDelivery' must be one of: ${CODE_CHANNEL_RECORDING_DELIVERY.join(", ")}`,
         })
         .optional(),
     },

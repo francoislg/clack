@@ -92,6 +92,38 @@ describe("startInCodeChannel", () => {
     expect(runCodeChannelStart).not.toHaveBeenCalled();
   });
 
+  it.each(["joined_live_run", "busy"] as const)(
+    "posts the forwarded request after a %s forward",
+    async (outcome) => {
+      vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+      vi.mocked(forwardToCodeChannelWorker).mockResolvedValue(outcome);
+
+      await startInCodeChannel(intent, slack);
+
+      expect(client.chat.postMessage.mock.calls).toEqual([
+        [
+          {
+            channel: "C_CODE",
+            text: t("codeChannels.forwarded_request", { user: "U1", request: "Fix login" }),
+          },
+        ],
+      ]);
+      expect(client.chat.postMessage.mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(forwardToCodeChannelWorker).mock.invocationCallOrder[0],
+      );
+    },
+  );
+
+  it("posts nothing itself when the forward started an update run", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+    vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("started_update");
+
+    const handled = await startInCodeChannel(intent, slack);
+
+    expect(handled).toBe(true);
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
   it("posts the recording notice to the open channel and forwards nothing while recording", async () => {
     vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
     vi.mocked(isRecording).mockReturnValue(true);

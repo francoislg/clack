@@ -8,6 +8,10 @@ import {
   writeSessionState,
   appendExecutionLog,
   readSessionState,
+  readTesterRunRecord,
+  testerRunId,
+  writeTesterRunRecord,
+  type TesterRunRecord,
   removeSessionFolder,
   statusToPhase,
   getAllPersistedSessions,
@@ -456,6 +460,91 @@ describe("appendExecutionLog", () => {
 
     appendExecutionLog("feat/branch", "test");
     assert.ok(!fsState.mkdirCalls.includes(folderPath));
+  });
+
+  it("appends to the tester run's own log when given a run id", () => {
+    appendExecutionLog("feat/my-branch", "Tester step", "1700-abcdef12");
+
+    const runsDir = join("/tmp/test-worktree-sessions", "feat-my-branch", "tester-runs");
+    assert.ok(fsState.mkdirCalls.includes(runsDir));
+    assert.equal(fsState.appendCalls.length, 1);
+    assert.equal(fsState.appendCalls[0].path, join(runsDir, "1700-abcdef12.log"));
+    assert.match(fsState.appendCalls[0].content, /^\[.*\] Tester step\n$/);
+  });
+});
+
+// ============================================================================
+// Tester run records
+// ============================================================================
+
+function makeTesterRunRecord(overrides: Partial<TesterRunRecord> = {}): TesterRunRecord {
+  return {
+    runId: "1768471200000-abcdef12",
+    sessionId: "session-123",
+    userId: "U001",
+    channel: "C001",
+    startMessageTs: "1700000000.000001",
+    repo: "my-org/my-repo",
+    branch: "feat/fix-bug",
+    focus: "Check the login flow",
+    status: "executing",
+    startedAt: "2026-01-15T10:00:00.000Z",
+    lastActivityAt: "2026-01-15T10:00:00.000Z",
+    clips: [],
+    ...overrides,
+  };
+}
+
+describe("testerRunId", () => {
+  it("joins the start time in ms with the first 8 hex chars of the session id's sha1", () => {
+    const id = testerRunId("session-123", new Date("2026-01-15T10:00:00Z"));
+    assert.match(id, /^1768471200000-[0-9a-f]{8}$/);
+    assert.equal(id, testerRunId("session-123", new Date("2026-01-15T10:00:00Z")));
+    assert.notEqual(id, testerRunId("session-456", new Date("2026-01-15T10:00:00Z")));
+  });
+});
+
+describe("writeTesterRunRecord / readTesterRunRecord", () => {
+  const runsDir = join("/tmp/test-worktree-sessions", "feat-fix-bug", "tester-runs");
+  const recordPath = join(runsDir, "1768471200000-abcdef12.json");
+
+  it("writes the record under tester-runs and reads it back", async () => {
+    const record = makeTesterRunRecord();
+    writeTesterRunRecord("feat/fix-bug", record);
+
+    assert.ok(fsState.mkdirCalls.includes(runsDir));
+    assert.equal(fsState.writeCalls.length, 1);
+    assert.equal(fsState.writeCalls[0].path, recordPath);
+    assert.equal(fsState.writeCalls[0].content, JSON.stringify(record, null, 2));
+
+    const read = await readTesterRunRecord("feat/fix-bug", "1768471200000-abcdef12");
+    assert.deepEqual(read, record);
+  });
+
+  it("overwrites the record on a second write", async () => {
+    writeTesterRunRecord("feat/fix-bug", makeTesterRunRecord());
+    const updated = makeTesterRunRecord({
+      status: "completed",
+      endedAt: "2026-01-15T10:05:00.000Z",
+      clips: [{ title: "Login", fileId: "F1", uploadedAt: "2026-01-15T10:03:00.000Z" }],
+      result: { success: true, summary: "All good" },
+    });
+    writeTesterRunRecord("feat/fix-bug", updated);
+
+    assert.equal(fsState.writeCalls.length, 2);
+    assert.deepEqual(await readTesterRunRecord("feat/fix-bug", "1768471200000-abcdef12"), updated);
+  });
+
+  it("returns null for a malformed record", async () => {
+    fsState.files.set(recordPath, JSON.stringify({ runId: "1768471200000-abcdef12" }));
+    assert.equal(await readTesterRunRecord("feat/fix-bug", "1768471200000-abcdef12"), null);
+
+    fsState.files.set(recordPath, "not valid json {{{");
+    assert.equal(await readTesterRunRecord("feat/fix-bug", "1768471200000-abcdef12"), null);
+  });
+
+  it("returns null when the record does not exist", async () => {
+    assert.equal(await readTesterRunRecord("feat/fix-bug", "missing"), null);
   });
 });
 

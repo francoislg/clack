@@ -7,16 +7,13 @@ import { getSlackClient } from "../../slack/slackClient.js";
 import { unfurlOptions } from "../../slack/unfurlOptions.js";
 import { errorMessage } from "../../errors.js";
 import { scrub } from "../../secretRedaction.js";
-import { isCodeChannel } from "../../codeChannels/registry.js";
 
 export interface ReportStatusDeps {
   getSlackClient: () => App["client"] | null;
-  isCodeChannel: (channelId: string) => boolean;
 }
 
 export const defaultReportStatusDeps: ReportStatusDeps = {
   getSlackClient,
-  isCodeChannel,
 };
 
 export function createReportStatusTool(
@@ -50,10 +47,10 @@ export function createReportStatusTool(
           return errorResult("Slack client not available");
         }
 
-        // A code channel's status posts are top-level messages in the channel.
+        // A top-level run posts its status in the channel itself, outside any thread.
         await client.chat.postMessage({
           channel: ctx.channelId,
-          ...(!deps.isCodeChannel(ctx.channelId) && { thread_ts: ctx.threadTs }),
+          ...(!ctx.topLevel && { thread_ts: ctx.threadTs }),
           text: scrub(args.message),
           ...unfurlOptions(args.suppress_unfurls),
         });

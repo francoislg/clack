@@ -32,6 +32,8 @@ import { buildClackTools } from "../tools/server.js";
 import { loadSetupNotes } from "../memory/setupMemory.js";
 import type { StagedIntent } from "../tools/types.js";
 import type { WorktreeInfo } from "../worktrees.js";
+import { buildWorkerContext } from "../tools/context.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
 
 vi.mock("node:fs", async (importActual) => {
   const actual = await importActual<typeof import("node:fs")>();
@@ -97,6 +99,14 @@ vi.mock("../tools/server.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../tools/server.js")>();
   return { ...actual, buildClackTools: vi.fn(actual.buildClackTools) };
 });
+vi.mock("../tools/context.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tools/context.js")>();
+  return { ...actual, buildWorkerContext: vi.fn(actual.buildWorkerContext) };
+});
+vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
+  isCodeChannel: vi.fn(() => false),
+}));
 // Boundary mock: the worktree HEAD is the same before and after the run (no new commits).
 vi.mock("simple-git", () => ({
   simpleGit: () => ({ revparse: async () => "abc123\n" }),
@@ -720,5 +730,61 @@ describe("executeChange — reply without changes", () => {
 
     const params = vi.mocked(clackSession).mock.lastCall![0];
     expect(String(params.options.systemPrompt)).toContain("call reply_without_changes");
+  });
+});
+
+// ============================================================================
+// executeChange — Slack delivery
+// ============================================================================
+
+describe("executeChange — Slack delivery", () => {
+  const worktree: WorktreeInfo = {
+    repoName: "my-repo",
+    branchName: "clack/fix/delivery",
+    worktreePath: "/tmp/worktrees/my-repo/w2",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+  };
+
+  beforeEach(() => {
+    vi.mocked(getConfig).mockReturnValue(makeConfig());
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+    vi.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(resolveInstructionFile).mockReturnValue(null);
+    vi.mocked(loadSetupNotes).mockResolvedValue(null);
+    vi.mocked(clackSession).mockImplementation(() =>
+      makeRunFromMessages([resultSuccessWithUsage("done", {} as SDKResultSuccess["usage"])]),
+    );
+  });
+
+  function run() {
+    return executeChange({
+      plan: { branchName: worktree.branchName, description: "Fix it", targetRepo: "my-repo" },
+      worktree,
+      request: {
+        userId: "U001",
+        message: "fix it",
+        triggerType: "mentions",
+        channel: "C001",
+        messageTs: "1.0",
+      },
+      sessionId: "s1",
+    });
+  }
+
+  it("posts top-level for an implement run in a code channel", async () => {
+    vi.mocked(isCodeChannel).mockReturnValue(true);
+
+    await run();
+
+    expect(isCodeChannel).toHaveBeenCalledWith("C001");
+    expect(buildWorkerContext).toHaveBeenCalledWith(expect.objectContaining({ topLevel: true }));
+  });
+
+  it("posts in the thread outside a code channel", async () => {
+    vi.mocked(isCodeChannel).mockReturnValue(false);
+
+    await run();
+
+    expect(vi.mocked(buildWorkerContext).mock.lastCall?.[0]).not.toHaveProperty("topLevel");
   });
 });

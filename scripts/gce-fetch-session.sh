@@ -10,6 +10,9 @@
 # the ts (within ±10 s) names the session, and the report is fetched with it.
 # --session fetches data/sessions/<sessionId>/ directly (the id shown under
 # "Session ID" in the error-report DM).
+# Tester runs (data/worktree-sessions/<dir>/tester-runs/<runId>.json and .log) in
+# the link's channel are fetched with their transcript when their start message is
+# the linked message or one of their clips was uploaded within 30 s of the link ts.
 #
 # Output dir: data/.debug-sessions/<sessionId>/ with --session, otherwise
 # data/.debug-sessions/<channelId>-<threadTs>/.
@@ -223,6 +226,48 @@ for d in \$QA_DIRS; do
     fi
 done
 
+# Tester runs in CHANNEL match by startMessageTs, or by a clip uploaded within
+# 30 s of the link ts.
+TESTER_REL=""
+LINK_TS="\${MSG_TS:-\$THREAD_TS}"
+if [ -n "\$CHANNEL" ] && echo "\$LINK_TS" | grep -qE '^[0-9]+\.[0-9]+\$' \
+    && sudo test -d "\$ROOT/data/worktree-sessions"; then
+    LINK_FRAC="\${LINK_TS#*.}000"
+    LINK_MS=\$(( 10#\${LINK_TS%%.*} * 1000 + 10#\${LINK_FRAC:0:3} ))
+    for tf in \$(sudo find "\$ROOT/data/worktree-sessions" -mindepth 3 -maxdepth 3 -path '*/tester-runs/*.json' -type f 2>/dev/null || true); do
+        if ! sudo grep -q "\"channel\"[[:space:]]*:[[:space:]]*\"\${CHANNEL}\"" "\$tf"; then continue; fi
+        REASON=""
+        ST=\$(sudo grep -oE '"startMessageTs"[[:space:]]*:[[:space:]]*"[^"]+"' "\$tf" | sed -E 's/.*"([^"]+)"\$/\1/' | head -1 || true)
+        if [ -n "\$ST" ] && { [ "\$ST" = "\$LINK_TS" ] || [ "\$ST" = "\$THREAD_TS" ]; }; then
+            REASON="start message"
+        else
+            BEST_CLIP=30001
+            for iso in \$(sudo grep -oE '"uploadedAt"[[:space:]]*:[[:space:]]*"[^"]+"' "\$tf" | sed -E 's/.*"([^"]+)"\$/\1/' || true); do
+                if ! echo "\$iso" | grep -qE '^[0-9T:.Z+-]+\$'; then continue; fi
+                CLIP_MS=\$(date -u -d "\$iso" +%s%3N 2>/dev/null || true)
+                if ! echo "\$CLIP_MS" | grep -qE '^[0-9]+\$'; then continue; fi
+                DIFF=\$(( 10#\$CLIP_MS - LINK_MS ))
+                if [ "\$DIFF" -lt 0 ]; then DIFF=\$(( -DIFF )); fi
+                if [ "\$DIFF" -lt "\$BEST_CLIP" ]; then BEST_CLIP=\$DIFF; fi
+            done
+            if [ "\$BEST_CLIP" -le 30000 ]; then
+                REASON="clip within \${BEST_CLIP} ms"
+            fi
+        fi
+        if [ -z "\$REASON" ]; then continue; fi
+        REL="\${tf#\$ROOT/}"
+        echo "=== Tester run \$REL matched (\$REASON) ===" >&2
+        TESTER_REL="\$TESTER_REL \$REL"
+        if sudo test -f "\${tf%.json}.log"; then
+            TESTER_REL="\$TESTER_REL \${REL%.json}.log"
+        fi
+        TID=\$(sudo grep -oE '"sdkSessionId"[[:space:]]*:[[:space:]]*"[^"]+"' "\$tf" | sed -E 's/.*"([^"]+)"\$/\1/' | head -1 || true)
+        if [ -n "\$TID" ] && echo "\$TID" | grep -qE '^[A-Za-z0-9._-]+\$'; then
+            SDK_IDS="\$SDK_IDS \$TID"
+        fi
+    done
+fi
+
 JSONL_REL=""
 if [ -n "\$SDK_IDS" ] && sudo test -d "\$ROOT/data/.claude/projects"; then
     for id in \$SDK_IDS; do
@@ -238,12 +283,14 @@ fi
     echo "Worker sessions: \$WORKER_DIRS"
     echo "SDK JSONLs:      \$JSONL_REL"
     echo "Error report:    \$REPORT_REL"
+    echo "Tester runs:     \$TESTER_REL"
     echo "======================"
 } >&2
 
 TAR_LIST=""
 for d in \$QA_DIRS; do TAR_LIST="\$TAR_LIST data/sessions/\$d"; done
 for d in \$WORKER_DIRS; do TAR_LIST="\$TAR_LIST data/worktree-sessions/\$d"; done
+for t in \$TESTER_REL; do TAR_LIST="\$TAR_LIST \$t"; done
 for j in \$JSONL_REL; do TAR_LIST="\$TAR_LIST \$j"; done
 if [ -n "\$REPORT_REL" ]; then TAR_LIST="\$TAR_LIST \$REPORT_REL"; fi
 

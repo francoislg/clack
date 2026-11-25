@@ -21,10 +21,10 @@ import { stageAndPostPrConfirm } from "./confirm.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
-import { isRecording } from "./recordingState.js";
+import { isRecording, recordingSessionId } from "./recordingState.js";
 import { findCodeChannelByChannel, isCodeChannel, type CodeChannelEntry } from "./registry.js";
 import { setCodeChannelCommands } from "./slackApi.js";
-import { recentCodeChannelMilestones } from "./stepBuffers.js";
+import { recentCodeChannelMilestones, recentCodeChannelSteps } from "./stepBuffers.js";
 
 vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
@@ -32,14 +32,17 @@ vi.mock("./contextActions.js", () => ({ forwardContextAction: vi.fn() }));
 vi.mock("./confirm.js", () => ({ stageAndPostPrConfirm: vi.fn() }));
 vi.mock("./ports.js", () => ({ codeChannelPorts: vi.fn() }));
 vi.mock("./progressText.js", () => ({ progressText: vi.fn() }));
-vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
+vi.mock("./recordingState.js", () => ({ isRecording: vi.fn(), recordingSessionId: vi.fn() }));
 vi.mock("./registry.js", () => ({
   findCodeChannelByChannel: vi.fn(),
   isCodeChannel: vi.fn(),
   listOpenCodeChannels: vi.fn(),
 }));
 vi.mock("./slackApi.js", () => ({ setCodeChannelCommands: vi.fn() }));
-vi.mock("./stepBuffers.js", () => ({ recentCodeChannelMilestones: vi.fn() }));
+vi.mock("./stepBuffers.js", () => ({
+  recentCodeChannelMilestones: vi.fn(),
+  recentCodeChannelSteps: vi.fn(),
+}));
 
 const ENTRY: CodeChannelEntry = {
   repo: "my-repo",
@@ -208,6 +211,55 @@ describe("registerCodeChannelCommandListener", () => {
       milestones: ["Tests pass"],
     });
     expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: "PROGRESS" });
+  });
+
+  it("reports a running recording on /progress instead of the front worker", async () => {
+    const front = stub<ActiveChangeState>({ status: "pr_created" });
+    const startedAt = new Date("2026-01-01T00:00:00.000Z");
+    const recording = stub<ActiveChangeState>({
+      status: "executing",
+      description: "the login flow",
+      startedAt,
+    });
+    vi.mocked(isRecording).mockReturnValue(true);
+    vi.mocked(recordingSessionId).mockReturnValue("sess-front:record");
+    vi.mocked(getActiveChange).mockImplementation((id) =>
+      id === "sess-front:record" ? recording : front,
+    );
+    vi.mocked(recentCodeChannelSteps).mockReturnValue(["Opening the page"]);
+
+    const args = await invoke("/progress");
+
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+    expect(recordingSessionId).toHaveBeenCalledWith("sess-front");
+    expect(getActiveChange).toHaveBeenCalledWith("sess-front:record");
+    expect(recentCodeChannelSteps).toHaveBeenCalledWith("C_CODE");
+    expect(progressText).toHaveBeenCalledWith({
+      entry: ENTRY,
+      active: front,
+      milestones: ["Tests pass"],
+      recording: { focus: "the login flow", startedAt, steps: ["Opening the page"] },
+    });
+    expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: "PROGRESS" });
+  });
+
+  it("reports a starting recording on /progress before its run is tracked", async () => {
+    const front = stub<ActiveChangeState>({ status: "pr_created" });
+    vi.mocked(isRecording).mockReturnValue(true);
+    vi.mocked(recordingSessionId).mockReturnValue("sess-front:record");
+    vi.mocked(getActiveChange).mockImplementation((id) =>
+      id === "sess-front:record" ? undefined : front,
+    );
+
+    await invoke("/progress");
+
+    expect(progressText).toHaveBeenCalledWith({
+      entry: ENTRY,
+      active: front,
+      milestones: ["Tests pass"],
+      recording: "starting",
+    });
+    expect(recentCodeChannelSteps).not.toHaveBeenCalled();
   });
 
   it.each(["rebase", "reviews"])("forwards /%s like the context-bar action", async (name) => {

@@ -11,6 +11,8 @@ import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { t } from "../i18n/t.js";
 import { getToolLabel } from "../streaming/toolLabels.js";
+import { createConfiguredStreamer } from "../streaming/createStreamer.js";
+import type { SlackStreamer } from "../streaming/slackStreamer.js";
 import { createCodeChannelSink } from "./sink.js";
 import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
@@ -82,9 +84,11 @@ async function postResult(
   client: WebClient,
   entry: CodeChannelEntry,
   result: ChangeResult,
+  threadTs?: string,
 ): Promise<void> {
   const text = resultText(result);
   const failed = !result.cancelled && !result.success;
+  const thread = threadTs ? { thread_ts: threadTs } : {};
   try {
     const posted =
       failed && getActiveChange(entry.frontSessionId)?.status === "failed"
@@ -95,9 +99,10 @@ async function postResult(
               { type: "section", text: { type: "mrkdwn", text } },
               ...getChangeRecoveryBlocks(entry.frontSessionId),
             ],
+            ...thread,
           })
-        : await client.chat.postMessage({ channel: entry.channelId, text });
-    if (posted.ts) await setSummaryMessage(client, entry.channelId, posted.ts);
+        : await client.chat.postMessage({ channel: entry.channelId, text, ...thread });
+    if (posted.ts && !threadTs) await setSummaryMessage(client, entry.channelId, posted.ts);
   } catch (err) {
     logger.warn(`Code channel ${entry.channelId} result post failed: ${errorMessage(err)}`);
   }
@@ -117,11 +122,59 @@ async function setIdleBar(client: WebClient, entry: CodeChannelEntry): Promise<v
   }
 }
 
+/** Posts a run's top-level start message; its ts anchors the run's task card. */
+export async function postStartMessage(
+  client: WebClient,
+  channelId: string,
+  text: string,
+): Promise<string | undefined> {
+  try {
+    const posted = await client.chat.postMessage({ channel: channelId, text });
+    return posted.ts;
+  } catch (err) {
+    logger.warn(`Code channel ${channelId} start message post failed: ${errorMessage(err)}`);
+    return undefined;
+  }
+}
+
+interface RunInChannelOptions {
+  recording?: boolean;
+  requesterId: string;
+  startTs: string | undefined;
+  thinkingTitle: string;
+  resultThreadTs?: string;
+}
+
+async function openTaskCard(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  options: RunInChannelOptions,
+): Promise<SlackStreamer | undefined> {
+  if (!options.startTs) return undefined;
+  try {
+    const streamer = createConfiguredStreamer(
+      {
+        client,
+        channel: entry.channelId,
+        threadTs: options.startTs,
+        userId: options.requesterId,
+        thinkingTitle: options.thinkingTitle,
+      },
+      { taskCardTransport: "streamThenUpdate" },
+    );
+    await streamer.start();
+    return streamer;
+  } catch (err) {
+    logger.warn(`Code channel ${entry.channelId} task card failed: ${errorMessage(err)}`);
+    return undefined;
+  }
+}
+
 async function runInChannel(
   client: WebClient,
   entry: CodeChannelEntry,
   run: (onEvent: OnEvent) => Promise<ChangeResult>,
-  options: { recording?: boolean } = {},
+  options: RunInChannelOptions,
 ): Promise<ChangeResult> {
   const hold = holdChannelStatus(client, entry.channelId);
   try {
@@ -139,14 +192,32 @@ async function runInChannel(
     } catch (err) {
       logBarFailure(entry.channelId, err);
     }
+    const streamer = await openTaskCard(client, entry, options);
     let result: ChangeResult;
     try {
-      result = await run((event) => sink.handleEvent(event));
+      result = await run((event) => {
+        sink.handleEvent(event);
+        if (!streamer) return;
+        try {
+          streamer.handleEvent(event);
+        } catch (err) {
+          logger.warn(
+            `Code channel ${entry.channelId} task card event failed: ${errorMessage(err)}`,
+          );
+        }
+      });
     } catch (err) {
       result = { success: false, error: errorMessage(err) };
     }
+    if (streamer) {
+      try {
+        await streamer.stop();
+      } catch (err) {
+        logger.warn(`Code channel ${entry.channelId} task card stop failed: ${errorMessage(err)}`);
+      }
+    }
 
-    await postResult(client, entry, result);
+    await postResult(client, entry, result, options.resultThreadTs);
 
     if (result.prUrl && !options.recording) {
       try {
@@ -219,15 +290,28 @@ export async function runCodeChannelStart(
   plan: ChangePlan,
 ): Promise<ChangeResult> {
   const onAck = channelAck(client, entry.channelId);
-  const result = await runInChannel(client, entry, (onEvent) =>
-    codeChannelPorts().startChangeWorkflow(
-      request,
-      plan,
-      entry.frontSessionId,
-      onEvent,
-      undefined,
-      onAck,
-    ),
+  const startTs = await postStartMessage(
+    client,
+    entry.channelId,
+    t("codeChannels.forwarded_request", { user: request.userId, request: plan.description }),
+  );
+  const result = await runInChannel(
+    client,
+    entry,
+    (onEvent) =>
+      codeChannelPorts().startChangeWorkflow(
+        request,
+        plan,
+        entry.frontSessionId,
+        onEvent,
+        undefined,
+        onAck,
+      ),
+    {
+      requesterId: request.userId,
+      startTs,
+      thinkingTitle: t("streamer.working_on", { branch: entry.branch }),
+    },
   );
   await handlePendingRecording(client, entry, result);
   return result;
@@ -250,29 +334,36 @@ export async function runCodeChannelRecording(
       description:
         text?.trim() || getActiveChange(entry.frontSessionId)?.description || entry.branch,
     };
+    const startTs = await postStartMessage(
+      client,
+      entry.channelId,
+      t("codeChannels.record_started", { user: requesterId, focus: plan.description }),
+    );
+    const mode = getConfig().codeChannels?.recordingDelivery ?? "channel";
+    const inThread = startTs !== undefined && mode === "thread";
+    const delivery: Pick<ChangeRequest, "messageTs" | "threadTs" | "topLevelDelivery"> =
+      startTs === undefined
+        ? // Top-level delivery never reads messageTs; the field is required, so the kickoff fills it.
+          { topLevelDelivery: true, messageTs: entry.kickoffTs }
+        : inThread
+          ? { threadTs: startTs, messageTs: startTs }
+          : { topLevelDelivery: true, messageTs: startTs };
     const request: ChangeRequest = {
       userId: requesterId,
       message: plan.description,
       triggerType: "mentions",
       channel: entry.channelId,
-      messageTs: entry.kickoffTs,
+      ...delivery,
     };
-    const onAck = channelAck(client, entry.channelId);
-    let started = false;
-    const announceStart = (): void => {
-      if (started) return;
-      started = true;
-      client.chat
-        .postMessage({
-          channel: entry.channelId,
-          text: t("codeChannels.record_started", { user: requesterId, focus: plan.description }),
-        })
-        .catch((err: unknown) => {
-          logger.warn(
-            `Code channel ${entry.channelId} record_started post failed: ${errorMessage(err)}`,
-          );
-        });
-    };
+    const onAck = inThread
+      ? async (ackText: string): Promise<void> => {
+          await client.chat.postMessage({
+            channel: entry.channelId,
+            text: ackText,
+            thread_ts: startTs,
+          });
+        }
+      : channelAck(client, entry.channelId);
     return await runInChannel(
       client,
       entry,
@@ -281,15 +372,18 @@ export async function runCodeChannelRecording(
           request,
           plan,
           recordingSessionId(entry.frontSessionId),
-          (event) => {
-            announceStart();
-            onEvent(event);
-          },
+          onEvent,
           undefined,
           onAck,
           { claimAs: entry.frontSessionId, bypassUserCap: true },
         ),
-      { recording: true },
+      {
+        recording: true,
+        requesterId,
+        startTs,
+        thinkingTitle: t("streamer.testing", { branch: entry.branch }),
+        resultThreadTs: inThread ? startTs : undefined,
+      },
     );
   } finally {
     clearRecording(entry.channelId);
@@ -315,6 +409,7 @@ export async function runCodeChannelFollowUp(
   command: FollowUpCommand,
   instructions?: string,
   userFeedback?: string,
+  requesterId?: string,
 ): Promise<ChangeResult | null> {
   if (!session.codeChannel) return null;
   const entry = await findCodeChannelByChannel(session.codeChannel.channelId);
@@ -338,15 +433,30 @@ export async function runCodeChannelFollowUp(
       ? `${instructions}${comments}`
       : comments.trimStart()
     : instructions;
-  const result = await runInChannel(client, entry, (onEvent) =>
-    codeChannelPorts().handleFollowUp(
-      session,
-      command,
-      fullInstructions,
-      onEvent,
-      undefined,
-      userFeedback,
-    ),
+  const requester = requesterId ?? session.userId;
+  // A forwarded update's instructions already name who asked.
+  const startText =
+    command === "update" && instructions
+      ? instructions
+      : t("codeChannels.run_started_command", { user: requester, command });
+  const startTs = await postStartMessage(client, entry.channelId, startText);
+  const result = await runInChannel(
+    client,
+    entry,
+    (onEvent) =>
+      codeChannelPorts().handleFollowUp(
+        session,
+        command,
+        fullInstructions,
+        onEvent,
+        undefined,
+        userFeedback,
+      ),
+    {
+      requesterId: requester,
+      startTs,
+      thinkingTitle: t("streamer.working_on", { branch: entry.branch }),
+    },
   );
   const outcome = ARCHIVE_OUTCOMES[command];
   if (!result.success || !outcome) {
@@ -402,7 +512,7 @@ export async function forwardToCodeChannelWorker(
   if (!session) return "no_change";
   trackShutdownWork(
     `code-channel:${entry.branch}`,
-    runCodeChannelFollowUp(client, session, "update", text),
+    runCodeChannelFollowUp(client, session, "update", text, undefined, requesterId),
   ).catch((err: unknown) => {
     logger.warn(`Code channel ${entry.channelId} forwarded update failed: ${errorMessage(err)}`);
   });

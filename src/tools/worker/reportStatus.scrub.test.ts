@@ -18,7 +18,6 @@ describe("reportStatus tool redaction", () => {
     const client = createSlackClientMock();
     const toolDef = createReportStatusTool(makeWorkerCtx(), {
       getSlackClient: () => client,
-      isCodeChannel: () => false,
     });
 
     await toolDef.handler(
@@ -37,7 +36,6 @@ describe("reportStatus tool redaction", () => {
     client.chat.postMessage.mockRejectedValue(new Error("boom"));
     const toolDef = createReportStatusTool(makeWorkerCtx(), {
       getSlackClient: () => client,
-      isCodeChannel: () => false,
     });
 
     const result = await toolDef.handler(

@@ -4,13 +4,12 @@ import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { getSlackClient } from "../../slack/slackClient.js";
 import { findCodeChannelByChannel } from "../../codeChannels/registry.js";
-import { setCodeChannelView, setPlanCanvasContent } from "../../codeChannels/slackApi.js";
-import { parsePlanSteps, planStepsView } from "../../codeChannels/planSteps.js";
+import { setPlanCanvasContent } from "../../codeChannels/slackApi.js";
 
 export function createUpdatePlanTool(ctx: WorkerToolContext) {
   return tool(
     "update_plan",
-    "Replace this code channel's plan canvas with an updated plan, and rebuild its plan-steps view. Comments on unchanged sections stay anchored.",
+    "Replace this code channel's plan canvas with the updated plan. Call it whenever the plan you are following changes (a step done differently, added or dropped, or a new order), so the canvas matches what you are doing. Comments on unchanged sections stay anchored.",
     {
       markdown: z.string().describe("The full updated plan in markdown; replaces the plan canvas"),
     },
@@ -29,17 +28,7 @@ export function createUpdatePlanTool(ctx: WorkerToolContext) {
       );
       if (!updated.ok) return errorResult(`The plan canvas update failed: ${updated.error}`);
 
-      const steps = parsePlanSteps(args.markdown);
-      const view = await setCodeChannelView(
-        client,
-        entry.channelId,
-        planStepsView(entry.channelId, steps),
-      );
-      return textResult({
-        success: true,
-        steps: steps.length,
-        ...(view.ok ? {} : { note: `The plan-steps view was not rebuilt: ${view.error}` }),
-      });
+      return textResult({ success: true });
     },
   );
 }

@@ -14,6 +14,8 @@ import type { ChangePlan, ChangeRequest } from "./types.js";
 import { executeChange } from "./execution.js";
 import type { LoadedSetupNotes } from "../memory/setupMemory.js";
 import { testerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
+import { buildWorkerContext } from "../tools/context.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
 
 const clackSessionMock = vi.hoisted(() => vi.fn());
 vi.mock("../secureDir.js", async (importOriginal) => ({
@@ -61,6 +63,14 @@ vi.mock("./persistence.js", async (importOriginal) => {
   return { ...original, appendExecutionLog: appendExecutionLogMock };
 });
 
+const executionLogRunIdMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./activeState.js"))["executionLogRunId"]>(() => undefined),
+);
+vi.mock("./activeState.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./activeState.js")>();
+  return { ...original, executionLogRunId: executionLogRunIdMock };
+});
+
 vi.mock("../skillPlugins.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../skillPlugins.js")>();
   return { ...original, discoverEagerSkillPlugins: vi.fn(() => []) };
@@ -78,6 +88,15 @@ vi.mock("../memory/setupMemory.js", async (importOriginal) => {
     setupEntryWasRewritten: setupEntryWasRewrittenMock,
   };
 });
+
+vi.mock("../tools/context.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tools/context.js")>();
+  return { ...actual, buildWorkerContext: vi.fn(actual.buildWorkerContext) };
+});
+vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
+  isCodeChannel: vi.fn(() => false),
+}));
 
 // ============================================================================
 // Helpers
@@ -281,6 +300,29 @@ describe("executeChange — tester runs (kind: 'test')", () => {
     assert.ok(logLines.includes("Setup notes: none (cold run)"));
   });
 
+  it("routes its log lines to the session's tester run id", async () => {
+    executionLogRunIdMock.mockReturnValue("run-1");
+
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(executionLogRunIdMock).toHaveBeenCalledWith("s1");
+    expect(appendExecutionLogMock).toHaveBeenCalledWith(
+      "feature/login",
+      "Setup notes: none (cold run)",
+      "run-1",
+    );
+    expect(appendExecutionLogMock).toHaveBeenCalledWith(
+      "feature/login",
+      "Deliverable gate: passed",
+      "run-1",
+    );
+  });
+
   it("folds the run's usage back onto the originating session", async () => {
     await executeChange({
       plan: makeTestPlan(),
@@ -463,6 +505,7 @@ describe("executeChange — tester deliverable gate", () => {
   });
 
   it("fails loudly and aborts the attempt when the resume falls back to a fresh session", async () => {
+    executionLogRunIdMock.mockReturnValue("run-1");
     clackSessionMock
       .mockImplementationOnce(deliverableFreeRun)
       .mockImplementationOnce((params: ClackSessionParams) => {
@@ -483,6 +526,11 @@ describe("executeChange — tester deliverable gate", () => {
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("without delivering a recording or a status report"));
     assert.ok(logLines().some((line) => line.startsWith("Corrective resume: fell back")));
+    expect(appendExecutionLogMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining("Corrective resume: fell back"),
+      "run-1",
+    );
   });
 
   it("skips the corrective resume and fails loudly when no SDK session id was captured", async () => {
@@ -566,5 +614,43 @@ describe("executeChange — tester data access", () => {
     expect(clackSessionMock.mock.calls[1][0]).toEqual(
       expect.objectContaining({ resumeSessionId: "sdk-session-1", dataAccess: access }),
     );
+  });
+});
+
+describe("executeChange — tester run delivery", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getConfigMock.mockReturnValue(testerConfig());
+    clackSessionMock.mockImplementation(() =>
+      makeRunFromMessages([assistantToolUse("mcp__clack__report_status"), successResult("done")]),
+    );
+    loadSetupNotesMock.mockResolvedValue(null);
+    setupEntryWasRewrittenMock.mockResolvedValue(false);
+  });
+
+  it("posts top-level when the request asks for top-level delivery", async () => {
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: { ...makeRequest(), topLevelDelivery: true },
+      sessionId: "s1",
+    });
+
+    expect(buildWorkerContext).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "test", topLevel: true }),
+    );
+  });
+
+  it("stays threaded in a code channel when the request sets no delivery", async () => {
+    vi.mocked(isCodeChannel).mockReturnValue(true);
+
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(vi.mocked(buildWorkerContext).mock.lastCall?.[0]).not.toHaveProperty("topLevel");
   });
 });

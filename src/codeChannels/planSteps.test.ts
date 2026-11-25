@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { t } from "../i18n/t.js";
-import { parsePlanSteps, planStepsView, unresolvedPlanCommentLines } from "./planSteps.js";
+import { parsePlanSteps, unresolvedPlanCommentLines } from "./planSteps.js";
 
 describe("parsePlanSteps", () => {
   it("keeps numbered and bulleted lines with their marker stripped", () => {
@@ -29,59 +28,6 @@ describe("parsePlanSteps", () => {
 
     expect(steps).toHaveLength(20);
     expect(steps[19]).toBe("Step 20");
-  });
-});
-
-describe("planStepsView", () => {
-  it("lists each step with Do next and Skip buttons carrying the channel and index", () => {
-    const view = planStepsView("C_CODE", ["Read", "Fix"]);
-
-    expect(view).toEqual({
-      type: "block_kit",
-      view_key: "plan-steps",
-      name: t("codeChannels.plan_steps_view"),
-      blocks: [0, 1].flatMap((i) => [
-        {
-          type: "section",
-          block_id: `plan_step_${i}`,
-          text: { type: "plain_text", text: `${i + 1}. ${["Read", "Fix"][i]}` },
-        },
-        {
-          type: "actions",
-          block_id: `plan_step_actions_${i}`,
-          elements: [
-            {
-              type: "button",
-              action_id: "code_channel_step_next",
-              text: { type: "plain_text", text: t("codeChannels.step_next") },
-              value: JSON.stringify({ c: "C_CODE", i }),
-            },
-            {
-              type: "button",
-              action_id: "code_channel_step_skip",
-              text: { type: "plain_text", text: t("codeChannels.step_skip") },
-              value: JSON.stringify({ c: "C_CODE", i }),
-            },
-          ],
-        },
-      ]),
-    });
-  });
-
-  it("stays within Slack's block count and section text limits", () => {
-    const steps = Array.from({ length: 25 }, () => "x".repeat(5000));
-
-    const view = planStepsView("C_CODE", steps);
-
-    const blocks = (view.type === "block_kit" && view.blocks) || [];
-    const sectionTexts = blocks.flatMap((block) =>
-      block.type === "section" && "text" in block && typeof block.text === "object"
-        ? [block.text.text]
-        : [],
-    );
-    expect(blocks.length).toBeLessThanOrEqual(100);
-    expect(sectionTexts).toHaveLength(20);
-    expect(Math.max(...sectionTexts.map((text) => text.length))).toBeLessThanOrEqual(3000);
   });
 });
 

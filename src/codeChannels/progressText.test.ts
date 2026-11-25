@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActiveChangeState } from "../changes/activeState.js";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import { t } from "../i18n/t.js";
@@ -90,5 +90,73 @@ describe("progressText", () => {
     });
     expect(text).toContain(t("codeChannels.progress_worker_failed"));
     expect(text).toContain(t("codeChannels.progress_no_pr"));
+  });
+
+  describe("while a recording runs", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("replaces the worker line with the recording, its minutes and its last five steps", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-01-01T00:12:40.000Z"));
+      const text = progressText({
+        entry: { ...ENTRY, prUrl: "https://github.com/o/r/pull/9" },
+        active: change({ status: "executing" }),
+        milestones: ["Pushed"],
+        recording: {
+          focus: "the login flow",
+          startedAt: new Date("2026-01-01T00:00:00.000Z"),
+          steps: ["s1", "s2", "s3", "s4", "s5", "s6"],
+        },
+      });
+      expect(text).toBe(
+        [
+          t("codeChannels.progress_recording", { focus: "the login flow", minutes: 12 }),
+          t("codeChannels.progress_recording_steps"),
+          "• s2",
+          "• s3",
+          "• s4",
+          "• s5",
+          "• s6",
+          t("codeChannels.progress_milestones"),
+          "• Pushed",
+          t("codeChannels.progress_pr", { prUrl: "https://github.com/o/r/pull/9" }),
+        ].join("\n"),
+      );
+      expect(text).not.toContain(t("codeChannels.progress_worker_idle"));
+    });
+
+    it("omits the steps heading without steps and never counts negative minutes", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+      const text = progressText({
+        entry: ENTRY,
+        active: undefined,
+        milestones: [],
+        recording: { focus: "x", startedAt: new Date("2026-01-01T00:05:00.000Z"), steps: [] },
+      });
+      expect(text.split("\n")[0]).toBe(
+        t("codeChannels.progress_recording", { focus: "x", minutes: 0 }),
+      );
+      expect(text).not.toContain(t("codeChannels.progress_recording_steps"));
+      expect(text).not.toContain(t("codeChannels.progress_worker_none"));
+    });
+
+    it("says a recording is starting before its run is tracked", () => {
+      const text = progressText({
+        entry: ENTRY,
+        active: change(),
+        milestones: [],
+        recording: "starting",
+      });
+      expect(text).toBe(
+        [
+          t("codeChannels.progress_recording_starting"),
+          t("codeChannels.progress_no_milestones"),
+          t("codeChannels.progress_no_pr"),
+        ].join("\n"),
+      );
+    });
   });
 });

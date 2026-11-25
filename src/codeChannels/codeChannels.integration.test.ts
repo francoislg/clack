@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,13 +22,15 @@ import {
   type SlashCommandArgs,
 } from "../slack/testBoltApp.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
+import { createConfiguredStreamer } from "../streaming/createStreamer.js";
+import type { SlackStreamer } from "../streaming/slackStreamer.js";
+import type { StreamEvent } from "../streaming/types.js";
 import { stub } from "../testStubs.js";
 import type { StagedChangeIntent } from "../tools/types.js";
 import { archiveCodeChannel } from "./archive.js";
 import { CODE_CHANNEL_COMMANDS, registerCodeChannelCommandListener } from "./commands.js";
 import { registerCodeChannelRoute } from "./frontRoute.js";
 import { codeChannelSessionId } from "./naming.js";
-import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { setCodeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { requestRecording } from "./record.js";
 import {
@@ -46,6 +48,7 @@ vi.mock("../config.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../config.js")>();
   return { ...actual, getConfig: vi.fn() };
 });
+vi.mock("../streaming/createStreamer.js", () => ({ createConfiguredStreamer: vi.fn() }));
 
 const REPO = "web";
 const BRANCH = "feat/login";
@@ -57,12 +60,14 @@ const KICKOFF_TS = "1700000100.000100";
 const DEV = "U_DEV";
 const PLAN = "1. Add the form\n2. Wire the handler";
 const PR_URL = "https://github.example/acme/web/pull/7";
+const START_TS = "1700000300.000100";
 const REBASE_REQUEST =
   "Rebase this branch on the latest base branch, resolve any conflicts, run the checks and push it.";
 
 let tempDir: string;
 let app: MockSlackApp;
 let client: MockSlackClient;
+let streamerEvent: ReturnType<typeof vi.fn<SlackStreamer["handleEvent"]>>;
 let ports: {
   [K in keyof CodeChannelPorts]: ReturnType<typeof vi.fn<CodeChannelPorts[K]>>;
 };
@@ -141,6 +146,15 @@ beforeEach(async () => {
   client.chat.getPermalink.mockResolvedValue({ ok: true, permalink: "https://slack.test/origin" });
   client.canvases.create.mockResolvedValue({ ok: true, canvas_id: "F_PLAN" });
 
+  streamerEvent = vi.fn<SlackStreamer["handleEvent"]>();
+  vi.mocked(createConfiguredStreamer).mockReturnValue(
+    stub<SlackStreamer>({
+      start: vi.fn<SlackStreamer["start"]>().mockResolvedValue(true),
+      stop: vi.fn<SlackStreamer["stop"]>().mockResolvedValue(),
+      handleEvent: streamerEvent,
+    }),
+  );
+
   ports = {
     startChangeWorkflow: vi.fn<CodeChannelPorts["startChangeWorkflow"]>(),
     handleFollowUp: vi.fn<CodeChannelPorts["handleFollowUp"]>(),
@@ -206,10 +220,9 @@ describe("code channel flow", () => {
       name: "Plan",
       channel_id: CODE_CHANNEL,
     });
-    expect(client.agents.conversations.setView).toHaveBeenCalledWith({
-      ...planStepsView(CODE_CHANNEL, parsePlanSteps(PLAN)),
-      channel_id: CODE_CHANNEL,
-    });
+    expect(client.agents.conversations.setView).not.toHaveBeenCalledWith(
+      expect.objectContaining({ view_key: "plan-steps" }),
+    );
     expect(client.agents.conversations.setCommands).toHaveBeenCalledWith({
       channel_id: CODE_CHANNEL,
       commands: CODE_CHANNEL_COMMANDS.map((c) => ({ name: c.name, description: c.description() })),
@@ -407,6 +420,53 @@ describe("code channel flow", () => {
       text: t("codeChannels.origin_merged", { branch: BRANCH, channel: CODE_CHANNEL }),
     });
   });
+
+  it("posts a front run's start message top-level and opens its task card on it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    onTestFinished(() => {
+      resetAgentSessionStatus();
+      vi.useRealTimers();
+    });
+    const entry = await openChannel();
+    client.chat.postMessage.mockClear();
+    client.chat.postMessage.mockResolvedValue({ ok: true, ts: START_TS, channel: CODE_CHANNEL });
+    const events: StreamEvent[] = [
+      { type: "tool_start", taskId: "t1", toolName: "Read", toolArgs: { file_path: "a.ts" } },
+      { type: "tool_end", taskId: "t1" },
+    ];
+    ports.startChangeWorkflow.mockImplementationOnce(
+      async (_request, _plan, _sessionId, onEvent) => {
+        for (const event of events) await onEvent?.(event);
+        return { success: true, summary: "done" };
+      },
+    );
+
+    await runCodeChannelStart(
+      client,
+      entry,
+      {
+        userId: DEV,
+        message: "Add a login form",
+        triggerType: "mentions",
+        channel: CODE_CHANNEL,
+        messageTs: KICKOFF_TS,
+      },
+      { branchName: BRANCH, description: "Add a login form", targetRepo: REPO, plan: PLAN },
+    );
+
+    expect(client.chat.postMessage).toHaveBeenNthCalledWith(1, {
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.forwarded_request", { user: DEV, request: "Add a login form" }),
+    });
+    const startPostOrder = client.chat.postMessage.mock.invocationCallOrder[0] ?? Infinity;
+    const workflowOrder = ports.startChangeWorkflow.mock.invocationCallOrder[0] ?? -Infinity;
+    expect(startPostOrder).toBeLessThan(workflowOrder);
+    expect(createConfiguredStreamer).toHaveBeenCalledWith(
+      expect.objectContaining({ client, channel: CODE_CHANNEL, threadTs: START_TS, userId: DEV }),
+      { taskCardTransport: "streamThenUpdate" },
+    );
+    expect(streamerEvent.mock.calls.map(([event]) => event)).toEqual(events);
+  });
 });
 
 describe("recording", () => {
@@ -588,5 +648,68 @@ describe("recording", () => {
       channel: CODE_CHANNEL,
       text: t("codeChannels.record_started", { user: DEV, focus: "the signup flow" }),
     });
+  });
+
+  /** Has the recording's start message resolve with `START_TS`; every other post keeps the kickoff's ts. */
+  function programRecordStartTs(): void {
+    client.chat.postMessage.mockImplementation(async (args) => ({
+      ok: true,
+      channel: CODE_CHANNEL,
+      ts:
+        "text" in args &&
+        args.text === t("codeChannels.record_started", { user: DEV, focus: "the signup flow" })
+          ? START_TS
+          : KICKOFF_TS,
+    }));
+  }
+
+  function postedThreads(): (string | undefined)[] {
+    return client.chat.postMessage.mock.calls.map(([args]) =>
+      "thread_ts" in args ? args.thread_ts : undefined,
+    );
+  }
+
+  it("delivers a recording top-level from its own start message by default", async () => {
+    const { finish } = await startHeldFrontRun();
+    programRecordStartTs();
+
+    await runCommand("/record the signup flow", DEV);
+    await finish({ success: true, summary: "done" });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
+    const request = ports.startChangeWorkflow.mock.calls[1]?.[0];
+    expect(request).toMatchObject({ topLevelDelivery: true, messageTs: START_TS });
+    expect(request?.threadTs).toBeUndefined();
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.run_succeeded", { summary: "recorded" }),
+    });
+    expect(postedThreads()).not.toContain(KICKOFF_TS);
+  });
+
+  it("delivers a recording in its start message's thread when recordingDelivery is thread", async () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({
+        codeChannels: { enabled: true, privacy: "origin", recordingDelivery: "thread" },
+        repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+        tester: { enabled: true },
+      }),
+    );
+    const { finish } = await startHeldFrontRun();
+    programRecordStartTs();
+
+    await runCommand("/record the signup flow", DEV);
+    await finish({ success: true, summary: "done" });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
+    const request = ports.startChangeWorkflow.mock.calls[1]?.[0];
+    expect(request).toMatchObject({ threadTs: START_TS, messageTs: START_TS });
+    expect(request?.topLevelDelivery).toBeUndefined();
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.run_succeeded", { summary: "recorded" }),
+      thread_ts: START_TS,
+    });
+    expect(postedThreads()).not.toContain(KICKOFF_TS);
   });
 });

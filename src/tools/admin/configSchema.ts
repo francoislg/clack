@@ -7,6 +7,7 @@ import type {
 import type { SchemaFor } from "./configSchemaTypes.js";
 import {
   CODE_CHANNEL_PRIVACY,
+  CODE_CHANNEL_RECORDING_DELIVERY,
   DEFAULT_SLACK_FILE_WRITE_ROLE,
   MANAGED_FILES_DEFAULT_RETENTION,
   SLACK_ACCESS_MODES,
@@ -885,6 +886,14 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
             'from, "private" makes every code channel private.',
           enum: [...CODE_CHANNEL_PRIVACY],
           default: "origin",
+        },
+        recordingDelivery: {
+          type: "enum",
+          description:
+            'Where a code channel\'s recording posts its clips and result: "channel" posts them ' +
+            'top-level in the code channel, "thread" posts them in the recording\'s start-message thread.',
+          enum: [...CODE_CHANNEL_RECORDING_DELIVERY],
+          default: "channel",
         },
       },
     },

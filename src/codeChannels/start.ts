@@ -47,17 +47,21 @@ async function forwardToOpenChannel(
       await postRecordingNotice();
       return true;
     }
-    await client.chat.postMessage({
-      channel: existing.channelId,
-      text: t("codeChannels.forwarded_request", { user: userId, request: description }),
-    });
     const outcome = await codeChannelPorts().forwardToCodeChannelWorker(
       client,
       existing,
       description,
       userId,
     );
-    if (outcome === "recording") await postRecordingNotice();
+    if (outcome === "recording") {
+      await postRecordingNotice();
+    } else if (outcome !== "started_update") {
+      // A started update posts the request itself, as its run's start message.
+      await client.chat.postMessage({
+        channel: existing.channelId,
+        text: t("codeChannels.forwarded_request", { user: userId, request: description }),
+      });
+    }
     return true;
   } catch (err) {
     logger.warn(

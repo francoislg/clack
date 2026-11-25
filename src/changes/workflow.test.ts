@@ -17,6 +17,12 @@ import { AlreadyInFlight } from "../workers/errors.js";
 import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
+
+vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
+  isCodeChannel: vi.fn(() => false),
+}));
 
 function buildMockPool(): WorkerPool {
   return {
@@ -189,6 +195,8 @@ function makeDeps(): WorkflowDeps {
     countActiveChangesForUser: mockCountActiveChangesForUser,
     updateActiveChangeStatus: mockUpdateActiveChangeStatus,
     appendExecutionLog: mockAppendExecutionLog,
+    executionLogRunId: vi.fn<WorkflowDeps["executionLogRunId"]>(() => undefined),
+    finishTesterRun: vi.fn<WorkflowDeps["finishTesterRun"]>(),
     readSessionState: mockReadSessionState,
     executeChange: mockExecuteChange,
     runClaudeInWorktree: mockRunClaudeInWorktree,
@@ -1912,6 +1920,32 @@ describe("handleFollowUp", () => {
       assert.equal(params.channelId, "C999");
       assert.equal(params.threadTs, "1700000000.999999");
       assert.equal(params.sessionId, "session-456");
+    });
+
+    it("builds a top-level worker context in a code channel", async () => {
+      vi.mocked(isCodeChannel).mockReturnValue(true);
+      const session = makeSessionContext({
+        channelId: "C999",
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+
+      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      expect(isCodeChannel).toHaveBeenCalledWith("C999");
+      expect(mockBuildWorkerContext).toHaveBeenCalledWith(
+        expect.objectContaining({ topLevel: true }),
+      );
+    });
+
+    it("builds a threaded worker context outside a code channel", async () => {
+      vi.mocked(isCodeChannel).mockReturnValue(false);
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+
+      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      expect(mockBuildWorkerContext.mock.lastCall?.[0]).not.toHaveProperty("topLevel");
     });
 
     it("builds clack tools from worker context", async () => {

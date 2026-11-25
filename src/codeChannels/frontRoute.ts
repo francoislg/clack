@@ -8,6 +8,7 @@ import { getRole } from "../roles.js";
 import { getBotIdentity, stripBotMention } from "../slack/botIdentity.js";
 import { extractAttachments } from "../slack/fileExtractor.js";
 import type { processMessage } from "../slack/handlers/core.js";
+import { extractMessageText } from "../slack/messageBuilder.js";
 import { codeChannelPorts } from "./ports.js";
 import { findCodeChannelByChannel, isCodeChannel } from "./registry.js";
 
@@ -62,6 +63,37 @@ function firstBlockId(event: MessageEvent): string | undefined {
   return typeof first.block_id === "string" ? first.block_id : undefined;
 }
 
+/** Context block describing a thread reply's parent message, or null when it has nothing to show. */
+async function threadParentBlock(
+  client: App["client"],
+  channel: string,
+  threadTs: string,
+): Promise<string | null> {
+  try {
+    const result = await client.conversations.replies({
+      channel,
+      ts: threadTs,
+      limit: 1,
+      inclusive: true,
+    });
+    if (!result.ok) throw new Error(result.error ?? "not ok");
+    const parent = result.messages?.[0];
+    if (!parent || parent.ts !== threadTs) return null;
+    const text = extractMessageText(parent).trim();
+    const titles = (parent.files ?? [])
+      .map((file) => file.title || file.name)
+      .filter((title): title is string => Boolean(title));
+    if (!text && titles.length === 0) return null;
+    const lines = ["This message replies in the thread of an earlier channel message:"];
+    if (text) lines.push(text);
+    if (titles.length > 0) lines.push(`Files on it: ${titles.join(", ")}`);
+    return lines.join("\n");
+  } catch (err) {
+    logger.warn(`Code channel ${channel} thread parent fetch failed: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
 async function handleCodeChannelMessage(
   event: MessageEvent,
   client: App["client"],
@@ -100,7 +132,12 @@ async function handleCodeChannelMessage(
       return;
     }
 
-    const messageText = botUserId ? stripBotMention(rawText, botUserId) : rawText.trim();
+    const replyText = botUserId ? stripBotMention(rawText, botUserId) : rawText.trim();
+    const parentBlock =
+      threadTs !== undefined && threadTs !== event.ts
+        ? await threadParentBlock(client, channel, threadTs)
+        : null;
+    const messageText = parentBlock ? `${parentBlock}\n\n${replyText}` : replyText;
 
     await deps.processMessage({
       client,

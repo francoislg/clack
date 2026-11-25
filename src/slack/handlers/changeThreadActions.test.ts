@@ -564,7 +564,7 @@ describe("registerChangeThreadActionHandlers — no active change", () => {
     assert.deepEqual(mockGetSession.mock.calls, [["session-1"]]);
     assert.equal(mockPostEphemeralFn.mock.calls.length, 0);
     assert.deepEqual(mockRunCodeChannelFollowUp.mock.calls, [
-      [args.client, session, "merge", undefined, undefined],
+      [args.client, session, "merge", undefined, undefined, "U001"],
     ]);
   });
 
@@ -764,7 +764,7 @@ describe("triggerFollowUp", () => {
     );
 
     assert.deepEqual(mockRunCodeChannelFollowUp.mock.calls, [
-      [client, session, "update", "fix the bug", "feedback"],
+      [client, session, "update", "fix the bug", "feedback", "U001"],
     ]);
     assert.equal(mockCreateStreamer.mock.calls.length, 0);
     assert.equal(mockHandleFollowUp.mock.calls.length, 0);

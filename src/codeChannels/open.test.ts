@@ -13,7 +13,6 @@ import {
   setContextBar,
 } from "./slackApi.js";
 import { idleBar, planView } from "./views.js";
-import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { registerCodeChannelCommands } from "./commands.js";
 import { codeChannelSessionId } from "./naming.js";
 
@@ -30,7 +29,6 @@ vi.mock("./registry.js", () => ({
   updateCodeChannel: vi.fn(),
 }));
 vi.mock("../sessions.js", () => ({ createSession: vi.fn(), updateSession: vi.fn() }));
-vi.mock("./planSteps.js", () => ({ parsePlanSteps: vi.fn(), planStepsView: vi.fn() }));
 vi.mock("./commands.js", () => ({ registerCodeChannelCommands: vi.fn() }));
 
 const ORIGIN: CodeChannelOrigin = { channelId: "C_ORIGIN", messageTs: "1.5", threadTs: "1.0" };
@@ -82,7 +80,6 @@ beforeEach(() => {
   vi.mocked(setContextBar).mockResolvedValue({ ok: true });
   vi.mocked(setCodeChannelView).mockResolvedValue({ ok: true });
   vi.mocked(createPlanCanvas).mockResolvedValue({ ok: true, canvasId: "F_PLAN" });
-  vi.mocked(parsePlanSteps).mockReturnValue([]);
   vi.mocked(archiveCodeChannelConversation).mockResolvedValue({ ok: true });
   vi.mocked(createSession).mockResolvedValue(makeSession("SID"));
   vi.mocked(updateSession).mockResolvedValue(null);
@@ -153,11 +150,7 @@ describe("openCodeChannel", () => {
     expectNothingPostedToOrigin();
   });
 
-  it("creates a private channel and attaches the plan canvas and steps when given a plan", async () => {
-    const stepsView = { type: "block_kit" as const, view_key: "plan-steps", blocks: [] };
-    vi.mocked(parsePlanSteps).mockReturnValue(["Do it"]);
-    vi.mocked(planStepsView).mockReturnValue(stepsView);
-
+  it("creates a private channel and attaches the plan canvas but no steps view when given a plan", async () => {
     const entry = await openCodeChannel(
       client,
       baseParams({ privacy: "private", plan: "1. Do it" }),
@@ -168,8 +161,6 @@ describe("openCodeChannel", () => {
       expect.objectContaining({ isPrivate: true }),
     );
     expect(createPlanCanvas).toHaveBeenCalledWith(client, "Plan: clack/fix-login", "1. Do it");
-    expect(parsePlanSteps).toHaveBeenCalledWith("1. Do it");
-    expect(planStepsView).toHaveBeenCalledWith("C_CODE", ["Do it"]);
     expect(vi.mocked(setCodeChannelView).mock.calls).toEqual([
       [
         client,
@@ -182,8 +173,10 @@ describe("openCodeChannel", () => {
           name: "Plan",
         },
       ],
-      [client, "C_CODE", stepsView],
     ]);
+    for (const [, , view] of vi.mocked(setCodeChannelView).mock.calls) {
+      expect(view.view_key).not.toBe("plan-steps");
+    }
     expect(entry).toMatchObject({ planCanvasId: "F_PLAN" });
     expect(recordCodeChannel).toHaveBeenCalledWith(entry);
     expect(createSession).toHaveBeenCalledWith(
@@ -195,7 +188,7 @@ describe("openCodeChannel", () => {
     );
   });
 
-  it("falls back to the block_kit plan view when the canvas fails, and skips an empty steps view", async () => {
+  it("falls back to the block_kit plan view when the canvas fails", async () => {
     vi.mocked(createPlanCanvas).mockResolvedValue({ ok: false, error: "missing_scope" });
 
     const entry = await openCodeChannel(client, baseParams({ plan: "Just do it" }));
@@ -203,7 +196,6 @@ describe("openCodeChannel", () => {
     expect(vi.mocked(setCodeChannelView).mock.calls).toEqual([
       [client, "C_CODE", planView("Just do it")],
     ]);
-    expect(planStepsView).not.toHaveBeenCalled();
     expect(entry).not.toHaveProperty("planCanvasId");
   });
 

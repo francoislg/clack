@@ -766,7 +766,6 @@ export const en = {
   "codeChannels.bar_rebase": "Rebase",
   "codeChannels.bar_reviews": "Read reviews",
   "codeChannels.bar_record": "Record",
-  "codeChannels.plan_steps_view": "Plan steps",
   "codeChannels.step_next": "Do next",
   "codeChannels.step_skip": "Skip",
   "codeChannels.cmd_progress_desc": "Show the worker's state, its last milestones and the PR",
@@ -775,7 +774,8 @@ export const en = {
   "codeChannels.cmd_merge_desc": "Merge the PR (asks for confirmation)",
   "codeChannels.cmd_close_desc": "Close the PR without merging (asks for confirmation)",
   "codeChannels.cmd_record_desc": "Record the change in action (optionally say what to film)",
-  "codeChannels.record_started": "<@{user}> started a recording: {focus}",
+  "codeChannels.record_started": "<@{user}> asked for a recording: {focus}",
+  "codeChannels.run_started_command": "<@{user}> started *{command}*",
   "codeChannels.record_queued":
     "<@{user}> asked for a recording. It starts when the current work finishes.",
   "codeChannels.record_dropped":
@@ -788,6 +788,9 @@ export const en = {
   "codeChannels.progress_worker_failed": "The worker's last run failed.",
   "codeChannels.progress_worker_idle": "The worker is idle.",
   "codeChannels.progress_worker_none": "No worker is tracked for this channel.",
+  "codeChannels.progress_recording": "A recording is running ({minutes} min): {focus}",
+  "codeChannels.progress_recording_steps": "Recent steps:",
+  "codeChannels.progress_recording_starting": "A recording is starting.",
   "codeChannels.progress_milestones": "Last milestones:",
   "codeChannels.progress_no_milestones": "No milestones yet.",
   "codeChannels.progress_pr": "PR: {prUrl}",

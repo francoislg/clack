@@ -18,6 +18,9 @@ import {
   classifyChangeSession,
   adoptActiveChange,
   getAdoptedAwayRef,
+  executionLogRunId,
+  recordTesterRunClip,
+  finishTesterRun,
   type ActiveStateDeps,
   type ActiveChangeState,
   type SessionRef,
@@ -35,6 +38,7 @@ function makeDeps(): ActiveStateDeps {
     appendExecutionLog: vi.fn(() => {}),
     removeSessionFolder: vi.fn(() => {}),
     statusToPhase: (status: string) => status,
+    writeTesterRunRecord: vi.fn<ActiveStateDeps["writeTesterRunRecord"]>(),
   };
 }
 
@@ -725,7 +729,49 @@ describe("snapshotExecutingHandles", () => {
 // ============================================================================
 
 describe("persistence of a test-kind change", () => {
-  it("never touches the session folder or state file, but still logs", () => {
+  const RUN_ID = /^1767225600000-[0-9a-f]{8}$/;
+
+  function lastRecord(depsSpy: ActiveStateDeps) {
+    const calls = vi.mocked(depsSpy.writeTesterRunRecord).mock.calls;
+    return calls[calls.length - 1];
+  }
+
+  it("writes a tester record and never touches the session folder or state file", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+
+    setActiveChange(
+      "session-1",
+      makeChange({ kind: "test", sdkSessionId: "sdk-1" }),
+      makeRef({ threadTs: "1700000000.000009" }),
+    );
+
+    expect(depsSpy.createSessionFolder).not.toHaveBeenCalled();
+    expect(depsSpy.writeSessionState).not.toHaveBeenCalled();
+    expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(1);
+    const [branch, record] = lastRecord(depsSpy);
+    expect(branch).toBe("feat/test-branch");
+    expect(record.runId).toMatch(RUN_ID);
+    expect(record).toEqual({
+      runId: record.runId,
+      sessionId: "session-1",
+      sdkSessionId: "sdk-1",
+      userId: "U001",
+      channel: "C001",
+      startMessageTs: "1700000000.000009",
+      repo: "my-org/my-repo",
+      branch: "feat/test-branch",
+      focus: "Test change",
+      status: "executing",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      lastActivityAt: "2026-01-01T00:00:00.000Z",
+      clips: [],
+    });
+    expect(getActiveChange("session-1")?.testerRun?.runId).toBe(record.runId);
+    expect(executionLogRunId("session-1")).toBe(record.runId);
+  });
+
+  it("rewrites the record on a status update, and never removes anything on clear", () => {
     const depsSpy = makeDeps();
     setActiveStateDeps(depsSpy);
 
@@ -733,14 +779,76 @@ describe("persistence of a test-kind change", () => {
     updateActiveChangeStatus("session-1", "completed");
     clearActiveChange("session-1", true);
 
-    expect(depsSpy.createSessionFolder).not.toHaveBeenCalled();
+    expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(2);
+    expect(lastRecord(depsSpy)[1].status).toBe("completed");
     expect(depsSpy.writeSessionState).not.toHaveBeenCalled();
     expect(depsSpy.removeSessionFolder).not.toHaveBeenCalled();
-    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith("feat/test-branch", "Phase: starting");
-    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith("feat/test-branch", "Phase: completed");
   });
 
-  it("skips the state write on PR-created and adoption for a test change", () => {
+  it("persists recorded clips and the finished result", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:05:00Z"));
+      const depsSpy = makeDeps();
+      setActiveStateDeps(depsSpy);
+      setActiveChange("session-1", makeChange({ kind: "test" }), makeRef());
+
+      const clip = { title: "Login", fileId: "F1", uploadedAt: "2026-01-01T00:03:00.000Z" };
+      recordTesterRunClip("session-1", clip);
+      expect(lastRecord(depsSpy)[1].clips).toEqual([clip]);
+
+      finishTesterRun("session-1", { success: true, summary: "All good" });
+      const record = lastRecord(depsSpy)[1];
+      expect(record.clips).toEqual([clip]);
+      expect(record.result).toEqual({ success: true, summary: "All good" });
+      expect(record.endedAt).toBe("2026-01-01T00:05:00.000Z");
+      expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores clips and results for a session without a tester run", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+    setActiveChange("session-1", makeChange(), makeRef());
+
+    recordTesterRunClip("session-1", { title: "x", uploadedAt: "2026-01-01T00:00:00.000Z" });
+    finishTesterRun("session-1", { success: false, error: "boom" });
+
+    expect(depsSpy.writeTesterRunRecord).not.toHaveBeenCalled();
+    expect(getActiveChange("session-1")?.testerRun).toBeUndefined();
+  });
+
+  it("routes a test change's log lines to its run id, and an implement change's to none", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+
+    setActiveChange("session-1", makeChange({ kind: "test" }), makeRef());
+    updateActiveChangeStatus("session-1", "completed");
+    setActiveChange("session-2", makeChange({ branch: "feat/impl" }), makeRef());
+
+    const runId = executionLogRunId("session-1");
+    expect(runId).toMatch(RUN_ID);
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith(
+      "feat/test-branch",
+      "Phase: starting",
+      runId,
+    );
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith(
+      "feat/test-branch",
+      "Phase: completed",
+      runId,
+    );
+    expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith(
+      "feat/impl",
+      "Phase: starting",
+      undefined,
+    );
+    expect(executionLogRunId("session-2")).toBeUndefined();
+  });
+
+  it("skips the state write on PR-created and adoption for a test change, rewriting the record", () => {
     const depsSpy = makeDeps();
     setActiveStateDeps(depsSpy);
 
@@ -748,10 +856,14 @@ describe("persistence of a test-kind change", () => {
     updateActiveChangePrUrl("adopt-test-old", "https://github.com/org/repo/pull/1");
     adoptActiveChange("adopt-test-old", "adopt-test-new", makeRef({ channelId: "C-T" }));
 
+    const runId = executionLogRunId("adopt-test-new");
     expect(depsSpy.writeSessionState).not.toHaveBeenCalled();
+    expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(3);
+    expect(lastRecord(depsSpy)[1]).toMatchObject({ sessionId: "adopt-test-new", channel: "C-T" });
     expect(depsSpy.appendExecutionLog).toHaveBeenCalledWith(
       "feat/test-branch",
       "PR URL: https://github.com/org/repo/pull/1",
+      runId,
     );
     clearActiveChange("adopt-test-new");
   });
@@ -767,5 +879,6 @@ describe("persistence of a test-kind change", () => {
     expect(depsSpy.createSessionFolder).toHaveBeenCalledTimes(1);
     expect(depsSpy.writeSessionState).toHaveBeenCalledTimes(1);
     expect(depsSpy.removeSessionFolder).toHaveBeenCalledWith("feat/test-branch");
+    expect(depsSpy.writeTesterRunRecord).not.toHaveBeenCalled();
   });
 });

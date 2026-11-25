@@ -152,6 +152,8 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     countActiveChangesForUser: vi.fn(() => 0),
     updateActiveChangeStatus: vi.fn(),
     appendExecutionLog: vi.fn(),
+    executionLogRunId: vi.fn<WorkflowDeps["executionLogRunId"]>(() => "run-1"),
+    finishTesterRun: vi.fn<WorkflowDeps["finishTesterRun"]>(),
     readSessionState: vi.fn(async () => null),
     executeChange: vi.fn(async (): Promise<ExecutionResult> => ({ success: true, summary: "ok" })),
     runClaudeInWorktree: vi.fn(async () => ({ success: true })),
@@ -284,6 +286,39 @@ describe("startChangeWorkflow — tester runs", () => {
     assert.ok(statuses.includes("completed"));
     // success must NOT depend on a prUrl appearing on the session
     assert.equal(vi.mocked(deps.getSession).mock.calls.length, 0);
+    expect(deps.finishTesterRun).toHaveBeenCalledExactlyOnceWith("s1", {
+      success: true,
+      summary: "ok",
+    });
+  });
+
+  it("stores the run's SDK session id on the change before finishing the run", async () => {
+    const deps = makeDeps({
+      executeChange: vi.fn(async (): Promise<ExecutionResult> => ({
+        success: true,
+        summary: "ok",
+        sdkSessionId: "sdk-9",
+      })),
+    });
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    const activeChange = vi.mocked(deps.setActiveChange).mock.calls[0][1];
+    assert.equal(activeChange.sdkSessionId, "sdk-9");
+    expect(deps.finishTesterRun).toHaveBeenCalledOnce();
+  });
+
+  it("routes the run's log lines to its tester run id", async () => {
+    const deps = makeDeps();
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    expect(deps.executionLogRunId).toHaveBeenCalledWith("s1");
+    expect(deps.appendExecutionLog).toHaveBeenCalledWith(
+      "feature/login",
+      expect.stringMatching(/^Workspace acquired in /),
+      "run-1",
+    );
   });
 
   it("passes the kind:'test' plan through to executeChange", async () => {
@@ -313,6 +348,10 @@ describe("startChangeWorkflow — tester runs", () => {
     const updateStatus = vi.mocked(deps.updateActiveChangeStatus);
     const statuses = updateStatus.mock.calls.map(([, status]) => status);
     assert.ok(statuses.includes("failed"));
+    expect(deps.finishTesterRun).toHaveBeenCalledExactlyOnceWith("s1", {
+      success: false,
+      error: "app never became healthy",
+    });
   });
 
   it("frees the tester slot when workspace acquisition fails", async () => {
@@ -501,6 +540,11 @@ describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
     assert.equal(result.cancelled, undefined);
     assert.equal(deps.poolCalls.released.length, 1);
     assert.deepEqual(vi.mocked(deps.updateActiveChangeStatus).mock.calls.at(-1), ["s1", "failed"]);
+    expect(deps.finishTesterRun).toHaveBeenCalledExactlyOnceWith("s1", {
+      success: false,
+      interrupted: true,
+      error: "stopped",
+    });
   });
 
   it("keeps a user-cancelled run cancelled while quiescing", async () => {
@@ -511,6 +555,11 @@ describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
 
     assert.equal(result.cancelled, true);
     assert.equal(result.interrupted, undefined);
+    expect(deps.finishTesterRun).toHaveBeenCalledExactlyOnceWith("s1", {
+      success: false,
+      cancelled: true,
+      error: "stopped",
+    });
   });
 
   it("keeps the real error of a run that failed on its own while quiescing", async () => {

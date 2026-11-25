@@ -38,6 +38,8 @@ import {
   classifyChangeSession,
   adoptActiveChange,
   getActiveChangeRef,
+  executionLogRunId,
+  finishTesterRun,
 } from "./activeState.js";
 import { getRole } from "../roles.js";
 import { meetsMinimumRole } from "../permissions.js";
@@ -100,7 +102,7 @@ import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGua
 import { PR_FEEDBACK_REQUEST } from "./prFeedbackRequest.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
 import { notifyChangeOutcome, type PluginChangeOutcome } from "../changeOutcomeListeners.js";
-import { findOpenCodeChannel } from "../codeChannels/registry.js";
+import { findOpenCodeChannel, isCodeChannel } from "../codeChannels/registry.js";
 import type { StreamEvent } from "../streaming/types.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -148,7 +150,9 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   ) => { sessionId: string; change: ActiveChangeState } | undefined;
   countActiveChangesForUser: (userId: string) => number;
   updateActiveChangeStatus: (sessionId: string, status: ChangeStatus, lastMessage?: string) => void;
-  appendExecutionLog: (branch: string, message: string) => void;
+  appendExecutionLog: (branch: string, message: string, runId?: string) => void;
+  executionLogRunId: typeof executionLogRunId;
+  finishTesterRun: typeof finishTesterRun;
   readSessionState: (
     branch: string,
   ) => Promise<{ status: string; phase: string; lastMessage: string } | null>;
@@ -206,6 +210,8 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   countActiveChangesForUser,
   updateActiveChangeStatus,
   appendExecutionLog,
+  executionLogRunId,
+  finishTesterRun,
   readSessionState,
   executeChange,
   runClaudeInWorktree,
@@ -360,11 +366,31 @@ async function settleTestResult(
       deps.appendExecutionLog(
         plan.branchName,
         `Failed to release tester workspace: ${errorMessage(err)}`,
+        deps.executionLogRunId(sessionId),
       );
     }
   }
   activeChange.worktree = undefined;
-  if (flags.interrupted) {
+  if (execResult.sdkSessionId) activeChange.sdkSessionId = execResult.sdkSessionId;
+  const result = testRunOutcome(deps, sessionId, activeChange, execResult, flags.interrupted);
+  deps.finishTesterRun(sessionId, {
+    success: result.success,
+    ...(result.cancelled && { cancelled: true }),
+    ...(result.interrupted && { interrupted: true }),
+    ...(result.error !== undefined && { error: result.error }),
+    ...(result.summary !== undefined && { summary: result.summary }),
+  });
+  return result;
+}
+
+function testRunOutcome(
+  deps: WorkflowDeps,
+  sessionId: string,
+  activeChange: ActiveChangeState,
+  execResult: ExecutionResult,
+  interrupted: boolean,
+): ChangeResult {
+  if (interrupted) {
     return buildInterruptedResult(deps, sessionId, execResult.error, "failed");
   }
   if (!execResult.success) {
@@ -618,7 +644,11 @@ async function runChangeWorkflowStart(
       try {
         if (testerServicesStarted) {
           await deps.stopTesterServices(plan.targetRepo, config.tester ?? { enabled: false });
-          deps.appendExecutionLog(plan.branchName, "Tester services: stopped");
+          deps.appendExecutionLog(
+            plan.branchName,
+            "Tester services: stopped",
+            deps.executionLogRunId(sessionId),
+          );
         }
       } catch (err) {
         logger.warn(`Tester service teardown failed: ${errorMessage(err)}`);
@@ -655,6 +685,7 @@ async function acquireWithStaleClaimFallback(
   sessionId: string,
   deps: WorkflowDeps,
   options?: Parameters<WorkerPool["acquire"]>[3],
+  logRunId?: string,
 ): Promise<Worker> {
   try {
     return await deps.pool.acquire(repo, branch, sessionId, options);
@@ -676,6 +707,7 @@ async function acquireWithStaleClaimFallback(
     deps.appendExecutionLog(
       branch,
       `Detached stale claim (orphaned session ${err.claimedBy}) — retrying acquire`,
+      logRunId,
     );
     return await deps.pool.acquire(repo, branch, sessionId, options);
   }
@@ -1041,10 +1073,15 @@ async function runAcquiredChangeWorkflow(
       deps.appendExecutionLog(
         plan.branchName,
         `Resuming from existing worktree (previous status: ${stateObj.status})`,
+        deps.executionLogRunId(sessionId),
       );
       resumeContext = `Previous session was in "${stateObj.phase}" phase. Last message: "${stateObj.lastMessage}"`;
     } else {
-      deps.appendExecutionLog(plan.branchName, "Reusing existing worktree (no previous state)");
+      deps.appendExecutionLog(
+        plan.branchName,
+        "Reusing existing worktree (no previous state)",
+        deps.executionLogRunId(sessionId),
+      );
       resumeContext =
         "A previous session started but left no state. The workspace may have partial changes.";
     }
@@ -1064,6 +1101,7 @@ async function runAcquiredChangeWorkflow(
           deps.appendExecutionLog(
             plan.branchName,
             `Queued for worker (position ${position}) — waiting for a slot to free up`,
+            deps.executionLogRunId(sessionId),
           );
           // Surface to the user too — they'd otherwise see no feedback while parked.
           if (onAck) {
@@ -1076,16 +1114,19 @@ async function runAcquiredChangeWorkflow(
               deps.appendExecutionLog(
                 plan.branchName,
                 `Queue ack post failed: ${errorMessage(err)}`,
+                deps.executionLogRunId(sessionId),
               ),
             );
           }
         },
       },
+      deps.executionLogRunId(sessionId),
     );
     activeChange.waiting = undefined;
     deps.appendExecutionLog(
       plan.branchName,
       `Workspace acquired in ${((Date.now() - acquireStartedAt) / 1000).toFixed(1)}s`,
+      deps.executionLogRunId(sessionId),
     );
     worktree = workerToWorktreeInfo(worker);
     // For fresh worker without setup yet, run worktree setup. The pool's reusable
@@ -1098,6 +1139,7 @@ async function runAcquiredChangeWorkflow(
       deps.appendExecutionLog(
         plan.branchName,
         `Worktree setup finished in ${((Date.now() - setupStartedAt) / 1000).toFixed(1)}s`,
+        deps.executionLogRunId(sessionId),
       );
     }
   } catch (err) {
@@ -1117,7 +1159,11 @@ async function runAcquiredChangeWorkflow(
   if (plan.applySpinoffPatch) {
     try {
       await deps.applySlicePatch(worktree.worktreePath, plan.applySpinoffPatch);
-      deps.appendExecutionLog(plan.branchName, `Applied spinoff patch ${plan.applySpinoffPatch}`);
+      deps.appendExecutionLog(
+        plan.branchName,
+        `Applied spinoff patch ${plan.applySpinoffPatch}`,
+        deps.executionLogRunId(sessionId),
+      );
     } catch (err) {
       deps.updateActiveChangeStatus(sessionId, "failed");
       return {
@@ -1169,7 +1215,11 @@ async function runAcquiredChangeWorkflow(
       },
     });
   } catch (error) {
-    deps.appendExecutionLog(plan.branchName, `Execution error: ${errorMessage(error)}`);
+    deps.appendExecutionLog(
+      plan.branchName,
+      `Execution error: ${errorMessage(error)}`,
+      deps.executionLogRunId(sessionId),
+    );
     execResult = {
       success: false,
       error: `Execution threw exception: ${errorMessage(error)}`,
@@ -1384,6 +1434,7 @@ export async function handleFollowUp(
     channelId: session.channelId,
     threadTs: session.threadTs,
     sessionId: session.sessionId,
+    ...(isCodeChannel(session.channelId) && { topLevel: true }),
     config,
     requirePRReviewers: config.changesWorkflow?.requirePRReviewers ?? false,
     requestingUserGithubUsername: requesterRecord?.github?.username ?? null,

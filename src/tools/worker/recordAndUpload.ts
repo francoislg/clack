@@ -13,6 +13,7 @@ import { logger } from "../../logger.js";
 import { scrub } from "../../secretRedaction.js";
 import { markUploaded, reservePath, type UploadedFileInfo } from "../../managedFiles/files.js";
 import { TESTER_OWNER } from "../../managedFiles/roots.js";
+import { recordTesterRunClip } from "../../changes/activeState.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -139,6 +140,7 @@ export interface RecordAndUploadDeps {
   transcodeToMp4: (webmPath: string, mp4Path: string) => Promise<void>;
   reservePath: (opts: { root: "recordings"; owner: string; name: string }) => Promise<string>;
   markUploaded: (absPath: string, info: UploadedFileInfo) => Promise<void>;
+  recordTesterRunClip: typeof recordTesterRunClip;
 }
 
 export const defaultRecordAndUploadDeps: RecordAndUploadDeps = {
@@ -147,6 +149,7 @@ export const defaultRecordAndUploadDeps: RecordAndUploadDeps = {
   transcodeToMp4,
   reservePath: (opts) => reservePath(opts),
   markUploaded: (absPath, info) => markUploaded(absPath, info),
+  recordTesterRunClip,
 };
 
 const CLIP_SLUG_MAX = 60;
@@ -281,14 +284,17 @@ export function createRecordAndUploadTool(
 
       let uploaded: { id?: string; permalink?: string } | undefined;
       try {
-        const result = await client.filesUploadV2({
-          channel_id: ctx.channelId,
-          thread_ts: ctx.threadTs,
+        const upload = {
           file: readFileSync(mp4Path),
           filename,
           title: scrub(args.title),
           initial_comment: scrub(args.description),
-        });
+        };
+        const result = await client.filesUploadV2(
+          ctx.topLevel
+            ? { channel_id: ctx.channelId, ...upload }
+            : { channel_id: ctx.channelId, thread_ts: ctx.threadTs, ...upload },
+        );
         uploaded = result.files?.[0]?.files?.[0];
       } catch (error) {
         return fail(
@@ -301,11 +307,23 @@ export function createRecordAndUploadTool(
           fileId: uploaded?.id,
           permalink: uploaded?.permalink,
           channel: ctx.channelId,
-          threadTs: ctx.threadTs,
+          ...(!ctx.topLevel && { threadTs: ctx.threadTs }),
         });
       } catch (error) {
         // Ledger bookkeeping only — the recording was delivered, so the tool still succeeds.
         logger.warn("Failed to record uploaded recording in the managed-files ledger:", error);
+      }
+
+      try {
+        deps.recordTesterRunClip(ctx.sessionId, {
+          title: scrub(args.title),
+          fileId: uploaded?.id,
+          permalink: uploaded?.permalink,
+          uploadedAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        // Tester-run bookkeeping only — the recording was delivered, so the tool still succeeds.
+        logger.warn("Failed to record the uploaded clip on the tester run:", error);
       }
 
       return textResult({

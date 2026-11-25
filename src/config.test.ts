@@ -710,6 +710,29 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig(configPath, true), /codeChannels\.privacy.*must be one of/);
   });
 
+  it("leaves codeChannels.recordingDelivery undefined when unset", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.recordingDelivery, undefined);
+  });
+
+  it("accepts codeChannels.recordingDelivery 'thread'", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, recordingDelivery: "thread" } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.recordingDelivery, "thread");
+  });
+
+  it("throws on an unknown codeChannels.recordingDelivery, naming the key", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, recordingDelivery: "bogus" } }));
+
+    assert.throws(() => loadConfig(configPath, true), /codeChannels\.recordingDelivery/);
+  });
+
   // ---- investigations ----
 
   it("treats absent investigations as undefined", () => {

@@ -246,6 +246,79 @@ describe("registerCodeChannelRoute", () => {
     );
   });
 
+  it("prefixes a thread reply with its parent message's text and file titles", async () => {
+    client.conversations.replies.mockResolvedValue({
+      ok: true,
+      messages: [
+        {
+          ts: "1.0",
+          text: "Same hub build … Pass.",
+          files: [{ id: "F1", title: "Sentry ingest", name: "sentry.png" }],
+        },
+      ],
+    });
+
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(client.conversations.replies).toHaveBeenCalledWith({
+      channel: CHANNEL,
+      ts: "1.0",
+      limit: 1,
+      inclusive: true,
+    });
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageText:
+          "This message replies in the thread of an earlier channel message:\n" +
+          "Same hub build … Pass.\n" +
+          "Files on it: Sentry ingest\n\n" +
+          "add a test",
+      }),
+    );
+  });
+
+  it("fetches no thread parent for a top-level message", async () => {
+    await listener()(argsFor(humanMessage({ ts: "1.1", thread_ts: "1.1" })));
+
+    expect(client.conversations.replies).not.toHaveBeenCalled();
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageText: "add a test" }),
+    );
+  });
+
+  it("adds no parent block when the fetch returns no parent message", async () => {
+    client.conversations.replies.mockResolvedValue({ ok: true, messages: [] });
+
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageText: "add a test" }),
+    );
+  });
+
+  it("adds no parent block for a parent with no text and no files", async () => {
+    client.conversations.replies.mockResolvedValue({
+      ok: true,
+      messages: [{ ts: "1.0", text: "" }],
+    });
+
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageText: "add a test" }),
+    );
+  });
+
+  it("runs a thread reply without the parent block when the fetch fails", async () => {
+    client.conversations.replies.mockRejectedValue(new Error("boom"));
+
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageText: "add a test" }),
+    );
+  });
+
   it("runs two messages in one channel one after another", async () => {
     const first = deferred<Awaited<ReturnType<typeof processMessage>>>();
     const firstStarted = deferred<void>();

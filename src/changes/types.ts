@@ -28,6 +28,11 @@ export interface ChangeRequest {
    * opens a PR). Set for silent cron runs. See the `silent-change-execution` capability.
    */
   silent?: boolean;
+  /**
+   * When true, the worker's Slack posts (status, clips) go top-level in the channel instead of
+   * into a thread. Unset: top-level for a code channel's non-test run.
+   */
+  topLevelDelivery?: boolean;
 }
 
 /**

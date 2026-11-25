@@ -45,7 +45,7 @@ import {
 } from "../agentSandbox/credentialGuard.js";
 import { join } from "node:path";
 import { getSecureDirSync } from "../secureDir.js";
-import { getActiveChange } from "./activeState.js";
+import { executionLogRunId, getActiveChange } from "./activeState.js";
 import {
   detectPlatformError,
   platformLimitMessage,
@@ -57,6 +57,7 @@ import type { ToolRedaction } from "../tools/types.js";
 import { addSessionUsage } from "../sessions.js";
 import { detectRuntime } from "../claude/utilities.js";
 import { buildWorkerContext } from "../tools/context.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
 import { getUserRecord } from "../userRegistry.js";
 import { buildClackTools } from "../tools/server.js";
 import { discoverEagerSkillPlugins } from "../skillPlugins.js";
@@ -113,6 +114,8 @@ export async function runClaude(options: {
   dataAccess: DataAccess;
   timeout?: number;
   branchName?: string;
+  /** Tester run id: the run's log lines go to that run's own log instead of the change's. */
+  logRunId?: string;
   onProgress?: (message: string) => void;
   onEvent?: (event: StreamEvent) => void | Promise<void>;
   resumeSessionId?: string;
@@ -157,7 +160,7 @@ export async function runClaude(options: {
 
   // Conditional execution logger — no-op when there's no branch context
   const log = options.branchName
-    ? (msg: string) => appendExecutionLog(options.branchName!, msg)
+    ? (msg: string) => appendExecutionLog(options.branchName!, msg, options.logRunId)
     : undefined;
 
   logger.debug(
@@ -582,6 +585,7 @@ Follow the workflow steps in the system prompt. Report your final status using t
     threadTs: request.threadTs ?? request.messageTs,
     sessionId,
     ...(request.silent && { silent: true }),
+    ...((request.topLevelDelivery ?? isCodeChannel(request.channel)) && { topLevel: true }),
     config,
     requirePRReviewers: config.changesWorkflow?.requirePRReviewers ?? false,
     requestingUserGithubUsername: requesterRecord?.github?.username ?? null,
@@ -688,7 +692,11 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
 
   const requester = request.userDisplayName?.trim() || `Slack user ${request.userId}`;
   const testerSetupNotes = await loadSetupNotes("tester", worktree.repoName);
-  appendExecutionLog(plan.branchName, setupNotesLogLine(testerSetupNotes));
+  appendExecutionLog(
+    plan.branchName,
+    setupNotesLogLine(testerSetupNotes),
+    executionLogRunId(sessionId),
+  );
   const promptOpts = {
     description: plan.description,
     branchName: plan.branchName,
@@ -709,6 +717,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
     threadTs: request.threadTs ?? request.messageTs,
     sessionId,
     kind: "test",
+    ...((request.topLevelDelivery ?? false) && { topLevel: true }),
     config,
   });
   const testerTools = buildClackTools(workerCtx);
@@ -745,6 +754,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
       allowedTools,
       disallowedTools,
       branchName: plan.branchName,
+      logRunId: executionLogRunId(sessionId),
       mcpServers,
       toolRedactions: testerTools.toolRedactions,
       dataAccess: testerDataAccess({
@@ -773,7 +783,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
     }
 
     if (delivered()) {
-      appendExecutionLog(plan.branchName, "Deliverable gate: passed");
+      appendExecutionLog(plan.branchName, "Deliverable gate: passed", executionLogRunId(sessionId));
       return {
         success: true,
         summary: "Test run complete",
@@ -784,6 +794,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
     appendExecutionLog(
       plan.branchName,
       "Deliverable gate: tripped (run ended without record_and_upload or report_status)",
+      executionLogRunId(sessionId),
     );
 
     if (capturedSdkSessionId) {
@@ -803,16 +814,28 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
         delivered,
       });
       if (correctiveDelivered) {
-        appendExecutionLog(plan.branchName, "Corrective resume: delivered");
+        appendExecutionLog(
+          plan.branchName,
+          "Corrective resume: delivered",
+          executionLogRunId(sessionId),
+        );
         return {
           success: true,
           summary: "Test run complete (after corrective resume)",
           sdkSessionId: capturedSdkSessionId,
         };
       }
-      appendExecutionLog(plan.branchName, "Corrective resume: failed to deliver");
+      appendExecutionLog(
+        plan.branchName,
+        "Corrective resume: failed to deliver",
+        executionLogRunId(sessionId),
+      );
     } else {
-      appendExecutionLog(plan.branchName, "Corrective resume: skipped (no SDK session id)");
+      appendExecutionLog(
+        plan.branchName,
+        "Corrective resume: skipped (no SDK session id)",
+        executionLogRunId(sessionId),
+      );
     }
 
     return {
@@ -872,6 +895,7 @@ async function runCorrectiveResume(opts: CorrectiveResumeOptions): Promise<boole
     allowedTools: opts.allowedTools,
     disallowedTools: opts.disallowedTools,
     branchName: opts.plan.branchName,
+    logRunId: executionLogRunId(opts.sessionId),
     mcpServers: opts.mcpServers,
     toolRedactions: opts.toolRedactions,
     dataAccess: testerDataAccess({
@@ -892,6 +916,7 @@ async function runCorrectiveResume(opts: CorrectiveResumeOptions): Promise<boole
       appendExecutionLog(
         opts.plan.branchName,
         "Corrective resume: fell back to a fresh session — aborting the attempt",
+        executionLogRunId(opts.sessionId),
       );
     },
   });

@@ -54,6 +54,10 @@ This pulls just the matching Q&A session, worker session (if any), and the corre
 >
 > Output goes to `data/.debug-sessions/<sessionId>/`. Worker sessions and the SDK JSONL are found from the session's own `context.json` either way.
 
+> **Tester runs (recordings)**
+>
+> A tester run has its own record and log at `data/worktree-sessions/<branch>/tester-runs/<runId>.json` / `.log`. The fetch script finds it from a permalink to the recording's start message or to one of its clips (uploaded within 30 s of the linked message), and fetches its SDK JSONL alongside any Q&A session the link also matches.
+
 > **When the fetch reports `NO_MATCH`**
 >
 > - If the link is to Clack's error-report DM and no report was within ±10 s (or the report's session dir is gone), copy the session id from the DM's "Session ID" field and use `--session <sessionId>`.

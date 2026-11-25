@@ -147,7 +147,7 @@ Every internal Slack reference (file id, file/List/canvas URL, message permalink
 
 ### Code channels
 
-Optional (`config.codeChannels`, `enabled` + `privacy: "origin" | "private"`): an accepted change runs in its own Slack code channel, one per branch, archived when the PR merges or closes. Every human message there is a Clack turn answered in a thread; dev+ work requests go to the channel's single worker through `forward_to_worker`, merges and closes through a confirm button. Worker output posts top-level with no progress card; the channel status shows whether it's working. Everything is inert with the flag off; enabling it requires re-uploading the manifest and reinstalling. Code in `src/codeChannels/`; details: [`docs/code-channels.md`](docs/code-channels.md).
+Optional (`config.codeChannels`, `enabled` + `privacy: "origin" | "private"`): an accepted change runs in its own Slack code channel, one per branch, archived when the PR merges or closes. Every human message there is a Clack turn answered in a thread; dev+ work requests go to the channel's single worker through `forward_to_worker`, merges and closes through a confirm button. Each run posts a top-level start message with its task card in that message's thread; milestones and results post top-level, and recordings post where `codeChannels.recordingDelivery` says (`"channel"` by default). Everything is inert with the flag off; enabling it requires re-uploading the manifest and reinstalling. Code in `src/codeChannels/`; details: [`docs/code-channels.md`](docs/code-channels.md).
 
 ### Split investigations
 

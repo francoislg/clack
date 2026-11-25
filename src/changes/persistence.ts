@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync, mkdirSync, appendFileSync, rmSync } from "node:fs";
 import { readFile, readdir, stat, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { getWorktreeSessionsDir } from "../config.js";
 import { logger } from "../logger.js";
@@ -112,14 +113,19 @@ export function writeSessionState(session: WriteableSessionState, lastMessage: s
   deps.writeFileSync(statePath, JSON.stringify(state, null, 2));
 }
 
-export function appendExecutionLog(branchName: string, message: string): void {
+/**
+ * Append a line to a change's execution log. With `runId`, the line goes to that tester
+ * run's own log (`tester-runs/<runId>.log`) instead of the branch's `execution.log`.
+ */
+export function appendExecutionLog(branchName: string, message: string, runId?: string): void {
   const folderPath = getSessionFolderPath(branchName);
+  const logDir = runId ? join(folderPath, TESTER_RUNS_DIR) : folderPath;
 
-  if (!deps.existsSync(folderPath)) {
-    deps.mkdirSync(folderPath, { recursive: true });
+  if (!deps.existsSync(logDir)) {
+    deps.mkdirSync(logDir, { recursive: true });
   }
 
-  const logPath = join(folderPath, "execution.log");
+  const logPath = runId ? join(logDir, `${runId}.log`) : join(logDir, "execution.log");
   const timestamp = new Date().toISOString();
   const entry = `[${timestamp}] ${message}\n`;
 
@@ -159,6 +165,97 @@ export async function readSessionState(branchName: string): Promise<PersistedSes
     logger.debug(`Could not read session state for branch "${branchName}": ${err}`);
     return null;
   }
+}
+
+// ============================================================================
+// Tester Run Records
+// ============================================================================
+
+const TESTER_RUNS_DIR = "tester-runs";
+
+/** One clip a tester run uploaded to Slack. */
+export interface TesterRunClip {
+  title: string;
+  fileId?: string;
+  permalink?: string;
+  /** ISO timestamp of the upload. */
+  uploadedAt: string;
+}
+
+/** The saved record of one tester run (`tester-runs/<runId>.json` in the branch folder). */
+export interface TesterRunRecord {
+  runId: string;
+  sessionId: string;
+  sdkSessionId?: string;
+  userId: string;
+  channel: string;
+  startMessageTs: string;
+  repo: string;
+  branch: string;
+  focus: string;
+  status: string;
+  /** ISO timestamp. */
+  startedAt: string;
+  /** ISO timestamp. */
+  lastActivityAt: string;
+  /** ISO timestamp, set once the run settles. */
+  endedAt?: string;
+  clips: TesterRunClip[];
+  result?: {
+    success: boolean;
+    cancelled?: boolean;
+    interrupted?: boolean;
+    error?: string;
+    summary?: string;
+  };
+}
+
+/** Run id of a tester run: start time in ms plus a short hash of the session id. */
+export function testerRunId(sessionId: string, startedAt: Date): string {
+  const hash = createHash("sha1").update(sessionId).digest("hex").slice(0, 8);
+  return `${startedAt.getTime()}-${hash}`;
+}
+
+export function writeTesterRunRecord(branchName: string, record: TesterRunRecord): void {
+  const dir = join(getSessionFolderPath(branchName), TESTER_RUNS_DIR);
+  deps.mkdirSync(dir, { recursive: true });
+  deps.writeFileSync(join(dir, `${record.runId}.json`), JSON.stringify(record, null, 2));
+}
+
+// Intentionally loose: gate only on the identifying fields, leaving the rest untouched so
+// older or hand-edited records are not rejected.
+const testerRunRecordGateZod = z.looseObject({
+  runId: z.string(),
+  sessionId: z.string(),
+  branch: z.string(),
+});
+
+export async function readTesterRunRecord(
+  branchName: string,
+  runId: string,
+): Promise<TesterRunRecord | null> {
+  const recordPath = join(getSessionFolderPath(branchName), TESTER_RUNS_DIR, `${runId}.json`);
+
+  let content: string;
+  try {
+    content = await deps.readFile(recordPath, "utf-8");
+  } catch (err) {
+    logger.debug(`Could not read tester run record ${recordPath}: ${err}`);
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    logger.warn(`Corrupt tester run record ${recordPath}: invalid JSON`);
+    return null;
+  }
+  if (!testerRunRecordGateZod.safeParse(parsed).success) {
+    logger.warn(`Corrupt tester run record ${recordPath}: missing required fields`);
+    return null;
+  }
+  return parsed as TesterRunRecord;
 }
 
 export function removeSessionFolder(branchName: string): void {

@@ -42,6 +42,7 @@ function makeDeps(overrides?: Partial<RecordAndUploadDeps>) {
     transcodeToMp4: vi.fn(async () => {}),
     reservePath: vi.fn(async (opts: { name: string }) => join(tmpBase, opts.name)),
     markUploaded: vi.fn(async () => {}),
+    recordTesterRunClip: vi.fn<RecordAndUploadDeps["recordTesterRunClip"]>(),
     ...overrides,
   };
   return { deps, client };
@@ -404,6 +405,30 @@ describe("record_and_upload tool", () => {
     });
   });
 
+  it("uploads top-level and records no thread when the context is top-level", async () => {
+    const { deps, client } = makeDeps();
+    client.filesUploadV2.mockResolvedValue({
+      ok: true,
+      files: [{ ok: true, files: [{ id: "F42", permalink: "https://slack/F42" }] }],
+    });
+    const toolDef = createRecordAndUploadTool(makeTesterCtx({ topLevel: true }), deps);
+
+    const result = await toolDef.handler(
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
+      { sessionId: "t" },
+    );
+
+    assert.equal(parseToolResult(result).success, true);
+    const upload = client.filesUploadV2.mock.calls[0][0];
+    assert.equal(upload.channel_id, "C123");
+    assert.equal("thread_ts" in upload, false);
+    expect(deps.markUploaded).toHaveBeenCalledWith(join(tmpBase, "session.mp4"), {
+      fileId: "F42",
+      permalink: "https://slack/F42",
+      channel: "C123",
+    });
+  });
+
   it("does not mark the recording uploaded when the Slack upload fails", async () => {
     const { deps, client } = makeDeps();
     client.filesUploadV2.mockRejectedValue(new Error("upload_error"));
@@ -416,6 +441,51 @@ describe("record_and_upload tool", () => {
 
     assert.equal(result.isError, true);
     expect(deps.markUploaded).not.toHaveBeenCalled();
+    expect(deps.recordTesterRunClip).not.toHaveBeenCalled();
+  });
+
+  it("records the delivered clip on the session's tester run", async () => {
+    const { deps, client } = makeDeps();
+    client.filesUploadV2.mockResolvedValue({
+      ok: true,
+      files: [{ ok: true, files: [{ id: "F42", permalink: "https://slack/F42" }] }],
+    });
+    const ctx = makeTesterCtx();
+    const toolDef = createRecordAndUploadTool(ctx, deps);
+
+    await toolDef.handler(
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
+      { sessionId: "t" },
+    );
+
+    expect(deps.recordTesterRunClip).toHaveBeenCalledExactlyOnceWith(ctx.sessionId, {
+      title: "Login flow",
+      fileId: "F42",
+      permalink: "https://slack/F42",
+      uploadedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    });
+  });
+
+  it("still reports success, with a warning, when recording the clip on the tester run fails", async () => {
+    const error = new Error("record write failed");
+    const { deps } = makeDeps({
+      recordTesterRunClip: vi.fn<RecordAndUploadDeps["recordTesterRunClip"]>(() => {
+        throw error;
+      }),
+    });
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
+
+    const result = await toolDef.handler(
+      { title: "Login flow", description: DESCRIPTION, video_file: undefined, target: undefined },
+      { sessionId: "t" },
+    );
+
+    assert.equal(parseToolResult(result).success, true);
+    expect(warn).toHaveBeenCalledWith(
+      "Failed to record the uploaded clip on the tester run:",
+      error,
+    );
   });
 
   it("still reports success, with a warning, when marking the upload fails", async () => {

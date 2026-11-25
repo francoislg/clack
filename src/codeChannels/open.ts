@@ -14,7 +14,6 @@ import {
   setContextBar,
 } from "./slackApi.js";
 import { idleBar, planView } from "./views.js";
-import { parsePlanSteps, planStepsView } from "./planSteps.js";
 
 export interface CodeChannelOrigin {
   channelId: string;
@@ -59,8 +58,8 @@ function buildCreationContext(params: {
 }
 
 /**
- * Attaches the plan as a commentable canvas (a `block_kit` view when the canvas fails) and the
- * plan-steps view. Returns the canvas id when the canvas was attached.
+ * Attaches the plan as a commentable canvas (a `block_kit` view when the canvas fails). Returns
+ * the canvas id when the canvas was attached.
  */
 async function attachPlan(
   client: WebClient,
@@ -84,9 +83,6 @@ async function attachPlan(
   } else {
     await setCodeChannelView(client, channelId, planView(plan));
   }
-  const steps = parsePlanSteps(plan);
-  if (steps.length > 0)
-    await setCodeChannelView(client, channelId, planStepsView(channelId, steps));
   return planCanvasId;
 }
 

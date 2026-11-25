@@ -797,7 +797,6 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.bar_rebase": "Rebaser",
   "codeChannels.bar_reviews": "Lire les revues",
   "codeChannels.bar_record": "Enregistrer",
-  "codeChannels.plan_steps_view": "Étapes du plan",
   "codeChannels.step_next": "Faire ensuite",
   "codeChannels.step_skip": "Passer",
   "codeChannels.cmd_progress_desc": "Afficher l'état du worker, ses derniers jalons et la PR",
@@ -807,7 +806,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
   "codeChannels.cmd_record_desc":
     "Enregistrer le changement en action (précisez au besoin quoi filmer)",
-  "codeChannels.record_started": "<@{user}> a lancé un enregistrement : {focus}",
+  "codeChannels.record_started": "<@{user}> a demandé un enregistrement : {focus}",
+  "codeChannels.run_started_command": "<@{user}> a lancé *{command}*",
   "codeChannels.record_queued":
     "<@{user}> a demandé un enregistrement. Il commencera quand le travail en cours sera terminé.",
   "codeChannels.record_dropped":
@@ -823,6 +823,9 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",
   "codeChannels.progress_worker_idle": "Le worker est inactif.",
   "codeChannels.progress_worker_none": "Aucun worker n'est suivi pour ce canal.",
+  "codeChannels.progress_recording": "Un enregistrement est en cours ({minutes} min) : {focus}",
+  "codeChannels.progress_recording_steps": "Étapes récentes :",
+  "codeChannels.progress_recording_starting": "Un enregistrement démarre.",
   "codeChannels.progress_milestones": "Derniers jalons :",
   "codeChannels.progress_no_milestones": "Aucun jalon pour l'instant.",
   "codeChannels.progress_pr": "PR : {prUrl}",

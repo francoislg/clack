@@ -53,6 +53,16 @@ describe("createConfiguredStreamer", () => {
     });
   });
 
+  it("uses the override transport over the configured one", () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ streaming: { taskCardTransport: "stream" } }),
+    );
+
+    createConfiguredStreamer(opts, { taskCardTransport: "streamThenUpdate" });
+
+    expect(SlackStreamer).toHaveBeenCalledWith({ ...opts, taskCardTransport: "streamThenUpdate" });
+  });
+
   it("defaults to the stream transport and passes no taskCard when streaming config is absent", () => {
     vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
 

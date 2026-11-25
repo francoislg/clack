@@ -9,9 +9,9 @@ import { getRole } from "../roles.js";
 import { forwardContextAction } from "./contextActions.js";
 import { stageAndPostPrConfirm } from "./confirm.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
-import { progressText } from "./progressText.js";
+import { progressText, type ProgressRecording } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
-import { isRecording } from "./recordingState.js";
+import { isRecording, recordingSessionId } from "./recordingState.js";
 import {
   findCodeChannelByChannel,
   isCodeChannel,
@@ -19,7 +19,7 @@ import {
   type CodeChannelEntry,
 } from "./registry.js";
 import { setCodeChannelCommands, type CodeChannelCommand } from "./slackApi.js";
-import { recentCodeChannelMilestones } from "./stepBuffers.js";
+import { recentCodeChannelMilestones, recentCodeChannelSteps } from "./stepBuffers.js";
 import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
 
 // `close` is a reserved Slack command (`setCommands` returns `colliding_with_builtin`).
@@ -100,6 +100,7 @@ export interface CodeChannelCommandDeps {
   forwardContextAction: typeof forwardContextAction;
   stageAndPostPrConfirm: typeof stageAndPostPrConfirm;
   requestRecording: CodeChannelPorts["requestRecording"];
+  recentCodeChannelSteps: typeof recentCodeChannelSteps;
 }
 
 export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
@@ -111,7 +112,22 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   forwardContextAction,
   stageAndPostPrConfirm,
   requestRecording: (...args) => codeChannelPorts().requestRecording(...args),
+  recentCodeChannelSteps,
 };
+
+/** The running recording `/progress` reports, or `"starting"` before its run is tracked. */
+function progressRecording(
+  entry: CodeChannelEntry,
+  deps: CodeChannelCommandDeps,
+): ProgressRecording | "starting" {
+  const recording = deps.getActiveChange(recordingSessionId(entry.frontSessionId));
+  if (!recording) return "starting";
+  return {
+    focus: recording.description,
+    startedAt: recording.startedAt,
+    steps: deps.recentCodeChannelSteps(entry.channelId),
+  };
+}
 
 /**
  * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/record`, `/merge` and
@@ -141,6 +157,7 @@ export function registerCodeChannelCommandListener(
             entry,
             active: deps.getActiveChange(entry.frontSessionId),
             milestones: deps.recentCodeChannelMilestones(entry.channelId),
+            ...(isRecording(entry.channelId) ? { recording: progressRecording(entry, deps) } : {}),
           }),
         });
         return;

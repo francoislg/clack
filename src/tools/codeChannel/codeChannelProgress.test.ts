@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCodeChannelProgressTool } from "./codeChannelProgress.js";
 import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
@@ -15,6 +15,7 @@ import { getPlanCanvas } from "../../codeChannels/slackApi.js";
 import { unresolvedPlanCommentLines } from "../../codeChannels/planSteps.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
 import { codeChannelWorkerState } from "../../codeChannels/progressText.js";
+import { isRecording, recordingSessionId } from "../../codeChannels/recordingState.js";
 
 vi.mock("../../codeChannels/registry.js", () => ({ findCodeChannelByChannel: vi.fn() }));
 vi.mock("../../codeChannels/stepBuffers.js", () => ({
@@ -24,6 +25,10 @@ vi.mock("../../codeChannels/stepBuffers.js", () => ({
 vi.mock("../../codeChannels/slackApi.js", () => ({ getPlanCanvas: vi.fn() }));
 vi.mock("../../codeChannels/planSteps.js", () => ({ unresolvedPlanCommentLines: vi.fn() }));
 vi.mock("../../codeChannels/progressText.js", () => ({ codeChannelWorkerState: vi.fn() }));
+vi.mock("../../codeChannels/recordingState.js", () => ({
+  isRecording: vi.fn(),
+  recordingSessionId: vi.fn(),
+}));
 vi.mock("../../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 vi.mock("../../repositories.js", () => ({ getGitInstance: vi.fn() }));
 vi.mock("../../config.js", async (importOriginal) => ({
@@ -40,6 +45,8 @@ const findRepo = vi.mocked(findRepoByName);
 const planCanvas = vi.mocked(getPlanCanvas);
 const commentLines = vi.mocked(unresolvedPlanCommentLines);
 const workerState = vi.mocked(codeChannelWorkerState);
+const recording = vi.mocked(isRecording);
+const recordingSession = vi.mocked(recordingSessionId);
 
 const ENTRY: CodeChannelEntry = {
   repo: "my-repo",
@@ -117,6 +124,8 @@ describe("code_channel_progress", () => {
       planCanvas,
       commentLines,
       workerState,
+      recording,
+      recordingSession,
     ]) {
       mock.mockReset();
     }
@@ -127,6 +136,12 @@ describe("code_channel_progress", () => {
     raw.mockResolvedValue(" src/parser.ts | 4 ++--\n 1 file changed\n");
     gitInstance.mockReturnValue(stub<Git>({ raw }));
     workerState.mockReturnValue("idle");
+    recording.mockReturnValue(false);
+    recordingSession.mockReturnValue("sess-front:record");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("reports an idle worker with its PR, milestones, steps and diff stat", async () => {
@@ -211,6 +226,49 @@ describe("code_channel_progress", () => {
     expect(data.prUrl).toBe("https://github.com/o/r/pull/2");
     expect(data.diffStat).toMatch(/unavailable/);
     expect(gitInstance).not.toHaveBeenCalled();
+  });
+
+  it("reports a running recording beside the front worker", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:07:30.000Z"));
+    const front = makeChange();
+    const rec = makeChange({
+      description: "the login flow",
+      status: "executing",
+      startedAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    recording.mockReturnValue(true);
+    activeChange.mockImplementation((id) => (id === "sess-front:record" ? rec : front));
+
+    const { data } = await run();
+
+    expect(recording).toHaveBeenCalledWith("C_CODE");
+    expect(recordingSession).toHaveBeenCalledWith("sess-front");
+    expect(activeChange).toHaveBeenCalledWith("sess-front:record");
+    expect(data.worker).toEqual({ state: "idle", status: "pr_created" });
+    expect(data.recording).toEqual({
+      running: true,
+      focus: "the login flow",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      runningForMinutes: 7,
+      status: "executing",
+    });
+  });
+
+  it("says the recording is starting before its run is tracked", async () => {
+    recording.mockReturnValue(true);
+    activeChange.mockImplementation((id) =>
+      id === "sess-front:record" ? undefined : makeChange(),
+    );
+    const { data } = await run();
+    expect(data.recording).toEqual({ running: true, note: "The recording is starting." });
+  });
+
+  it("has no recording field when no recording runs", async () => {
+    activeChange.mockReturnValue(makeChange());
+    const { data } = await run();
+    expect(data).not.toHaveProperty("recording");
+    expect(recordingSession).not.toHaveBeenCalled();
   });
 
   it("errors when the channel is not registered", async () => {

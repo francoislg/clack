@@ -7,6 +7,10 @@ import {
   appendExecutionLog,
   removeSessionFolder,
   statusToPhase,
+  testerRunId,
+  writeTesterRunRecord,
+  type TesterRunClip,
+  type TesterRunRecord,
 } from "./persistence.js";
 
 // ============================================================================
@@ -19,6 +23,7 @@ export interface ActiveStateDeps {
   appendExecutionLog: typeof appendExecutionLog;
   removeSessionFolder: typeof removeSessionFolder;
   statusToPhase: typeof statusToPhase;
+  writeTesterRunRecord: typeof writeTesterRunRecord;
 }
 
 export const defaultActiveStateDeps: ActiveStateDeps = {
@@ -27,6 +32,7 @@ export const defaultActiveStateDeps: ActiveStateDeps = {
   appendExecutionLog,
   removeSessionFolder,
   statusToPhase,
+  writeTesterRunRecord,
 };
 
 /** Module-level deps, overridable for testing */
@@ -79,6 +85,18 @@ export interface ActiveChangeState {
    * session. Bounded by the configured `retryBudget`.
    */
   verificationAttempts?: number;
+  /**
+   * Tester runs (`kind: "test"`) only: the run's own saved record, written to
+   * `tester-runs/<runId>.json` in the branch folder on every change, with its log at
+   * `tester-runs/<runId>.log`. `startMessageTs` is the thread the run was started from.
+   */
+  testerRun?: {
+    runId: string;
+    clips: TesterRunClip[];
+    startMessageTs: string;
+    endedAt?: Date;
+    result?: TesterRunRecord["result"];
+  };
 }
 
 export interface ActiveWorker {
@@ -161,6 +179,29 @@ function buildChangeSessionForPersistence(
   };
 }
 
+function persistTesterRun(sessionId: string, change: ActiveChangeState, ref: SessionRef): void {
+  const run = change.testerRun;
+  if (!run) return;
+  const record: TesterRunRecord = {
+    runId: run.runId,
+    sessionId,
+    ...(change.sdkSessionId && { sdkSessionId: change.sdkSessionId }),
+    userId: ref.userId,
+    channel: ref.channelId,
+    startMessageTs: run.startMessageTs,
+    repo: change.repo,
+    branch: change.branch,
+    focus: change.description,
+    status: change.status,
+    startedAt: change.startedAt.toISOString(),
+    lastActivityAt: change.lastActivityAt.toISOString(),
+    ...(run.endedAt && { endedAt: run.endedAt.toISOString() }),
+    clips: run.clips,
+    ...(run.result && { result: run.result }),
+  };
+  deps.writeTesterRunRecord(change.branch, record);
+}
+
 // ============================================================================
 // Public API
 // ============================================================================
@@ -229,10 +270,13 @@ export function adoptActiveChange(
   if (change.kind !== "test") {
     const cs = buildChangeSessionForPersistence(newSessionId, change, newRef);
     deps.writeSessionState(cs, `Adopted into ${newRef.channelId}`);
+  } else {
+    persistTesterRun(newSessionId, change, newRef);
   }
   deps.appendExecutionLog(
     change.branch,
     `Session adopted: ${oldSessionId} -> ${newSessionId} (channel ${newRef.channelId})`,
+    change.testerRun?.runId,
   );
 }
 
@@ -251,7 +295,15 @@ export function setActiveChange(
     const cs = buildChangeSessionForPersistence(sessionId, change, ref);
     deps.createSessionFolder(cs);
   }
-  deps.appendExecutionLog(change.branch, "Phase: starting");
+  if (change.kind === "test" && !change.testerRun) {
+    change.testerRun = {
+      runId: testerRunId(sessionId, change.startedAt),
+      clips: [],
+      startMessageTs: ref.threadTs,
+    };
+    persistTesterRun(sessionId, change, ref);
+  }
+  deps.appendExecutionLog(change.branch, "Phase: starting", change.testerRun?.runId);
 }
 
 export function clearActiveChange(sessionId: string, cleanupFolder: boolean = false): void {
@@ -277,8 +329,14 @@ export function updateActiveChangeStatus(
       const message = lastMessage ?? `Status changed to: ${status}`;
       const cs = buildChangeSessionForPersistence(sessionId, change, ref);
       deps.writeSessionState(cs, message);
+    } else {
+      persistTesterRun(sessionId, change, ref);
     }
-    deps.appendExecutionLog(change.branch, `Phase: ${deps.statusToPhase(status)}`);
+    deps.appendExecutionLog(
+      change.branch,
+      `Phase: ${deps.statusToPhase(status)}`,
+      change.testerRun?.runId,
+    );
   }
 }
 
@@ -304,9 +362,40 @@ export function updateActiveChangePrUrl(sessionId: string, prUrl: string): void 
     if (change.kind !== "test") {
       const cs = buildChangeSessionForPersistence(sessionId, change, ref);
       deps.writeSessionState(cs, `PR created: ${prUrl}`);
+    } else {
+      persistTesterRun(sessionId, change, ref);
     }
-    deps.appendExecutionLog(change.branch, `PR URL: ${prUrl}`);
+    deps.appendExecutionLog(change.branch, `PR URL: ${prUrl}`, change.testerRun?.runId);
   }
+}
+
+/** Run id of the session's tester run, for routing its log lines to the run's own log. */
+export function executionLogRunId(sessionId: string): string | undefined {
+  return activeChanges.get(sessionId)?.testerRun?.runId;
+}
+
+/** Record a clip the session's tester run uploaded. No-op when the session has no tester run. */
+export function recordTesterRunClip(sessionId: string, clip: TesterRunClip): void {
+  const change = activeChanges.get(sessionId);
+  const ref = sessionRefs.get(sessionId);
+  if (!change?.testerRun || !ref) return;
+  change.testerRun.clips.push(clip);
+  change.lastActivityAt = new Date();
+  persistTesterRun(sessionId, change, ref);
+}
+
+/** Settle the session's tester run with its outcome. No-op when the session has no tester run. */
+export function finishTesterRun(
+  sessionId: string,
+  result: NonNullable<TesterRunRecord["result"]>,
+): void {
+  const change = activeChanges.get(sessionId);
+  const ref = sessionRefs.get(sessionId);
+  if (!change?.testerRun || !ref) return;
+  change.testerRun.result = result;
+  change.testerRun.endedAt = new Date();
+  change.lastActivityAt = change.testerRun.endedAt;
+  persistTesterRun(sessionId, change, ref);
 }
 
 /**
