@@ -15,6 +15,7 @@ import {
 import { baseContextBar, planView } from "./views.js";
 import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { registerCodeChannelCommands } from "./commands.js";
+import { codeChannelSessionId } from "./naming.js";
 
 vi.mock("./slackApi.js", () => ({
   createCodeChannel: vi.fn(),
@@ -98,7 +99,7 @@ describe("openCodeChannel", () => {
     expect(countArchivedCodeChannels).toHaveBeenCalledWith("app", "clack/fix-login");
     expect(createCodeChannel).toHaveBeenCalledWith(client, {
       name: "fix-login",
-      sessionId: "app/clack/fix-login#0",
+      sessionId: codeChannelSessionId("app", "clack/fix-login", 0),
       isPrivate: false,
       origin: { channelId: "C_ORIGIN", messageTs: "1.5" },
     });
@@ -243,7 +244,7 @@ describe("openCodeChannel", () => {
 
     expect(createCodeChannel).toHaveBeenCalledWith(client, {
       name: "fix-login",
-      sessionId: "app/clack/fix-login#0",
+      sessionId: codeChannelSessionId("app", "clack/fix-login", 0),
       isPrivate: false,
     });
     expect(client.chat.getPermalink).not.toHaveBeenCalled();
@@ -280,7 +281,10 @@ describe("openCodeChannel", () => {
 
     expect(createCodeChannel).toHaveBeenCalledWith(
       client,
-      expect.objectContaining({ name: "fix-login-3", sessionId: "app/clack/fix-login#2" }),
+      expect.objectContaining({
+        name: "fix-login-3",
+        sessionId: codeChannelSessionId("app", "clack/fix-login", 2),
+      }),
     );
   });
 

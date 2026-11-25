@@ -1,5 +1,15 @@
+import { createHash } from "node:crypto";
+
 const MAX_NAME_LENGTH = 80;
 const FALLBACK_BASE = "change";
+/** Hex characters of the hash kept in a session id; Slack caps `session_id` at 64 characters. */
+const SESSION_ID_HASH_LENGTH = 40;
+
+/** The Slack agent session id for the `n`-th code channel of `repo`'s `branch`: fixed-length. */
+export function codeChannelSessionId(repo: string, branch: string, n: number): string {
+  const digest = createHash("sha256").update(`${repo}/${branch}#${n}`).digest("hex");
+  return `cc_${digest.slice(0, SESSION_ID_HASH_LENGTH)}`;
+}
 
 /**
  * Slack channel name for the code channel of `branch`; `n` is how many channels the branch

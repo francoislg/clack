@@ -216,7 +216,7 @@ describe("generateManifest — code channels", () => {
     assert.ok(getScopes(manifest).includes("code_channels:manage"));
     assert.ok(getScopes(manifest).includes("canvases:write"));
     assert.ok(getEvents(manifest).includes("message.session"));
-    assert.ok(getEvents(manifest).includes("code_channel_action"));
+    assert.equal(getEvents(manifest).includes("code_channel_action"), false);
   });
 
   it("omits the feature, scope and events when disabled or absent", () => {
@@ -226,7 +226,6 @@ describe("generateManifest — code channels", () => {
       assert.equal(getScopes(manifest).includes("code_channels:manage"), false);
       assert.equal(getScopes(manifest).includes("canvases:write"), false);
       assert.equal(getEvents(manifest).includes("message.session"), false);
-      assert.equal(getEvents(manifest).includes("code_channel_action"), false);
     }
   });
 });

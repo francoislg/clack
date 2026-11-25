@@ -868,8 +868,8 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
       type: "object",
       description:
         "Slack code channels. enabled: true runs each accepted change in its own code channel, " +
-        "declares the manifest's code_channels feature, requests the code_channels:manage bot " +
-        "scope and subscribes to the message.session and code_channel_action events. Changing it " +
+        "declares the manifest's code_channels feature, requests the code_channels:manage and " +
+        "canvases:write bot scopes and subscribes to the message.session event. Changing it " +
         "requires re-uploading the manifest, and reinstalling the app when the scope is not yet granted.",
       required: false,
       fields: {

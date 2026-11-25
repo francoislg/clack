@@ -27,7 +27,7 @@ type UntypedBotScope =
 
 export type BotScope = ManifestBotScopes[number] | UntypedBotScope;
 // The events the Slack API accepts that @slack/web-api's manifest type does not list.
-type UntypedBotEvent = "agent_session_stopped" | "message.session" | "code_channel_action";
+type UntypedBotEvent = "agent_session_stopped" | "message.session";
 
 export type ManifestEvent = ManifestBotEvents[number] | UntypedBotEvent;
 
@@ -162,9 +162,10 @@ export function requiredBotEvents(features: ManifestFeatures): ManifestEvent[] {
     events.push("message.channels", "message.groups");
   }
 
-  // Messages posted in code channels, and clicks on context-bar action items.
+  // Messages posted in code channels. Context-bar action clicks (`code_channel_action`) need no
+  // subscription: the manifest rejects that name.
   if (features.codeChannels) {
-    events.push("message.session", "code_channel_action");
+    events.push("message.session");
   }
 
   return [...new Set(events)].sort((a, b) => a.localeCompare(b));

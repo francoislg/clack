@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { codeChannelName } from "./naming.js";
+import { codeChannelName, codeChannelSessionId } from "./naming.js";
+
+describe("codeChannelSessionId", () => {
+  it("stays under Slack's 64-character limit for a long repo and branch", () => {
+    const id = codeChannelSessionId(
+      "a-very-long-monorepo-name",
+      "clack/fix/a-very-long-branch-name-that-goes-on-and-on",
+      12,
+    );
+    expect(id).toMatch(/^cc_[0-9a-f]{40}$/);
+    expect(id.length).toBeLessThan(65);
+  });
+
+  it("is stable per repo, branch and channel count, and differs across them", () => {
+    expect(codeChannelSessionId("app", "fix", 0)).toBe(codeChannelSessionId("app", "fix", 0));
+    expect(codeChannelSessionId("app", "fix", 0)).not.toBe(codeChannelSessionId("app", "fix", 1));
+    expect(codeChannelSessionId("app", "fix", 0)).not.toBe(codeChannelSessionId("app", "fox", 0));
+  });
+});
 
 describe("codeChannelName", () => {
   it("strips the clack/ prefix and lowercases", () => {

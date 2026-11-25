@@ -21,17 +21,17 @@ The system SHALL read `codeChannels` from the boot config through a fail-fast sc
 
 ### Requirement: Manifest declares code channels
 
-When `codeChannels.enabled` is `true`, the generated manifest SHALL declare the `code_channels` feature, request the `code_channels:manage` bot scope and subscribe to the `message.session` and `code_channel_action` bot events. It SHALL NOT request `channels:write.invites` or `groups:write.invites`.
+When `codeChannels.enabled` is `true`, the generated manifest SHALL declare the `code_channels` feature, request the `code_channels:manage` and `canvases:write` bot scopes and subscribe to the `message.session` bot event. It SHALL NOT subscribe to `code_channel_action`, which the manifest does not accept, and it SHALL NOT request `channels:write.invites` or `groups:write.invites`.
 
 #### Scenario: Manifest with code channels on
 
 - **WHEN** the manifest is generated with `codeChannels.enabled: true`
-- **THEN** it contains `features.code_channels`, the `code_channels:manage` scope, and the `message.session` and `code_channel_action` events
+- **THEN** it contains `features.code_channels`, the `code_channels:manage` and `canvases:write` scopes, and the `message.session` event, and no `code_channel_action` event
 
 #### Scenario: Manifest with code channels off
 
 - **WHEN** the manifest is generated without `codeChannels.enabled`
-- **THEN** it has no `code_channels` feature, scope, `message.session` or `code_channel_action` event
+- **THEN** it has no `code_channels` feature, `code_channels:manage` scope or `message.session` event
 
 ### Requirement: One code channel per change branch
 

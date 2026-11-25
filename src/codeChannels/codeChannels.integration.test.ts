@@ -26,6 +26,7 @@ import { registerCodeChannelActionListener } from "./actionListener.js";
 import { archiveCodeChannel } from "./archive.js";
 import { CODE_CHANNEL_COMMANDS, registerCodeChannelCommandListener } from "./commands.js";
 import { registerCodeChannelRoute } from "./frontRoute.js";
+import { codeChannelSessionId } from "./naming.js";
 import { parsePlanSteps, planStepsView } from "./planSteps.js";
 import { setCodeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import {
@@ -178,7 +179,7 @@ describe("code channel flow", () => {
 
     expect(client.agents.conversations.create).toHaveBeenCalledWith({
       name: expect.any(String),
-      session_id: `${REPO}/${BRANCH}#0`,
+      session_id: codeChannelSessionId(REPO, BRANCH, 0),
       origin_channel_id: ORIGIN_CHANNEL,
       origin_message_ts: ORIGIN_MESSAGE,
     });

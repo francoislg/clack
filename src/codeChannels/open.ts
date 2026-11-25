@@ -4,7 +4,7 @@ import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { createSession, updateSession } from "../sessions.js";
 import { registerCodeChannelCommands } from "./commands.js";
-import { codeChannelName } from "./naming.js";
+import { codeChannelName, codeChannelSessionId } from "./naming.js";
 import { countArchivedCodeChannels, recordCodeChannel, type CodeChannelEntry } from "./registry.js";
 import {
   archiveCodeChannelConversation,
@@ -116,7 +116,7 @@ export async function openCodeChannel(
     const name = codeChannelName(branch, n);
     const created = await createCodeChannel(client, {
       name,
-      sessionId: `${repo}/${branch}#${n}`,
+      sessionId: codeChannelSessionId(repo, branch, n),
       isPrivate: origin !== undefined && privacy === "private",
       ...(origin && { origin: { channelId: origin.channelId, messageTs: origin.messageTs } }),
     });

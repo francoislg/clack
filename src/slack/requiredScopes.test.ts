@@ -242,12 +242,11 @@ describe("requiredBotEvents", () => {
     );
   });
 
-  it("adds message.session and code_channel_action only when code channels are enabled", () => {
+  it("adds message.session only when code channels are enabled, and never code_channel_action", () => {
     expect(requiredBotEvents(NO_FEATURES)).not.toContain("message.session");
-    expect(requiredBotEvents(NO_FEATURES)).not.toContain("code_channel_action");
     const events = requiredBotEvents({ ...NO_FEATURES, codeChannels: true });
     expect(events).toContain("message.session");
-    expect(events).toContain("code_channel_action");
+    expect(events).not.toContain("code_channel_action");
   });
 
   it("never requests an invite scope for code channels", () => {
