@@ -12,7 +12,10 @@ import { slackErrorCode } from "../slackErrors.js";
 /** Outcome of a best-effort code-channel call; `error` is the Slack error code when there is one. */
 export type CodeChannelApiResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-/** One item of a code channel's context bar, as `agents.conversations.setProperties` accepts it. */
+/**
+ * One item of a code channel's context bar, as `agents.conversations.setProperties` accepts it.
+ * `icon` accepts only `branch`, `folder`, `hierarchy`, `life-ring`, `link`, `globe`, `terminal`, `code`, `search`, `lock`.
+ */
 export type ContextBarItem = NonNullable<
   NonNullable<AgentsConversationsSetPropertiesArguments["code_channel"]>["context_bar_items"]
 >[number];

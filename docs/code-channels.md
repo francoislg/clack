@@ -32,6 +32,10 @@ Set with `agents.conversations.setProperties`, replaced in full on each call (`s
 - **Idle** (`idleBar`): without a PR, the change item only. With a PR, the change item, the PR link and the **Rebase**, **Read reviews** and **Record** (icon `globe`) actions.
 - **Running** (`runningBar`): the change item and the PR link, no action. `runInChannel` sets it before a worker run or a recording and sets the idle bar in its `finally`, with the PR URL from the fresh registry entry.
 - **Archived** (`archivedContextBar`): the change item and the PR link, no action.
+- **Slack limits:**
+  - `icon` accepts only `branch`, `folder`, `hierarchy`, `life-ring`, `link`, `globe`, `terminal`, `code`, `search`, `lock`; any other value fails the call.
+  - At most 5 items: Slack keeps the first 5 and warns `too_many_context_bar_items`.
+  - A label over 128 characters fails the whole call with `invalid_arguments`.
 
 ## Record
 
