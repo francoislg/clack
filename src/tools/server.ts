@@ -111,6 +111,10 @@ import { createProposeSkillDisableTool } from "./actions/proposeSkillDisable.js"
 import { createProposeSkillRestoreTool } from "./actions/proposeSkillRestore.js";
 import { createListUserSkillsTool } from "./query/listUserSkills.js";
 import { createRequestUpdateTool } from "./actions/requestUpdate.js";
+import { createConfirmPrActionTool } from "./codeChannel/confirmPrAction.js";
+import { createCodeChannelProgressTool } from "./codeChannel/codeChannelProgress.js";
+import { createForwardToWorkerTool } from "./codeChannel/forwardToWorker.js";
+import { codeChannelPorts, hasCodeChannelPorts } from "../codeChannels/ports.js";
 import { createScheduleReminderTool } from "./actions/scheduleReminder.js";
 import { createCancelReminderTool } from "./actions/cancelReminder.js";
 import { createCreateScheduledMessageTool } from "./actions/createScheduledMessage.js";
@@ -164,6 +168,8 @@ import { createEnsurePRTool } from "./worker/ensurePR.js";
 import { createMergePRTool } from "./worker/mergePR.js";
 import { createClosePRTool } from "./worker/closePR.js";
 import { createReportStatusTool } from "./worker/reportStatus.js";
+import { createUpdatePlanTool } from "./worker/updatePlan.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
 import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
 import { createLoadSkillTool as createWorkerLoadSkillTool } from "./worker/loadSkill.js";
@@ -760,13 +766,29 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     tools.push(createViewSlackFileTool(ctx));
   }
 
+  const inCodeChannel = Boolean(ctx.config.codeChannels?.enabled && ctx.session.codeChannel);
+
   // --- Action tools (role-only gating, no session state checks) ---
   if (canRequestChanges(ctx.role) && ctx.changesWorkflowEnabled) {
-    tools.push(createProposeChangeTool(ctx, intentStore));
-    tools.push(createRequestUpdateTool(ctx, intentStore));
+    // A code channel's change runs through forward_to_worker and confirm_pr_action instead.
+    if (!inCodeChannel) {
+      tools.push(createProposeChangeTool(ctx, intentStore));
+      tools.push(createRequestUpdateTool(ctx, intentStore));
+    }
     tools.push(createCancelWorkerRunTool(ctx));
     if (ctx.config.tester?.enabled) {
       tools.push(createRunTestTool(ctx, intentStore));
+    }
+  }
+
+  // Code-channel front turns: the progress read for everyone, worker hand-off and PR confirm for dev+.
+  if (inCodeChannel && ctx.slackClient) {
+    tools.push(createCodeChannelProgressTool(ctx));
+    if (canRequestChanges(ctx.role)) {
+      tools.push(createConfirmPrActionTool(ctx, intentStore));
+      if (hasCodeChannelPorts()) {
+        tools.push(createForwardToWorkerTool(ctx, codeChannelPorts().forwardToCodeChannelWorker));
+      }
     }
   }
 
@@ -1379,6 +1401,9 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createResolveReviewThreadTool(ctx, defaultResolveReviewThreadDeps, ctx.repoUrl));
   tools.push(createProposeSpinoffTool(ctx, intentStore));
   tools.push(createWorkerLoadSkillTool(ctx));
+  if (ctx.config.codeChannels?.enabled && isCodeChannel(ctx.channelId)) {
+    tools.push(createUpdatePlanTool(ctx));
+  }
 
   // Memory faculty — workers tag their task so in-flight work is visible in memory,
   // and read back learned repo context (e.g. setup notes) via recall.

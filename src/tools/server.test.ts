@@ -20,7 +20,7 @@ import {
 import { McpServerManager } from "../claude/mcpServerManager.js";
 import type { DeliveryControl, QueryToolContext } from "./types.js";
 import { SkillsManager } from "../claude/skillsManager.js";
-import { makeWorkerCtx } from "./worker/testCtx.js";
+import { makeWorkerConfig, makeWorkerCtx } from "./worker/testCtx.js";
 import type { Config } from "../config.js";
 import type { UserRole } from "../roles.js";
 import { recordSessionAccessGrant, type SessionContext } from "../sessions.js";
@@ -43,7 +43,21 @@ import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import { getFeature, type RegisteredFeature } from "../connections/registry.js";
 import { createSubmitResponseTool } from "./presentation/submitResponse.js";
 import { getEphemeralRuleForChannel } from "../ephemeralRules.js";
+import {
+  codeChannelPorts,
+  hasCodeChannelPorts,
+  type CodeChannelPorts,
+} from "../codeChannels/ports.js";
+import { isCodeChannel } from "../codeChannels/registry.js";
 
+vi.mock("../codeChannels/registry.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../codeChannels/registry.js")>();
+  return { ...actual, isCodeChannel: vi.fn(actual.isCodeChannel) };
+});
+vi.mock("../codeChannels/ports.js", () => ({
+  codeChannelPorts: vi.fn(),
+  hasCodeChannelPorts: vi.fn(),
+}));
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn(), scrubDeep: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>();
@@ -1726,6 +1740,27 @@ describe("buildClackTools — worker mode", () => {
     assert.ok(result.toolNames.includes("remember"));
     assert.ok(result.toolNames.includes("recall"));
   });
+
+  it("registers update_plan for a run in a code channel with code channels on", () => {
+    vi.mocked(isCodeChannel).mockReturnValue(true);
+    const config = { ...makeWorkerConfig(), codeChannels: { enabled: true } };
+    const result = buildClackTools(makeWorkerCtx({ channelId: "C_CODE", config }));
+    expect(isCodeChannel).toHaveBeenCalledWith("C_CODE");
+    expect(result.toolNames).toContain("update_plan");
+  });
+
+  it("does not register update_plan outside a code channel", () => {
+    vi.mocked(isCodeChannel).mockReturnValue(false);
+    const config = { ...makeWorkerConfig(), codeChannels: { enabled: true } };
+    const result = buildClackTools(makeWorkerCtx({ config }));
+    expect(result.toolNames).not.toContain("update_plan");
+  });
+
+  it("does not register update_plan when code channels are off", () => {
+    vi.mocked(isCodeChannel).mockReturnValue(true);
+    const result = buildClackTools(makeWorkerCtx());
+    expect(result.toolNames).not.toContain("update_plan");
+  });
 });
 
 describe("buildClackTools — tester mode (kind: 'test')", () => {
@@ -2256,5 +2291,107 @@ describe("buildClackTools — core tool groups", () => {
 
     expect(manager.isGroupUnavailable("trivia:notes")).toBe(false);
     expect(manager.isGroupUnavailable("trivia:gated")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Code-channel tools
+// ---------------------------------------------------------------------------
+
+describe("buildClackTools — code-channel tools", () => {
+  const CODE_CHANNEL = { channelId: "C_CODE", repo: "my-repo", branch: "clack/fix/x" };
+  const DEV_TOOLS = ["confirm_pr_action"];
+
+  function ctxFor(opts: {
+    role: UserRole;
+    enabled?: boolean;
+    inCodeChannel?: boolean;
+    slackClient?: boolean;
+    changesWorkflowEnabled?: boolean;
+  }): QueryToolContext {
+    const base = makeQueryCtx();
+    return makeQueryCtx({
+      role: opts.role,
+      changesWorkflowEnabled: opts.changesWorkflowEnabled ?? false,
+      config: Object.assign({} as Config, { codeChannels: { enabled: opts.enabled ?? true } }),
+      ...(opts.slackClient !== false && { slackClient: new WebClient("xoxb-test") }),
+      session: {
+        ...base.session,
+        ...(opts.inCodeChannel !== false && { codeChannel: CODE_CHANNEL }),
+      },
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setLoadedPlugins({ results: [] });
+  });
+
+  it("registers the progress read and the dev+ tools for a dev in a code channel", () => {
+    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    expect(names).toContain("code_channel_progress");
+    for (const name of DEV_TOOLS) expect(names).toContain(name);
+  });
+
+  it("registers only the progress read for a member", () => {
+    const names = buildClackTools(ctxFor({ role: "member" })).toolNames;
+    expect(names).toContain("code_channel_progress");
+    for (const name of DEV_TOOLS) expect(names).not.toContain(name);
+  });
+
+  function setPorts(): void {
+    vi.mocked(hasCodeChannelPorts).mockReturnValue(true);
+    vi.mocked(codeChannelPorts).mockReturnValue({
+      startChangeWorkflow: vi.fn<CodeChannelPorts["startChangeWorkflow"]>(),
+      handleFollowUp: vi.fn<CodeChannelPorts["handleFollowUp"]>(),
+      provisionSpinoffSiblings: vi.fn<CodeChannelPorts["provisionSpinoffSiblings"]>(),
+      processMessage: vi.fn<CodeChannelPorts["processMessage"]>(),
+      forwardToCodeChannelWorker: vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>(),
+      runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
+    });
+  }
+
+  it("registers forward_to_worker for a dev in a code channel when the ports are set", () => {
+    setPorts();
+    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    expect(codeChannelPorts).toHaveBeenCalled();
+    expect(names).toContain("forward_to_worker");
+  });
+
+  it("does not register forward_to_worker when the ports are not set", () => {
+    vi.mocked(hasCodeChannelPorts).mockReturnValue(false);
+    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    expect(codeChannelPorts).not.toHaveBeenCalled();
+    expect(names).not.toContain("forward_to_worker");
+  });
+
+  it("does not register forward_to_worker for a member", () => {
+    setPorts();
+    const names = buildClackTools(ctxFor({ role: "member" })).toolNames;
+    expect(names).not.toContain("forward_to_worker");
+  });
+
+  it("drops propose_change and request_update in a code channel", () => {
+    const names = buildClackTools(ctxFor({ role: "dev", changesWorkflowEnabled: true })).toolNames;
+    expect(names).not.toContain("propose_change");
+    expect(names).not.toContain("request_update");
+  });
+
+  it("keeps propose_change and request_update outside a code channel", () => {
+    const names = buildClackTools(
+      ctxFor({ role: "dev", changesWorkflowEnabled: true, inCodeChannel: false }),
+    ).toolNames;
+    expect(names).toContain("propose_change");
+    expect(names).toContain("request_update");
+  });
+
+  it.each([
+    ["outside a code channel", { inCodeChannel: false }],
+    ["with the feature off", { enabled: false }],
+    ["without a Slack client", { slackClient: false }],
+  ] as const)("registers none of them %s", (_label, opts) => {
+    const names = buildClackTools(ctxFor({ role: "owner", ...opts })).toolNames;
+    expect(names).not.toContain("code_channel_progress");
+    for (const name of DEV_TOOLS) expect(names).not.toContain(name);
   });
 });

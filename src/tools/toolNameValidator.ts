@@ -73,6 +73,10 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "request_update",
   "cancel_worker_run",
   "run_test",
+  // Code-channel tools
+  "forward_to_worker",
+  "confirm_pr_action",
+  "code_channel_progress",
   // Investigation tools
   "start_investigation",
   "follow_thread",

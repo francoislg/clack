@@ -38,10 +38,13 @@ export async function recordChangeOutcome(
   sdk: ClackSdk,
   outcome: PluginChangeOutcome,
 ): Promise<void> {
+  const { codeChannelId } = outcome;
+  const channel = codeChannelId ? ` (channel: <#${codeChannelId}>)` : "";
   await appendActivity(sdk, {
     at: new Date().toISOString(),
     kind: OUTCOME_KINDS[outcome.status],
-    detail: `${outcome.repo} ${outcome.branch}: ${outcome.prUrl ?? outcome.error ?? outcome.status}`,
+    detail: `${outcome.repo} ${outcome.branch}: ${outcome.prUrl ?? outcome.error ?? outcome.status}${channel}`,
+    ...(codeChannelId && { codeChannelId }),
   });
   if (outcome.status === "succeeded") {
     await recordProductive(sdk);

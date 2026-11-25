@@ -652,6 +652,16 @@ export function renderReferencedSlackItems(registry: Map<string, SlackRef> | und
   return lines.join("\n");
 }
 
+function codeChannelSection(codeChannel: NonNullable<SessionContext["codeChannel"]>): string {
+  return [
+    `CODE CHANNEL: You are in the Slack code channel for the change on branch ${codeChannel.branch} in ${codeChannel.repo}.`,
+    "Every message here is addressed to you. Answer questions yourself (use code_channel_progress for the worker's state, diff and recent steps).",
+    "When a developer asks for work on this change, pass it to the worker with forward_to_worker instead of proposing a change.",
+    "Merging or closing the PR goes through confirm_pr_action, which posts a confirm button.",
+    "Don't call propose_change or request_update here.",
+  ].join("\n");
+}
+
 export function buildPrompt(session: SessionContext, options?: PromptOptions): string {
   const parts: string[] = [];
 
@@ -742,19 +752,24 @@ Use this context to understand the conversation flow and provide relevant answer
     if (ac.prUrl) {
       lines.push(`- PR: ${ac.prUrl}`);
     }
-    if (options?.changesWorkflowEnabled) {
+    // In a code channel, the CODE CHANNEL section below says how to work on the change.
+    if (!session.codeChannel && options?.changesWorkflowEnabled) {
       lines.push(
         "",
         "To add more changes to this active worktree, use `request_update` (not `propose_change`).",
         "Only use `propose_change` if the user explicitly wants a separate, unrelated change on a different branch.",
       );
-    } else {
+    } else if (!session.codeChannel) {
       lines.push(
         "",
         "The Changes Workflow is not available in this context, so you cannot modify the change from here — the `request_update` and `propose_change` tools are not registered. Treat this block as read-only context: answer questions about the change, but if the user wants to modify it, tell them to @mention or DM the bot to request the update there.",
       );
     }
     parts.push(lines.join("\n"));
+  }
+
+  if (session.codeChannel) {
+    parts.push(codeChannelSection(session.codeChannel));
   }
 
   // GitHub access hint — always-available Changes Workflow tools (worker mode, Octokit-backed)

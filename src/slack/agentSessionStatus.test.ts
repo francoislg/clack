@@ -5,9 +5,12 @@ import {
   ACTIVE_GRACE_MS,
   KEEPALIVE_MS,
   _resetForTesting,
+  closeChannelStatus,
+  holdChannelStatus,
   holdWorkingStatus,
   isWorkingStatusSurface,
   requestStop,
+  setChannelReleaseStatus,
 } from "./agentSessionStatus.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
@@ -213,6 +216,109 @@ describe("agentSessionStatus", () => {
 
     expect(statusCalls(client, "processing", "100.1")).toHaveLength(1);
     expect(statusCalls(client, "processing", "200.2")).toHaveLength(1);
+  });
+
+  describe("channel-level status", () => {
+    function channelCalls(status: string) {
+      return client.agents.sessions.setStatus.mock.calls.filter(
+        ([args]) => args.status === status && !("thread_ts" in args),
+      );
+    }
+
+    it("sends processing without a thread_ts on a channel hold", async () => {
+      holdChannelStatus(client, "C1");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(client.agents.sessions.setStatus).toHaveBeenCalledTimes(1);
+      expect(client.agents.sessions.setStatus).toHaveBeenCalledWith({
+        channel_id: "C1",
+        status: "processing",
+      });
+    });
+
+    it("re-sends processing every KEEPALIVE_MS while held", async () => {
+      holdChannelStatus(client, "C1");
+      await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+      expect(channelCalls("processing")).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+      expect(channelCalls("processing")).toHaveLength(3);
+    });
+
+    it("sends active ACTIVE_GRACE_MS after the release", async () => {
+      const hold = holdChannelStatus(client, "C1");
+      hold.release();
+      await vi.advanceTimersByTimeAsync(ACTIVE_GRACE_MS - 1);
+      expect(channelCalls("active")).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.agents.sessions.setStatus).toHaveBeenLastCalledWith({
+        channel_id: "C1",
+        status: "active",
+      });
+    });
+
+    it("sends suspended on release once the release status is suspended", async () => {
+      const hold = holdChannelStatus(client, "C1");
+      setChannelReleaseStatus(client, "C1", "suspended");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(channelCalls("suspended")).toHaveLength(0);
+
+      hold.release();
+      await vi.advanceTimersByTimeAsync(ACTIVE_GRACE_MS);
+      expect(channelCalls("suspended")).toHaveLength(1);
+      expect(channelCalls("active")).toHaveLength(0);
+    });
+
+    it("sends the release status immediately when no hold is live", async () => {
+      setChannelReleaseStatus(client, "C1", "suspended");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(client.agents.sessions.setStatus).toHaveBeenCalledTimes(1);
+      expect(client.agents.sessions.setStatus).toHaveBeenCalledWith({
+        channel_id: "C1",
+        status: "suspended",
+      });
+    });
+
+    it("sends closed and stops the keepalive on close", async () => {
+      holdChannelStatus(client, "C1");
+      await vi.advanceTimersByTimeAsync(0);
+      closeChannelStatus(client, "C1");
+      await vi.advanceTimersByTimeAsync(3 * KEEPALIVE_MS);
+
+      expect(client.agents.sessions.setStatus.mock.calls.map(([args]) => args.status)).toEqual([
+        "processing",
+        "closed",
+      ]);
+      expect(client.agents.sessions.setStatus).toHaveBeenLastCalledWith({
+        channel_id: "C1",
+        status: "closed",
+      });
+    });
+
+    it("keeps a channel entry and a thread entry in the same channel independent", async () => {
+      const channelHold = holdChannelStatus(client, "C1");
+      const threadHold = holdWorkingStatus(client, "C1", "100.1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(channelCalls("processing")).toHaveLength(1);
+      expect(statusCalls(client, "processing", "100.1")).toHaveLength(1);
+
+      setChannelReleaseStatus(client, "C1", "suspended");
+      channelHold.release();
+      await vi.advanceTimersByTimeAsync(ACTIVE_GRACE_MS);
+      expect(channelCalls("suspended")).toHaveLength(1);
+      expect(statusCalls(client, "active", "100.1")).toHaveLength(0);
+
+      threadHold.release();
+      await vi.advanceTimersByTimeAsync(ACTIVE_GRACE_MS);
+      expect(statusCalls(client, "active", "100.1")).toHaveLength(1);
+      expect(statusCalls(client, "suspended", "100.1")).toHaveLength(0);
+
+      closeChannelStatus(client, "C1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(statusCalls(client, "closed", "100.1")).toHaveLength(0);
+      expect(channelCalls("closed")).toHaveLength(1);
+    });
   });
 
   const triggers: TriggerType[] = [

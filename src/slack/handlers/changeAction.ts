@@ -29,6 +29,8 @@ import type { UserRole } from "../../roles.js";
 import { getUserInfo } from "../userCache.js";
 import { trackShutdownWork } from "../../shutdown.js";
 import { notifyChangeOutcome } from "../../changeOutcomeListeners.js";
+import { getConfig, type Config } from "../../config.js";
+import { startInCodeChannel } from "../../codeChannels/start.js";
 
 export interface ChangeActionDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -65,6 +67,8 @@ export interface ChangeActionDeps {
   ) => Promise<void>;
   provisionSpinoffSiblings: typeof provisionSpinoffSiblings;
   notifyChangeOutcome: typeof notifyChangeOutcome;
+  getConfig: () => Pick<Config, "codeChannels">;
+  startInCodeChannel: typeof startInCodeChannel;
 }
 
 export const defaultChangeActionDeps: ChangeActionDeps = {
@@ -81,6 +85,8 @@ export const defaultChangeActionDeps: ChangeActionDeps = {
   finalizeStreamedWorkflow,
   provisionSpinoffSiblings,
   notifyChangeOutcome,
+  getConfig,
+  startInCodeChannel,
 };
 
 /** Slack delivery context shared by change workflow triggers. */
@@ -92,6 +98,8 @@ export interface SlackDeliveryContext {
   streamChannel?: string;
   streamThreadTs?: string;
   triggerType?: TriggerType;
+  /** Ts of the message that triggered the change (the clicked proposal); defaults to `threadTs`. */
+  originMessageTs?: string;
   /**
    * When true, suppress all Slack output for the change run: the live progress streamer, queue
    * acks, the finalize message, the recovery offer, and the worker `report_status` posts. The
@@ -151,11 +159,32 @@ async function runChangeWorkflow(
     await deps.setAttentionLevel(session.sessionId, "medium");
   }
 
-  // Create streamer for live progress (target DM thread if provided). A silent run posts nothing,
-  // so use a no-op streamer and skip the queue-ack / finalize / recovery posts below.
+  const userInfo = await getUserInfo(client, userId);
+  const userDisplayName = userInfo?.displayName || userInfo?.username;
+
+  // With code channels on, an implement change runs in its own channel instead of this thread.
   const silent = slack.silent ?? false;
   const streamChannel = slack.streamChannel ?? channelId;
   const streamThreadTs = slack.streamThreadTs ?? threadTs;
+
+  if (deps.getConfig().codeChannels?.enabled && intent.kind !== "test") {
+    try {
+      if (await deps.startInCodeChannel(intent, slack, userDisplayName)) return;
+    } catch (error) {
+      logger.error("Change workflow failed:", error);
+      if (!silent) {
+        await client.chat.postMessage({
+          channel: streamChannel,
+          thread_ts: streamThreadTs,
+          text: t("errors.change_failed_unexpectedly", { error: deps.errorMessage(error) }),
+        });
+      }
+      return;
+    }
+  }
+
+  // Create streamer for live progress (target DM thread if provided). A silent run posts nothing,
+  // so use a no-op streamer and skip the queue-ack / finalize / recovery posts below.
   const streamer = silent
     ? createNoopChangeStreamer()
     : deps.createStreamer({
@@ -172,9 +201,6 @@ async function runChangeWorkflow(
   await streamer.start();
 
   try {
-    const userInfo = await getUserInfo(client, userId);
-    const userDisplayName = userInfo?.displayName || userInfo?.username;
-
     // Build change request and plan
     const request: ChangeRequest = {
       userId,
@@ -334,6 +360,7 @@ export function registerChangeActionHandler(
         userId,
         client,
         triggerType: sessionInfo.triggerType,
+        ...(body.message?.ts && { originMessageTs: body.message.ts }),
       },
       deps,
     );

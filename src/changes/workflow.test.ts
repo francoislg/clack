@@ -157,6 +157,7 @@ const mockApplySlicePatch = vi.fn<(worktreePath: string, patchPath: string) => P
 );
 const mockGetUserRecord = vi.fn<(userId: string) => Promise<UserRecord | null>>(async () => null);
 const mockNotifyChangeOutcome = vi.fn<WorkflowDeps["notifyChangeOutcome"]>();
+const mockFindOpenCodeChannel = vi.fn<WorkflowDeps["findOpenCodeChannel"]>();
 const mockFindActiveChangeByBranch = vi.fn<WorkflowDeps["findActiveChangeByBranch"]>(
   () => undefined,
 );
@@ -234,6 +235,7 @@ function makeDeps(): WorkflowDeps {
     onTesterRunEnd: vi.fn<WorkflowDeps["onTesterRunEnd"]>(),
     stopTesterServices: vi.fn(async () => {}),
     notifyChangeOutcome: mockNotifyChangeOutcome,
+    findOpenCodeChannel: mockFindOpenCodeChannel,
     getOwnerUserId: vi.fn(async () => null),
     sendOwnerDm: vi.fn(async () => true),
   };
@@ -356,6 +358,7 @@ function resetMocks(): void {
   mockReassignWorkerClaim.mockClear();
   mockDetachStaleClaimedWorker.mockClear();
   mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
+  mockFindOpenCodeChannel.mockReset().mockImplementation(async () => null);
 
   // Reset default implementations
   mockFindActiveChangeByBranch.mockImplementation(() => undefined);
@@ -774,6 +777,86 @@ describe("startChangeWorkflow", () => {
         },
       ],
     ]);
+  });
+
+  describe("code channel on the outcome", () => {
+    const codeChannelsConfig = { ...testConfig, codeChannels: { enabled: true } } as AppConfig;
+    const openChannel = {
+      repo: "my-repo",
+      branch: "feat/test-branch",
+      channelId: "CCODE1",
+      frontSessionId: "front-1",
+      kickoffTs: "1700000000.000002",
+      createdAt: "2026-01-15T10:00:00Z",
+    };
+
+    beforeEach(() => {
+      mockGetSession.mockImplementation(async () =>
+        makeSessionContext({
+          activeChange: makeActiveChangeState({ prUrl: "https://github.com/org/my-repo/pull/99" }),
+        }),
+      );
+    });
+
+    async function runAsIdler(): Promise<void> {
+      await startChangeWorkflow(
+        makeRequest({ userId: "plugin:idler" }),
+        makePlan(),
+        "session-123",
+        undefined,
+        makeDeps(),
+      );
+    }
+
+    it("carries the open code channel of the change's branch", async () => {
+      mockGetConfig.mockImplementation(() => codeChannelsConfig);
+      mockFindOpenCodeChannel.mockResolvedValue(openChannel);
+
+      await runAsIdler();
+
+      expect(mockFindOpenCodeChannel).toHaveBeenCalledWith("my-repo", "feat/test-branch");
+      expect(mockNotifyChangeOutcome).toHaveBeenCalledWith(
+        "plugin:idler",
+        expect.objectContaining({ status: "succeeded", codeChannelId: "CCODE1" }),
+      );
+    });
+
+    it("omits the channel when the branch has no open code channel", async () => {
+      mockGetConfig.mockImplementation(() => codeChannelsConfig);
+      mockFindOpenCodeChannel.mockResolvedValue(null);
+
+      await runAsIdler();
+
+      expect(mockNotifyChangeOutcome.mock.calls[0]?.[1]).not.toHaveProperty("codeChannelId");
+    });
+
+    it("skips the lookup when code channels are off", async () => {
+      mockFindOpenCodeChannel.mockResolvedValue(openChannel);
+
+      await runAsIdler();
+
+      expect(mockFindOpenCodeChannel).not.toHaveBeenCalled();
+      expect(mockNotifyChangeOutcome.mock.calls[0]?.[1]).not.toHaveProperty("codeChannelId");
+    });
+
+    it("still notifies when the lookup fails", async () => {
+      mockGetConfig.mockImplementation(() => codeChannelsConfig);
+      mockFindOpenCodeChannel.mockRejectedValue(new Error("registry unreadable"));
+
+      await runAsIdler();
+
+      expect(mockNotifyChangeOutcome.mock.calls).toEqual([
+        [
+          "plugin:idler",
+          {
+            repo: "my-repo",
+            branch: "feat/test-branch",
+            status: "succeeded",
+            prUrl: "https://github.com/org/my-repo/pull/99",
+          },
+        ],
+      ]);
+    });
   });
 
   it("notifies a failed outcome with the workflow error", async () => {

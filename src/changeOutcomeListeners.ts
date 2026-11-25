@@ -9,6 +9,8 @@ export interface PluginChangeOutcome {
   status: "succeeded" | "failed" | "refused" | "errored";
   prUrl?: string;
   error?: string;
+  /** The change's open code channel, when code channels are enabled and one exists. */
+  codeChannelId?: string;
 }
 
 export type ChangeOutcomeListener = (outcome: PluginChangeOutcome) => void | Promise<void>;

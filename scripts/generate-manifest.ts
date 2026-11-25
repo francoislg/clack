@@ -113,6 +113,7 @@ function buildManifest(config: ManifestConfig, features: ManifestFeatures): Mani
             suggested_prompts: AGENT_SUGGESTED_PROMPTS,
           },
         }),
+      ...(features.codeChannels && { code_channels: { enabled: true } }),
     },
     oauth_config: {
       scopes: {
@@ -165,6 +166,7 @@ function main(): void {
   console.log(`    - Investigations: ${features.investigations}`);
   console.log(`    - Canvases: ${features.canvases}`);
   console.log(`    - Lists: ${features.lists}`);
+  console.log(`    - Code channels: ${features.codeChannels}`);
   console.log(`  Scopes: ${manifest.oauth_config?.scopes?.bot?.join(", ")}`);
   console.log(`  Events: ${manifest.settings?.event_subscriptions?.bot_events?.join(", ")}`);
 

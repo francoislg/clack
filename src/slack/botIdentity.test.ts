@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { _resetForTesting, getBotIdentity, getBotUserId } from "./botIdentity.js";
+import { _resetForTesting, getBotIdentity, getBotUserId, stripBotMention } from "./botIdentity.js";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
 describe("getBotIdentity", () => {
@@ -47,5 +47,15 @@ describe("getBotIdentity", () => {
     expect(second).toBe(first);
     expect(userId).toBe("U_BOT");
     expect(client.auth.test).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stripBotMention", () => {
+  it("removes every mention of the bot and the whitespace after it, then trims", () => {
+    expect(stripBotMention("  <@U_BOT> hello <@U_BOT>  there ", "U_BOT")).toBe("hello there");
+  });
+
+  it("keeps mentions of other users", () => {
+    expect(stripBotMention("<@U_BOT> ping <@U_OTHER>", "U_BOT")).toBe("ping <@U_OTHER>");
   });
 });

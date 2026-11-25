@@ -1117,6 +1117,30 @@ export const connectionsZod = z
   )
   .optional();
 
+export const CODE_CHANNEL_PRIVACY = ["origin", "private"] as const;
+export type CodeChannelPrivacy = (typeof CODE_CHANNEL_PRIVACY)[number];
+
+/**
+ * Slack code channels. `enabled` on: the manifest declares the `code_channels` feature, requests
+ * `code_channels:manage` and `canvases:write`, and subscribes to the code-channel events. `privacy` decides a new
+ * channel's privacy: `"origin"` follows the origin conversation, `"private"` always private.
+ */
+export const codeChannelsZod = z
+  .object(
+    {
+      enabled: z.boolean({ error: "Config 'codeChannels.enabled' must be a boolean" }).optional(),
+      privacy: z
+        .enum(CODE_CHANNEL_PRIVACY, {
+          error: `Config 'codeChannels.privacy' must be one of: ${CODE_CHANNEL_PRIVACY.join(", ")}`,
+        })
+        .optional(),
+    },
+    { error: "Config 'codeChannels' must be an object" },
+  )
+  .optional();
+
+export type CodeChannelsConfig = NonNullable<z.infer<typeof codeChannelsZod>>;
+
 // ---------------------------------------------------------------------------
 // Manifest config schema
 // ---------------------------------------------------------------------------
@@ -1202,6 +1226,7 @@ export const manifestConfigZod = z.object(
     investigations: investigationsZod.optional(),
     canvases: canvasesZod.optional(),
     lists: listsZod.optional(),
+    codeChannels: codeChannelsZod,
   },
   { error: "Config must be an object" },
 );

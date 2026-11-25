@@ -87,6 +87,11 @@ function getActionId(action: Action): string {
   return `clack_${action.type}`;
 }
 
+/** Button value for a staged-intent ref; `decodeActionValue` reads it back. */
+export function encodeIntentRefValue(sessionId: string, ref: string): string {
+  return JSON.stringify({ s: sessionId, r: ref });
+}
+
 /** Encode button value with session ID and action-specific data */
 function encodeActionValue(sessionId: string, action: Action): string {
   switch (action.type) {
@@ -110,7 +115,7 @@ function encodeActionValue(sessionId: string, action: Action): string {
     case "skill_restore":
     case "skill_delete":
     case "list_items_delete":
-      return JSON.stringify({ s: sessionId, r: action.ref });
+      return encodeIntentRefValue(sessionId, action.ref);
   }
 }
 

@@ -25,9 +25,16 @@ Action tools:
 - `propose_change`, `request_update` — dev+ with Changes Workflow enabled
 - `propose_config_update` — admin+ only
 
+Code-channel tools (inline, loaded only in a code channel's front turns while `codeChannels.enabled` is on and a Slack client is present; absent from every other turn):
+
+- `code_channel_progress` — every role. Reads the channel's change: the worker's state (running, waiting, idle or failed, plus its status), the PR, the last 3 `report_status` milestones and recent step labels (`src/codeChannels/sink.ts`), and `git diff --stat` against the repository's base branch
+- `forward_to_worker` — dev+. Passes a request to the channel's worker through `forwardToCodeChannelWorker` (`src/codeChannels/run.ts`): a live run gets it as an update, an idle worker starts an `update` follow-up
+- `confirm_pr_action` — dev+. Stages a `merge` or `close` intent and posts its confirm button (`clack_merge_0` / `clack_close_0`) in the turn's reply thread; the action runs only on the click
+
 Worker tools (in worktree context):
 
 - `git_fetch`, `git_push`, `ensure_pr`, `merge_pr`, `close_pr`, `resolve_review_thread`, `report_status`
+- `update_plan` — only in a code channel's worker runs while `codeChannels.enabled` is on. Replaces the plan canvas content and rebuilds the plan-steps view
 - `git_fetch` and `git_push` authenticate through the GitHub App per command; the worktree's `origin` holds no token, so raw `git fetch` in the shell works only on public repositories
 
 **Loading buckets.** Every query tool, core or plugin, belongs to exactly one bucket, set by how it is registered; role, config and connection gates apply inside every bucket:

@@ -1,7 +1,7 @@
 import { join, resolve } from "path";
 import { config as dotenvConfig } from "dotenv";
 
-import { loadConfig, getConfig, getCronCatchUpDelayMinutes } from "./config.js";
+import { loadConfig, getConfig, getCronCatchUpDelayMinutes, type Config } from "./config.js";
 import { loadGitHubCredentials, clearGitHubTokenCache, gitHubCredentialsExist } from "./github.js";
 import { logger } from "./logger.js";
 import {
@@ -40,7 +40,7 @@ import { clearCronJobsCache } from "./cronJobs.js";
 import { clearUserSkillBodyCache } from "./userSkillsBodyCache.js";
 import { loadAndInstallPlugins, isPathEntry } from "./plugins-core/registry.js";
 import { localPluginEntryFile } from "./plugins-core/localPluginModule.js";
-import { startThreadConversation } from "./slack/handlers/core.js";
+import { processMessage, startThreadConversation } from "./slack/handlers/core.js";
 import { getLoadedPlugins } from "./plugins-core/state.js";
 import { checkServedToolServers } from "./tools/servedToolsCheck.js";
 import { checkConnectionToolMappings } from "./streaming/toolMappingCoverage.js";
@@ -57,6 +57,24 @@ import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 import { warmPool } from "./claude/warmPool.js";
 import { startSoftRestartBaselineBuilds } from "./tester/baseline/runtime.js";
+import { initCodeChannelIndex } from "./codeChannels/registry.js";
+import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
+import { forwardToCodeChannelWorker, runCodeChannelStart } from "./codeChannels/run.js";
+import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
+import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
+
+/** Registers the code-channel ports with the real functions, once per process. */
+export function installCodeChannelPorts(): void {
+  if (hasCodeChannelPorts()) return;
+  setCodeChannelPorts({
+    startChangeWorkflow,
+    handleFollowUp,
+    provisionSpinoffSiblings,
+    processMessage,
+    forwardToCodeChannelWorker,
+    runCodeChannelStart,
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Dependency Injection
@@ -119,6 +137,8 @@ export interface LifecycleDeps {
   checkUserSkillSizes: typeof checkUserSkillSizes;
   flushOwnerNotices: () => Promise<void>;
   startSoftRestartBaselineBuilds: () => Promise<void>;
+  initCodeChannelIndex: typeof initCodeChannelIndex;
+  installCodeChannelPorts: typeof installCodeChannelPorts;
 }
 
 export const defaultLifecycleDeps: LifecycleDeps = {
@@ -178,7 +198,27 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   checkUserSkillSizes,
   flushOwnerNotices: () => flushOwnerNotices(),
   startSoftRestartBaselineBuilds: () => startSoftRestartBaselineBuilds(),
+  initCodeChannelIndex,
+  installCodeChannelPorts,
 };
+
+/**
+ * When code channels are enabled, registers the code-channel ports and loads the open-channel
+ * index so messages in code channels route to their front session. An index failure is logged
+ * and does not throw.
+ */
+export async function initCodeChannelsIfEnabled(
+  config: Pick<Config, "codeChannels">,
+  deps: LifecycleDeps = defaultLifecycleDeps,
+): Promise<void> {
+  if (!config.codeChannels?.enabled) return;
+  deps.installCodeChannelPorts();
+  try {
+    await deps.initCodeChannelIndex();
+  } catch (error) {
+    deps.logger.warn("Failed to initialize the code channel index:", error);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // State — stop handles for the current generation of schedulers/watchers
@@ -370,6 +410,10 @@ export async function restartAll(
 
     // Step 4: Reset all caches
     resetAllCaches(deps);
+
+    // Step 4.1: Rebuild the open code channel index from the registry, so messages in code
+    // channels keep routing to their front session after the restart.
+    await initCodeChannelsIfEnabled(config, deps);
 
     // Step 4.5: Re-install pinned MCP servers — populates the spawn-config
     // cache that resetAllCaches just cleared. Without this, pinned entries

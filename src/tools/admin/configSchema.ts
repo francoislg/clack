@@ -6,6 +6,7 @@ import type {
 } from "../../config.js";
 import type { SchemaFor } from "./configSchemaTypes.js";
 import {
+  CODE_CHANNEL_PRIVACY,
   DEFAULT_SLACK_FILE_WRITE_ROLE,
   MANAGED_FILES_DEFAULT_RETENTION,
   SLACK_ACCESS_MODES,
@@ -860,6 +861,30 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
           description: "Lowest role allowed to create and edit canvases.",
           default: DEFAULT_SLACK_FILE_WRITE_ROLE,
           required: false,
+        },
+      },
+    },
+    codeChannels: {
+      type: "object",
+      description:
+        "Slack code channels. enabled: true runs each accepted change in its own code channel, " +
+        "declares the manifest's code_channels feature, requests the code_channels:manage bot " +
+        "scope and subscribes to the message.session and code_channel_action events. Changing it " +
+        "requires re-uploading the manifest, and reinstalling the app when the scope is not yet granted.",
+      required: false,
+      fields: {
+        enabled: {
+          type: "boolean",
+          description: "Run accepted changes in code channels.",
+          default: false,
+        },
+        privacy: {
+          type: "enum",
+          description:
+            'Privacy of a new code channel: "origin" follows the conversation it was created ' +
+            'from, "private" makes every code channel private.',
+          enum: [...CODE_CHANNEL_PRIVACY],
+          default: "origin",
         },
       },
     },

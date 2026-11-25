@@ -206,7 +206,39 @@ describe("generateManifest — investigations", () => {
   });
 });
 
+describe("generateManifest — code channels", () => {
+  it("declares the code_channels feature and code_channels:manage when enabled", () => {
+    const manifest = generateManifest({ codeChannels: { enabled: true } });
+    const codeChannels = Object.entries(manifest.features ?? {}).find(
+      ([key]) => key === "code_channels",
+    )?.[1];
+    assert.deepEqual(codeChannels, { enabled: true });
+    assert.ok(getScopes(manifest).includes("code_channels:manage"));
+    assert.ok(getScopes(manifest).includes("canvases:write"));
+    assert.ok(getEvents(manifest).includes("message.session"));
+    assert.ok(getEvents(manifest).includes("code_channel_action"));
+  });
+
+  it("omits the feature, scope and events when disabled or absent", () => {
+    for (const config of [{}, { codeChannels: { enabled: false } }]) {
+      const manifest = generateManifest(config);
+      assert.equal(manifest.features && "code_channels" in manifest.features, false);
+      assert.equal(getScopes(manifest).includes("code_channels:manage"), false);
+      assert.equal(getScopes(manifest).includes("canvases:write"), false);
+      assert.equal(getEvents(manifest).includes("message.session"), false);
+      assert.equal(getEvents(manifest).includes("code_channel_action"), false);
+    }
+  });
+});
+
 describe("generateManifest — config validation", () => {
+  it("rejects a wrong-typed codeChannels.enabled, naming the key", () => {
+    assert.throws(
+      () => generateManifest({ codeChannels: { enabled: "yes" } }),
+      /codeChannels\.enabled/,
+    );
+  });
+
   it("rejects a wrong-typed investigations.enabled, naming the key", () => {
     assert.throws(
       () => generateManifest({ investigations: { enabled: "true" } }),

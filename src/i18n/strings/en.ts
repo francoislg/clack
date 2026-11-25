@@ -730,6 +730,59 @@ export const en = {
   "changes.recovery.start_over_button": "🔄 Start over (discards work)",
   "changes.recovery.discard_button": "🗑️ Discard",
 
+  // ─── Code channels ─────────────────────────────────────────────────
+  "codeChannels.kickoff":
+    "*Working on `{branch}`* in `{repo}`, requested by <@{user}>.\n{description}\n<{originLink}|Original conversation>\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+  "codeChannels.kickoff_no_link":
+    "*Working on `{branch}`* in `{repo}`, requested by <@{user}>.\n{description}\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+  "codeChannels.forwarded_request": "<@{user}> asked for: {request}",
+  "codeChannels.run_succeeded": "✅ Done. {summary}",
+  "codeChannels.run_succeeded_pr": "✅ Done. {summary}\nPR: {prUrl}",
+  "codeChannels.run_failed": "❌ The run failed: {error}",
+  "codeChannels.run_cancelled": "⏹️ The run was stopped.",
+  "codeChannels.diff_truncated":
+    "The diff is too large to show in full; it stops after {files} files.",
+  "codeChannels.diff_too_large":
+    "The diff is too large to show: its first file alone is over Slack's size limit.",
+  "codeChannels.archived_merged": "🎉 The PR was merged. This channel is now archived.",
+  "codeChannels.archived_closed":
+    "The PR was closed without merging. This channel is now archived.",
+  "codeChannels.archived_discarded": "The change was discarded. This channel is now archived.",
+  "codeChannels.origin_merged": "✅ `{branch}` was merged. The work happened in <#{channel}>.",
+  "codeChannels.origin_closed":
+    "`{branch}` was closed without merging. The work happened in <#{channel}>.",
+  "codeChannels.origin_discarded": "`{branch}` was discarded. The work happened in <#{channel}>.",
+  "codeChannels.no_repo_access":
+    "You don't have access to this repository, so I can't help with this change.",
+  "codeChannels.dev_only": "Only developers can do this.",
+  "codeChannels.confirm_merge_prompt": "Merge the PR for `{branch}`?",
+  "codeChannels.confirm_close_prompt": "Close the PR for `{branch}` without merging?",
+  "codeChannels.confirm_merge_button": "Merge",
+  "codeChannels.confirm_close_button": "Close PR",
+  "codeChannels.action_unknown": "I don't know that action.",
+  "codeChannels.bar_repo": "Repository",
+  "codeChannels.bar_branch": "Branch",
+  "codeChannels.bar_pr": "Pull request",
+  "codeChannels.bar_rebase": "Rebase",
+  "codeChannels.bar_reviews": "Read reviews",
+  "codeChannels.plan_steps_view": "Plan steps",
+  "codeChannels.step_next": "Do next",
+  "codeChannels.step_skip": "Skip",
+  "codeChannels.cmd_progress_desc": "Show the worker's state, its last milestones and the PR",
+  "codeChannels.cmd_rebase_desc": "Rebase the branch on the latest base branch",
+  "codeChannels.cmd_reviews_desc": "Address the review comments on the PR",
+  "codeChannels.cmd_merge_desc": "Merge the PR (asks for confirmation)",
+  "codeChannels.cmd_close_desc": "Close the PR without merging (asks for confirmation)",
+  "codeChannels.progress_worker_running": "The worker is running.",
+  "codeChannels.progress_worker_waiting": "The worker is waiting for capacity.",
+  "codeChannels.progress_worker_failed": "The worker's last run failed.",
+  "codeChannels.progress_worker_idle": "The worker is idle.",
+  "codeChannels.progress_worker_none": "No worker is tracked for this channel.",
+  "codeChannels.progress_milestones": "Last milestones:",
+  "codeChannels.progress_no_milestones": "No milestones yet.",
+  "codeChannels.progress_pr": "PR: {prUrl}",
+  "codeChannels.progress_no_pr": "No PR yet.",
+
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":
     ":warning: *Migration failed: {name}* (v{version})\n\n{error}\n\nCheck the logs for details and restart Clack after resolving the issue.",

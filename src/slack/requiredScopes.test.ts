@@ -19,6 +19,7 @@ const NO_FEATURES: ManifestFeatures = {
   investigations: false,
   canvases: "off",
   lists: "off",
+  codeChannels: false,
 };
 
 const DM_CORE_SCOPES = ["im:history", "im:read", "mpim:history", "mpim:read"];
@@ -38,6 +39,7 @@ describe("manifestFeatures", () => {
         investigations: { enabled: true },
         canvases: { mode: "write" },
         lists: { mode: "write" },
+        codeChannels: { enabled: true },
       }),
     ).toEqual({
       directMessages: true,
@@ -48,6 +50,7 @@ describe("manifestFeatures", () => {
       investigations: true,
       canvases: "write",
       lists: "write",
+      codeChannels: true,
     });
   });
 
@@ -145,6 +148,23 @@ describe("requiredBotScopes", () => {
     }
   });
 
+  it("adds code_channels:manage only when code channels are enabled", () => {
+    expect(requiredBotScopes(NO_FEATURES)).not.toContain("code_channels:manage");
+    expect(requiredBotScopes({ ...NO_FEATURES, codeChannels: true })).toContain(
+      "code_channels:manage",
+    );
+  });
+
+  it("adds canvases:write only when code channels are enabled", () => {
+    expect(requiredBotScopes(NO_FEATURES)).not.toContain("canvases:write");
+    expect(requiredBotScopes({ ...NO_FEATURES, codeChannels: true })).toContain("canvases:write");
+  });
+
+  it("requests canvases:write once when code channels and canvas writes are both enabled", () => {
+    const scopes = requiredBotScopes({ ...NO_FEATURES, codeChannels: true, canvases: "write" });
+    expect(scopes.filter((scope) => scope === "canvases:write")).toHaveLength(1);
+  });
+
   it("adds no scope for autoRespond", () => {
     expect(requiredBotScopes({ ...NO_FEATURES, autoRespond: true })).toEqual(
       requiredBotScopes(NO_FEATURES),
@@ -161,6 +181,7 @@ describe("requiredBotScopes", () => {
       investigations: true,
       canvases: "write",
       lists: "write",
+      codeChannels: true,
     });
     expect(new Set(scopes).size).toBe(scopes.length);
     expect(scopes).toEqual([...scopes].sort((a, b) => a.localeCompare(b)));
@@ -219,6 +240,20 @@ describe("requiredBotEvents", () => {
     expect(requiredBotEvents({ ...NO_FEATURES, lists: "write" })).toEqual(
       requiredBotEvents(NO_FEATURES),
     );
+  });
+
+  it("adds message.session and code_channel_action only when code channels are enabled", () => {
+    expect(requiredBotEvents(NO_FEATURES)).not.toContain("message.session");
+    expect(requiredBotEvents(NO_FEATURES)).not.toContain("code_channel_action");
+    const events = requiredBotEvents({ ...NO_FEATURES, codeChannels: true });
+    expect(events).toContain("message.session");
+    expect(events).toContain("code_channel_action");
+  });
+
+  it("never requests an invite scope for code channels", () => {
+    const scopes = requiredBotScopes({ ...NO_FEATURES, codeChannels: true });
+    expect(scopes).not.toContain("channels:write.invites");
+    expect(scopes).not.toContain("groups:write.invites");
   });
 
   it.each(["autoRespond", "investigations"] as const)(

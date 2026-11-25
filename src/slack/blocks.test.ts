@@ -2,6 +2,7 @@ import { describe, it, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import {
   decodeActionValue,
+  encodeIntentRefValue,
   getStructuredResponseBlocks,
   getResponseActionBlocks,
   getStructuredAcceptedBlocks,
@@ -31,6 +32,12 @@ describe("decodeActionValue", () => {
     const result = decodeActionValue(JSON.stringify({ s: "session-123", r: "ref-abc" }));
     assert.equal(result.sessionId, "session-123");
     assert.equal(result.ref, "ref-abc");
+  });
+
+  it("round-trips an intent ref value from encodeIntentRefValue", () => {
+    const result = decodeActionValue(encodeIntentRefValue("sess-1", "ref-2"));
+    assert.equal(result.sessionId, "sess-1");
+    assert.equal(result.ref, "ref-2");
   });
 
   it("decodes choice value and workMode", () => {

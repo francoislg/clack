@@ -9,6 +9,7 @@ import { registerSecret } from "./secretRedaction.js";
 import { zodErrorToResult } from "./plugins-sdk/zodResult.js";
 import { z } from "zod";
 import type {
+  CodeChannelsConfig,
   SlackAccessMode,
   SlackFileFeatureConfig,
   TASK_CARD_TRANSPORTS,
@@ -531,6 +532,11 @@ export interface Config {
    */
   investigations?: InvestigationsConfig;
   /**
+   * Slack code channels. `enabled: true` declares the manifest's `code_channels` feature and
+   * requests `code_channels:manage` and `canvases:write`; enabling requires re-uploading the manifest AND reinstalling.
+   */
+  codeChannels?: CodeChannelsConfig;
+  /**
    * User connections. `relay` routes the OAuth redirect of the listed providers through an
    * external relay; it requires `CLACK_OAUTH_RELAY_SECRET` in the secure `auth/.env`.
    */
@@ -772,6 +778,11 @@ export function getStateDir(): string {
 /** Ledger of managed transient files. */
 export function getFileLedgerPath(): string {
   return resolve(getStateDir(), "file-ledger.json");
+}
+
+/** Registry of Slack code channels, one entry per change branch. */
+export function getCodeChannelsPath(): string {
+  return resolve(getStateDir(), "code-channels.json");
 }
 
 export function getBackupsDir(): string {

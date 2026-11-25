@@ -14,6 +14,8 @@ import { getPool, lazyDefaultPool } from "../workers/index.js";
 import { ReusablePool } from "../workers/reusablePool.js";
 import { poolWorkerForChange } from "./poolWorker.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
+import { getSlackClient } from "../slack/slackClient.js";
+import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
 
 /**
  * Structural surface of `ReusablePool` used by the monitor tick (idle sweep +
@@ -47,6 +49,7 @@ export interface MonitorDeps {
   updateActiveChangeStatus: typeof updateActiveChangeStatus;
   clearActiveChange: typeof clearActiveChange;
   detachActiveChangeWorktree: typeof detachActiveChangeWorktree;
+  getSlackClient: typeof getSlackClient;
 }
 
 function defaultGetReusablePool(): IdleSweepPool | null {
@@ -66,6 +69,7 @@ export const defaultMonitorDeps: MonitorDeps = {
   updateActiveChangeStatus,
   clearActiveChange,
   detachActiveChangeWorktree,
+  getSlackClient,
 };
 
 let deps: MonitorDeps = defaultMonitorDeps;
@@ -153,7 +157,25 @@ async function cleanupSession(
   const cleanupFolder = action === "merged";
   deps.clearActiveChange(sessionId, cleanupFolder);
 
+  await archiveCodeChannel(sessionId, activeChange, action);
+
   logger.info(`Session ${sessionId} cleaned up (action: ${action})`);
+}
+
+/** Archives the change's code channel when code channels are enabled. Never throws. */
+async function archiveCodeChannel(
+  sessionId: string,
+  activeChange: ActiveChangeState,
+  action: "merged" | "closed",
+): Promise<void> {
+  if (!deps.getConfig().codeChannels?.enabled) return;
+  const client = deps.getSlackClient();
+  if (!client) return;
+  try {
+    await archiveCodeChannelForBranch(client, activeChange.repo, activeChange.branch, action);
+  } catch (error) {
+    logger.warn(`Failed to archive code channel for session ${sessionId}: ${errorMessage(error)}`);
+  }
 }
 
 /**

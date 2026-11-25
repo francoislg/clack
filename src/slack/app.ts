@@ -34,6 +34,10 @@ import { registerAgentSessionStoppedHandler } from "./handlers/agentSessionStopp
 import { registerInvestigateReactionHandler } from "./handlers/investigateReaction.js";
 import { registerInvestigationFollowHandler } from "./handlers/investigationFollow.js";
 import { registerInvestigationsHomeActions } from "./handlers/investigationsHomeActions.js";
+import { registerCodeChannelRoute } from "../codeChannels/frontRoute.js";
+import { registerCodeChannelActionListener } from "../codeChannels/actionListener.js";
+import { registerCodeChannelStepsListener } from "../codeChannels/stepsListener.js";
+import { registerCodeChannelCommandListener } from "../codeChannels/commands.js";
 import { registerConnectionHandlers } from "./handlers/connections.js";
 import { registerConnectionPermissionHandlers } from "./handlers/connectionPermissions.js";
 import { registerStateQuarantineNotifier } from "../state/stateQuarantineNotifier.js";
@@ -66,6 +70,10 @@ export interface AppDeps {
   registerAutoRespondHandler: typeof registerAutoRespondHandler;
   registerStopReactionHandler: typeof registerStopReactionHandler;
   registerAgentSessionStoppedHandler: typeof registerAgentSessionStoppedHandler;
+  registerCodeChannelRoute: typeof registerCodeChannelRoute;
+  registerCodeChannelActionListener: typeof registerCodeChannelActionListener;
+  registerCodeChannelStepsListener: typeof registerCodeChannelStepsListener;
+  registerCodeChannelCommandListener: typeof registerCodeChannelCommandListener;
   registerStateQuarantineNotifier: typeof registerStateQuarantineNotifier;
   registerCronQuarantineStore: typeof registerCronQuarantineStore;
 }
@@ -97,6 +105,10 @@ export const defaultAppDeps: AppDeps = {
   registerAutoRespondHandler,
   registerStopReactionHandler,
   registerAgentSessionStoppedHandler,
+  registerCodeChannelRoute,
+  registerCodeChannelActionListener,
+  registerCodeChannelStepsListener,
+  registerCodeChannelCommandListener,
   registerStateQuarantineNotifier,
   registerCronQuarantineStore,
 };
@@ -169,6 +181,16 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerMentionHandler(app);
   deps.registerMessageChangedHandler(app);
   deps.registerAutoRespondHandler(app);
+
+  // Code channels: a `message` listener that routes each open code channel to its front session,
+  // the `code_channel_action` listener for the channel's context-bar actions, the plan-steps
+  // buttons and the channel's slash commands.
+  if (config.codeChannels?.enabled) {
+    deps.registerCodeChannelRoute(app);
+    deps.registerCodeChannelActionListener(app);
+    deps.registerCodeChannelStepsListener(app);
+    deps.registerCodeChannelCommandListener(app);
+  }
 
   // Split investigations: reaction entry point, followed-thread event tee (a second
   // `message` listener alongside auto-respond), and Home Tab actions. Registered only when

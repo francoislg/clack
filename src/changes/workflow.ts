@@ -105,6 +105,7 @@ import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGua
 import { fetchPRReviewContext } from "./pr.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
 import { notifyChangeOutcome, type PluginChangeOutcome } from "../changeOutcomeListeners.js";
+import { findOpenCodeChannel } from "../codeChannels/registry.js";
 import type { StreamEvent } from "../streaming/types.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -200,6 +201,7 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   onTesterRunEnd: (repoName: string, baseline: TesterBaseline) => void;
   stopTesterServices: typeof stopServices;
   notifyChangeOutcome: typeof notifyChangeOutcome;
+  findOpenCodeChannel: typeof findOpenCodeChannel;
 }
 
 export const defaultWorkflowDeps: WorkflowDeps = {
@@ -245,6 +247,7 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   onTesterRunEnd: (repoName, baseline) => onTesterRunEnd(repoName, baseline),
   stopTesterServices: stopServices,
   notifyChangeOutcome,
+  findOpenCodeChannel,
   getOwnerUserId,
   sendOwnerDm,
 };
@@ -412,6 +415,33 @@ function changeOutcomeOf(plan: ChangePlan, result: ChangeResult): PluginChangeOu
 }
 
 /**
+ * The open code channel of the change's branch, when code channels are on. A failed lookup
+ * leaves it out, so it never blocks the outcome notification.
+ */
+async function codeChannelIdOf(
+  deps: Pick<WorkflowDeps, "getConfig" | "findOpenCodeChannel">,
+  plan: ChangePlan,
+): Promise<string | undefined> {
+  try {
+    if (!deps.getConfig().codeChannels?.enabled) return undefined;
+    return (await deps.findOpenCodeChannel(plan.targetRepo, plan.branchName))?.channelId;
+  } catch (error) {
+    logger.warn(`Code channel lookup for ${plan.branchName} failed:`, error);
+    return undefined;
+  }
+}
+
+async function notifyOutcomeWithChannel(
+  deps: WorkflowDeps,
+  userId: string,
+  plan: ChangePlan,
+  outcome: PluginChangeOutcome,
+): Promise<void> {
+  const codeChannelId = await codeChannelIdOf(deps, plan);
+  await deps.notifyChangeOutcome(userId, { ...outcome, ...(codeChannelId && { codeChannelId }) });
+}
+
+/**
  * Start a new change request workflow.
  * Attaches an activeChange to the existing unified thread session. However it ends (a result
  * or a throw), the outcome reaches the change-outcome listeners of the plugin that requested it.
@@ -433,7 +463,7 @@ export async function startChangeWorkflow(
   try {
     result = await runChangeWorkflowStart(request, plan, sessionId, onEvent, deps, onAck, options);
   } catch (error) {
-    await deps.notifyChangeOutcome(request.userId, {
+    await notifyOutcomeWithChannel(deps, request.userId, plan, {
       repo: plan.targetRepo,
       branch: plan.branchName,
       status: "errored",
@@ -441,7 +471,7 @@ export async function startChangeWorkflow(
     });
     throw error;
   }
-  await deps.notifyChangeOutcome(request.userId, changeOutcomeOf(plan, result));
+  await notifyOutcomeWithChannel(deps, request.userId, plan, changeOutcomeOf(plan, result));
   return result;
 }
 

@@ -32,6 +32,7 @@ const mockGetStagedIntent = vi.fn<(sessionId: string, ref: string) => Promise<St
 const mockFindSessionByThread = vi.fn<
   (channelId: string, threadTs: string) => Promise<SessionContext | null>
 >(async () => null);
+const mockGetSession = vi.fn<ChangeThreadActionsDeps["getSession"]>(async () => null);
 const mockDecodeActionValue = vi.fn<(value: string) => { sessionId: string; ref?: string }>(() => ({
   sessionId: "session-1",
   ref: "r1",
@@ -70,6 +71,9 @@ const mockFinalizeStreamedWorkflow = vi.fn<ChangeThreadActionsDeps["finalizeStre
 const mockSetAttentionLevel = vi.fn<ChangeThreadActionsDeps["setAttentionLevel"]>(async () => {});
 const mockGetActiveChange = vi.fn<ChangeThreadActionsDeps["getActiveChange"]>(() => undefined);
 const mockGetAdoptedAwayRef = vi.fn<ChangeThreadActionsDeps["getAdoptedAwayRef"]>(() => undefined);
+const mockRunCodeChannelFollowUp = vi.fn<ChangeThreadActionsDeps["runCodeChannelFollowUp"]>(
+  async () => null,
+);
 
 const mockPostEphemeralFn = vi.fn<
   (args: {
@@ -96,6 +100,7 @@ function makeDeps(): ChangeThreadActionsDeps {
     restoreSession: mockRestoreSessionInfo,
     getStagedIntent: mockGetStagedIntent,
     findSessionByThread: mockFindSessionByThread,
+    getSession: mockGetSession,
     handleFollowUp: mockHandleFollowUp,
     errorMessage: mockErrorMessage,
     createStreamer: mockCreateStreamer,
@@ -103,6 +108,7 @@ function makeDeps(): ChangeThreadActionsDeps {
     setAttentionLevel: mockSetAttentionLevel,
     getActiveChange: mockGetActiveChange,
     getAdoptedAwayRef: mockGetAdoptedAwayRef,
+    runCodeChannelFollowUp: mockRunCodeChannelFollowUp,
   };
 }
 
@@ -253,6 +259,10 @@ beforeEach(() => {
   mockGetActiveChange.mockImplementation(() => undefined);
   mockGetAdoptedAwayRef.mockClear();
   mockGetAdoptedAwayRef.mockImplementation(() => undefined);
+  mockRunCodeChannelFollowUp.mockReset();
+  mockRunCodeChannelFollowUp.mockResolvedValue({ success: true });
+  mockGetSession.mockReset();
+  mockGetSession.mockResolvedValue(null);
 
   // Reset to defaults
   mockGetRole.mockImplementation(async () => "dev");
@@ -537,6 +547,42 @@ describe("registerChangeThreadActionHandlers — no active change", () => {
         msgArg.text.includes("No active change"),
     );
   });
+
+  it("falls back to the clicked code-channel session when the thread lookup misses", async () => {
+    const handler = getHandler("clack_merge");
+    const intent: StagedIntent = { type: "merge", sessionId: "s1", instructions: "" };
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" },
+    });
+    mockGetStagedIntent.mockImplementation(async () => intent);
+    mockFindSessionByThread.mockImplementation(async () => null);
+    mockGetSession.mockResolvedValue(session);
+    const args = makeHandlerArgs();
+
+    await handler(args);
+
+    assert.deepEqual(mockGetSession.mock.calls, [["session-1"]]);
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 0);
+    assert.deepEqual(mockRunCodeChannelFollowUp.mock.calls, [
+      [args.client, session, "merge", undefined, undefined],
+    ]);
+  });
+
+  it("still posts the missing-change notice when the session found by id is not a code channel", async () => {
+    const handler = getHandler("clack_merge");
+    const intent: StagedIntent = { type: "merge", sessionId: "s1", instructions: "" };
+    mockGetStagedIntent.mockImplementation(async () => intent);
+    mockFindSessionByThread.mockImplementation(async () => null);
+    mockGetSession.mockResolvedValue(makeSession());
+
+    await handler(makeHandlerArgs());
+
+    assert.deepEqual(mockGetSession.mock.calls, [["session-1"]]);
+    assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+    assert.equal(mockHandleFollowUp.mock.calls.length, 0);
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 1);
+    assert.ok(mockPostEphemeralFn.mock.calls[0][0].text.includes("No active change"));
+  });
 });
 
 // ============================================================================
@@ -700,6 +746,30 @@ describe("triggerFollowUp", () => {
     resolveRecoveryPost();
     await run;
     assert.equal(settled, true);
+  });
+
+  it("routes a code-channel session to the code channel and posts nothing in the thread", async () => {
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" },
+    });
+    const client = makeClient();
+
+    await triggerFollowUp(
+      session,
+      "update",
+      "fix the bug",
+      { channelId: "C001", threadTs: "1700000000.000001", userId: "U001", client },
+      makeDeps(),
+      "feedback",
+    );
+
+    assert.deepEqual(mockRunCodeChannelFollowUp.mock.calls, [
+      [client, session, "update", "fix the bug", "feedback"],
+    ]);
+    assert.equal(mockCreateStreamer.mock.calls.length, 0);
+    assert.equal(mockHandleFollowUp.mock.calls.length, 0);
+    assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 0);
+    assert.equal(mockPostMessageFn.mock.calls.length, 0);
   });
 
   it("starts streamer, calls handleFollowUp, and finalizes", async () => {

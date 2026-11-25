@@ -1,0 +1,417 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getConfig, type Config } from "../config.js";
+import { t } from "../i18n/t.js";
+import { saveRoles } from "../roles.js";
+import { getSession } from "../sessions.js";
+import { _resetForTesting as resetBotIdentity } from "../slack/botIdentity.js";
+import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
+import { encodeIntentRefValue } from "../slack/blocks.js";
+import {
+  createCodeChannelActionArgs,
+  createMessageEventArgs,
+  createSlackAppMock,
+  createSlashCommandArgs,
+  type CodeChannelActionArgs,
+  type MessageEventArgs,
+  type MockSlackApp,
+  type SlashCommandArgs,
+} from "../slack/testBoltApp.js";
+import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
+import { stub } from "../testStubs.js";
+import type { StagedChangeIntent } from "../tools/types.js";
+import { registerCodeChannelActionListener } from "./actionListener.js";
+import { archiveCodeChannel } from "./archive.js";
+import { CODE_CHANNEL_COMMANDS, registerCodeChannelCommandListener } from "./commands.js";
+import { registerCodeChannelRoute } from "./frontRoute.js";
+import { parsePlanSteps, planStepsView } from "./planSteps.js";
+import { setCodeChannelPorts, type CodeChannelPorts } from "./ports.js";
+import {
+  _resetCodeChannelIndexForTesting,
+  findCodeChannelByChannel,
+  isCodeChannel,
+  type CodeChannelEntry,
+} from "./registry.js";
+import { startInCodeChannel } from "./start.js";
+import { baseContextBar, prContextBar, setPrStage } from "./views.js";
+
+vi.mock("../config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config.js")>();
+  return { ...actual, getConfig: vi.fn() };
+});
+
+const REPO = "web";
+const BRANCH = "feat/login";
+const CODE_CHANNEL = "C_CODE";
+const ORIGIN_CHANNEL = "C_ORIGIN";
+const ORIGIN_THREAD = "1700000000.000100";
+const ORIGIN_MESSAGE = "1700000000.000200";
+const KICKOFF_TS = "1700000100.000100";
+const DEV = "U_DEV";
+const PLAN = "1. Add the form\n2. Wire the handler";
+const PR_URL = "https://github.example/acme/web/pull/7";
+const REBASE_REQUEST =
+  "Rebase this branch on the latest base branch, resolve any conflicts, run the checks and push it.";
+
+let tempDir: string;
+let app: MockSlackApp;
+let client: MockSlackClient;
+let ports: {
+  [K in keyof CodeChannelPorts]: ReturnType<typeof vi.fn<CodeChannelPorts[K]>>;
+};
+
+function intent(): StagedChangeIntent {
+  return {
+    type: "change",
+    repo: REPO,
+    branch: BRANCH,
+    description: "Add a login form",
+    plan: PLAN,
+  };
+}
+
+function delivery(): SlackDeliveryContext {
+  return {
+    channelId: ORIGIN_CHANNEL,
+    threadTs: ORIGIN_THREAD,
+    originMessageTs: ORIGIN_MESSAGE,
+    userId: DEV,
+    client,
+    triggerType: "mentions",
+  };
+}
+
+async function openChannel(): Promise<CodeChannelEntry> {
+  await expect(startInCodeChannel(intent(), delivery())).resolves.toBe(true);
+  const entry = await findCodeChannelByChannel(CODE_CHANNEL);
+  if (!entry) throw new Error("code channel not recorded");
+  return entry;
+}
+
+function messageListener(): (args: MessageEventArgs) => Promise<void> {
+  const call = app.event.mock.calls[0];
+  expect(call?.[0]).toBe("message");
+  const fn = call?.[1];
+  if (typeof fn !== "function") throw new Error("no message listener registered");
+  return async (args) => {
+    await fn(args);
+  };
+}
+
+type ActionListener = (args: CodeChannelActionArgs) => Promise<void>;
+
+/** Bolt types the recorded listener for its known events; the untyped event is narrowed back. */
+function isActionListener(fn: unknown): fn is ActionListener {
+  return typeof fn === "function";
+}
+
+function actionListener(): ActionListener {
+  const call = app.event.mock.calls[1];
+  expect(call?.[0]).toBe("code_channel_action");
+  const fn = call?.[1];
+  if (!isActionListener(fn)) throw new Error("no code_channel_action listener registered");
+  return fn;
+}
+
+async function runCommand(command: string, userId: string): Promise<SlashCommandArgs> {
+  const listener = app.command.mock.calls[0]?.[1];
+  if (typeof listener !== "function") throw new Error("no command listener registered");
+  const args = createSlashCommandArgs({ command, userId, channelId: CODE_CHANNEL, client });
+  await listener(args);
+  return args;
+}
+
+beforeEach(async () => {
+  tempDir = await mkdtemp(join(tmpdir(), "code-channels-flow-"));
+  await mkdir(join(tempDir, "data", "state"), { recursive: true });
+  vi.spyOn(process, "cwd").mockReturnValue(tempDir);
+  _resetCodeChannelIndexForTesting();
+  resetBotIdentity();
+
+  vi.mocked(getConfig).mockReturnValue(
+    stub<Config>({
+      codeChannels: { enabled: true, privacy: "origin" },
+      repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+    }),
+  );
+  await saveRoles({ owner: null, admins: [], devs: [DEV] });
+
+  client = createSlackClientMock();
+  client.agents.conversations.create.mockResolvedValue({ ok: true, channel_id: CODE_CHANNEL });
+  client.chat.postMessage.mockResolvedValue({ ok: true, ts: KICKOFF_TS, channel: CODE_CHANNEL });
+  client.chat.getPermalink.mockResolvedValue({ ok: true, permalink: "https://slack.test/origin" });
+  client.canvases.create.mockResolvedValue({ ok: true, canvas_id: "F_PLAN" });
+
+  ports = {
+    startChangeWorkflow: vi.fn<CodeChannelPorts["startChangeWorkflow"]>(),
+    handleFollowUp: vi.fn<CodeChannelPorts["handleFollowUp"]>(),
+    provisionSpinoffSiblings: vi.fn<CodeChannelPorts["provisionSpinoffSiblings"]>(),
+    processMessage: vi
+      .fn<CodeChannelPorts["processMessage"]>()
+      .mockResolvedValue({ success: true, answer: "ok" }),
+    forwardToCodeChannelWorker: vi
+      .fn<CodeChannelPorts["forwardToCodeChannelWorker"]>()
+      .mockResolvedValue("joined_live_run"),
+    runCodeChannelStart: vi
+      .fn<CodeChannelPorts["runCodeChannelStart"]>()
+      .mockResolvedValue({ success: true }),
+  };
+  setCodeChannelPorts(ports);
+
+  app = createSlackAppMock();
+  registerCodeChannelRoute(app);
+  registerCodeChannelActionListener(app);
+  registerCodeChannelCommandListener(app);
+});
+
+afterEach(async () => {
+  setCodeChannelPorts(undefined);
+  _resetCodeChannelIndexForTesting();
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+describe("code channel flow", () => {
+  it("opens a code channel for an accepted change and starts it there", async () => {
+    const entry = await openChannel();
+
+    expect(client.agents.conversations.create).toHaveBeenCalledWith({
+      name: expect.any(String),
+      session_id: `${REPO}/${BRANCH}#0`,
+      origin_channel_id: ORIGIN_CHANNEL,
+      origin_message_ts: ORIGIN_MESSAGE,
+    });
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.kickoff", {
+        branch: BRANCH,
+        repo: REPO,
+        user: DEV,
+        description: "Add a login form",
+        originLink: "https://slack.test/origin",
+      }),
+    });
+    expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
+      channel_id: CODE_CHANNEL,
+      code_channel: { context_bar_items: baseContextBar(REPO, BRANCH) },
+    });
+    expect(client.canvases.create).toHaveBeenCalledWith({
+      title: `Plan: ${BRANCH}`,
+      document_content: { type: "markdown", markdown: PLAN },
+    });
+    expect(client.agents.conversations.setView).toHaveBeenCalledWith({
+      type: "canvas",
+      view_key: "plan",
+      canvas_id: "F_PLAN",
+      access_level: "comment",
+      name: "Plan",
+      channel_id: CODE_CHANNEL,
+    });
+    expect(client.agents.conversations.setView).toHaveBeenCalledWith({
+      ...planStepsView(CODE_CHANNEL, parsePlanSteps(PLAN)),
+      channel_id: CODE_CHANNEL,
+    });
+    expect(client.agents.conversations.setCommands).toHaveBeenCalledWith({
+      channel_id: CODE_CHANNEL,
+      commands: CODE_CHANNEL_COMMANDS.map((c) => ({ name: c.name, description: c.description() })),
+    });
+
+    expect(entry).toMatchObject({
+      repo: REPO,
+      branch: BRANCH,
+      channelId: CODE_CHANNEL,
+      kickoffTs: KICKOFF_TS,
+      originChannelId: ORIGIN_CHANNEL,
+      originTs: ORIGIN_MESSAGE,
+      originThreadTs: ORIGIN_THREAD,
+      planCanvasId: "F_PLAN",
+    });
+    expect(isCodeChannel(CODE_CHANNEL)).toBe(true);
+    const front = await getSession(entry.frontSessionId);
+    expect(front?.codeChannel).toEqual({ channelId: CODE_CHANNEL, repo: REPO, branch: BRANCH });
+
+    expect(ports.runCodeChannelStart).toHaveBeenCalledWith(
+      client,
+      entry,
+      {
+        userId: DEV,
+        message: "Add a login form",
+        triggerType: "mentions",
+        channel: CODE_CHANNEL,
+        messageTs: KICKOFF_TS,
+      },
+      { branchName: BRANCH, description: "Add a login form", targetRepo: REPO, plan: PLAN },
+    );
+  });
+
+  it("routes a human message in the channel to the front session, threaded", async () => {
+    const entry = await openChannel();
+
+    await messageListener()(
+      createMessageEventArgs({
+        event: {
+          channel: CODE_CHANNEL,
+          user: DEV,
+          text: "<@U_BOT> what changed?",
+          ts: "1700000200.000100",
+        },
+        client,
+      }),
+    );
+
+    expect(ports.processMessage).toHaveBeenCalledTimes(1);
+    expect(ports.processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        client,
+        userId: DEV,
+        channelId: CODE_CHANNEL,
+        messageTs: "1700000200.000100",
+        messageText: "what changed?",
+        threadTs: "1700000200.000100",
+        triggerType: "mentions",
+        resumeSessionId: entry.frontSessionId,
+      }),
+    );
+  });
+
+  it("forwards a second accepted request on the branch to the channel's worker", async () => {
+    const entry = await openChannel();
+    client.chat.postMessage.mockClear();
+
+    await expect(
+      startInCodeChannel({ ...intent(), description: "Also add a reset link" }, delivery()),
+    ).resolves.toBe(true);
+
+    expect(client.agents.conversations.create).toHaveBeenCalledTimes(1);
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.forwarded_request", { user: DEV, request: "Also add a reset link" }),
+    });
+    expect(ports.forwardToCodeChannelWorker).toHaveBeenCalledWith(
+      client,
+      entry,
+      "Also add a reset link",
+      DEV,
+    );
+  });
+
+  it("sets the PR stage on the channel", async () => {
+    const entry = await openChannel();
+
+    await setPrStage(client, entry, PR_URL, "Add a login form");
+
+    expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
+      channel_id: CODE_CHANNEL,
+      code_channel: { context_bar_items: prContextBar(REPO, BRANCH, PR_URL) },
+    });
+    expect(client.agents.conversations.setView).toHaveBeenCalledWith({
+      type: "pull_request",
+      pr_url: PR_URL,
+      channel_id: CODE_CHANNEL,
+    });
+    expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
+      channel_id: CODE_CHANNEL,
+      agent_resource: {
+        url: PR_URL,
+        title: "Add a login form",
+        resource_type: "pull_request",
+        provider: "github",
+      },
+    });
+    await expect(findCodeChannelByChannel(CODE_CHANNEL)).resolves.toMatchObject({
+      prUrl: PR_URL,
+    });
+  });
+
+  it("forwards a rebase click from a developer to the worker", async () => {
+    const entry = await openChannel();
+    await setPrStage(client, entry, PR_URL);
+    client.chat.postMessage.mockClear();
+
+    await actionListener()(
+      createCodeChannelActionArgs(
+        { channel: CODE_CHANNEL, user: DEV, action_key: "rebase" },
+        { client },
+      ),
+    );
+
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.forwarded_request", {
+        user: DEV,
+        request: t("codeChannels.bar_rebase"),
+      }),
+    });
+    expect(ports.forwardToCodeChannelWorker).toHaveBeenCalledWith(
+      client,
+      { ...entry, prUrl: PR_URL },
+      REBASE_REQUEST,
+      DEV,
+    );
+  });
+
+  it("stages a merge and posts its confirm button on /merge from a developer", async () => {
+    const entry = await openChannel();
+    client.chat.postMessage.mockClear();
+
+    const args = await runCommand("/merge", DEV);
+
+    expect(args.ack).toHaveBeenCalled();
+    const front = await getSession(entry.frontSessionId);
+    const staged = Object.entries(front?.stagedIntents ?? {});
+    expect(staged).toHaveLength(1);
+    const [ref, staging] = staged[0] ?? [];
+    expect(staging).toEqual({
+      type: "merge",
+      sessionId: entry.frontSessionId,
+      instructions: `merge the PR for ${BRANCH}`,
+    });
+    expect(client.chat.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: CODE_CHANNEL,
+        text: t("codeChannels.confirm_merge_prompt", { branch: BRANCH }),
+        blocks: expect.arrayContaining([
+          expect.objectContaining({
+            type: "actions",
+            elements: [
+              expect.objectContaining({
+                action_id: "clack_merge_0",
+                value: encodeIntentRefValue(entry.frontSessionId, ref ?? ""),
+              }),
+            ],
+          }),
+        ]),
+      }),
+    );
+  });
+
+  it("archives the channel on a merge outcome and tells the origin thread", async () => {
+    const entry = await openChannel();
+    client.chat.postMessage.mockClear();
+    client.chat.postMessage.mockResolvedValueOnce({
+      ok: true,
+      ts: "1700000900.000100",
+      channel: CODE_CHANNEL,
+    });
+
+    await archiveCodeChannel(client, entry, "merged");
+
+    expect(client.chat.postMessage).toHaveBeenNthCalledWith(1, {
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.archived_merged"),
+    });
+    expect(client.agents.conversations.archive).toHaveBeenCalledWith({
+      channel_id: CODE_CHANNEL,
+      summary_message_ts: "1700000900.000100",
+    });
+    const archived = await findCodeChannelByChannel(CODE_CHANNEL);
+    expect(archived?.archivedAt).toEqual(expect.any(String));
+    expect(isCodeChannel(CODE_CHANNEL)).toBe(false);
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: ORIGIN_CHANNEL,
+      thread_ts: ORIGIN_THREAD,
+      text: t("codeChannels.origin_merged", { branch: BRANCH, channel: CODE_CHANNEL }),
+    });
+  });
+});

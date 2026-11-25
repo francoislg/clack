@@ -347,6 +347,8 @@ export interface SessionContext {
   privateConversations?: PrivateConversation[];
   /** Active change execution state (runtime-only, not persisted) */
   activeChange?: ActiveChangeState;
+  /** Set on the front session of a Slack code channel: the channel and the change it runs. */
+  codeChannel?: { channelId: string; repo: string; branch: string };
   /** Per-conversation attention dial governing thread auto-respond engagement and the
    *  pre-analysis gate's eagerness. Absent reads as `"medium"`. `"off"` is disengaged. */
   attentionLevel?: AttentionLevel;

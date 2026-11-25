@@ -4,6 +4,7 @@ import { t } from "../../i18n/t.js";
 import { logger } from "../../logger.js";
 import {
   findSessionByThread,
+  getSession,
   getStagedIntent,
   setAttentionLevel,
   isEngaged,
@@ -30,6 +31,7 @@ import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamerLike } from "./delivery/types.js";
 import type { UserRole } from "../../roles.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { runCodeChannelFollowUp } from "../../codeChannels/run.js";
 
 export interface ChangeThreadActionsDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -38,6 +40,7 @@ export interface ChangeThreadActionsDeps {
   restoreSession: (sessionId: string) => Promise<SessionInfo | undefined>;
   getStagedIntent: (sessionId: string, ref: string) => Promise<StagedIntent | null>;
   findSessionByThread: (channelId: string, threadTs: string) => Promise<SessionContext | null>;
+  getSession: (sessionId: string) => Promise<SessionContext | null>;
   handleFollowUp: typeof handleFollowUp;
   errorMessage: (err: unknown) => string;
   setAttentionLevel: (sessionId: string, level: AttentionLevel) => Promise<void>;
@@ -51,6 +54,7 @@ export interface ChangeThreadActionsDeps {
   finalizeStreamedWorkflow: typeof finalizeStreamedWorkflow;
   getActiveChange: (sessionId: string) => ActiveChangeState | undefined;
   getAdoptedAwayRef: (sessionId: string) => SessionRef | undefined;
+  runCodeChannelFollowUp: typeof runCodeChannelFollowUp;
 }
 
 export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
@@ -60,6 +64,7 @@ export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
   restoreSession: (sessionId: string) => activeSessions.restore(sessionId),
   getStagedIntent,
   findSessionByThread,
+  getSession,
   handleFollowUp,
   errorMessage,
   setAttentionLevel,
@@ -67,6 +72,7 @@ export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
   getAdoptedAwayRef,
   createStreamer: createConfiguredStreamer,
   finalizeStreamedWorkflow,
+  runCodeChannelFollowUp,
 };
 
 /**
@@ -143,6 +149,18 @@ async function runFollowUp(
     await deps.setAttentionLevel(session.sessionId, "medium");
   }
 
+  // A change that lives in a code channel runs and reports there, not in this thread.
+  if (session.codeChannel) {
+    await deps.runCodeChannelFollowUp(
+      client,
+      session,
+      command,
+      additionalInstructions,
+      userFeedback,
+    );
+    return;
+  }
+
   // Create streamer for live progress (target DM thread if provided)
   const streamChannel = slack.streamChannel ?? channelId;
   const streamThreadTs = slack.streamThreadTs ?? threadTs;
@@ -185,6 +203,22 @@ async function runFollowUp(
       text: t("errors.follow_up_failed_unexpectedly", { error: deps.errorMessage(error) }),
     });
   }
+}
+
+/**
+ * The session a follow-up button acts on: the thread's session when it holds the change, else
+ * the clicked session itself when it is a code channel's front session, whose in-memory thread
+ * is its last reply thread rather than the one the change lives under.
+ */
+async function findFollowUpSession(
+  sessionId: string,
+  sessionInfo: SessionInfo,
+  deps: Pick<ChangeThreadActionsDeps, "findSessionByThread" | "getSession">,
+): Promise<SessionContext | null> {
+  const session = await deps.findSessionByThread(sessionInfo.channelId, sessionInfo.threadTs);
+  if (session?.activeChange) return session;
+  const byId = await deps.getSession(sessionId);
+  return byId?.codeChannel ? byId : null;
 }
 
 function registerFollowUpActionHandler(
@@ -242,9 +276,8 @@ function registerFollowUpActionHandler(
         return;
       }
 
-      // Find the unified session for this thread
-      const session = await deps.findSessionByThread(sessionInfo.channelId, sessionInfo.threadTs);
-      if (!session?.activeChange) {
+      const session = await findFollowUpSession(sessionId, sessionInfo, deps);
+      if (!session) {
         await client.chat.postEphemeral({
           channel: sessionInfo.channelId,
           user: userId,

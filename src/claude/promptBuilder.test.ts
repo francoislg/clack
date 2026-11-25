@@ -491,6 +491,28 @@ describe("buildPrompt", () => {
     assert.ok(prompt.includes("viewing channel C999"));
   });
 
+  // ---- code channel ----
+  it("includes the code-channel section on a code-channel turn", () => {
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "my-repo", branch: "clack/fix/x" },
+    });
+    const prompt = buildPrompt(session);
+    assert.ok(
+      prompt.includes(
+        "You are in the Slack code channel for the change on branch clack/fix/x in my-repo.",
+      ),
+    );
+    assert.ok(prompt.includes("forward_to_worker"));
+    assert.ok(prompt.includes("confirm_pr_action"));
+    assert.ok(prompt.includes("Don't call propose_change or request_update here."));
+  });
+
+  it("omits the code-channel section outside code channels", () => {
+    const prompt = buildPrompt(makeSession({ triggerType: "mentions" }));
+    assert.ok(!prompt.includes("CODE CHANNEL"));
+    assert.ok(!prompt.includes("forward_to_worker"));
+  });
+
   // ---- active change ----
   it("includes active change context when present and changes workflow enabled", () => {
     const session = makeSession({
@@ -509,6 +531,27 @@ describe("buildPrompt", () => {
     assert.ok(prompt.includes("feat/new-thing"));
     assert.ok(prompt.includes("my-org/my-repo"));
     assert.ok(prompt.includes("request_update"));
+  });
+
+  it("omits request_update guidance in active change on a code-channel turn", () => {
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "my-org/my-repo", branch: "feat/new-thing" },
+      activeChange: {
+        branch: "feat/new-thing",
+        repo: "my-org/my-repo",
+        status: "executing" as const,
+        description: "Add new feature",
+        startedAt: new Date(),
+        lastActivityAt: new Date(),
+        prUrl: undefined,
+      },
+    });
+    const prompt = buildPrompt(session, { changesWorkflowEnabled: true });
+    assert.ok(prompt.includes("ACTIVE CHANGE"));
+    assert.ok(prompt.includes("feat/new-thing"));
+    assert.ok(!prompt.includes("use `request_update`"));
+    assert.ok(!prompt.includes("Changes Workflow is not available"));
+    assert.ok(prompt.includes("forward_to_worker"));
   });
 
   it("omits request_update/propose_change guidance in active change when changes workflow disabled", () => {

@@ -1,7 +1,9 @@
 import type { App } from "@slack/bolt";
+import { z } from "zod";
 import { getConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import { t } from "../../i18n/t.js";
+import { stripBotMention } from "../botIdentity.js";
 import { getChannelInfo } from "../channelCache.js";
 import { resolveChannelLabel, resolveUserLabel, slackLink } from "../logContext.js";
 import { extractAttachments } from "../fileExtractor.js";
@@ -15,6 +17,35 @@ import {
 } from "../../sessions.js";
 import { matchesInlineStopEmoji } from "../stopEmoji.js";
 import { stopThreadAndAcknowledge } from "../stopPipeline.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
+
+const agentChannelInfoZod = z.object({
+  properties: z
+    .object({
+      record_channel: z.object({ record_type: z.string().optional() }).optional(),
+    })
+    .optional(),
+});
+
+/** Whether each channel is a Slack agent channel, per channel id. */
+const agentChannelCache = new Map<string, boolean>();
+
+/** Agent channels Clack did not open are not answered. A lookup failure counts as "not one". */
+async function isAgentChannel(client: App["client"], channel: string): Promise<boolean> {
+  const cached = agentChannelCache.get(channel);
+  if (cached !== undefined) return cached;
+  try {
+    const result = await client.conversations.info({ channel });
+    const parsed = agentChannelInfoZod.safeParse(result.channel);
+    const isAgent =
+      parsed.success && parsed.data.properties?.record_channel?.record_type === "agent_channel";
+    agentChannelCache.set(channel, isAgent);
+    return isAgent;
+  } catch (err) {
+    logger.debug(`conversations.info failed for ${channel}: ${String(err)}`);
+    return false;
+  }
+}
 
 interface MentionConfigView {
   mentions: { enabled: boolean };
@@ -39,6 +70,7 @@ export const defaultMentionDeps: MentionDeps = {
 
 export function registerMentionHandler(app: App, deps: MentionDeps = defaultMentionDeps): void {
   app.event("app_mention", async ({ event, client }) => {
+    if (isCodeChannel(event.channel)) return;
     if (!deps.getConfig().mentions.enabled) return;
 
     // Skip if no user (shouldn't happen for app_mention)
@@ -51,6 +83,11 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
       return;
     }
 
+    if (await isAgentChannel(client, event.channel)) {
+      logger.debug(`Ignoring app mention in unregistered agent channel ${event.channel}`);
+      return;
+    }
+
     const userLabel = await resolveUserLabel(client, event.user);
     const channelLabel = await resolveChannelLabel(client, event.channel);
     logger.debug(
@@ -59,7 +96,7 @@ export function registerMentionHandler(app: App, deps: MentionDeps = defaultMent
 
     // Remove the bot mention from the text
     const botId = (await client.auth.test()).user_id;
-    const messageText = event.text.replace(new RegExp(`<@${botId}>\\s*`, "g"), "").trim();
+    const messageText = botId ? stripBotMention(event.text, botId) : event.text.trim();
 
     if (matchesInlineStopEmoji(messageText, deps.getConfig().reactions?.stop)) {
       const threadTs = event.thread_ts || event.ts;

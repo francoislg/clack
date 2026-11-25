@@ -31,6 +31,8 @@ const entrySchema = z.object({
   unitKey: z.string().optional(),
   /** One-line human-readable detail for the digest (PR url, reason parked, error, …). */
   detail: z.string(),
+  /** The change's open code channel, on change_* entries whose branch has one. */
+  codeChannelId: z.string().optional(),
 });
 
 const activitySchema = z.object({

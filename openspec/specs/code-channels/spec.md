@@ -1,0 +1,406 @@
+# code-channels Specification
+
+## Purpose
+Runs each Changes Workflow branch in its own Slack code channel as one worker, where people talk to the change directly, from acceptance until the PR merges or closes.
+
+## Requirements
+
+### Requirement: Code channels configuration
+
+The system SHALL read `codeChannels` from the boot config through a fail-fast schema with `enabled` (boolean, default `false`) and `privacy` (`"origin"` or `"private"`, default `"origin"`). With `enabled` off, no change creates or uses a code channel.
+
+#### Scenario: Feature off
+
+- **WHEN** `codeChannels.enabled` is absent or `false` and a change is accepted
+- **THEN** no `agents.conversations.*` call is made and the change runs in its thread
+
+#### Scenario: Invalid privacy value
+
+- **WHEN** `codeChannels.privacy` is a value other than `"origin"` or `"private"`
+- **THEN** boot fails with a config error naming `codeChannels.privacy`
+
+### Requirement: Manifest declares code channels
+
+When `codeChannels.enabled` is `true`, the generated manifest SHALL declare the `code_channels` feature, request the `code_channels:manage` bot scope and subscribe to the `message.session` and `code_channel_action` bot events. It SHALL NOT request `channels:write.invites` or `groups:write.invites`.
+
+#### Scenario: Manifest with code channels on
+
+- **WHEN** the manifest is generated with `codeChannels.enabled: true`
+- **THEN** it contains `features.code_channels`, the `code_channels:manage` scope, and the `message.session` and `code_channel_action` events
+
+#### Scenario: Manifest with code channels off
+
+- **WHEN** the manifest is generated without `codeChannels.enabled`
+- **THEN** it has no `code_channels` feature, scope, `message.session` or `code_channel_action` event
+
+### Requirement: One code channel per change branch
+
+With code channels enabled, accepting an implement change SHALL open a code channel for its `(repo, branch)` before the worker starts, unless one is already open for it. Each `(repo, branch)` SHALL have at most one open code channel. Tester runs SHALL NOT open or use a code channel.
+
+#### Scenario: Change accepted
+
+- **WHEN** a user accepts an implement change on a branch with no open code channel
+- **THEN** a code channel is created for the branch and recorded before the worker starts
+
+#### Scenario: Change accepted on a branch with an open channel
+
+- **WHEN** a change is accepted on a branch whose code channel is open
+- **THEN** no new channel is created and the request is forwarded to that channel's worker
+
+#### Scenario: Retried creation
+
+- **WHEN** creation is retried after a restart or a repeated trigger
+- **THEN** the same channel is returned and recorded once
+
+#### Scenario: Tester run
+
+- **WHEN** a tester run starts on a branch with an open code channel
+- **THEN** the tester run posts in its own thread and the code channel is unchanged
+
+### Requirement: Code channel origin and privacy
+
+The system SHALL create a code channel with, as its origin, the message the action happened on: the message whose button was clicked, the message reacted to, or the message a cron run posted. With `privacy: "origin"` the channel's privacy follows the origin; with `"private"` the channel is private. Without an origin message the channel is named after the branch.
+
+#### Scenario: Accept clicked in a private channel
+
+- **WHEN** a user clicks Accept on a proposal in a private channel with `privacy: "origin"`
+- **THEN** the code channel is private, its origin is the proposal message, and members of that channel can join it from the origin card
+
+#### Scenario: Run with no origin message
+
+- **WHEN** a change has no Slack message to use as origin (a silent cron run)
+- **THEN** the code channel is created without an origin, named after the branch
+
+#### Scenario: Forced private
+
+- **WHEN** `codeChannels.privacy` is `"private"` and the origin channel is public
+- **THEN** the code channel is created private
+
+### Requirement: Clack never invites members
+
+The system SHALL NOT call any member-invite method on a code channel. People enter a code channel through Slack's origin-author auto-invite or by joining it.
+
+#### Scenario: Requester is not the origin author
+
+- **WHEN** a user clicks Accept on Clack's proposal message
+- **THEN** the system makes no invite call, and the user can join from the origin card
+
+### Requirement: Fallback when a code channel cannot be created
+
+When creating a code channel fails for any reason, the system SHALL run the change in its originating thread as it does with code channels disabled, and log the Slack error. The failure SHALL NOT fail or delay the change.
+
+#### Scenario: Slack Connect origin
+
+- **WHEN** creation returns `origin_channel_externally_shared`
+- **THEN** the change runs in its thread and no code channel is recorded for the branch
+
+#### Scenario: Feature disabled in the workspace
+
+- **WHEN** creation returns `feature_disabled` or `user_not_enabled`
+- **THEN** the change runs in its thread
+
+### Requirement: One worker per code channel
+
+A code channel's branch SHALL have one worker session for the channel's lifetime: every run in the channel resumes the same worker conversation. When the worker's worktree was released while idle, the next run SHALL re-acquire it on the branch.
+
+#### Scenario: Second run resumes the worker
+
+- **WHEN** a run starts in a code channel whose worker ran before
+- **THEN** the worker resumes its earlier conversation
+
+#### Scenario: Worktree released while idle
+
+- **WHEN** a run starts in a code channel whose worker was detached by the idle release
+- **THEN** the worktree is re-acquired on the branch's remote head and the run proceeds
+
+### Requirement: Every human message is a turn for Clack
+
+Each human message in a recorded code channel, top-level or threaded, SHALL be a turn for Clack without an @mention, with the channel's change as its context. Bot messages, Clack's own messages, system messages (such as `agent_view_added`) and the origin-context message Slack posts at creation SHALL be ignored, even when they mention Clack. A message in a code channel that is not recorded SHALL be ignored.
+
+#### Scenario: Message without a mention
+
+- **WHEN** a user posts in a code channel without mentioning Clack
+- **THEN** Clack takes the message as a turn about that channel's change
+
+#### Scenario: Origin-context message
+
+- **WHEN** Slack posts the "Context from" message quoting the origin, under the origin author's name, and the quote mentions Clack
+- **THEN** Clack does not reply to it, either as a code-channel turn or as a mention
+
+#### Scenario: View added notice
+
+- **WHEN** Slack posts an `agent_view_added` message in the channel
+- **THEN** Clack does not reply to it
+
+#### Scenario: Explicit mention in a code channel
+
+- **WHEN** a user @mentions Clack with a question in a recorded code channel
+- **THEN** the mention handler does not answer it, and the message is answered exactly once as a code-channel turn
+
+#### Scenario: Another agent's code channel
+
+- **WHEN** a message arrives in a code channel that has no record for any branch
+- **THEN** the system does not respond to it
+
+### Requirement: Code channel turns respect repo read access
+
+A code-channel turn from a user whose role is below the repository's read threshold SHALL get a refusal and no detail about the change: no answer from the code, the diff or the worker's progress, and nothing forwarded.
+
+#### Scenario: User without repo read access
+
+- **WHEN** a user whose role is below the repository's `read` threshold posts in its code channel
+- **THEN** Clack replies that they lack access to that repository, and reveals nothing about the change
+
+### Requirement: Clack answers questions itself
+
+In a code channel turn, Clack SHALL answer questions and discussion itself, in a thread on the message it answers, without involving the worker. It SHALL be able to read the worker's progress: whether it runs, its latest milestones, its recent steps and the files changed so far.
+
+#### Scenario: Progress question while the worker runs
+
+- **WHEN** a user asks "what's the progress?" in a code channel while the worker runs
+- **THEN** Clack answers in a thread on that message from the worker's progress, and the worker run is not interrupted
+
+#### Scenario: Question while idle
+
+- **WHEN** a user asks about the change while no worker runs
+- **THEN** Clack answers in a thread without starting a worker run
+
+### Requirement: Clack forwards change requests to the worker
+
+When a dev+ user's message in a code channel asks for work on the change, Clack SHALL forward it to the channel's worker. If the worker is running, the request SHALL join the live run without interrupting it. If the worker is idle, the request SHALL start a run. Requests from users below dev SHALL NOT be forwarded.
+
+#### Scenario: Request while the worker runs
+
+- **WHEN** a dev+ user posts "also handle the empty case" while the worker runs
+- **THEN** the request joins the live worker run and the run continues
+
+#### Scenario: Request while idle
+
+- **WHEN** a dev+ user posts a change request while no worker runs
+- **THEN** a worker run starts with that request
+
+#### Scenario: Request from a member
+
+- **WHEN** a user below dev asks for a change in a code channel
+- **THEN** nothing is forwarded and Clack answers that only developers can ask for changes
+
+### Requirement: Merge and close need confirmation
+
+In a code channel, merging or closing the PR SHALL run only after a dev+ user confirms it with a button. Forwarding SHALL never merge or close the PR. A user below dev SHALL get no confirm button.
+
+#### Scenario: Merge requested in a message
+
+- **WHEN** a dev+ user posts "merge it" in a code channel
+- **THEN** Clack posts a confirm button, and the merge runs only when a dev+ user clicks it
+
+#### Scenario: Merge requested by a member
+
+- **WHEN** a user below dev asks to merge or close in a code channel
+- **THEN** Clack posts no confirm button and answers that only developers can do this
+
+### Requirement: Worker output in a code channel
+
+A worker run in a code channel SHALL post its milestones and its end-of-run result as top-level messages, and SHALL NOT post a live progress card.
+
+#### Scenario: Worker milestone
+
+- **WHEN** the worker reports a milestone during a run in a code channel
+- **THEN** the milestone is a top-level message in the channel, and no progress card is posted
+
+#### Scenario: Run succeeds
+
+- **WHEN** a worker run in a code channel ends successfully
+- **THEN** a top-level message posts the run's summary and the PR link
+
+#### Scenario: Run fails
+
+- **WHEN** a worker run in a code channel fails
+- **THEN** a top-level message posts the failure with the recovery offer (continue, start over, discard)
+
+### Requirement: Code channel status follows the change
+
+The system SHALL set the code channel's agent session status at channel level: `processing` while a worker run or a Clack turn runs, `active` while the change waits on people, `suspended` when the change has failed, and `closed` when the PR is merged or closed. Status calls SHALL be best-effort and never fail the change.
+
+#### Scenario: Worker running
+
+- **WHEN** a worker run starts in the channel
+- **THEN** the status is `processing` until the run ends
+
+#### Scenario: PR waiting for review
+
+- **WHEN** a run ends with the PR open
+- **THEN** the status is `active`
+
+#### Scenario: Run failed
+
+- **WHEN** a run ends with the change `failed`
+- **THEN** the status is `suspended`
+
+### Requirement: Code channel context bar
+
+The system SHALL keep the code channel's context bar showing the repository and the branch. Once the PR exists, it SHALL also show a link to the PR, a **Rebase** action and a **Read reviews** action. When the channel is archived, the actions SHALL be removed.
+
+#### Scenario: Before the PR exists
+
+- **WHEN** the code channel is created
+- **THEN** its context bar shows the repository and the branch, and no action
+
+#### Scenario: PR opened
+
+- **WHEN** the worker opens the PR
+- **THEN** the context bar shows the repository, the branch, a link to the PR URL, and the Rebase and Read reviews actions
+
+#### Scenario: Channel archived
+
+- **WHEN** the code channel is archived
+- **THEN** its context bar shows the repository, the branch and the PR link, without the Rebase and Read reviews actions
+
+### Requirement: Context bar actions are forwarded to the worker
+
+Clicking a context-bar action SHALL forward a fixed request to the channel's worker, the same way a dev+ message is forwarded. **Rebase** asks the worker to rebase onto the default branch, resolve conflicts and force-push with lease. **Read reviews** asks it to address the PR's outstanding review comments and push. A click from a user below dev SHALL get an ephemeral notice and forward nothing.
+
+#### Scenario: Rebase clicked while idle
+
+- **WHEN** a dev+ user clicks Rebase while no worker runs
+- **THEN** a worker run starts that rebases the branch onto the default branch and force-pushes with lease
+
+#### Scenario: Read reviews clicked while running
+
+- **WHEN** a dev+ user clicks Read reviews while the worker runs
+- **THEN** the request to address the review comments joins the live run
+
+#### Scenario: Click without permission
+
+- **WHEN** a user below dev clicks an action
+- **THEN** nothing is forwarded and the user gets an ephemeral notice
+
+### Requirement: Code channel views
+
+The system SHALL show a diff view of the branch against its base branch, refreshed during and after each worker run, and a plan view when the accepted change carries a plan. Once the PR exists it SHALL show a pull-request view of it. A diff over the view size limit SHALL be cut to fit and say so.
+
+#### Scenario: Diff during a run
+
+- **WHEN** the worker reports a milestone after changing files
+- **THEN** the diff view shows the branch's current diff against its base branch
+
+#### Scenario: Oversized diff
+
+- **WHEN** the branch's diff is larger than the view size limit
+- **THEN** the diff view shows a cut diff and states that it was cut
+
+#### Scenario: Pull-request view
+
+- **WHEN** the worker opens the PR
+- **THEN** the code channel has a pull-request view of that PR
+
+#### Scenario: Plan view
+
+- **WHEN** the accepted change carries a plan
+- **THEN** the code channel has a plan canvas and a plan-steps view showing it
+
+### Requirement: Origin thread outcome
+
+The system SHALL post the change's final outcome (PR merged or closed) in the originating thread. It SHALL NOT post a link to the code channel there, because Slack already marks the origin message with the session and a card for the channel. No other change output SHALL post in the originating thread.
+
+#### Scenario: Channel created
+
+- **WHEN** a code channel is created for a change started from a thread
+- **THEN** Clack posts nothing in that thread, and the thread shows Slack's own session line and channel card
+
+#### Scenario: PR merged
+
+- **WHEN** the branch's PR is merged
+- **THEN** the originating thread gets one message with the outcome
+
+### Requirement: Archive on merge or close
+
+When the branch's PR is merged or closed, or the change is discarded, the system SHALL post a summary in the code channel, set the status to `closed`, archive the channel with that summary, release the worker, and mark the record archived. A later change on the same branch SHALL get a new code channel.
+
+#### Scenario: PR merged externally
+
+- **WHEN** the completion monitor finds the branch's PR merged
+- **THEN** the code channel gets a summary message, its status becomes `closed`, and it is archived
+
+#### Scenario: Change after archive
+
+- **WHEN** a change is accepted on a branch whose code channel is archived
+- **THEN** a new code channel is created for it
+
+### Requirement: Plugin change outcomes carry the code channel
+
+The change outcome delivered to the plugin that requested a change SHALL include the code channel id when the change used a code channel.
+
+#### Scenario: Plugin change with a code channel
+
+- **WHEN** a change requested by a plugin ends and it ran in a code channel
+- **THEN** the outcome the plugin receives includes that channel's id
+
+#### Scenario: Plugin change without a code channel
+
+- **WHEN** a change requested by a plugin ends and it ran in its thread
+- **THEN** the outcome has no code channel id
+
+### Requirement: Stop button stops the worker
+
+In a code channel, Slack's Stop button SHALL stop the channel's live worker run without archiving the channel or disengaging it.
+
+#### Scenario: Stop while the worker runs
+
+- **WHEN** a user clicks Stop in a code channel while its worker runs
+- **THEN** the worker run stops, the stopped result posts top-level, and the channel stays open for follow-ups
+
+### Requirement: Summary message and PR resource
+
+The code channel SHALL point its summary message at the latest run result, and once the PR exists it SHALL set the PR as the channel's agent resource.
+
+#### Scenario: Run result becomes the summary
+
+- **WHEN** a worker run's result posts in the code channel
+- **THEN** the channel's summary message is set to that result message
+
+#### Scenario: PR becomes the resource
+
+- **WHEN** the worker opens the PR
+- **THEN** the channel's agent resource is the PR, with its URL and title
+
+### Requirement: Code channel slash commands
+
+Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `merge` and `close`. `progress` SHALL answer the invoking user privately with the worker's state. `rebase` and `reviews` SHALL be forwarded like the context-bar actions. `merge` and `close` SHALL post the confirm button. Every command except `progress` SHALL require dev+.
+
+#### Scenario: Progress command
+
+- **WHEN** a user runs `/progress` in a code channel
+- **THEN** they get a private reply with the worker's state, recent milestones and the PR link
+
+#### Scenario: Merge command by a member
+
+- **WHEN** a user below dev runs `/merge` in a code channel
+- **THEN** they get a private refusal and no confirm button is posted
+
+### Requirement: Plan canvas
+
+When the accepted change carries a plan, the code channel SHALL show it as a canvas view open to comments. The worker SHALL be able to rewrite the plan, and each worker run SHALL receive the plan's unresolved comments.
+
+#### Scenario: Comment on the plan
+
+- **WHEN** a user comments on a plan section and the worker's next run starts
+- **THEN** the run's instructions include that unresolved comment
+
+#### Scenario: Worker updates the plan
+
+- **WHEN** the worker rewrites the plan
+- **THEN** the plan canvas shows the new content, and comments on unchanged sections stay anchored
+
+### Requirement: Interactive plan steps
+
+The code channel SHALL show a plan-steps view listing the plan's steps, each with "Do next" and "Skip" buttons. A dev+ click SHALL be forwarded to the worker as a request naming the step; a click below dev SHALL get a private refusal.
+
+#### Scenario: Skip a step
+
+- **WHEN** a dev+ user clicks Skip on a plan step
+- **THEN** the worker gets a request to skip that step, and a top-level note says who asked
+
+#### Scenario: Steps follow the plan
+
+- **WHEN** the worker rewrites the plan
+- **THEN** the plan-steps view lists the new steps

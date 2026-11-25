@@ -41,6 +41,7 @@ import { getBotIdentity } from "../botIdentity.js";
 import { getForChannelMessage as getActiveRunForChannelMessage } from "../activeRuns.js";
 import type { TriggerType } from "../../changes/types.js";
 import { holdWorkingStatus, type WorkingHold } from "../agentSessionStatus.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
 
 const AUTO_RESPOND_USER_ID = "auto-respond";
 
@@ -779,6 +780,9 @@ export async function handleAutoRespondMessageEvent(
   client: App["client"],
   deps: AutoRespondMessageDeps = defaultAutoRespondMessageDeps,
 ): Promise<void> {
+  // Code channels are answered by their own route.
+  if (isCodeChannel(event.channel)) return;
+
   // DM channels are owned by the DM pipeline (classic/agent/assistant). Processing them
   // here too would double-handle every DM thread reply — the second processMessage lands
   // on the active run as a silent 👀 append with no visible reply. Only serve DMs when

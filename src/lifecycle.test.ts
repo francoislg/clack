@@ -1,7 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { restartAll, startAll, stopAll } from "./lifecycle.js";
+import {
+  initCodeChannelsIfEnabled,
+  installCodeChannelPorts,
+  restartAll,
+  startAll,
+  stopAll,
+} from "./lifecycle.js";
+import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
+import { forwardToCodeChannelWorker, runCodeChannelStart } from "./codeChannels/run.js";
+import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
+import { processMessage } from "./slack/handlers/core.js";
+import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
 import type { LifecycleDeps } from "./lifecycle.js";
 import type { Config } from "./config.js";
 import type { LoadedPlugins } from "./plugins-core/registry.js";
@@ -9,6 +20,11 @@ import { setLoadedPlugins } from "./plugins-core/state.js";
 import type { PluginLoadResult } from "./plugins-sdk/sdk.js";
 import { createSlackClientMock } from "./slack/testSlackClient.js";
 import { stub } from "./testStubs.js";
+
+vi.mock("./codeChannels/ports.js", () => ({
+  hasCodeChannelPorts: vi.fn(),
+  setCodeChannelPorts: vi.fn(),
+}));
 
 // ============================================================================
 // Mocks and Helpers
@@ -91,6 +107,8 @@ function createMockDeps() {
   const mockStopManagedFilesSweepScheduler =
     vi.fn<LifecycleDeps["stopManagedFilesSweepScheduler"]>();
   const mockDiscardWarmSpares = vi.fn<LifecycleDeps["discardWarmSpares"]>();
+  const mockInitCodeChannelIndex = vi.fn<LifecycleDeps["initCodeChannelIndex"]>(async () => {});
+  const mockInstallCodeChannelPorts = vi.fn<LifecycleDeps["installCodeChannelPorts"]>();
 
   const mockClearPluginConnections = vi.fn<LifecycleDeps["clearPluginConnections"]>();
   const mockClearPluginRefKinds = vi.fn<LifecycleDeps["clearPluginRefKinds"]>();
@@ -150,6 +168,8 @@ function createMockDeps() {
     mockStartManagedFilesSweepScheduler,
     mockStopManagedFilesSweepScheduler,
     mockDiscardWarmSpares,
+    mockInitCodeChannelIndex,
+    mockInstallCodeChannelPorts,
   };
 
   const deps: LifecycleDeps = {
@@ -209,6 +229,8 @@ function createMockDeps() {
     checkUserSkillSizes: mockCheckUserSkillSizes,
     flushOwnerNotices: mockFlushOwnerNotices,
     startSoftRestartBaselineBuilds: mockStartSoftRestartBaselineBuilds,
+    initCodeChannelIndex: mockInitCodeChannelIndex,
+    installCodeChannelPorts: mockInstallCodeChannelPorts,
   };
 
   return { deps, mocks };
@@ -217,6 +239,71 @@ function createMockDeps() {
 // ============================================================================
 // Tests
 // ============================================================================
+
+describe("installCodeChannelPorts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("registers the real functions when no ports are set", () => {
+    vi.mocked(hasCodeChannelPorts).mockReturnValue(false);
+
+    installCodeChannelPorts();
+
+    expect(setCodeChannelPorts).toHaveBeenCalledWith({
+      startChangeWorkflow,
+      handleFollowUp,
+      provisionSpinoffSiblings,
+      processMessage,
+      forwardToCodeChannelWorker,
+      runCodeChannelStart,
+    });
+  });
+
+  it("keeps the registered ports when they are already set", () => {
+    vi.mocked(hasCodeChannelPorts).mockReturnValue(true);
+
+    installCodeChannelPorts();
+
+    expect(setCodeChannelPorts).not.toHaveBeenCalled();
+  });
+});
+
+describe("initCodeChannelsIfEnabled", () => {
+  it("does nothing when code channels are off", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await initCodeChannelsIfEnabled({ codeChannels: { enabled: false } }, deps);
+
+    expect(mocks.mockInstallCodeChannelPorts).not.toHaveBeenCalled();
+    expect(mocks.mockInitCodeChannelIndex).not.toHaveBeenCalled();
+  });
+
+  it("installs the ports, then initializes the index when code channels are enabled", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await initCodeChannelsIfEnabled({ codeChannels: { enabled: true } }, deps);
+
+    expect(mocks.mockInstallCodeChannelPorts).toHaveBeenCalledTimes(1);
+    expect(mocks.mockInitCodeChannelIndex).toHaveBeenCalledTimes(1);
+    expect(mocks.mockInstallCodeChannelPorts.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.mockInitCodeChannelIndex.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("warns and resolves when initializing the index fails", async () => {
+    const { deps, mocks } = createMockDeps();
+    const error = new Error("boom");
+    mocks.mockInitCodeChannelIndex.mockRejectedValue(error);
+    const warn = vi.spyOn(deps.logger, "warn");
+
+    await expect(
+      initCodeChannelsIfEnabled({ codeChannels: { enabled: true } }, deps),
+    ).resolves.toBeUndefined();
+
+    expect(warn).toHaveBeenCalledWith("Failed to initialize the code channel index:", error);
+  });
+});
 
 describe("restartAll", () => {
   it("relocates legacy credentials, then reloads the credentials directory's .env", async () => {
@@ -283,6 +370,38 @@ describe("restartAll", () => {
     assert.equal(mocks.mockClearDelayedBootHandlers.mock.calls.length, 1);
     assert.equal(mocks.mockClearCronFireGates.mock.calls.length, 1);
     assert.equal(mocks.mockClearChangeOutcomeListeners.mock.calls.length, 1);
+  });
+
+  it("rebuilds the code channel index when code channels are enabled", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockGetConfig.mockReturnValue(
+      stub<Config>({ ...defaultConfig(), codeChannels: { enabled: true } }),
+    );
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockInitCodeChannelIndex.mock.calls.length, 1);
+    assert.equal(mocks.mockInstallCodeChannelPorts.mock.calls.length, 1);
+  });
+
+  it("does not rebuild the code channel index when code channels are off", async () => {
+    const { deps, mocks } = createMockDeps();
+
+    await restartAll(deps);
+
+    assert.equal(mocks.mockInitCodeChannelIndex.mock.calls.length, 0);
+    assert.equal(mocks.mockInstallCodeChannelPorts.mock.calls.length, 0);
+  });
+
+  it("completes the restart when rebuilding the code channel index fails", async () => {
+    const { deps, mocks } = createMockDeps();
+    mocks.mockGetConfig.mockReturnValue(
+      stub<Config>({ ...defaultConfig(), codeChannels: { enabled: true } }),
+    );
+    mocks.mockInitCodeChannelIndex.mockRejectedValue(new Error("boom"));
+
+    await assert.doesNotReject(restartAll(deps));
+    assert.equal(mocks.mockFlushOwnerNotices.mock.calls.length, 1);
   });
 
   it("starts the tester baseline rebuilds after syncing repositories", async () => {

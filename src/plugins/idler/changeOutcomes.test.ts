@@ -86,6 +86,22 @@ describe("recordChangeOutcome", () => {
     expect(recordProductive).toHaveBeenCalledWith(sdk);
   });
 
+  it("records the change's code channel and links it in the detail", async () => {
+    await recordChangeOutcome(sdk, {
+      repo: "org/repo",
+      branch: "idler/fix",
+      status: "succeeded",
+      prUrl: "https://github.com/org/repo/pull/7",
+      codeChannelId: "CCODE1",
+    });
+    expect(appendActivity).toHaveBeenCalledWith(sdk, {
+      at: expect.any(String),
+      kind: "change_succeeded",
+      detail: "org/repo idler/fix: https://github.com/org/repo/pull/7 (channel: <#CCODE1>)",
+      codeChannelId: "CCODE1",
+    });
+  });
+
   it.each([
     ["failed", "change_failed"],
     ["errored", "change_failed"],

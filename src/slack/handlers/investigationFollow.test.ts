@@ -5,6 +5,7 @@ import { WebClient } from "@slack/web-api";
 vi.mock("../../config.js", () => ({
   getConfig: vi.fn(() => ({ investigations: { enabled: true } })),
 }));
+vi.mock("../../codeChannels/registry.js", () => ({ isCodeChannel: vi.fn(() => false) }));
 vi.mock("../../investigations/engine.js", () => ({
   handleFollowedThreadEvent: vi.fn(() => Promise.resolve()),
 }));
@@ -12,6 +13,7 @@ vi.mock("../../investigations/engine.js", () => ({
 import { registerInvestigationFollowHandler } from "./investigationFollow.js";
 import { handleFollowedThreadEvent } from "../../investigations/engine.js";
 import { getConfig } from "../../config.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
 
 type MessageHandler = (args: { event: unknown; client: unknown }) => Promise<void>;
 
@@ -86,6 +88,17 @@ describe("investigation follow tee", () => {
       event: { channel: "CSIDE", thread_ts: "1.1", user: "U2", text: "hi" },
       client,
     });
+    expect(handleFollowedThreadEvent).not.toHaveBeenCalled();
+  });
+
+  it("ignores messages in a code channel", async () => {
+    vi.mocked(isCodeChannel).mockReturnValueOnce(true);
+    const handler = registerAndCapture();
+    await handler({
+      event: { channel: "C_CODE", thread_ts: "1.1", user: "U2", text: "hi" },
+      client,
+    });
+    expect(isCodeChannel).toHaveBeenCalledWith("C_CODE");
     expect(handleFollowedThreadEvent).not.toHaveBeenCalled();
   });
 });

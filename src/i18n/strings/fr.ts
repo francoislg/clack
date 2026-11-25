@@ -758,6 +758,62 @@ export const fr: Partial<Record<StringKey, string>> = {
   "changes.recovery.start_over_button": "🔄 Recommencer (jette le travail)",
   "changes.recovery.discard_button": "🗑️ Abandonner",
 
+  // ─── Code channels ─────────────────────────────────────────────────
+  "codeChannels.kickoff":
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par <@{user}>.\n{description}\n<{originLink}|Conversation d'origine>\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+  "codeChannels.kickoff_no_link":
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par <@{user}>.\n{description}\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+  "codeChannels.forwarded_request": "<@{user}> a demandé : {request}",
+  "codeChannels.run_succeeded": "✅ Terminé. {summary}",
+  "codeChannels.run_succeeded_pr": "✅ Terminé. {summary}\nPR : {prUrl}",
+  "codeChannels.run_failed": "❌ L'exécution a échoué : {error}",
+  "codeChannels.run_cancelled": "⏹️ L'exécution a été arrêtée.",
+  "codeChannels.diff_truncated":
+    "Le diff est trop gros pour être affiché au complet; il s'arrête après {files} fichiers.",
+  "codeChannels.diff_too_large":
+    "Le diff est trop gros pour être affiché : son premier fichier dépasse à lui seul la limite de taille de Slack.",
+  "codeChannels.archived_merged": "🎉 La PR a été fusionnée. Ce canal est maintenant archivé.",
+  "codeChannels.archived_closed":
+    "La PR a été fermée sans fusion. Ce canal est maintenant archivé.",
+  "codeChannels.archived_discarded":
+    "Le changement a été abandonné. Ce canal est maintenant archivé.",
+  "codeChannels.origin_merged":
+    "✅ `{branch}` a été fusionnée. Le travail s'est fait dans <#{channel}>.",
+  "codeChannels.origin_closed":
+    "`{branch}` a été fermée sans fusion. Le travail s'est fait dans <#{channel}>.",
+  "codeChannels.origin_discarded":
+    "`{branch}` a été abandonnée. Le travail s'est fait dans <#{channel}>.",
+  "codeChannels.no_repo_access":
+    "Vous n'avez pas accès à ce dépôt, je ne peux donc pas vous aider avec ce changement.",
+  "codeChannels.dev_only": "Seuls les développeurs peuvent faire ceci.",
+  "codeChannels.confirm_merge_prompt": "Fusionner la PR de `{branch}`?",
+  "codeChannels.confirm_close_prompt": "Fermer la PR de `{branch}` sans la fusionner?",
+  "codeChannels.confirm_merge_button": "Fusionner",
+  "codeChannels.confirm_close_button": "Fermer la PR",
+  "codeChannels.action_unknown": "Je ne connais pas cette action.",
+  "codeChannels.bar_repo": "Dépôt",
+  "codeChannels.bar_branch": "Branche",
+  "codeChannels.bar_pr": "Demande de tirage",
+  "codeChannels.bar_rebase": "Rebaser",
+  "codeChannels.bar_reviews": "Lire les revues",
+  "codeChannels.plan_steps_view": "Étapes du plan",
+  "codeChannels.step_next": "Faire ensuite",
+  "codeChannels.step_skip": "Passer",
+  "codeChannels.cmd_progress_desc": "Afficher l'état du worker, ses derniers jalons et la PR",
+  "codeChannels.cmd_rebase_desc": "Rebaser la branche sur la dernière branche de base",
+  "codeChannels.cmd_reviews_desc": "Traiter les commentaires de revue de la PR",
+  "codeChannels.cmd_merge_desc": "Fusionner la PR (demande une confirmation)",
+  "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
+  "codeChannels.progress_worker_running": "Le worker est en cours d'exécution.",
+  "codeChannels.progress_worker_waiting": "Le worker attend de la capacité.",
+  "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",
+  "codeChannels.progress_worker_idle": "Le worker est inactif.",
+  "codeChannels.progress_worker_none": "Aucun worker n'est suivi pour ce canal.",
+  "codeChannels.progress_milestones": "Derniers jalons :",
+  "codeChannels.progress_no_milestones": "Aucun jalon pour l'instant.",
+  "codeChannels.progress_pr": "PR : {prUrl}",
+  "codeChannels.progress_no_pr": "Pas encore de PR.",
+
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":
     ":warning: *Migration échouée : {name}* (v{version})\n\n{error}\n\nConsultez les logs pour les détails et redémarrez Clack après avoir résolu le problème.",

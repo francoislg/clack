@@ -691,6 +691,25 @@ describe("loadConfig", () => {
     );
   });
 
+  // ---- codeChannels ----
+
+  it("accepts each codeChannels.privacy value", () => {
+    for (const privacy of ["origin", "private"]) {
+      writeSlackAuth();
+      writeConfig(minimalConfig({ codeChannels: { enabled: true, privacy } }));
+
+      const cfg = loadConfig(configPath, true);
+      assert.deepEqual(cfg.codeChannels, { enabled: true, privacy });
+    }
+  });
+
+  it("throws on an unknown codeChannels.privacy, naming the key", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, privacy: "public" } }));
+
+    assert.throws(() => loadConfig(configPath, true), /codeChannels\.privacy.*must be one of/);
+  });
+
   // ---- investigations ----
 
   it("treats absent investigations as undefined", () => {

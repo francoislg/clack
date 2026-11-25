@@ -7,7 +7,7 @@ import {
 } from "../activeRuns.js";
 import { findSessionByThread } from "../../sessions.js";
 import { processMessage } from "./core.js";
-import { getBotUserId } from "../botIdentity.js";
+import { getBotUserId, stripBotMention } from "../botIdentity.js";
 
 export interface MessageChangedDeps {
   getConfig: typeof getConfig;
@@ -37,7 +37,7 @@ async function resolveRestartText(
   if (triggerType === "mentions") {
     const botUserId = await getBotUserId(client);
     if (!new RegExp(`<@${botUserId}>`).test(newText)) return null;
-    const cleanText = newText.replace(new RegExp(`<@${botUserId}>\\s*`, "g"), "").trim();
+    const cleanText = stripBotMention(newText, botUserId);
     return cleanText || null;
   }
   if (triggerType === "directMessages") {

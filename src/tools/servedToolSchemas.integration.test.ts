@@ -77,6 +77,12 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
   };
 });
 
+// The worker toolbelt gains update_plan only in a code channel; the sweep's worker runs are in one.
+vi.mock("../codeChannels/registry.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../codeChannels/registry.js")>();
+  return { ...actual, isCodeChannel: () => true };
+});
+
 const TRIGGERS: TriggerType[] = [
   "directMessages",
   "mentions",
@@ -111,6 +117,9 @@ const GATED_SENTINELS = [
   "clack_scheduling/create_scheduled_message",
   "clack_skills-authoring/propose_skill_create",
   "clack/run_test",
+  "clack/code_channel_progress",
+  "clack/confirm_pr_action",
+  "clack/update_plan",
   "trivia_management/check_season_status",
   "trivia_management/upsert_season",
 ];
@@ -138,6 +147,7 @@ function allGatesConfig(): Config {
       userSkills: { enabled: true },
       cron: { userSchedules: true },
       changesWorkflow: { enabled: true },
+      codeChannels: { enabled: true },
     },
     { botToken: "xoxb-test", appToken: "xapp-test", signingSecret: "test-signing-secret" },
   );
@@ -157,6 +167,7 @@ function sessionFor(triggerType: TriggerType): SessionContext {
     errors: [],
     lastActivity: 0,
     createdAt: 0,
+    codeChannel: { channelId: "C_TEST", repo: "repo", branch: "served-tool-schemas" },
   };
 }
 

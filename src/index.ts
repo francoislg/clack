@@ -49,7 +49,13 @@ import { drainAndExit, trackedWork } from "./shutdown.js";
 import { computeBusy } from "./statusServer.js";
 import { validateInstructionFiles } from "./instructions.js";
 import { runBlockingMigrations, runEnhancementMigrations } from "./migrations/boot.js";
-import { startAll, stopAll, requestSoftRestart, restartAll } from "./lifecycle.js";
+import {
+  initCodeChannelsIfEnabled,
+  startAll,
+  stopAll,
+  requestSoftRestart,
+  restartAll,
+} from "./lifecycle.js";
 import { setRestartApp } from "./restartHook.js";
 import { executeJob } from "./cronScheduler.js";
 import { addFailedMcpServers } from "./mcpStatus.js";
@@ -354,6 +360,10 @@ async function main(): Promise<void> {
       logger.warn("Failed to initialize split investigations:", error);
     }
   }
+
+  // Step 3.96: Code channels — load the open-channel index before the Slack app handles events,
+  // so messages in code channels route to their front session from the first event.
+  await initCodeChannelsIfEnabled(getConfig());
 
   // Step 3.97: Remove tester service containers a killed process left behind. Awaited before
   // the Slack app starts so no tester run can create a container the sweep would then remove.

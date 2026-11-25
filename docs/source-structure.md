@@ -49,6 +49,7 @@ src/
 │   ├── imageSearchResult.ts # Leaf: image-search plugin contract
 │   └── internal/         # SDK implementation (factory, cron, messaging, users, memory) — never plugin-importable
 ├── plugins-core/         # Core-facing plugin loader (registry.ts, state.ts) + pluginBoundary.guard.test.ts
+├── codeChannels/         # Slack code channels: registry, open/run/archive, views, front route, action listener
 ├── changes/              # Changes Workflow orchestration
 │   ├── workflow.ts       # Change lifecycle
 │   ├── execution.ts      # Worker-mode Claude execution

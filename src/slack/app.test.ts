@@ -38,6 +38,7 @@ const MockAppConstructor = vi.fn(function (_config: AppConstructorConfig) {
 type MockedConfig = {
   slack: { botToken: string; appToken: string; signingSecret: string };
   directMessages: { enabled: boolean; dmType: "assistant" | "classic" | "agent" };
+  codeChannels?: { enabled?: boolean };
 };
 
 const mockGetConfig = vi.fn<() => MockedConfig>(() => ({
@@ -83,6 +84,10 @@ const mockRegisterMessageChangedHandler = vi.fn(() => {});
 const mockRegisterAutoRespondHandler = vi.fn(() => {});
 const mockRegisterStopReactionHandler = vi.fn(() => {});
 const mockRegisterAgentSessionStoppedHandler = vi.fn(() => {});
+const mockRegisterCodeChannelRoute = vi.fn(() => {});
+const mockRegisterCodeChannelActionListener = vi.fn(() => {});
+const mockRegisterCodeChannelStepsListener = vi.fn(() => {});
+const mockRegisterCodeChannelCommandListener = vi.fn(() => {});
 
 function makeDeps(): AppDeps {
   return {
@@ -112,6 +117,10 @@ function makeDeps(): AppDeps {
     registerAutoRespondHandler: mockRegisterAutoRespondHandler,
     registerStopReactionHandler: mockRegisterStopReactionHandler,
     registerAgentSessionStoppedHandler: mockRegisterAgentSessionStoppedHandler,
+    registerCodeChannelRoute: mockRegisterCodeChannelRoute,
+    registerCodeChannelActionListener: mockRegisterCodeChannelActionListener,
+    registerCodeChannelStepsListener: mockRegisterCodeChannelStepsListener,
+    registerCodeChannelCommandListener: mockRegisterCodeChannelCommandListener,
     registerStateQuarantineNotifier: vi.fn(() => {}),
     registerCronQuarantineStore: vi.fn(() => {}),
   };
@@ -141,6 +150,10 @@ function resetAllMocks() {
   mockRegisterMessageChangedHandler.mockClear();
   mockRegisterAutoRespondHandler.mockClear();
   mockRegisterAgentSessionStoppedHandler.mockClear();
+  mockRegisterCodeChannelRoute.mockClear();
+  mockRegisterCodeChannelActionListener.mockClear();
+  mockRegisterCodeChannelStepsListener.mockClear();
+  mockRegisterCodeChannelCommandListener.mockClear();
   MockAppConstructor.mockClear();
   mockStart.mockClear();
   mockStop.mockClear();
@@ -292,6 +305,33 @@ describe("createSlackApp", () => {
     createSlackApp(deps);
 
     assert.equal(mockRegisterAgentSessionStoppedHandler.mock.calls.length, 1);
+  });
+
+  it("does not register the code channel route when code channels are off", () => {
+    createSlackApp(makeDeps());
+
+    assert.equal(mockRegisterCodeChannelRoute.mock.calls.length, 0);
+    assert.equal(mockRegisterCodeChannelActionListener.mock.calls.length, 0);
+    assert.equal(mockRegisterCodeChannelStepsListener.mock.calls.length, 0);
+    assert.equal(mockRegisterCodeChannelCommandListener.mock.calls.length, 0);
+  });
+
+  it("registers the code channel route when code channels are on", () => {
+    mockGetConfig.mockReturnValueOnce({
+      slack: {
+        botToken: "xoxb-test-bot-token",
+        appToken: "xapp-test-app-token",
+        signingSecret: "test-signing-secret",
+      },
+      directMessages: { enabled: true, dmType: "assistant" },
+      codeChannels: { enabled: true },
+    });
+    createSlackApp(makeDeps());
+
+    expect(mockRegisterCodeChannelRoute).toHaveBeenCalledWith(mockAppInstance);
+    expect(mockRegisterCodeChannelActionListener).toHaveBeenCalledWith(mockAppInstance);
+    expect(mockRegisterCodeChannelStepsListener).toHaveBeenCalledWith(mockAppInstance);
+    expect(mockRegisterCodeChannelCommandListener).toHaveBeenCalledWith(mockAppInstance);
   });
 });
 

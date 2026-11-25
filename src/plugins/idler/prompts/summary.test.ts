@@ -40,6 +40,12 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("clear_activity");
   });
 
+  it("shows a change's code channel link beside its PR", () => {
+    expect(prompt).toContain(
+      "When a change_* entry's `detail` carries a code channel link (`<#C…>`), show that channel link as-is beside the change's PR.",
+    );
+  });
+
   it("instructs rendering digest items as Slack hyperlinks", () => {
     expect(prompt).toContain("<url|label>");
   });

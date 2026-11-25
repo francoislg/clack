@@ -22,11 +22,14 @@ type UntypedBotScope =
   | "canvases:read"
   | "canvases:write"
   | "lists:read"
-  | "lists:write";
+  | "lists:write"
+  | "code_channels:manage";
 
 export type BotScope = ManifestBotScopes[number] | UntypedBotScope;
-// The SDK's manifest event union lacks agent_session_stopped.
-export type ManifestEvent = ManifestBotEvents[number] | "agent_session_stopped";
+// The events the Slack API accepts that @slack/web-api's manifest type does not list.
+type UntypedBotEvent = "agent_session_stopped" | "message.session" | "code_channel_action";
+
+export type ManifestEvent = ManifestBotEvents[number] | UntypedBotEvent;
 
 // Core scopes - always needed for basic reaction functionality and role management
 export const CORE_SCOPES: BotScope[] = [
@@ -59,6 +62,7 @@ export interface ManifestFeatures {
   investigations: boolean;
   canvases: SlackFileMode;
   lists: SlackFileMode;
+  codeChannels: boolean;
 }
 
 /**
@@ -73,6 +77,7 @@ export interface ManifestFeatureSource {
   investigations?: { enabled?: boolean };
   canvases?: { mode?: SlackFileMode };
   lists?: { mode?: SlackFileMode };
+  codeChannels?: { enabled?: boolean };
 }
 
 export function manifestFeatures(source: ManifestFeatureSource): ManifestFeatures {
@@ -85,6 +90,7 @@ export function manifestFeatures(source: ManifestFeatureSource): ManifestFeature
     investigations: source.investigations?.enabled ?? false,
     canvases: source.canvases?.mode ?? "off",
     lists: source.lists?.mode ?? "off",
+    codeChannels: source.codeChannels?.enabled ?? false,
   };
 }
 
@@ -122,6 +128,12 @@ export function requiredBotScopes(features: ManifestFeatures): BotScope[] {
     if (features.lists === "write") scopes.push("lists:write");
   }
 
+  // agents.conversations.* (create, setProperties, setView, setCommands, canvases, archive),
+  // plus canvases.create for the plan canvas.
+  if (features.codeChannels) {
+    scopes.push("code_channels:manage", "canvases:write");
+  }
+
   // Always needed for DM delivery (per-user reaction preference)
   scopes.push("im:write");
 
@@ -148,6 +160,11 @@ export function requiredBotEvents(features: ManifestFeatures): ManifestEvent[] {
 
   if (features.investigations) {
     events.push("message.channels", "message.groups");
+  }
+
+  // Messages posted in code channels, and clicks on context-bar action items.
+  if (features.codeChannels) {
+    events.push("message.session", "code_channel_action");
   }
 
   return [...new Set(events)].sort((a, b) => a.localeCompare(b));

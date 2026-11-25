@@ -1,12 +1,17 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { App } from "@slack/bolt";
 import type { AttentionLevel, SessionContext } from "../../sessions.js";
 import { registerMentionHandler, type MentionDeps } from "./mention.js";
 import { createSlackClientMock } from "../testSlackClient.js";
 import { getChannelInfo } from "../channelCache.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
 
 vi.mock("../channelCache.js", () => ({ getChannelInfo: vi.fn() }));
+vi.mock(import("../../codeChannels/registry.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  isCodeChannel: vi.fn(() => false),
+}));
 
 // ============================================================================
 // Helpers
@@ -716,5 +721,58 @@ describe("registerMentionHandler — re-engagement of a disengaged thread", () =
     await mentionInThread("U001");
 
     assert.deepEqual(mockSetAttentionLevel.mock.calls, [["S1", "low"]]);
+  });
+});
+
+describe("registerMentionHandler — code and agent channels", () => {
+  it("does not answer a mention in a code channel", async () => {
+    vi.mocked(isCodeChannel).mockReturnValueOnce(true);
+    const client = makeClient("B001");
+
+    await capturedHandler({
+      event: { user: "U001", channel: "C_CODE", text: "<@B001> hi", ts: "1700000000.000001" },
+      client,
+    });
+
+    expect(isCodeChannel).toHaveBeenCalledWith("C_CODE");
+    expect(mockProcessMessage).not.toHaveBeenCalled();
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  function mockClient() {
+    const client = createSlackClientMock();
+    client.auth.test.mockResolvedValue({ ok: true, user_id: "B001" });
+    client.chat.postMessage.mockResolvedValue({ ok: true });
+    return client;
+  }
+
+  it("does not answer a mention in an agent channel Clack did not open", async () => {
+    vi.mocked(isCodeChannel).mockReturnValue(false);
+    const client = mockClient();
+    client.conversations.info.mockResolvedValue({
+      ok: true,
+      channel: { id: "C_AGENT", properties: { record_channel: { record_type: "agent_channel" } } },
+    });
+
+    await capturedHandler({
+      event: { user: "U001", channel: "C_AGENT", text: "<@B001> hi", ts: "1700000000.000001" },
+      client,
+    });
+
+    expect(client.conversations.info).toHaveBeenCalledWith({ channel: "C_AGENT" });
+    expect(mockProcessMessage).not.toHaveBeenCalled();
+  });
+
+  it("answers normally when conversations.info fails", async () => {
+    vi.mocked(isCodeChannel).mockReturnValue(false);
+    const client = mockClient();
+    client.conversations.info.mockRejectedValue(new Error("channel_not_found"));
+
+    await capturedHandler({
+      event: { user: "U001", channel: "C_FAIL", text: "<@B001> hi", ts: "1700000000.000001" },
+      client,
+    });
+
+    expect(mockProcessMessage).toHaveBeenCalledTimes(1);
   });
 });

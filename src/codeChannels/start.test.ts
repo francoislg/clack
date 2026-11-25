@@ -1,0 +1,217 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n/t.js";
+import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
+import { stub } from "../testStubs.js";
+import { deferred } from "../testDeferred.js";
+import { getConfig, type Config } from "../config.js";
+import type { SpinoffIntentData } from "../changes/spinoff.js";
+import type { StagedChangeIntent } from "../tools/types.js";
+import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
+import { openCodeChannel } from "./open.js";
+import { codeChannelPorts } from "./ports.js";
+import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+import { startInCodeChannel } from "./start.js";
+
+vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
+vi.mock("./ports.js", () => {
+  const ports = {
+    provisionSpinoffSiblings: vi.fn(),
+    forwardToCodeChannelWorker: vi.fn(),
+    runCodeChannelStart: vi.fn(),
+  };
+  return { codeChannelPorts: () => ports };
+});
+vi.mock("./open.js", () => ({ openCodeChannel: vi.fn() }));
+vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn() }));
+
+const { provisionSpinoffSiblings, forwardToCodeChannelWorker, runCodeChannelStart } =
+  codeChannelPorts();
+
+let client: MockSlackClient;
+let entry: CodeChannelEntry;
+let intent: StagedChangeIntent;
+let slack: SlackDeliveryContext;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  client = createSlackClientMock();
+  client.chat.postMessage.mockResolvedValue({ ok: true });
+  entry = {
+    repo: "app",
+    branch: "fix-login",
+    channelId: "C_CODE",
+    frontSessionId: "s1",
+    kickoffTs: "5.5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  intent = {
+    type: "change",
+    repo: "app",
+    branch: "fix-login",
+    description: "Fix login",
+    plan: "1. do it",
+  };
+  slack = {
+    channelId: "C_ORIGIN",
+    threadTs: "1.0",
+    userId: "U1",
+    client,
+    triggerType: "mentions",
+    originMessageTs: "1.5",
+  };
+  vi.mocked(getConfig).mockReturnValue(stub<Config>({ codeChannels: { privacy: "private" } }));
+  vi.mocked(findOpenCodeChannel).mockResolvedValue(null);
+  vi.mocked(openCodeChannel).mockResolvedValue(entry);
+  vi.mocked(runCodeChannelStart).mockResolvedValue({ success: true });
+  vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("joined_live_run");
+  vi.mocked(provisionSpinoffSiblings).mockResolvedValue();
+});
+
+function withoutOriginTs(): SlackDeliveryContext {
+  const { originMessageTs: _omit, ...rest } = slack;
+  return rest;
+}
+
+describe("startInCodeChannel", () => {
+  it("forwards the request to the branch's open code channel", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+
+    const handled = await startInCodeChannel(intent, slack);
+
+    expect(handled).toBe(true);
+    expect(findOpenCodeChannel).toHaveBeenCalledWith("app", "fix-login");
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      text: t("codeChannels.forwarded_request", { user: "U1", request: "Fix login" }),
+    });
+    expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(client, entry, "Fix login", "U1");
+    expect(openCodeChannel).not.toHaveBeenCalled();
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+  });
+
+  it("opens a new channel and starts the change in it", async () => {
+    const handled = await startInCodeChannel(intent, slack, "Alice");
+
+    expect(handled).toBe(true);
+    expect(openCodeChannel).toHaveBeenCalledWith(client, {
+      repo: "app",
+      branch: "fix-login",
+      description: "Fix login",
+      plan: "1. do it",
+      requesterId: "U1",
+      origin: { channelId: "C_ORIGIN", messageTs: "1.5", threadTs: "1.0" },
+      privacy: "private",
+    });
+    expect(runCodeChannelStart).toHaveBeenCalledWith(
+      client,
+      entry,
+      {
+        userId: "U1",
+        userDisplayName: "Alice",
+        message: "Fix login",
+        triggerType: "mentions",
+        channel: "C_CODE",
+        messageTs: "5.5",
+      },
+      {
+        branchName: "fix-login",
+        description: "Fix login",
+        targetRepo: "app",
+        plan: "1. do it",
+      },
+    );
+    expect(provisionSpinoffSiblings).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the thread ts and the origin privacy", async () => {
+    vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
+    const { originMessageTs: _omit, ...withoutOrigin } = slack;
+
+    await startInCodeChannel(intent, withoutOrigin);
+
+    expect(openCodeChannel).toHaveBeenCalledWith(
+      client,
+      expect.objectContaining({
+        origin: { channelId: "C_ORIGIN", messageTs: "1.0", threadTs: "1.0" },
+        privacy: "origin",
+      }),
+    );
+  });
+
+  it("provisions spinoffs with the original thread as parent", async () => {
+    const spinoffs = [stub<SpinoffIntentData>({ proposedBranch: "fix-logout" })];
+    vi.mocked(runCodeChannelStart).mockResolvedValue({ success: true, spinoffs });
+
+    await startInCodeChannel(intent, slack, "Alice");
+
+    expect(provisionSpinoffSiblings).toHaveBeenCalledWith({
+      spinoffs,
+      repo: "app",
+      channel: "C_ORIGIN",
+      userId: "U1",
+      userDisplayName: "Alice",
+      triggerType: "mentions",
+      parentThreadTs: "1.0",
+      client,
+    });
+  });
+
+  it.each([
+    ["the forwarded post", () => client.chat.postMessage.mockRejectedValue(new Error("boom"))],
+    [
+      "the worker forward",
+      () => vi.mocked(forwardToCodeChannelWorker).mockRejectedValue(new Error("boom")),
+    ],
+  ])("returns false when %s fails, so the change runs in its thread", async (_label, fail) => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+    fail();
+
+    await expect(startInCodeChannel(intent, slack)).resolves.toBe(false);
+    expect(openCodeChannel).not.toHaveBeenCalled();
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+  });
+
+  it("serializes concurrent starts on a branch: one opens, the other forwards", async () => {
+    const { promise: opening, resolve: finishOpen } = deferred<CodeChannelEntry | null>();
+    let recorded: CodeChannelEntry | null = null;
+    vi.mocked(findOpenCodeChannel).mockImplementation(async () => recorded);
+    vi.mocked(openCodeChannel).mockImplementation(async () => {
+      const opened = await opening;
+      recorded = opened;
+      return opened;
+    });
+
+    const first = startInCodeChannel(intent, slack);
+    const second = startInCodeChannel(intent, slack);
+    finishOpen(entry);
+
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+    expect(openCodeChannel).toHaveBeenCalledTimes(1);
+    expect(runCodeChannelStart).toHaveBeenCalledTimes(1);
+    expect(forwardToCodeChannelWorker).toHaveBeenCalledTimes(1);
+    expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(client, entry, "Fix login", "U1");
+  });
+
+  it("opens the channel without an origin when the change has no Slack message", async () => {
+    await startInCodeChannel(intent, { ...withoutOriginTs(), threadTs: "" });
+
+    expect(vi.mocked(openCodeChannel).mock.calls[0]?.[1]).not.toHaveProperty("origin");
+  });
+
+  it("opens the channel without an origin when there is no channel", async () => {
+    await startInCodeChannel(intent, { ...slack, channelId: "" });
+
+    expect(vi.mocked(openCodeChannel).mock.calls[0]?.[1]).not.toHaveProperty("origin");
+  });
+
+  it("returns false and starts nothing when the channel cannot be opened", async () => {
+    vi.mocked(openCodeChannel).mockResolvedValue(null);
+
+    const handled = await startInCodeChannel(intent, slack);
+
+    expect(handled).toBe(false);
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+    expect(provisionSpinoffSiblings).not.toHaveBeenCalled();
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+});

@@ -71,6 +71,8 @@ const mockProvisionSpinoffSiblings = vi.fn<ChangeActionDeps["provisionSpinoffSib
 );
 const mockSetAttentionLevel = vi.fn<ChangeActionDeps["setAttentionLevel"]>(async () => {});
 const mockNotifyChangeOutcome = vi.fn<ChangeActionDeps["notifyChangeOutcome"]>(async () => {});
+const mockGetConfig = vi.fn<ChangeActionDeps["getConfig"]>(() => ({}));
+const mockStartInCodeChannel = vi.fn<ChangeActionDeps["startInCodeChannel"]>(async () => false);
 const mockPostEphemeralFn = vi.fn<
   (args: { channel: string; user: string; text: string }) => Promise<{ ok: boolean }>
 >(async () => ({ ok: true }));
@@ -93,6 +95,8 @@ function makeDeps(): ChangeActionDeps {
     setAttentionLevel: mockSetAttentionLevel,
     provisionSpinoffSiblings: mockProvisionSpinoffSiblings,
     notifyChangeOutcome: mockNotifyChangeOutcome,
+    getConfig: mockGetConfig,
+    startInCodeChannel: mockStartInCodeChannel,
   };
 }
 
@@ -106,7 +110,7 @@ interface HandlerArgs {
     actions: Array<{ value: string; action_id?: string }>;
     user: { id: string };
     channel?: { id: string };
-    message?: { text?: string; blocks?: unknown[] };
+    message?: { ts?: string; text?: string; blocks?: unknown[] };
   };
   client: App["client"];
   respond: Mock<(args: object) => Promise<void>>;
@@ -250,6 +254,8 @@ beforeEach(() => {
   mockFinalizeStreamedWorkflow.mockImplementation(async () => {});
   mockProvisionSpinoffSiblings.mockImplementation(async () => {});
   mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
+  mockGetConfig.mockReset().mockReturnValue({});
+  mockStartInCodeChannel.mockReset().mockResolvedValue(false);
   vi.mocked(trackShutdownWork)
     .mockReset()
     .mockImplementation((_label, work) => work);
@@ -483,9 +489,112 @@ describe("registerChangeActionHandler — success", () => {
   });
 });
 
+describe("registerChangeActionHandler — code channels", () => {
+  it("passes the clicked message ts as originMessageTs", async () => {
+    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockStartInCodeChannel.mockResolvedValue(true);
+    const changeIntent: StagedChangeIntent = {
+      type: "change",
+      branch: "feat/new-thing",
+      description: "Add new thing",
+      repo: "org/repo",
+    };
+    mockGetStagedIntent.mockImplementation(async () => changeIntent);
+
+    const args = makeHandlerArgs({
+      body: {
+        user: { id: "U001" },
+        channel: { id: "C001" },
+        actions: [{ value: "encoded-value", action_id: "clack_change_0" }],
+        message: { ...makeProposalMessage(), ts: "1700000000.000050" },
+      },
+    });
+    await capturedHandler(args);
+
+    expect(mockStartInCodeChannel).toHaveBeenCalledWith(
+      changeIntent,
+      expect.objectContaining({
+        channelId: "C001",
+        threadTs: "1700000000.000001",
+        originMessageTs: "1700000000.000050",
+      }),
+      "Alice",
+    );
+  });
+});
+
 // ============================================================================
 // triggerChangeWorkflow — shared logic
 // ============================================================================
+
+describe("triggerChangeWorkflow — code channels", () => {
+  const intent: StagedChangeIntent = {
+    type: "change",
+    branch: "feat/x",
+    description: "desc",
+    repo: "org/repo",
+  };
+  const slackCtx = (): Parameters<typeof triggerChangeWorkflow>[1] => ({
+    channelId: "C001",
+    threadTs: "1700000000.000001",
+    userId: "U001",
+    client: makeClient(),
+  });
+
+  it("hands the change to the code channel and skips the thread flow", async () => {
+    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockStartInCodeChannel.mockResolvedValue(true);
+    const slack = slackCtx();
+
+    await triggerChangeWorkflow(intent, slack, makeDeps());
+
+    expect(mockStartInCodeChannel).toHaveBeenCalledWith(intent, slack, "Alice");
+    expect(mockCreateStreamer).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("runs the thread flow when no code channel could be opened", async () => {
+    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockStartInCodeChannel.mockResolvedValue(false);
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockStartInCodeChannel).toHaveBeenCalledTimes(1);
+    expect(mockCreateStreamer).toHaveBeenCalledTimes(1);
+    expect(mockStartChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts the failure message and skips the thread flow when the code channel handoff throws", async () => {
+    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockStartInCodeChannel.mockRejectedValue(new Error("handoff boom"));
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockPostMessageFn).toHaveBeenCalledWith({
+      channel: "C001",
+      thread_ts: "1700000000.000001",
+      text: "Change request failed unexpectedly: handoff boom",
+    });
+    expect(mockCreateStreamer).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("never uses a code channel when the feature is off", async () => {
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockStartInCodeChannel).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("never uses a code channel for a test run", async () => {
+    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+
+    await triggerChangeWorkflow({ ...intent, kind: "test" }, slackCtx(), makeDeps());
+
+    expect(mockStartInCodeChannel).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("triggerChangeWorkflow", () => {
   it("returns the promise trackShutdownWork hands back", async () => {

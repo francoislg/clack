@@ -2,16 +2,23 @@ import { vi } from "vitest";
 import { App } from "@slack/bolt";
 import type {
   AllMiddlewareArgs,
+  BaseSlackEvent,
   BlockAction,
   ButtonAction,
   EnvelopedEvent,
   SlackActionMiddlewareArgs,
+  SlackCommandMiddlewareArgs,
   SlackEventMiddlewareArgs,
+  SlashCommand,
   SlackViewMiddlewareArgs,
   ViewOutput,
   ViewSubmitAction,
 } from "@slack/bolt";
-import type { AgentSessionStoppedEvent, AppHomeOpenedEvent } from "@slack/types";
+import type {
+  AgentSessionStoppedEvent,
+  AppHomeOpenedEvent,
+  GenericMessageEvent,
+} from "@slack/types";
 import { createSlackClientMock, type MockSlackClient } from "./testSlackClient.js";
 
 /**
@@ -43,6 +50,7 @@ export type BlockActionArgs = SlackActionMiddlewareArgs<BlockAction<ButtonAction
 export type ViewSubmitArgs = SlackViewMiddlewareArgs<ViewSubmitAction> & AllMiddlewareArgs;
 
 export type AppHomeOpenedArgs = SlackEventMiddlewareArgs<"app_home_opened"> & AllMiddlewareArgs;
+export type MessageEventArgs = SlackEventMiddlewareArgs<"message"> & AllMiddlewareArgs;
 export type AgentSessionStoppedArgs = SlackEventMiddlewareArgs<"agent_session_stopped"> &
   AllMiddlewareArgs;
 
@@ -231,6 +239,134 @@ export function createAgentSessionStoppedArgs(
     context: { isEnterpriseInstall: false },
     next: vi.fn<AgentSessionStoppedArgs["next"]>(),
   } satisfies AgentSessionStoppedArgs;
+}
+
+/**
+ * A complete set of listener arguments for a `message` event handler. `event` overrides fields
+ * of a plain user message; `message` supplies a whole event of another subtype instead.
+ */
+export function createMessageEventArgs(
+  opts: {
+    event?: Partial<GenericMessageEvent>;
+    message?: MessageEventArgs["event"];
+    client?: MockSlackClient;
+  } = {},
+) {
+  const event: MessageEventArgs["event"] = opts.message ?? {
+    type: "message",
+    subtype: undefined,
+    event_ts: "1700000001.000100",
+    channel: "C_TEST",
+    channel_type: "channel",
+    user: "U_TEST",
+    text: "",
+    ts: "1700000001.000100",
+    ...opts.event,
+  };
+
+  const body: EnvelopedEvent<MessageEventArgs["event"]> = {
+    token: "test-token",
+    team_id: "T_TEST",
+    api_app_id: "A_TEST",
+    event,
+    type: "event_callback",
+    event_id: "Ev_TEST",
+    event_time: 1700000001,
+  };
+
+  return {
+    payload: event,
+    event,
+    message: event,
+    body,
+    say: vi.fn<MessageEventArgs["say"]>(),
+    sayStream: vi.fn<MessageEventArgs["sayStream"]>(),
+    setStatus: vi.fn<MessageEventArgs["setStatus"]>(),
+    client: opts.client ?? createSlackClientMock(),
+    logger: silentLogger(),
+    context: { isEnterpriseInstall: false },
+    next: vi.fn<MessageEventArgs["next"]>(),
+  } satisfies MessageEventArgs;
+}
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+/** The fields of an event payload, as Slack sends them over the wire. */
+export type EventFields = { [key: string]: JsonValue };
+
+export type CodeChannelActionArgs = SlackEventMiddlewareArgs<"code_channel_action"> &
+  AllMiddlewareArgs;
+
+/**
+ * A complete set of listener arguments for a `code_channel_action` event. Bolt has no type for
+ * the event, so it types the payload as `BaseSlackEvent`; `fields` is the rest of the payload,
+ * as Slack would send it.
+ */
+export function createCodeChannelActionArgs(
+  fields: EventFields = {},
+  opts: { client?: MockSlackClient } = {},
+) {
+  const event: BaseSlackEvent<"code_channel_action"> = { ...fields, type: "code_channel_action" };
+
+  const body: EnvelopedEvent<BaseSlackEvent<"code_channel_action">> = {
+    token: "test-token",
+    team_id: "T_TEST",
+    api_app_id: "A_TEST",
+    event,
+    type: "event_callback",
+    event_id: "Ev_TEST",
+    event_time: 1700000001,
+  };
+
+  return {
+    payload: event,
+    event,
+    body,
+    client: opts.client ?? createSlackClientMock(),
+    logger: silentLogger(),
+    context: { isEnterpriseInstall: false },
+    next: vi.fn<CodeChannelActionArgs["next"]>(),
+  } satisfies CodeChannelActionArgs;
+}
+
+export type SlashCommandArgs = SlackCommandMiddlewareArgs & AllMiddlewareArgs;
+
+/** A complete set of listener arguments for a slash-command handler, typed as Bolt types them. */
+export function createSlashCommandArgs(
+  opts: {
+    command?: string;
+    text?: string;
+    userId?: string;
+    channelId?: string;
+    client?: MockSlackClient;
+  } = {},
+) {
+  const command: SlashCommand = {
+    token: "test-token",
+    command: opts.command ?? "/test",
+    text: opts.text ?? "",
+    response_url: "https://slack.test/respond",
+    trigger_id: "trigger-1",
+    user_id: opts.userId ?? "U_TEST",
+    user_name: "tester",
+    team_id: "T_TEST",
+    team_domain: "test",
+    channel_id: opts.channelId ?? "C_TEST",
+    channel_name: "general",
+    api_app_id: "A_TEST",
+  };
+
+  return {
+    payload: command,
+    command,
+    body: command,
+    ack: vi.fn<SlashCommandArgs["ack"]>(),
+    respond: vi.fn<SlashCommandArgs["respond"]>(),
+    say: vi.fn<SlashCommandArgs["say"]>(),
+    next: vi.fn<SlashCommandArgs["next"]>(),
+    client: opts.client ?? createSlackClientMock(),
+    logger: silentLogger(),
+    context: { isEnterpriseInstall: false },
+  } satisfies SlashCommandArgs;
 }
 
 /** What a handler passed to `respond(...)`, normalized across its string and object forms. */

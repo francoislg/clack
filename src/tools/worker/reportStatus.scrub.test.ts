@@ -16,7 +16,10 @@ describe("reportStatus tool redaction", () => {
 
   it("posts the scrubbed message text", async () => {
     const client = createSlackClientMock();
-    const toolDef = createReportStatusTool(makeWorkerCtx(), { getSlackClient: () => client });
+    const toolDef = createReportStatusTool(makeWorkerCtx(), {
+      getSlackClient: () => client,
+      isCodeChannel: () => false,
+    });
 
     await toolDef.handler(
       { message: "token ghp_secret", suppress_unfurls: undefined },
@@ -32,7 +35,10 @@ describe("reportStatus tool redaction", () => {
   it("scrubs the error text when postMessage throws", async () => {
     const client = createSlackClientMock();
     client.chat.postMessage.mockRejectedValue(new Error("boom"));
-    const toolDef = createReportStatusTool(makeWorkerCtx(), { getSlackClient: () => client });
+    const toolDef = createReportStatusTool(makeWorkerCtx(), {
+      getSlackClient: () => client,
+      isCodeChannel: () => false,
+    });
 
     const result = await toolDef.handler(
       { message: "hi", suppress_unfurls: undefined },

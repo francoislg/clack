@@ -7,6 +7,7 @@ import type { SessionContext } from "../../sessions.js";
 import type { EphemeralRule } from "../../ephemeralRules.js";
 import { processMessage } from "./core.js";
 import { stopThreadAndAcknowledge } from "../stopPipeline.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
 import {
   resolveAutoRespondContext,
   handleAutoRespondMessageEvent,
@@ -20,6 +21,7 @@ import { createFakeWorkingHold } from "../agentSessionStatus.testFixtures.js";
 
 vi.mock(import("./core.js"), () => ({ processMessage: vi.fn() }));
 vi.mock(import("../stopPipeline.js"), () => ({ stopThreadAndAcknowledge: vi.fn() }));
+vi.mock(import("../../codeChannels/registry.js"), () => ({ isCodeChannel: vi.fn(() => false) }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -714,6 +716,17 @@ describe("handleAutoRespondMessageEvent — DM ownership guard", () => {
     await handleAutoRespondMessageEvent(messageEvent("im", "D001"), makeClient(), deps);
 
     assert.equal(vi.mocked(deps.getBotIdentity).mock.calls.length, 1);
+  });
+
+  it("skips messages in a code channel", async () => {
+    vi.mocked(isCodeChannel).mockReturnValueOnce(true);
+    const deps = makeMessageDeps(false);
+
+    await handleAutoRespondMessageEvent(messageEvent("channel", "C_CODE"), makeClient(), deps);
+
+    expect(isCodeChannel).toHaveBeenCalledWith("C_CODE");
+    assert.equal(vi.mocked(deps.getBotIdentity).mock.calls.length, 0);
+    expect(deps.respond).not.toHaveBeenCalled();
   });
 
   it("processes channel messages regardless of the DM pipeline", async () => {

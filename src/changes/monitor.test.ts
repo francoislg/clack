@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { ActiveChangeState } from "./activeState.js";
 import type { ActiveWorker } from "./activeState.js";
@@ -15,6 +15,13 @@ import {
 } from "./monitor.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import type { Config, RepositoryConfig } from "../config.js";
+import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
+import { createSlackClientMock } from "../slack/testSlackClient.js";
+import { logger } from "../logger.js";
+
+vi.mock("../codeChannels/archive.js", () => ({
+  archiveCodeChannelForBranch: vi.fn(async () => {}),
+}));
 
 type ReleaseFn = (worker: Worker, reason: ReleaseReason) => Promise<void>;
 
@@ -77,9 +84,12 @@ function makeWorker(overrides: Partial<ActiveWorker> = {}): ActiveWorker {
   };
 }
 
-/** Partial `Config` fixture — the monitor only reads `changesWorkflow`. */
-function fakeConfig(changesWorkflow?: Config["changesWorkflow"]): Config {
-  const cfg: Partial<Config> = { changesWorkflow };
+/** Partial `Config` fixture — the monitor only reads `changesWorkflow` and `codeChannels`. */
+function fakeConfig(
+  changesWorkflow?: Config["changesWorkflow"],
+  codeChannels?: Config["codeChannels"],
+): Config {
+  const cfg: Partial<Config> = { changesWorkflow, codeChannels };
   return cfg as Config;
 }
 
@@ -94,11 +104,13 @@ function makeDeps(overrides: Partial<MonitorDeps> = {}): MonitorDeps {
     clearActiveChange: vi.fn<MonitorDeps["clearActiveChange"]>(),
     detachActiveChangeWorktree: () => {},
     getReusablePool: () => null,
+    getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => null),
     ...overrides,
   };
 }
 
 beforeEach(() => {
+  vi.mocked(archiveCodeChannelForBranch).mockClear();
   setMonitorDeps(makeDeps());
   stopCompletionMonitor();
 });
@@ -475,6 +487,86 @@ describe("runCompletionCheck", () => {
     assert.equal(mockUpdateStatus.mock.calls[0]![0], "merged-sess");
     assert.equal(mockClearActiveChange.mock.calls.length, 1);
     assert.equal(mockClearActiveChange.mock.calls[0]![0], "merged-sess");
+  });
+});
+
+describe("runCompletionCheck code channel archive", () => {
+  function setup(state: "MERGED" | "CLOSED", codeChannelsEnabled: boolean) {
+    const client = createSlackClientMock();
+    setMonitorDeps(
+      makeDeps({
+        getConfig: vi.fn(() => fakeConfig({ enabled: true }, { enabled: codeChannelsEnabled })),
+        getActiveWorkers: vi.fn(() => [makeWorker({ id: "sess-cc" })]),
+        getSession: sessionReturning(makeActiveChange()),
+        getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state })),
+        getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => client),
+      }),
+    );
+    return client;
+  }
+
+  it("archives the code channel with 'merged' when the PR merged externally", async () => {
+    const client = setup("MERGED", true);
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/test",
+      "merged",
+    );
+  });
+
+  it("archives the code channel with 'closed' when the PR closed externally", async () => {
+    const client = setup("CLOSED", true);
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/test",
+      "closed",
+    );
+  });
+
+  it("does not archive when code channels are disabled", async () => {
+    setup("MERGED", false);
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).not.toHaveBeenCalled();
+  });
+
+  it("completes the cleanup without archiving when there is no Slack client", async () => {
+    const clearActiveChange = vi.fn<MonitorDeps["clearActiveChange"]>();
+    setMonitorDeps(
+      makeDeps({
+        getConfig: vi.fn(() => fakeConfig({ enabled: true }, { enabled: true })),
+        getActiveWorkers: vi.fn(() => [makeWorker({ id: "sess-cc" })]),
+        getSession: sessionReturning(makeActiveChange()),
+        getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "MERGED" })),
+        getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => null),
+        clearActiveChange,
+      }),
+    );
+    const info = vi.spyOn(logger, "info");
+
+    await runCompletionCheck();
+
+    expect(archiveCodeChannelForBranch).not.toHaveBeenCalled();
+    expect(clearActiveChange).toHaveBeenCalledWith("sess-cc", true);
+    expect(info).toHaveBeenCalledWith("Session sess-cc cleaned up (action: merged)");
+  });
+
+  it("completes the cleanup and warns when archiving the code channel fails", async () => {
+    setup("MERGED", true);
+    vi.mocked(archiveCodeChannelForBranch).mockRejectedValueOnce(new Error("archive boom"));
+    const info = vi.spyOn(logger, "info");
+    const warn = vi.spyOn(logger, "warn");
+
+    await runCompletionCheck();
+
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Failed to archive code channel for session sess-cc: archive boom",
+    );
+    expect(info).toHaveBeenCalledWith("Session sess-cc cleaned up (action: merged)");
   });
 });
 

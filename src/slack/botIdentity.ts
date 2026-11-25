@@ -29,6 +29,11 @@ export async function getBotUserId(client: App["client"]): Promise<string> {
   return (await getBotIdentity(client)).botUserId;
 }
 
+/** Removes every `<@botUserId>` mention (and the whitespace after it) from `text`, then trims. */
+export function stripBotMention(text: string, botUserId: string): string {
+  return text.replace(new RegExp(`<@${botUserId}>\\s*`, "g"), "").trim();
+}
+
 /** Test-only: clear the cache. */
 export function _resetForTesting(): void {
   cached = undefined;

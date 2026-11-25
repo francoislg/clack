@@ -2,6 +2,7 @@ import type { App, SlackEventMiddlewareArgs } from "@slack/bolt";
 import { getConfig } from "../../config.js";
 import { logger } from "../../logger.js";
 import { handleFollowedThreadEvent } from "../../investigations/engine.js";
+import { isCodeChannel } from "../../codeChannels/registry.js";
 
 type MessageEvent = SlackEventMiddlewareArgs<"message">["event"];
 
@@ -14,6 +15,7 @@ export async function handleInvestigationMessageEvent(
   event: MessageEvent,
   client: App["client"],
 ): Promise<void> {
+  if (isCodeChannel(event.channel)) return;
   if (!getConfig().investigations?.enabled) return;
 
   const threadTs =

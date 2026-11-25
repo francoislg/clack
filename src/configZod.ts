@@ -18,6 +18,7 @@ import {
   connectionsZod,
   canvasesZod,
   listsZod,
+  codeChannelsZod,
   mcpServersZod,
   skillPluginsZod,
   userSkillsZod,
@@ -294,6 +295,7 @@ export function validateConfig(
     connections: parseOrThrow(connectionsZod, c.connections),
     canvases: parseOrThrow(canvasesZod.optional(), c.canvases),
     lists: parseOrThrow(listsZod.optional(), c.lists),
+    codeChannels: parseOrThrow(codeChannelsZod, c.codeChannels),
     language: isSupportedLanguage(c.language) ? c.language : undefined,
   };
 

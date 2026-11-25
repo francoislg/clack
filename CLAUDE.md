@@ -145,6 +145,10 @@ Optional off-hours autonomy (`src/plugins/idler/`): channelless cron fires for l
 
 Every internal Slack reference (file id, file/List/canvas URL, message permalink, attached file) goes through one resolver, `src/slack/slackRefs.ts`; no tool keeps its own URL rules. Canvases and Lists are optional (`config.canvases` / `config.lists`, `mode: "off" | "read" | "write"`); changing a mode requires re-uploading the manifest AND reinstalling the app. Details: [`docs/slack-files.md`](docs/slack-files.md).
 
+### Code channels
+
+Optional (`config.codeChannels`, `enabled` + `privacy: "origin" | "private"`): an accepted change runs in its own Slack code channel, one per branch, archived when the PR merges or closes. Every human message there is a Clack turn answered in a thread; dev+ work requests go to the channel's single worker through `forward_to_worker`, merges and closes through a confirm button. Worker output posts top-level with no progress card; the channel status shows whether it's working. Everything is inert with the flag off; enabling it requires re-uploading the manifest and reinstalling. Code in `src/codeChannels/`; details: [`docs/code-channels.md`](docs/code-channels.md).
+
 ### Split investigations
 
 Optional (`config.investigations`): spins a question off a thread or DM into a dedicated main surface while following origin threads read-only. Enabling requires re-uploading the manifest, and Clack never joins a channel on its own. Code in `src/investigations/`; details: [`docs/investigations.md`](docs/investigations.md).

@@ -1,0 +1,130 @@
+import type { ChangePlan, ChangeRequest } from "../changes/types.js";
+import { getConfig } from "../config.js";
+import { errorMessage } from "../errors.js";
+import { t } from "../i18n/t.js";
+import { logger } from "../logger.js";
+import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
+import type { StagedChangeIntent } from "../tools/types.js";
+import { openCodeChannel, type CodeChannelOrigin } from "./open.js";
+import { codeChannelPorts } from "./ports.js";
+import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+
+/** Tail of each repo+branch's find-or-open chain, so two starts never both open a channel. */
+const branchChains = new Map<string, Promise<void>>();
+
+function serializeForBranch<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = branchChains.get(key) ?? Promise.resolve();
+  const next = previous.then(work);
+  const tail: Promise<void> = next
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .then(() => {
+      if (branchChains.get(key) === tail) branchChains.delete(key);
+    });
+  branchChains.set(key, tail);
+  return next;
+}
+
+type FindOrOpen = { existing: CodeChannelEntry } | { opened: CodeChannelEntry | null };
+
+async function forwardToOpenChannel(
+  slack: SlackDeliveryContext,
+  existing: CodeChannelEntry,
+  description: string,
+): Promise<boolean> {
+  const { client, userId } = slack;
+  try {
+    await client.chat.postMessage({
+      channel: existing.channelId,
+      text: t("codeChannels.forwarded_request", { user: userId, request: description }),
+    });
+    await codeChannelPorts().forwardToCodeChannelWorker(client, existing, description, userId);
+    return true;
+  } catch (err) {
+    logger.warn(
+      `Code channel ${existing.channelId} forward failed, running in the thread: ${errorMessage(err)}`,
+    );
+    return false;
+  }
+}
+
+/** The Slack message the code channel points back to, or undefined when there is none. */
+function originOf(slack: SlackDeliveryContext): CodeChannelOrigin | undefined {
+  const messageTs = slack.originMessageTs || slack.threadTs;
+  if (!slack.channelId || !messageTs) return undefined;
+  return { channelId: slack.channelId, messageTs, threadTs: slack.threadTs || messageTs };
+}
+
+/**
+ * Runs an accepted change in a code channel: forwards the request to the branch's open code
+ * channel when there is one, otherwise opens a new channel and starts the change there. Returns
+ * false when no channel could be opened or the forward failed, so the caller falls back to the
+ * thread flow.
+ */
+export async function startInCodeChannel(
+  intent: StagedChangeIntent,
+  slack: SlackDeliveryContext,
+  userDisplayName?: string,
+): Promise<boolean> {
+  const { client, userId, channelId, threadTs } = slack;
+  const triggerType = slack.triggerType ?? "reactions";
+
+  const planText = typeof intent.plan === "string" ? intent.plan : undefined;
+  const found = await serializeForBranch(
+    `${intent.repo}\u0000${intent.branch}`,
+    async (): Promise<FindOrOpen> => {
+      const existing = await findOpenCodeChannel(intent.repo, intent.branch);
+      if (existing) return { existing };
+      const origin = originOf(slack);
+      const opened = await openCodeChannel(client, {
+        repo: intent.repo,
+        branch: intent.branch,
+        description: intent.description,
+        ...(planText && { plan: planText }),
+        requesterId: userId,
+        ...(origin && { origin }),
+        privacy: getConfig().codeChannels?.privacy ?? "origin",
+      });
+      return { opened };
+    },
+  );
+  if ("existing" in found) return forwardToOpenChannel(slack, found.existing, intent.description);
+  const entry = found.opened;
+  if (!entry) return false;
+
+  const request: ChangeRequest = {
+    userId,
+    ...(userDisplayName && { userDisplayName }),
+    message: intent.description,
+    triggerType,
+    channel: entry.channelId,
+    messageTs: entry.kickoffTs,
+  };
+
+  const plan: ChangePlan = {
+    branchName: intent.branch,
+    description: intent.description,
+    targetRepo: intent.repo,
+    ...(planText && { plan: planText }),
+    ...(intent.resumeRemoteBranch && { resumeRemoteBranch: true }),
+    ...(intent.isolatedData && { isolatedData: true }),
+  };
+
+  const result = await codeChannelPorts().runCodeChannelStart(client, entry, request, plan);
+
+  if (result.success && result.spinoffs && result.spinoffs.length > 0) {
+    await codeChannelPorts().provisionSpinoffSiblings({
+      spinoffs: result.spinoffs,
+      repo: intent.repo,
+      channel: channelId,
+      userId,
+      ...(userDisplayName && { userDisplayName }),
+      triggerType,
+      parentThreadTs: threadTs,
+      client,
+    });
+  }
+  return true;
+}

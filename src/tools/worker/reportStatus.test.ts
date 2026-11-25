@@ -1,4 +1,4 @@
-import { describe, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createReportStatusTool, type ReportStatusDeps } from "./reportStatus.js";
 import type { WorkerToolContext } from "../types.js";
@@ -21,11 +21,14 @@ function makeDeps() {
     chat: { postMessage: mockPostMessage },
   }));
 
+  const mockIsCodeChannel = vi.fn<ReportStatusDeps["isCodeChannel"]>(() => false);
+
   const deps: ReportStatusDeps = {
     getSlackClient: mockGetSlackClient as ReportStatusDeps["getSlackClient"],
+    isCodeChannel: mockIsCodeChannel,
   };
 
-  return { deps, mockGetSlackClient, mockPostMessage };
+  return { deps, mockGetSlackClient, mockPostMessage, mockIsCodeChannel };
 }
 
 // ---------------------------------------------------------------------------
@@ -167,5 +170,30 @@ describe("reportStatus tool", () => {
     // Suppressed entirely — no client lookup, no post.
     assert.equal(mockGetSlackClient.mock.calls.length, 0);
     assert.equal(mockPostMessage.mock.calls.length, 0);
+  });
+
+  it("posts in the thread when the channel is not a code channel", async () => {
+    const { deps, mockPostMessage, mockIsCodeChannel } = makeDeps();
+
+    const toolDef = createReportStatusTool(makeCtx({ channelId: "C999", threadTs: "9.9" }), deps);
+    await toolDef.handler({ message: "test", suppress_unfurls: undefined }, { sessionId: "test" });
+
+    expect(mockIsCodeChannel).toHaveBeenCalledWith("C999");
+    expect(mockPostMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "C999", thread_ts: "9.9" }),
+    );
+  });
+
+  it("posts top-level when the channel is a code channel", async () => {
+    const { deps, mockPostMessage, mockIsCodeChannel } = makeDeps();
+    mockIsCodeChannel.mockReturnValue(true);
+
+    const toolDef = createReportStatusTool(makeCtx({ channelId: "CCODE", threadTs: "9.9" }), deps);
+    await toolDef.handler({ message: "test", suppress_unfurls: undefined }, { sessionId: "test" });
+
+    expect(mockIsCodeChannel).toHaveBeenCalledWith("CCODE");
+    const callArgs = mockPostMessage.mock.calls[0]![0] as Record<string, unknown>;
+    assert.equal(callArgs.channel, "CCODE");
+    assert.equal("thread_ts" in callArgs, false);
   });
 });
