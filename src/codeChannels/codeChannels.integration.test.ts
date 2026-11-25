@@ -306,11 +306,9 @@ describe("code channel flow", () => {
       channel_id: CODE_CHANNEL,
       code_channel: { context_bar_items: prContextBar(REPO, BRANCH, PR_URL) },
     });
-    expect(client.agents.conversations.setView).toHaveBeenCalledWith({
-      type: "pull_request",
-      pr_url: PR_URL,
-      channel_id: CODE_CHANNEL,
-    });
+    expect(client.agents.conversations.setView).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "pull_request" }),
+    );
     expect(client.agents.conversations.setProperties).toHaveBeenCalledWith({
       channel_id: CODE_CHANNEL,
       agent_resource: {

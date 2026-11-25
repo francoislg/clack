@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createAddListItemsTool, MAX_ITEMS_PER_ADD } from "./addListItems.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { LIST_READ_ONLY_MESSAGE } from "../listTools.js";
 import { checkFileAccess, FILE_ACCESS_DENIED_MESSAGE } from "../../slack/requesterAccess.js";

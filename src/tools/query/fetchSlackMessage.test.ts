@@ -1,7 +1,7 @@
 import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import { createFetchSlackMessageTool, type FetchSlackMessageDeps } from "./fetchSlackMessage.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { SlackFileRef, SlackRef } from "../../slack/slackRefs.js";
 import type { EmojiCache } from "../../slack/emojiCache.js";

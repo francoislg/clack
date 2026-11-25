@@ -9,7 +9,7 @@ import {
 } from "./updateScheduledMessage.js";
 import { validateTopicNames } from "./topicValidation.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { clearCronJobsCache, createJob, getJob, toggleJob } from "../../cronJobs.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
 import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";

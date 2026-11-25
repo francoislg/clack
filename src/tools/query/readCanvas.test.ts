@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createReadCanvasTool, MAX_CANVAS_CHARS } from "./readCanvas.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { checkFileAccess, FILE_ACCESS_DENIED_MESSAGE } from "../../slack/requesterAccess.js";
 import { createCanvasApiMock, slackError, type MockCanvasApi } from "../../slack/testCanvasApi.js";

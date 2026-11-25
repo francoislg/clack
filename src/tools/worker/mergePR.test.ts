@@ -2,7 +2,7 @@ import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createMergePRTool, type MergePRDeps } from "./mergePR.js";
 import { makeWorkerCtx } from "./testCtx.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

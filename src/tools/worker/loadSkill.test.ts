@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createLoadSkillTool } from "./loadSkill.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { clearWorkerSkillBodyCache } from "../../changes/workerSkillsBodyCache.js";
 
 const tmpBase = resolve(tmpdir(), `worker-loadskill-test-${process.pid}`);

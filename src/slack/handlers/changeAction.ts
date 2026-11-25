@@ -261,7 +261,9 @@ async function runChangeWorkflow(
         "Change request",
       );
 
-      await maybeOfferRecovery(session.sessionId, client, streamChannel, streamThreadTs);
+      if (!result.reply) {
+        await maybeOfferRecovery(session.sessionId, client, streamChannel, streamThreadTs);
+      }
     }
 
     // Spin off any slices the worker carved out into their own standalone sibling threads.

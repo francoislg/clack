@@ -60,6 +60,7 @@ function queueDiffRefresh(
 }
 
 function resultText(result: ChangeResult): string {
+  if (result.reply) return result.reply;
   if (result.cancelled) return t("codeChannels.run_cancelled");
   if (result.success) {
     const summary = result.summary ?? "";

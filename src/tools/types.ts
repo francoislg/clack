@@ -330,6 +330,7 @@ export type StagedIntentType =
   | "merge"
   | "close"
   | "spinoff"
+  | "worker_reply"
   | "skill_create"
   | "skill_update"
   | "skill_disable"
@@ -407,6 +408,15 @@ export interface StagedReviewIntent {
  */
 export type StagedSpinoffIntent = { type: "spinoff" } & SpinoffIntentData;
 
+/**
+ * An answer the worker gives instead of a change. Staged by the `reply_without_changes`
+ * worker tool; drained by the orchestrator after the worker run and posted as the run's result.
+ */
+export interface StagedWorkerReplyIntent {
+  type: "worker_reply";
+  message: string;
+}
+
 export interface StagedMergeIntent {
   type: "merge";
   sessionId: string;
@@ -458,6 +468,7 @@ export type StagedIntent =
   | StagedMergeIntent
   | StagedCloseIntent
   | StagedSpinoffIntent
+  | StagedWorkerReplyIntent
   | StagedSkillCreateIntent
   | StagedSkillUpdateIntent
   | StagedSkillDisableIntent

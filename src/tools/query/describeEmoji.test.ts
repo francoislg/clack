@@ -4,7 +4,7 @@ import {
   type DescribeEmojiDeps,
   type DescribeEmojiResult,
 } from "./describeEmoji.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { EmojiCache } from "../../slack/emojiCache.js";
 import type { UpsertLoreResult } from "../../emojiLore.js";
 import { createFakeEmojiCache } from "../../slack/emojiCache.testHelpers.js";

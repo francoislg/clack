@@ -1,7 +1,7 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { ProposeConfigUpdateDeps } from "./proposeConfigUpdate.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { callTool, makeDeps } from "./proposeConfigUpdate.testHelpers.js";
 
 describe("proposeConfigUpdate tool — write paths (append/replace)", () => {

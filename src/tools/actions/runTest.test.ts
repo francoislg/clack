@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createRunTestTool, type RunTestDeps } from "./runTest.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { createIntentStore } from "../server.js";
 import type { RepositoryConfig } from "../../config.js";

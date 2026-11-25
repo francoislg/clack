@@ -12,12 +12,17 @@ import {
   type ChangeActionDeps,
 } from "./changeAction.js";
 import { trackShutdownWork } from "../../shutdown.js";
+import { maybeOfferRecovery } from "./changeThreadActions.js";
 import { deferred } from "../../testDeferred.js";
 import { logger } from "../../logger.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
   trackShutdownWork: vi.fn(),
+}));
+vi.mock("./changeThreadActions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./changeThreadActions.js")>()),
+  maybeOfferRecovery: vi.fn(async () => {}),
 }));
 
 // ============================================================================
@@ -259,6 +264,7 @@ beforeEach(() => {
   vi.mocked(trackShutdownWork)
     .mockReset()
     .mockImplementation((_label, work) => work);
+  vi.mocked(maybeOfferRecovery).mockClear();
 
   // Register handler
   makeApp(makeDeps());
@@ -1114,6 +1120,36 @@ describe("triggerChangeWorkflow — change outcome", () => {
     });
     expect(client.chat.postMessage).not.toHaveBeenCalled();
     expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("passes the worker's reply to finalize and offers no recovery", async () => {
+    const result = { success: true, reply: "X already ships.", summary: "X already ships." };
+    mockStartChangeWorkflow.mockResolvedValue(result);
+
+    await run();
+
+    expect(mockFinalizeStreamedWorkflow).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "C001",
+      "1700000000.000001",
+      result,
+      "Change request",
+    );
+    expect(maybeOfferRecovery).not.toHaveBeenCalled();
+  });
+
+  it("offers recovery when the run ends without a reply", async () => {
+    mockStartChangeWorkflow.mockResolvedValue({ success: false, error: "worker crashed" });
+
+    await run();
+
+    expect(maybeOfferRecovery).toHaveBeenCalledWith(
+      "session-1",
+      expect.anything(),
+      "C001",
+      "1700000000.000001",
+    );
   });
 
   it("leaves the outcome to startChangeWorkflow once it ran", async () => {

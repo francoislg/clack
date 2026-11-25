@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGetScheduledMessageTool } from "./getScheduledMessage.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { clearCronJobsCache, createJob } from "../../cronJobs.js";
 
 const originalCwd = process.cwd;

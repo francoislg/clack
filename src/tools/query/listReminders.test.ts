@@ -2,7 +2,7 @@ import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createListRemindersTool } from "./listReminders.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
 
 function makeContext(overrides?: Partial<QueryToolContext>): QueryToolContext {

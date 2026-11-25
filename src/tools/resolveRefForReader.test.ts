@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRefForReader, type ReaderContext } from "./resolveRefForReader.js";
-import { parseToolResult } from "./testHelpers.js";
+import { parseToolResult } from "./testToolResult.js";
 import {
   checkFileAccess,
   FILE_ACCESS_DENIED_MESSAGE,

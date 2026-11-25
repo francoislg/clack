@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createListUserSkillsTool, type ListUserSkillsDeps } from "./listUserSkills.js";
-import { toolResultText } from "../testHelpers.js";
+import { toolResultText } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { Config } from "../../config.js";
 import type { UserSkill } from "../../userSkills.js";

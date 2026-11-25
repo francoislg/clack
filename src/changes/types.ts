@@ -110,6 +110,8 @@ export interface ChangeResult {
    * provisions one standalone sibling change per entry.
    */
   spinoffs?: SpinoffIntentData[];
+  /** The worker answered instead of changing anything; this text is the run's result. */
+  reply?: string;
 }
 
 export type FollowUpCommand =
@@ -204,4 +206,6 @@ export interface ExecutionResult {
   sdkSessionId?: string;
   /** Spinoff slices the worker staged via `propose_spinoff` during this run. */
   stagedSpinoffs?: SpinoffIntentData[];
+  /** The answer the worker gave with reply_without_changes. */
+  reply?: string;
 }

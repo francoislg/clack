@@ -13,6 +13,7 @@ import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackC
 import { registerCodeChannelActionListener } from "./actionListener.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts } from "./ports.js";
+import { PR_FEEDBACK_REQUEST } from "../changes/prFeedbackRequest.js";
 
 vi.mock("./registry.js", () => ({ findCodeChannelByChannel: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
@@ -27,8 +28,7 @@ const CHANNEL = "C_CODE";
 const USER = "U_DEV";
 const REBASE_REQUEST =
   "Rebase this branch on the latest base branch, resolve any conflicts, run the checks and push it.";
-const REVIEWS_REQUEST =
-  "Read the review comments on this branch's PR, address each one, push the fixes and reply on the PR.";
+const REVIEWS_REQUEST = PR_FEEDBACK_REQUEST;
 
 let app: MockSlackApp;
 let client: MockSlackClient;

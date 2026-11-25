@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { AccessGrant } from "../../accessGrants.js";
 import type { LoadedPlugins } from "../../plugins-core/registry.js";

@@ -73,7 +73,9 @@ export function registerCodeChannelCommandListener(
 ): void {
   app.command(COMMAND_PATTERN, async ({ ack, body, respond, client }) => {
     await ack();
-    logger.info(`Code channel command payload: ${JSON.stringify(body)}`);
+    logger.info(
+      `Code channel command ${body.command} from ${body.user_id} in ${body.channel_id} (text: ${JSON.stringify(body.text)})`,
+    );
     try {
       const name = COMMAND_PATTERN.exec(body.command)?.[1];
       if (!name || !deps.isCodeChannel(body.channel_id)) return;

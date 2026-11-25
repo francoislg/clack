@@ -27,9 +27,10 @@ interface CachedToken {
 /**
  * GitHub App permissions a change (worker, tester, PR monitor) needs, from the calls it makes:
  * contents:write — git fetch/push, pulls.merge, git.deleteRef (merge_pr, close_pr, git_push);
- * pull_requests:write — pulls.list/get/create/update/requestReviewers, listReviews,
- *   listReviewComments, the resolveReviewThread mutation (ensure_pr, close_pr, review follow-ups, monitor);
- * checks:read — checks.listForRef (await_ci);
+ * pull_requests:write — pulls.list/get/create/update/requestReviewers, PR feedback reads, PR
+ *   comments, the addPullRequestReviewThreadReply and resolveReviewThread mutations (ensure_pr,
+ *   close_pr, read_pr_feedback, reply_to_review_thread, comment_on_pr, monitor);
+ * checks:read — checks.listForRef, checks.get, checks.listAnnotations (await_ci, read_check_run);
  * workflows:write — a push that changes `.github/workflows/*`;
  * metadata:read — every call.
  */

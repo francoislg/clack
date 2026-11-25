@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createGitFetchTool, type GitFetchDeps } from "./gitFetch.js";
 import { makeWorkerConfig, makeWorkerCtx } from "./testCtx.js";
 import { findRepoByName } from "../../config.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -441,6 +441,7 @@ Important:
 - Do not make changes outside the scope of the request
 - If a self-contained slice of your work clearly belongs in its OWN pull request — e.g. an unrelated refactor surfaced while you worked, or a reviewer asked you to split it out — use the propose_spinoff tool to carve just that slice into a separate sibling change. Never spin off the whole change (that is just this PR), and keep the remaining work in this PR as normal.
 - If you encounter issues, report them via report_status
+- When the request needs no code change (a question, or work that is already done or needs a person's decision), call reply_without_changes with your answer instead of ending without a commit.
 - Never run \`git push\` directly via Bash — it is blocked in worker mode. Always push with the git_push tool, which enforces the protected-branch and force-with-lease rules
 - To update remote refs (before a rebase, or to compare with the base branch), call the git_fetch tool — raw \`git fetch\` in the shell has no credentials
 - If git_push fails, report the error via report_status — do not retry unless you can fix the issue
@@ -634,7 +635,20 @@ Follow the workflow steps in the system prompt. Report your final status using t
   const prUrlAfter = getActiveChange(sessionId)?.prUrl;
   const noNewCommits = !!headBefore && !!headAfter && headBefore === headAfter;
   const noNewPr = prUrlBefore === prUrlAfter;
+  const stagedSpinoffs = drainStagedSpinoffs(workerTools);
+  const reply = drainWorkerReply(workerTools);
+
   if (noNewCommits && noNewPr) {
+    if (reply !== undefined) {
+      appendExecutionLog(plan.branchName, "Worker replied without changes");
+      return {
+        success: true,
+        reply,
+        summary: reply,
+        sdkSessionId: capturedSdkSessionId,
+        ...(stagedSpinoffs.length > 0 && { stagedSpinoffs }),
+      };
+    }
     appendExecutionLog(
       plan.branchName,
       "Worker reported success but no new commits or PR were made — treating as no-op",
@@ -647,11 +661,10 @@ Follow the workflow steps in the system prompt. Report your final status using t
     };
   }
 
-  const stagedSpinoffs = drainStagedSpinoffs(workerTools);
-
   return {
     success: true,
-    summary: "Changes implemented",
+    summary: reply ?? "Changes implemented",
+    ...(reply !== undefined && { reply }),
     sdkSessionId: capturedSdkSessionId,
     ...(stagedSpinoffs.length > 0 && { stagedSpinoffs }),
   };
@@ -907,6 +920,15 @@ function drainStagedSpinoffs(workerTools: ReturnType<typeof buildClackTools>): S
   return spinoffs;
 }
 
+/** The answer a worker staged via `reply_without_changes`; the last call wins. */
+function drainWorkerReply(workerTools: ReturnType<typeof buildClackTools>): string | undefined {
+  let reply: string | undefined;
+  for (const intent of workerTools.getStagedIntents().values()) {
+    if (intent.type === "worker_reply") reply = intent.message;
+  }
+  return reply;
+}
+
 async function readBranchHead(worktreePath: string): Promise<string | undefined> {
   try {
     const git = simpleGit(worktreePath);
@@ -915,22 +937,6 @@ async function readBranchHead(worktreePath: string): Promise<string | undefined>
     logger.warn(`Could not read HEAD of ${worktreePath}: ${errorMessage(err)}`);
     return undefined;
   }
-}
-
-/**
- * Resolve repo-specific changes instructions via the two-tier instruction file chain.
- * Returns the content or empty string if not found.
- */
-export function resolveChangesInstructions(repoName: string): string {
-  const path = resolveInstructionFile(`${repoName}/changes_instructions.md`);
-  if (path) {
-    try {
-      return readFileSync(path, "utf-8");
-    } catch {
-      logger.warn(`Failed to read changes instructions at ${path}`);
-    }
-  }
-  return "";
 }
 
 /**

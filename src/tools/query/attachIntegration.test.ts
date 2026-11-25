@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { createAttachIntegrationTool, type AttachIntegrationDeps } from "./attachIntegration.js";
-import { toolResultText } from "../testHelpers.js";
+import { toolResultText } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { McpServerRegistry, RepositoryConfig } from "../../config.js";
 import type { SessionContext } from "../../sessions.js";

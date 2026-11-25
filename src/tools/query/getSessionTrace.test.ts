@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import assert from "node:assert/strict";
 import { createGetSessionTraceTool, type GetSessionTraceDeps } from "./getSessionTrace.js";
 import type { QueryToolContext } from "../types.js";

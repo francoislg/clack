@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { createAttachIntegrationTool, type AttachIntegrationDeps } from "./attachIntegration.js";
-import { toolResultText } from "../testHelpers.js";
+import { toolResultText } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 
 export const METABASE_CFG: McpServerConfig = {

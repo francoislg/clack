@@ -9,14 +9,13 @@ import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts } from "./ports.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
 import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
+import { PR_FEEDBACK_REQUEST } from "../changes/prFeedbackRequest.js";
 
 /** Slack event a code channel's context-bar action item sends when clicked. */
 const CODE_CHANNEL_ACTION_EVENT = "code_channel_action";
 
 const REBASE_REQUEST =
   "Rebase this branch on the latest base branch, resolve any conflicts, run the checks and push it.";
-const REVIEWS_REQUEST =
-  "Read the review comments on this branch's PR, address each one, push the fixes and reply on the PR.";
 
 const optionalString = z.string().optional().catch(undefined);
 const keyHolder = z.object({ key: optionalString }).optional().catch(undefined);
@@ -75,7 +74,7 @@ const ACTION_REQUESTS: Record<string, { label: () => string; request: string }> 
   },
   [CONTEXT_BAR_ACTION_KEYS.reviews]: {
     label: () => t("codeChannels.bar_reviews"),
-    request: REVIEWS_REQUEST,
+    request: PR_FEEDBACK_REQUEST,
   },
 };
 

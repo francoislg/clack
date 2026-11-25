@@ -257,7 +257,7 @@ The system SHALL keep the code channel's context bar showing the repository and 
 
 ### Requirement: Context bar actions are forwarded to the worker
 
-Clicking a context-bar action SHALL forward a fixed request to the channel's worker, the same way a dev+ message is forwarded. **Rebase** asks the worker to rebase onto the default branch, resolve conflicts and force-push with lease. **Read reviews** asks it to address the PR's outstanding review comments and push. A click from a user below dev SHALL get an ephemeral notice and forward nothing.
+Clicking a context-bar action SHALL forward a fixed request to the channel's worker, the same way a dev+ message is forwarded. **Rebase** asks the worker to rebase onto the default branch, resolve conflicts and force-push with lease. **Read reviews** runs one review feedback round: the worker reads the PR's feedback, fixes what improves the code, pushes, replies on each review thread and posts a round comment. A click from a user below dev SHALL get an ephemeral notice and forward nothing.
 
 #### Scenario: Rebase clicked while idle
 
@@ -276,7 +276,7 @@ Clicking a context-bar action SHALL forward a fixed request to the channel's wor
 
 ### Requirement: Code channel views
 
-The system SHALL show a diff view of the branch against its base branch, refreshed during and after each worker run, and a plan view when the accepted change carries a plan. Once the PR exists it SHALL show a pull-request view of it. A diff over the view size limit SHALL be cut to fit and say so.
+The system SHALL show a diff view of the branch against its base branch, refreshed during and after each worker run, and a plan view when the accepted change carries a plan. It SHALL NOT set a `pull_request` view, which Slack rejects with `invalid_view_type`; the PR reaches the channel through the context bar and the agent resource. A diff over the view size limit SHALL be cut to fit and say so.
 
 #### Scenario: Diff during a run
 
@@ -288,10 +288,10 @@ The system SHALL show a diff view of the branch against its base branch, refresh
 - **WHEN** the branch's diff is larger than the view size limit
 - **THEN** the diff view shows a cut diff and states that it was cut
 
-#### Scenario: Pull-request view
+#### Scenario: No pull-request view
 
 - **WHEN** the worker opens the PR
-- **THEN** the code channel has a pull-request view of that PR
+- **THEN** no `pull_request` view is set, and the PR shows in the context bar and as the agent resource
 
 #### Scenario: Plan view
 

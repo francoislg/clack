@@ -2,7 +2,7 @@ import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createFindSessionsTool, type FindSessionsDeps } from "./findSessions.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { RepositoryConfig } from "../../config.js";
 
 // ---------------------------------------------------------------------------

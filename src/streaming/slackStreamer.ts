@@ -1174,6 +1174,8 @@ export async function finalizeStreamedWorkflow(
     cancelledBy?: { userId: string; reason?: string };
     interrupted?: boolean;
     prUrl?: string;
+    /** The worker's answer; on success it is the final message instead of the completion notice. */
+    reply?: string;
   },
   label: string,
   options: { suppressUnfurls?: boolean } = {},
@@ -1182,6 +1184,20 @@ export async function finalizeStreamedWorkflow(
   // A failed stream leaves a frozen card and an uncommitted one posted nothing: either way the
   // card can't carry the final state, so it goes out as a plain thread reply.
   const noCard = (): boolean => streamer.hasFailed || streamer.isUncommitted;
+  if (result.success && result.reply) {
+    if (noCard()) {
+      await streamer.stop();
+      await client.chat.postMessage({
+        channel,
+        thread_ts: threadTs,
+        text: result.reply,
+        ...unfurl,
+      });
+    } else {
+      await streamer.stop({ markdownText: result.reply });
+    }
+    return;
+  }
   if (result.success) {
     await streamer.stop();
     if (noCard()) {

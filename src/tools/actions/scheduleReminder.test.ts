@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { WebClient } from "@slack/web-api";
 import { createScheduleReminderTool } from "./scheduleReminder.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
 
 function makeContext(overrides?: Partial<QueryToolContext>): QueryToolContext {

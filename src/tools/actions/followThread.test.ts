@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, vi, expect } from "vitest";
 import { WebClient } from "@slack/web-api";
 import { createFollowThreadTool } from "./followThread.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { errorResult } from "../helpers.js";
 import type { QueryToolContext } from "../types.js";
 

@@ -1725,6 +1725,11 @@ describe("buildClackTools — worker mode", () => {
       "ensure_pr",
       "merge_pr",
       "report_status",
+      "read_pr_feedback",
+      "reply_to_review_thread",
+      "comment_on_pr",
+      "read_check_run",
+      "reply_without_changes",
     ]) {
       assert.ok(result.toolNames.includes(name), `expected worker tool ${name}`);
     }
@@ -1774,6 +1779,11 @@ describe("buildClackTools — tester mode (kind: 'test')", () => {
       "close_pr",
       "await_ci",
       "resolve_review_thread",
+      "read_pr_feedback",
+      "reply_to_review_thread",
+      "comment_on_pr",
+      "read_check_run",
+      "reply_without_changes",
       "propose_spinoff",
     ]) {
       assert.ok(!result.toolNames.includes(name), `tester toolbelt must omit ${name}`);

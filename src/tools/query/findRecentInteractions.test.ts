@@ -24,7 +24,7 @@ import {
   type ContextAggregate,
   type TurnContextUsage,
 } from "../../claude/contextUsage.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 vi.mock("../../claude/usage.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../claude/usage.js")>()),

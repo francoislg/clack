@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAdminRestartAppTool } from "./adminRestartApp.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { getRestartApp, type RestartApp } from "../../restartHook.js";
 
 vi.mock("../../restartHook.js", () => ({ getRestartApp: vi.fn() }));

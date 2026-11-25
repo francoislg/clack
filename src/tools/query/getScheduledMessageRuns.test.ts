@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { WebClient } from "@slack/web-api";
 import { createGetScheduledMessageRunsTool } from "./getScheduledMessageRuns.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { clearCronJobsCache, createJob, updateJobRunStatus } from "../../cronJobs.js";
 
 const originalCwd = process.cwd;

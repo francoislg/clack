@@ -42,56 +42,12 @@ export function parsePrUrl(url: string): ParsedPrUrl | null {
 
 export type PRState = "OPEN" | "MERGED" | "CLOSED";
 
-/**
- * Fetch review comments and reviews for a PR, formatted as context for Claude.
- */
-export async function fetchPRReviewContext(
-  prUrl: string,
-  deps: PrDeps = defaultPrDeps,
-): Promise<{ ok: true; context: string } | { ok: false; error: string }> {
-  try {
-    const parsed = parsePrUrl(prUrl);
-    if (!parsed) {
-      return { ok: false, error: `Invalid PR URL: ${prUrl}` };
-    }
-    const { owner, repo, pullNumber: pull_number } = parsed;
-    const octokit = await deps.getOctokit({ repoUrl: `${owner}/${repo}` });
-
-    const [{ data: comments }, { data: reviews }] = await Promise.all([
-      octokit.pulls.listReviewComments({ owner, repo, pull_number }),
-      octokit.pulls.listReviews({ owner, repo, pull_number }),
-    ]);
-
-    let context = "";
-    if (reviews.length > 0) {
-      context += "PR Reviews:\n";
-      for (const review of reviews) {
-        if (review.body) {
-          context += `- ${review.user?.login ?? "unknown"} (${review.state}): ${review.body}\n`;
-        }
-      }
-    }
-    if (comments.length > 0) {
-      context += "\nInline Comments:\n";
-      for (const comment of comments) {
-        context += `- ${comment.user?.login ?? "unknown"} on ${comment.path}:${comment.line ?? "?"}: ${comment.body}\n`;
-      }
-    }
-    if (!context) {
-      context = "No review comments or feedback found.";
-    }
-
-    return { ok: true, context };
-  } catch (error) {
-    return { ok: false, error: `Failed to fetch PR reviews: ${errorMessage(error)}` };
-  }
-}
-
 // ============================================================================
 // CI Check Runs
 // ============================================================================
 
 export interface CheckRunSummary {
+  id: number;
   name: string;
   conclusion: string | null;
   detailsUrl: string | null;
@@ -111,6 +67,7 @@ export interface CIChecksSnapshot {
 const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
 export interface CheckRunInput {
+  id: number;
   name: string;
   status: string;
   conclusion: string | null;
@@ -131,6 +88,7 @@ export function classifyCheckRuns(runs: CheckRunInput[]): CIChecksSnapshot {
       continue;
     }
     failedChecks.push({
+      id: run.id,
       name: run.name,
       conclusion: run.conclusion,
       detailsUrl: run.details_url ?? run.html_url ?? null,

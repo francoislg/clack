@@ -2,7 +2,7 @@ import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createCancelWorkerRunTool, type CancelWorkerRunDeps } from "./cancelWorkerRun.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { ActiveChangeState } from "../../changes/activeState.js";
 import type { ClaudeRunHandle } from "../../claude/runHandle.js";
 import { makeFakeRunHandle as makeFakeHandle } from "../../claude/runHandle.testFixtures.js";

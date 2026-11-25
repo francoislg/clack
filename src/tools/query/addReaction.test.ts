@@ -1,7 +1,7 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createAddReactionTool } from "./addReaction.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 
 interface MockSlackClient {

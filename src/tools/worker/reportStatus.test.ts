@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createReportStatusTool, type ReportStatusDeps } from "./reportStatus.js";
 import type { WorkerToolContext } from "../types.js";
 import { makeWorkerCtx } from "./testCtx.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

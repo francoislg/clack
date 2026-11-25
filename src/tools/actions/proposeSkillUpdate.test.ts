@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createProposeSkillUpdateTool, type ProposeSkillUpdateDeps } from "./proposeSkillUpdate.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { createIntentStore } from "../server.js";
 import type { QueryToolContext } from "../types.js";
 import type { Config } from "../../config.js";

@@ -7,7 +7,7 @@ import {
 import { makeCtx, makeIntentStore } from "./proposeConfigUpdate.testHelpers.js";
 import type { IntentStore } from "../server.js";
 import { LIST_READ_ONLY_MESSAGE } from "../listTools.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { checkFileAccess, FILE_ACCESS_DENIED_MESSAGE } from "../../slack/requesterAccess.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
 import { createListApiMock, type MockListApi } from "../../slack/testListApi.js";

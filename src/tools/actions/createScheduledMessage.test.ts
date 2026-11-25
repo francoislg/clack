@@ -9,7 +9,7 @@ import {
   type CreateScheduledMessageDeps,
 } from "./createScheduledMessage.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
 import { clearCronJobsCache, getJobs, createJob } from "../../cronJobs.js";
 import { validateTopicNames } from "./topicValidation.js";

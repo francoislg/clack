@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createClosePRTool, type ClosePRDeps } from "./closePR.js";
 import type { WorkerToolContext } from "../types.js";
 import { makeWorkerCtx } from "./testCtx.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

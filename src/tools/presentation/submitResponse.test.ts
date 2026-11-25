@@ -5,7 +5,7 @@ import { createResponseCapture } from "../server.js";
 import type { IntentStore, ResponseCapture, ToolCallRecorder } from "../server.js";
 import type { AttentionLevel, DeliveryMode } from "../../sessions.js";
 import type { StagedIntent, ResponseSnapshot } from "../types.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { stub } from "../../testStubs.js";
 import {
   buildSubmitResponseSchema,

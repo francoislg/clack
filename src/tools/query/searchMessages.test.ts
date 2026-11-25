@@ -5,7 +5,7 @@ import {
   type SearchMessagesDeps,
   type SearchContextArgs,
 } from "./searchMessages.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { checkConversationAccess } from "../../slack/requesterAccess.js";
 

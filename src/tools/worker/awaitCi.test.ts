@@ -4,7 +4,7 @@ import { createAwaitCiTool, type AwaitCiDeps } from "./awaitCi.js";
 import { makeWorkerCtx } from "./testCtx.js";
 import type { ActiveChangeState } from "../../changes/activeState.js";
 import type { CIChecksSnapshot } from "../../changes/pr.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 
 const PR_URL = "https://github.com/org/my-repo/pull/7";
 
@@ -57,7 +57,7 @@ describe("await_ci tool", () => {
 
   it("returns failed with failedChecks and stops early", async () => {
     const failed = snap("some_failed", {
-      failedChecks: [{ name: "lint", conclusion: "failure", detailsUrl: "u" }],
+      failedChecks: [{ id: 1, name: "lint", conclusion: "failure", detailsUrl: "u" }],
     });
     const { deps } = makeDeps({ prUrl: PR_URL, snapshots: [failed] });
     const result = await createAwaitCiTool(makeWorkerCtx(), deps).handler(

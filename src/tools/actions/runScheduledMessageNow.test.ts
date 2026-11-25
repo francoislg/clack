@@ -8,7 +8,7 @@ import {
   type RunScheduledMessageNowDeps,
 } from "./runScheduledMessageNow.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { clearCronJobsCache, createJob, updateJobRunStatus } from "../../cronJobs.js";
 import { RunNowChannelDeniedError, type RunNowGrant } from "../../cronScheduler.js";
 import type { Viewer } from "../cronJobAccess.js";

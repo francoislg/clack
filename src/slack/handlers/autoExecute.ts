@@ -512,6 +512,7 @@ export async function handleAutoExecuteActions(
         case "merge":
         case "close":
         case "spinoff":
+        case "worker_reply":
         case "list_items_delete": {
           logger.warn(
             `Auto-execute: intent type "${intent.type}" is not supported for auto-execution`,

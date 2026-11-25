@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { UUID } from "node:crypto";
 import {
+  executeChange,
   runClaude,
   runClaudeInWorktree,
   runWorktreeInstall,
@@ -26,6 +27,11 @@ import { clackSession, type ClackSessionRun, type ClackSessionParams } from "../
 import { resolveInstructionFile } from "../instructions.js";
 import { createRunHandle } from "../claude/runHandle.js";
 import { buildWorkerBashGuardHook } from "./workerBashGuard.js";
+import { appendExecutionLog } from "./persistence.js";
+import { buildClackTools } from "../tools/server.js";
+import { loadSetupNotes } from "../memory/setupMemory.js";
+import type { StagedIntent } from "../tools/types.js";
+import type { WorktreeInfo } from "../worktrees.js";
 
 vi.mock("node:fs", async (importActual) => {
   const actual = await importActual<typeof import("node:fs")>();
@@ -66,6 +72,34 @@ vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
 vi.mock("./workerBashGuard.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./workerBashGuard.js")>()),
   buildWorkerBashGuardHook: vi.fn(),
+}));
+vi.mock("./persistence.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./persistence.js")>()),
+  appendExecutionLog: vi.fn(),
+}));
+vi.mock("../sessions.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../sessions.js")>()),
+  addSessionUsage: vi.fn(async () => {}),
+}));
+vi.mock("../userRegistry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../userRegistry.js")>()),
+  getUserRecord: vi.fn(async () => null),
+}));
+vi.mock("./workerSkillsCatalog.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./workerSkillsCatalog.js")>()),
+  appendWorkerSkillsCatalog: vi.fn((prompt: string) => prompt),
+}));
+vi.mock("../memory/setupMemory.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../memory/setupMemory.js")>()),
+  loadSetupNotes: vi.fn(async () => null),
+}));
+vi.mock("../tools/server.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tools/server.js")>();
+  return { ...actual, buildClackTools: vi.fn(actual.buildClackTools) };
+});
+// Boundary mock: the worktree HEAD is the same before and after the run (no new commits).
+vi.mock("simple-git", () => ({
+  simpleGit: () => ({ revparse: async () => "abc123\n" }),
 }));
 
 // ============================================================================
@@ -588,5 +622,103 @@ describe("worktree setup and install runs — data access", () => {
 
     expect(workerDataAccess).toHaveBeenCalledWith({ worktreePath: WORKTREE });
     expect(clackSession).toHaveBeenCalledWith(expect.objectContaining({ dataAccess: ACCESS }));
+  });
+});
+
+// ============================================================================
+// executeChange — reply without changes
+// ============================================================================
+
+describe("executeChange — reply without changes", () => {
+  const worktree: WorktreeInfo = {
+    repoName: "my-repo",
+    branchName: "clack/fix/question",
+    worktreePath: "/tmp/worktrees/my-repo/w1",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+  };
+
+  function stageIntents(intents: StagedIntent[]): void {
+    vi.mocked(buildClackTools).mockImplementation((ctx) => ({
+      ...actualBuildClackTools(ctx),
+      getStagedIntents: () => new Map(intents.map((intent, i) => [`ref-${i}`, intent])),
+    }));
+  }
+
+  let actualBuildClackTools: typeof buildClackTools;
+
+  beforeEach(async () => {
+    actualBuildClackTools = (
+      await vi.importActual<typeof import("../tools/server.js")>("../tools/server.js")
+    ).buildClackTools;
+    vi.mocked(getConfig).mockReturnValue(makeConfig());
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+    vi.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(resolveInstructionFile).mockReturnValue(null);
+    vi.mocked(loadSetupNotes).mockResolvedValue(null);
+    vi.mocked(clackSession).mockImplementation(() =>
+      makeRunFromMessages([resultSuccessWithUsage("done", {} as SDKResultSuccess["usage"])]),
+    );
+  });
+
+  function run() {
+    return executeChange({
+      plan: { branchName: worktree.branchName, description: "Is X done?", targetRepo: "my-repo" },
+      worktree,
+      request: {
+        userId: "U001",
+        userDisplayName: "Fiona",
+        message: "is X done?",
+        triggerType: "mentions",
+        channel: "C001",
+        messageTs: "1.0",
+      },
+      sessionId: "s1",
+    });
+  }
+
+  it("succeeds with the reply when the worker replied and made no commits", async () => {
+    stageIntents([{ type: "worker_reply", message: "Yes, X already ships." }]);
+
+    const result = await run();
+
+    expect(result).toMatchObject({
+      success: true,
+      reply: "Yes, X already ships.",
+      summary: "Yes, X already ships.",
+    });
+    expect(appendExecutionLog).toHaveBeenCalledWith(
+      worktree.branchName,
+      "Worker replied without changes",
+    );
+  });
+
+  it("uses the last staged reply", async () => {
+    stageIntents([
+      { type: "worker_reply", message: "First" },
+      { type: "worker_reply", message: "Second" },
+    ]);
+
+    const result = await run();
+
+    expect(result.reply).toBe("Second");
+  });
+
+  it("fails as a no-op when the worker made no commits and gave no reply", async () => {
+    stageIntents([]);
+
+    const result = await run();
+
+    expect(result.success).toBe(false);
+    expect(result.reply).toBeUndefined();
+    expect(result.error).toContain("Worker completed without making any commits");
+  });
+
+  it("tells the worker about reply_without_changes in its system prompt", async () => {
+    stageIntents([]);
+
+    await run();
+
+    const params = vi.mocked(clackSession).mock.lastCall![0];
+    expect(String(params.options.systemPrompt)).toContain("call reply_without_changes");
   });
 });

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createReportStatusTool } from "./reportStatus.js";
 import { makeWorkerCtx } from "./testCtx.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
 import { scrub } from "../../secretRedaction.js";
 

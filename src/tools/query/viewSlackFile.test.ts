@@ -7,7 +7,7 @@ import {
   readCachedFileBuffer,
   cacheFile,
 } from "../../slack/fileCache.js";
-import { toolResultText } from "../testHelpers.js";
+import { toolResultText } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { SlackFile, SlackImageFile } from "../../slack/slackFileBase.js";
 import type { SlackFileRef, SlackRef } from "../../slack/slackRefs.js";

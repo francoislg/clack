@@ -134,7 +134,6 @@ export async function setPrStage(
 ): Promise<void> {
   if (entry.prUrl === prUrl) return;
   await setContextBar(client, entry.channelId, prContextBar(entry.repo, entry.branch, prUrl));
-  await setCodeChannelView(client, entry.channelId, { type: "pull_request", pr_url: prUrl });
   await setAgentResource(client, entry.channelId, { url: prUrl, title: prTitle ?? "Pull request" });
   await updateCodeChannel(entry.channelId, { prUrl });
 }

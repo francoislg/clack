@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createGetListItemTool } from "./getListItem.js";
 import { NO_ITEM_ID_MESSAGE } from "../listTools.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { ListInfo } from "../../slack/lists.js";
 import type { ListItemDetail } from "../../slack/listTypes.js";

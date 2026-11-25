@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createCreateListTool, CREATABLE_COLUMN_TYPES } from "./createList.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { recordGrant } from "../../slack/requesterAccess.js";
 import type { ListInfo, NewListColumn } from "../../slack/lists.js";

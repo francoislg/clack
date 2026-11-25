@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createGetConversationStatsTool } from "./getConversationStats.js";
 import type { ConversationStatsDeps } from "./conversationStats/scan.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 function makeCtx(over: Partial<QueryToolContext> = {}): QueryToolContext {
   return { userId: "U1", ...over } as QueryToolContext;

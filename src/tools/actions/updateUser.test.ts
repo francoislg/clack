@@ -1,7 +1,7 @@
 import { describe, it, vi, type Mock } from "vitest";
 import assert from "node:assert/strict";
 import { createUpdateUserTool } from "./updateUser.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { UserRecord } from "../../userRegistry.js";
 

@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { createStartInvestigationTool } from "./startInvestigation.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import { WebClient } from "@slack/web-api";
 

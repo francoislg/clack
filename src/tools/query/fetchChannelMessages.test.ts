@@ -4,7 +4,7 @@ import {
   createFetchChannelMessagesTool,
   type FetchChannelMessagesDeps,
 } from "./fetchChannelMessages.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { ThreadMessage } from "../../sessions.js";
 import type { SlackRef } from "../../slack/slackRefs.js";

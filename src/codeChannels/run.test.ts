@@ -204,6 +204,19 @@ describe("runCodeChannelStart", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  it("posts the worker's reply as the run's result", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "failed" }));
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      reply: "X already ships.",
+      summary: "X already ships.",
+    });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(postedArgs()).toEqual([{ channel: "C_CODE", text: "X already ships." }]);
+  });
+
   it("posts run_cancelled for a cancelled run", async () => {
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: false, cancelled: true });
 

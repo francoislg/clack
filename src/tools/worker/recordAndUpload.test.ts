@@ -14,7 +14,7 @@ import {
   findLatestRecording,
   type RecordAndUploadDeps,
 } from "./recordAndUpload.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { logger } from "../../logger.js";
 import { makeWorkerCtx, makeWorkerConfig } from "./testCtx.js";
 import type { WorkerToolContext } from "../types.js";

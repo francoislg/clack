@@ -42,12 +42,7 @@ import {
 import { getRole } from "../roles.js";
 import { meetsMinimumRole } from "../permissions.js";
 import { appendExecutionLog, readSessionState } from "./persistence.js";
-import {
-  executeChange,
-  resolveChangesInstructions,
-  runClaudeInWorktree,
-  runWorktreeSetup,
-} from "./execution.js";
+import { executeChange, runClaudeInWorktree, runWorktreeSetup } from "./execution.js";
 import { buildWorkerContext } from "../tools/context.js";
 import { checkSidecarReachable } from "../tester/sidecar.js";
 import {
@@ -102,7 +97,7 @@ import {
 } from "../slack/ownerDm.js";
 import { buildClackTools } from "../tools/server.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
-import { fetchPRReviewContext } from "./pr.js";
+import { PR_FEEDBACK_REQUEST } from "./prFeedbackRequest.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
 import { notifyChangeOutcome, type PluginChangeOutcome } from "../changeOutcomeListeners.js";
 import { findOpenCodeChannel } from "../codeChannels/registry.js";
@@ -158,7 +153,6 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
     branch: string,
   ) => Promise<{ status: string; phase: string; lastMessage: string } | null>;
   executeChange: (opts: ExecuteChangeOptions) => Promise<ExecutionResult>;
-  resolveChangesInstructions: (repoName: string) => string;
   runClaudeInWorktree: (
     repoName: string,
     opts: RunClaudeInWorktreeOptions,
@@ -172,9 +166,6 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   buildWorkerContext: typeof buildWorkerContext;
   // Workflow only uses worker-mode build. Narrow the type so test mocks only need the worker shape.
   buildClackTools: (ctx: WorkerToolContext) => ClackWorkerToolsResult;
-  fetchPRReviewContext: (
-    prUrl: string,
-  ) => Promise<{ ok: true; context: string } | { ok: false; error: string }>;
   getSession: (sessionId: string) => Promise<SessionContext | null>;
   findActiveChangeByBranch: typeof findActiveChangeByBranch;
   classifyChangeSession: typeof classifyChangeSession;
@@ -217,12 +208,10 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   appendExecutionLog,
   readSessionState,
   executeChange,
-  resolveChangesInstructions,
   runClaudeInWorktree,
   runWorktreeSetup,
   buildWorkerContext,
   buildClackTools,
-  fetchPRReviewContext,
   getSession,
   findActiveChangeByBranch,
   classifyChangeSession,
@@ -1217,6 +1206,19 @@ async function runAcquiredChangeWorkflow(
     };
   }
 
+  // The worker answered instead of changing anything. The change stays `failed` so a thread
+  // reply resumes the work through the `continue` command.
+  if (execResult.reply) {
+    deps.updateActiveChangeStatus(sessionId, "failed");
+    return {
+      success: true,
+      reply: execResult.reply,
+      summary: execResult.reply,
+      ...(execResult.stagedSpinoffs &&
+        execResult.stagedSpinoffs.length > 0 && { spinoffs: execResult.stagedSpinoffs }),
+    };
+  }
+
   // PR wasn't created — execution ran but the workflow didn't fully complete
   return {
     success: false,
@@ -1370,7 +1372,6 @@ export async function handleFollowUp(
   });
   const workerTools = deps.buildClackTools(workerCtx);
 
-  const changesInstructions = deps.resolveChangesInstructions(activeChange.repo);
   const workerAccess = workerDataAccess({
     worktreePath: worktree.worktreePath,
     sessionId: session.sessionId,
@@ -1381,39 +1382,41 @@ export async function handleFollowUp(
       case "review": {
         deps.updateActiveChangeStatus(session.sessionId, "reviewing");
 
-        const reviewResult = await deps.fetchPRReviewContext(activeChange.prUrl!);
-        if (!reviewResult.ok) {
-          return { success: false, error: reviewResult.error };
-        }
-
-        const prompt = `Address the feedback on this PR: ${activeChange.prUrl}\n\n${reviewResult.context}\n\n1. Read and understand each review comment\n2. Implement the requested changes\n3. Commit with a message like "Address review feedback"\n4. Push the changes using the git_push tool\n5. Report what you addressed using the report_status tool`;
-        const systemPrompt = changesInstructions
-          ? `Repository-Specific Instructions:\n${changesInstructions}`
-          : undefined;
-
-        const result = await deps.runClaudeInWorktree(activeChange.repo, {
-          prompt,
-          cwd: worktree.worktreePath,
-          systemPrompt,
-          tools: ["Read", "Glob", "Grep", "Write", "Edit", "Bash"],
-          allowedTools: ["Read", "Glob", "Grep", "Write", "Edit", "Bash"],
-          disallowedTools: ["Task"],
-          branchName: activeChange.branch,
-          mcpServers: { clack: workerTools.mcpServer },
-          toolRedactions: workerTools.toolRedactions,
-          dataAccess: workerAccess,
+        const reviewMessage = additionalInstructions
+          ? `${PR_FEEDBACK_REQUEST}\n\nAlso: ${additionalInstructions}`
+          : PR_FEEDBACK_REQUEST;
+        const result = await deps.executeChange({
+          plan: {
+            branchName: activeChange.branch,
+            description: reviewMessage,
+            targetRepo: activeChange.repo,
+          },
+          worktree,
+          request: {
+            userId: session.userId,
+            message: reviewMessage,
+            triggerType: session.triggerType ?? "reactions",
+            channel: session.channelId,
+            messageTs: session.threadTs,
+          },
+          sessionId: session.sessionId,
           onEvent,
+          sdkSessionId: activeChange.sdkSessionId,
           abortController,
           onHandle: captureHandle,
-          resumeSessionId: activeChange.sdkSessionId,
-          onSessionId: (id: string) => {
-            activeChange.sdkSessionId = id;
-          },
         });
+        if (result.sdkSessionId) {
+          activeChange.sdkSessionId = result.sdkSessionId;
+        }
 
         if (result.success) {
           deps.updateActiveChangeStatus(session.sessionId, "pr_created");
-          return { success: true, summary: "Review feedback addressed" };
+          return {
+            success: true,
+            prUrl: activeChange.prUrl,
+            summary: result.summary ?? "Review feedback addressed",
+            ...(result.reply && { reply: result.reply }),
+          };
         }
         if (isShutdownInterrupted(result.success, activeChange, lastHandle)) {
           return buildInterruptedResult(deps, session.sessionId, result.error, "pr_created");
@@ -1502,6 +1505,7 @@ The instructions above were generated from the user's full Slack thread context 
           success: true,
           prUrl: activeChange.prUrl,
           summary: updateResult.summary ?? "Additional changes pushed",
+          ...(updateResult.reply && { reply: updateResult.reply }),
           ...(updateResult.stagedSpinoffs &&
             updateResult.stagedSpinoffs.length > 0 && { spinoffs: updateResult.stagedSpinoffs }),
         };

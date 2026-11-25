@@ -7,7 +7,7 @@ import { createFindUserTool } from "./findUser.js";
 // ---------------------------------------------------------------------------
 
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { stub } from "../../testStubs.js";
 import type {
   UsersCache,

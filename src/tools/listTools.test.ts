@@ -7,7 +7,7 @@ import {
   openList,
   openListItem,
 } from "./listTools.js";
-import { parseToolResult } from "./testHelpers.js";
+import { parseToolResult } from "./testToolResult.js";
 import type { QueryToolContext } from "./types.js";
 import {
   checkFileAccess,

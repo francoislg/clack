@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Octokit } from "@octokit/rest";
 import { createEnsurePRTool, type EnsurePRDeps } from "./ensurePR.js";
 import { makeWorkerCtx } from "./testCtx.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { stub, type StubShape } from "../../testStubs.js";
 import { scrub } from "../../secretRedaction.js";
 

@@ -2,7 +2,7 @@ import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createFindChangesTool, type FindChangesDeps } from "./findChanges.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { RepositoryConfig } from "../../config.js";
 import type { ActiveWorker } from "../../changes/activeState.js";
 import type { ChangeStatus } from "../../changes/types.js";

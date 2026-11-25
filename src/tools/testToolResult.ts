@@ -8,11 +8,16 @@ interface ToolResult {
   isError?: boolean;
 }
 
-/** Parse the first content block as JSON, asserting it is a text block. */
-export function parseToolResult(result: ToolResult): any {
+/** Return the first content block's text, asserting it is a text block. */
+export function toolResultText(result: ToolResult): string {
   const first = result.content[0];
   if (!first || first.type !== "text" || typeof first.text !== "string") {
     throw new Error(`expected text content, got ${first?.type ?? "none"}`);
   }
-  return JSON.parse(first.text);
+  return first.text;
+}
+
+/** Parse the first content block as JSON, asserting it is a text block. */
+export function parseToolResult(result: ToolResult): any {
+  return JSON.parse(toolResultText(result));
 }

@@ -172,6 +172,11 @@ import { createUpdatePlanTool } from "./worker/updatePlan.js";
 import { isCodeChannel } from "../codeChannels/registry.js";
 import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
+import { createReadPrFeedbackTool } from "./worker/readPrFeedback.js";
+import { createReplyToReviewThreadTool } from "./worker/replyToReviewThread.js";
+import { createCommentOnPrTool } from "./worker/commentOnPr.js";
+import { createReadCheckRunTool } from "./worker/readCheckRun.js";
+import { createReplyWithoutChangesTool } from "./worker/replyWithoutChanges.js";
 import { createLoadSkillTool as createWorkerLoadSkillTool } from "./worker/loadSkill.js";
 import { isChannellessChannelId } from "../channelless.js";
 import { withCallContext, type CallContextEntry } from "../connections/callContext.js";
@@ -1399,6 +1404,11 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createMergePRTool(ctx));
   tools.push(createClosePRTool(ctx));
   tools.push(createResolveReviewThreadTool(ctx, defaultResolveReviewThreadDeps, ctx.repoUrl));
+  tools.push(createReadPrFeedbackTool(ctx));
+  tools.push(createReplyToReviewThreadTool(ctx));
+  tools.push(createCommentOnPrTool(ctx));
+  tools.push(createReadCheckRunTool(ctx));
+  tools.push(createReplyWithoutChangesTool(ctx, intentStore));
   tools.push(createProposeSpinoffTool(ctx, intentStore));
   tools.push(createWorkerLoadSkillTool(ctx));
   if (ctx.config.codeChannels?.enabled && isCodeChannel(ctx.channelId)) {

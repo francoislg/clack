@@ -12,16 +12,11 @@ import type { ExecuteChangeOptions } from "./execution.js";
 import type { UserRecord } from "../userRegistry.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
+import { PR_FEEDBACK_REQUEST } from "./prFeedbackRequest.js";
 import { AlreadyInFlight } from "../workers/errors.js";
 import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
-import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
-
-vi.mock("../agentSandbox/credentialGuard.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../agentSandbox/credentialGuard.js")>();
-  return { ...actual, workerDataAccess: vi.fn(actual.workerDataAccess) };
-});
 
 function buildMockPool(): WorkerPool {
   return {
@@ -99,7 +94,6 @@ const mockReadSessionState =
     (branch: string) => Promise<{ status: string; phase: string; lastMessage: string } | null>
   >();
 const mockExecuteChange = vi.fn<(opts: ExecuteChangeOptions) => Promise<ExecutionResult>>();
-const mockResolveChangesInstructions = vi.fn<(repoName: string) => string>();
 
 interface RunClaudeInWorktreeOpts {
   prompt: string;
@@ -147,8 +141,6 @@ interface WorkerContextParams {
 
 const mockBuildWorkerContext = vi.fn<(params: WorkerContextParams) => WorkerToolContext>();
 const mockBuildClackTools = vi.fn<(context: WorkerToolContext) => ClackWorkerToolsResult>();
-const mockFetchPRReviewContext =
-  vi.fn<(prUrl: string) => Promise<{ ok: true; context: string } | { ok: false; error: string }>>();
 const mockGetSession = vi.fn<(sessionId: string) => Promise<SessionContext | null>>();
 const mockForceResetBranch =
   vi.fn<(worker: Worker, repo: RepositoryConfig, branch: string) => Promise<void>>();
@@ -199,12 +191,10 @@ function makeDeps(): WorkflowDeps {
     appendExecutionLog: mockAppendExecutionLog,
     readSessionState: mockReadSessionState,
     executeChange: mockExecuteChange,
-    resolveChangesInstructions: mockResolveChangesInstructions,
     runClaudeInWorktree: mockRunClaudeInWorktree,
     runWorktreeSetup: mockRunWorktreeSetup,
     buildWorkerContext: mockBuildWorkerContext,
     buildClackTools: mockBuildClackTools,
-    fetchPRReviewContext: mockFetchPRReviewContext,
     getSession: mockGetSession,
     findActiveChangeByBranch: mockFindActiveChangeByBranch,
     classifyChangeSession: mockClassifyChangeSession,
@@ -342,12 +332,10 @@ function resetMocks(): void {
   mockAppendExecutionLog.mockClear();
   mockReadSessionState.mockClear();
   mockExecuteChange.mockClear();
-  mockResolveChangesInstructions.mockClear();
   mockRunClaudeInWorktree.mockClear();
   mockRunWorktreeSetup.mockClear();
   mockBuildWorkerContext.mockClear();
   mockBuildClackTools.mockClear();
-  mockFetchPRReviewContext.mockClear();
   mockGetSession.mockClear();
   mockForceResetBranch.mockClear();
   mockFindActiveChangeByBranch.mockClear();
@@ -381,12 +369,7 @@ function resetMocks(): void {
     summary: "Changes implemented",
   }));
   mockGetSession.mockImplementation(async () => null);
-  mockResolveChangesInstructions.mockImplementation(() => "");
   mockRunClaudeInWorktree.mockImplementation(async () => ({ success: true }));
-  mockFetchPRReviewContext.mockImplementation(async () => ({
-    ok: true as const,
-    context: "Review context",
-  }));
   mockFindRepoByName.mockImplementation((name: string) => {
     if (name === "my-repo") {
       return testRepo;
@@ -644,6 +627,29 @@ describe("startChangeWorkflow", () => {
     assert.equal(result.error, "Compilation failed");
     assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 1);
     assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "failed");
+  });
+
+  it("returns the worker's reply as a success and leaves the change failed for a resume", async () => {
+    mockExecuteChange.mockImplementation(async () => ({
+      success: true,
+      reply: "X already ships.",
+      summary: "X already ships.",
+    }));
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(result).toEqual({
+      success: true,
+      reply: "X already ships.",
+      summary: "X already ships.",
+    });
+    expect(mockUpdateActiveChangeStatus).toHaveBeenLastCalledWith("session-123", "failed");
   });
 
   it("reports a change run the shutdown drain stopped as interrupted and failed", async () => {
@@ -1213,7 +1219,7 @@ describe("handleFollowUp", () => {
   });
 
   describe("review command", () => {
-    it("sets status to reviewing before fetching PR context", async () => {
+    it("sets status to reviewing before running the worker", async () => {
       const session = makeSessionContext({
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
@@ -1223,110 +1229,122 @@ describe("handleFollowUp", () => {
       assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "reviewing");
     });
 
-    it("returns error when PR review context fetch fails", async () => {
-      const session = makeSessionContext({
-        activeChange: makeActiveChangeState({ status: "pr_created" }),
+    it("runs executeChange with the PR feedback request", async () => {
+      const activeChange = makeActiveChangeState({
+        status: "pr_created",
+        sdkSessionId: "sdk-prev",
       });
-      mockFetchPRReviewContext.mockImplementation(async () => ({
-        ok: false as const,
-        error: "PR not found",
-      }));
-
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
-
-      assert.equal(result.success, false);
-      assert.equal(result.error, "PR not found");
-    });
-
-    it("runs Claude in worktree with review prompt", async () => {
-      const session = makeSessionContext({
-        activeChange: makeActiveChangeState({ status: "pr_created" }),
-      });
+      const session = makeSessionContext({ activeChange });
 
       await handleFollowUp(session, "review", undefined, undefined, makeDeps());
 
-      assert.equal(mockRunClaudeInWorktree.mock.calls.length, 1);
-      const [repoName, options] = mockRunClaudeInWorktree.mock.calls[0];
-      assert.equal(repoName, "my-repo");
-      assert.ok(options.prompt.includes("Address the feedback"));
+      expect(mockExecuteChange).toHaveBeenCalledTimes(1);
+      expect(mockExecuteChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plan: {
+            branchName: "feat/test-branch",
+            description: PR_FEEDBACK_REQUEST,
+            targetRepo: "my-repo",
+          },
+          worktree: defaultWorktree,
+          request: {
+            userId: "U001",
+            message: PR_FEEDBACK_REQUEST,
+            triggerType: "reactions",
+            channel: "C001",
+            messageTs: "1700000000.000001",
+          },
+          sessionId: "session-123",
+          sdkSessionId: "sdk-prev",
+        }),
+      );
     });
 
-    it("sets status back to pr_created after successful review", async () => {
+    it("appends additional instructions to the feedback request", async () => {
       const session = makeSessionContext({
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
+
+      await handleFollowUp(session, "review", "only fix the typos", undefined, makeDeps());
+
+      const opts = mockExecuteChange.mock.calls[0][0];
+      const expected = `${PR_FEEDBACK_REQUEST}\n\nAlso: only fix the typos`;
+      assert.equal(opts.request.message, expected);
+      assert.equal(opts.plan.description, expected);
+      assert.ok(opts.request.message.endsWith("Also: only fix the typos"));
+    });
+
+    it("returns the summary and PR URL and sets status back to pr_created after a successful review", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockResolvedValue({ success: true, summary: "Fixed two review threads" });
+
+      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      assert.equal(result.success, true);
+      assert.equal(result.summary, "Fixed two review threads");
+      assert.equal(result.prUrl, "https://github.com/org/my-repo/pull/42");
+      assert.equal(result.reply, undefined);
+      // First call sets "reviewing", second sets "pr_created"
+      assert.equal(mockUpdateActiveChangeStatus.mock.calls[1][1], "pr_created");
+    });
+
+    it("falls back to a default summary when executeChange returns none", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockResolvedValue({ success: true });
 
       const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
 
       assert.equal(result.success, true);
       assert.equal(result.summary, "Review feedback addressed");
-      // First call sets "reviewing", second sets "pr_created"
-      assert.equal(mockUpdateActiveChangeStatus.mock.calls[1][1], "pr_created");
     });
 
-    it("returns error on review failure", async () => {
+    it("passes the worker's reply through", async () => {
       const session = makeSessionContext({
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
-      mockRunClaudeInWorktree.mockImplementation(async () => ({
-        success: false,
-        error: "Claude failed",
-      }));
+      mockExecuteChange.mockResolvedValue({
+        success: true,
+        summary: "No changes needed",
+        reply: "Every comment was already addressed.",
+      });
+
+      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      assert.equal(result.reply, "Every comment was already addressed.");
+    });
+
+    it("stores the returned sdkSessionId on the active change", async () => {
+      const activeChange = makeActiveChangeState({ status: "pr_created" });
+      const session = makeSessionContext({ activeChange });
+      mockExecuteChange.mockResolvedValue({
+        success: true,
+        summary: "done",
+        sdkSessionId: "sdk-new",
+      });
+
+      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+      assert.equal(activeChange.sdkSessionId, "sdk-new");
+    });
+
+    it("returns error on review failure and sets status back to pr_created", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockResolvedValue({ success: false, error: "Claude failed" });
 
       const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
 
       assert.equal(result.success, false);
       assert.equal(result.error, "Claude failed");
-    });
-
-    it("includes repo changes instructions in review system prompt when available", async () => {
-      const session = makeSessionContext({
-        activeChange: makeActiveChangeState({ status: "pr_created" }),
-      });
-      mockResolveChangesInstructions.mockImplementation(() => "Always run lint before pushing");
-
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
-
-      const [, options] = mockRunClaudeInWorktree.mock.calls[0];
-      const callArg = options as RunClaudeCallArg;
-      assert.ok(callArg.systemPrompt?.includes("Always run lint before pushing"));
-    });
-
-    it("does not set system prompt when no changes instructions exist", async () => {
-      const session = makeSessionContext({
-        activeChange: makeActiveChangeState({ status: "pr_created" }),
-      });
-      mockResolveChangesInstructions.mockImplementation(() => "");
-
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
-
-      const [, options] = mockRunClaudeInWorktree.mock.calls[0];
-      const callArg = options as RunClaudeCallArg;
-      assert.equal(callArg.systemPrompt, undefined);
-    });
-
-    it("runs Claude with the worker data access for the worktree and session", async () => {
-      const session = makeSessionContext({
-        activeChange: makeActiveChangeState({ status: "pr_created" }),
-      });
-      const access: DataAccess = {
-        readable: ["/sentinel/read"],
-        readableFiles: [],
-        writable: ["/sentinel/write"],
-        confineWrites: true,
-      };
-      vi.mocked(workerDataAccess).mockReturnValue(access);
-
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
-
-      expect(workerDataAccess).toHaveBeenCalledWith({
-        worktreePath: defaultWorktree.worktreePath,
-        sessionId: "session-123",
-      });
-      expect(mockRunClaudeInWorktree).toHaveBeenCalledWith(
-        "my-repo",
-        expect.objectContaining({ dataAccess: access }),
-      );
+      assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), [
+        "session-123",
+        "pr_created",
+      ]);
     });
   });
 
@@ -1384,6 +1402,23 @@ describe("handleFollowUp", () => {
       const lastCall =
         mockUpdateActiveChangeStatus.mock.calls[mockUpdateActiveChangeStatus.mock.calls.length - 1];
       assert.equal(lastCall[1], "pr_created");
+    });
+
+    it("passes the worker's reply through on a successful update", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockImplementation(async () => ({
+        success: true,
+        reply: "Nothing to change.",
+        summary: "Nothing to change.",
+      }));
+
+      const result = await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+
+      expect(result.success).toBe(true);
+      expect(result.reply).toBe("Nothing to change.");
+      expect(result.summary).toBe("Nothing to change.");
     });
 
     it("reverts status to pr_created on update failure", async () => {
@@ -2302,7 +2337,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
 
 describe("handleFollowUp shutdown interruption", () => {
   it("reports a review the shutdown drain stopped as interrupted and back to pr_created", async () => {
-    mockRunClaudeInWorktree.mockImplementation(async (_repo, opts) => {
+    mockExecuteChange.mockImplementation(async (opts) => {
       const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
       opts.onHandle?.(handle);
       beginQuiesce();
@@ -2363,7 +2398,7 @@ describe("handleFollowUp shutdown interruption", () => {
     const session = makeSessionContext({
       activeChange: makeActiveChangeState({ status: "pr_created" }),
     });
-    mockRunClaudeInWorktree.mockImplementation(async (_repo, opts) => {
+    mockExecuteChange.mockImplementation(async (opts) => {
       const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
       opts.onHandle?.(handle);
       if (session.activeChange) session.activeChange.cancelledBy = { userId: "U999" };
@@ -2416,7 +2451,6 @@ describe("quiesce gates", () => {
     assert.ok(result.error.length > 0);
     // Verify no execution deps were invoked
     assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 0);
-    assert.equal(mockFetchPRReviewContext.mock.calls.length, 0);
-    assert.equal(mockRunClaudeInWorktree.mock.calls.length, 0);
+    assert.equal(mockExecuteChange.mock.calls.length, 0);
   });
 });

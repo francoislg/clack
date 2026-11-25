@@ -881,6 +881,33 @@ describe("finalizeStreamedWorkflow", () => {
     assert.equal(mockStreamerObj.stop.mock.calls.length, 1);
   });
 
+  it("stops with the worker's reply as the final message on a reply", async () => {
+    const mockStreamerObj = makeMockChatStreamer();
+    const client = makeClient({ chatStreamer: mockStreamerObj });
+    const streamer = new SlackStreamer({
+      client,
+      channel: "C_CHAN",
+      threadTs: "1234.5678",
+      teamId: "T_TEAM",
+      logger: mockLogger.logger,
+      taskCard: OPEN_ON_FIRST_TOOL,
+    });
+    await startOpen(streamer);
+
+    await finalizeStreamedWorkflow(
+      streamer,
+      client,
+      "C_CHAN",
+      "1234.5678",
+      { success: true, reply: "X already ships." },
+      "Change",
+    );
+
+    assert.equal(mockStreamerObj.stop.mock.calls.length, 1);
+    assert.ok(mockStreamerObj.stop.mock.calls[0][0]?.markdown_text?.includes("X already ships."));
+    assert.equal(client.chat.postMessage.mock.calls.length, 0);
+  });
+
   it("stops with error message on failure", async () => {
     const mockStreamerObj = makeMockChatStreamer();
     const client = makeClient({ chatStreamer: mockStreamerObj });
@@ -3055,6 +3082,11 @@ describe("SlackStreamer commit", () => {
           label: "Change",
           url: "https://example.com/pull/42",
         }),
+      },
+      {
+        name: "reply",
+        result: { success: true, reply: "X already ships." },
+        text: "X already ships.",
       },
       {
         name: "cancelled",

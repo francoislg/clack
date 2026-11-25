@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createFindEmojiTool, type FindEmojiDeps } from "./findEmoji.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { EmojiCache } from "../../slack/emojiCache.js";
 import type { EmojiLoreEntry } from "../../emojiLore.js";
 import { createFakeEmojiCache } from "../../slack/emojiCache.testHelpers.js";

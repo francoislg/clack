@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { createGitLogTool, type GitLogDeps } from "./gitLog.js";
 import type { QueryToolContext } from "../types.js";
 import type { RepositoryConfig } from "../../config.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

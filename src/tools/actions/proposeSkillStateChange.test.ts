@@ -8,7 +8,7 @@ import {
   createProposeSkillRestoreTool,
   type ProposeSkillRestoreDeps,
 } from "./proposeSkillRestore.js";
-import { parseToolResult, toolResultText } from "../testHelpers.js";
+import { parseToolResult, toolResultText } from "../testToolResult.js";
 import { createIntentStore } from "../server.js";
 import type { QueryToolContext } from "../types.js";
 import type { Config } from "../../config.js";

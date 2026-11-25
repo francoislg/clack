@@ -5,7 +5,7 @@ import {
   DEFAULT_LIST_PAGE_SIZE,
   MAX_LIST_RESULT_CHARS,
 } from "./readList.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
 import type { ListInfo } from "../../slack/lists.js";
 import type { ListItem } from "../../slack/listTypes.js";

@@ -1,5 +1,5 @@
 import { describe, it, vi } from "vitest";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import assert from "node:assert/strict";
 import { createReadConfigFileTool, type ReadConfigFileDeps } from "./readConfigFile.js";
 import type { QueryToolContext } from "../types.js";

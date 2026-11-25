@@ -34,6 +34,8 @@ Code-channel tools (inline, loaded only in a code channel's front turns while `c
 Worker tools (in worktree context):
 
 - `git_fetch`, `git_push`, `ensure_pr`, `merge_pr`, `close_pr`, `resolve_review_thread`, `report_status`
+- `read_pr_feedback`, `reply_to_review_thread`, `comment_on_pr`, `read_check_run` — the change's PR, through the repository-scoped worker token. `read_pr_feedback` returns unresolved threads (with thread ids), review bodies and PR comments, each marked trusted (a `Bot`, or an `OWNER` / `MEMBER` / `COLLABORATOR`), and leaves out Clack's own reviews and comments (its replies inside threads stay, marked `fromClack`). `read_check_run` returns a failed check's output and annotations; GitHub Actions job logs need the App's `Actions` permission, which workers don't request
+- `reply_without_changes` — ends the run with an answer instead of a change. A run with no new commits and no new PR succeeds when it called this tool (the answer is the run's result, with no recovery buttons) and fails otherwise
 - `update_plan` — only in a code channel's worker runs while `codeChannels.enabled` is on. Replaces the plan canvas content and rebuilds the plan-steps view
 - `git_fetch` and `git_push` authenticate through the GitHub App per command; the worktree's `origin` holds no token, so raw `git fetch` in the shell works only on public repositories
 

@@ -1,6 +1,6 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import { createRandomRollTool, type RandomRollDeps } from "./randomRoll.js";
 
 function callTool(args: { min: number; max: number; count?: number }, deps?: RandomRollDeps) {

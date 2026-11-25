@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createFindChannelTool } from "./findChannel.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 import type { ChannelsCache, SlackChannelEntry } from "../../slack/channelsCache.js";
 
 function entry(

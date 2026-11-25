@@ -4,7 +4,7 @@ import type { WorkerToolContext, StagedSpinoffIntent } from "../types.js";
 import type { Config } from "../../config.js";
 import type { SpinoffGitOps } from "../../changes/spinoff.js";
 import { createIntentStore, type IntentStore } from "../server.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 const testConfig = { repositories: [] } as Partial<Config> as Config;
 

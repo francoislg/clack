@@ -207,7 +207,7 @@ describe("refreshDiffView", () => {
 });
 
 describe("setPrStage", () => {
-  it("sets the PR bar, the PR view and saves the PR url", async () => {
+  it("sets the PR bar and the agent resource and saves the PR url", async () => {
     await setPrStage(client, entry, PR_URL);
 
     expect(setContextBar).toHaveBeenCalledWith(
@@ -215,10 +215,7 @@ describe("setPrStage", () => {
       "C_CODE",
       prContextBar("app", "fix-login", PR_URL),
     );
-    expect(setCodeChannelView).toHaveBeenCalledWith(client, "C_CODE", {
-      type: "pull_request",
-      pr_url: PR_URL,
-    });
+    expect(setCodeChannelView).not.toHaveBeenCalled();
     expect(setAgentResource).toHaveBeenCalledWith(client, "C_CODE", {
       url: PR_URL,
       title: "Pull request",

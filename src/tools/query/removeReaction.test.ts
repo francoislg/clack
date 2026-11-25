@@ -2,7 +2,7 @@ import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createRemoveReactionTool } from "./removeReaction.js";
 import type { QueryToolContext } from "../types.js";
-import { parseToolResult } from "../testHelpers.js";
+import { parseToolResult } from "../testToolResult.js";
 
 interface MockSlackClient {
   reactions: { remove: ReturnType<typeof vi.fn<(...args: any[]) => any>> };

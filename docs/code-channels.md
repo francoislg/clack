@@ -11,7 +11,7 @@ Code lives in `src/codeChannels/`.
 - **Work requests go to the worker.** A dev+ request is passed on with `forward_to_worker`: it joins a live run without interrupting it (`ClaudeRunHandle.sendUpdate`), or starts an `update` run when the worker is idle. Users below dev get answers only.
 - **Merge and close need a click.** `confirm_pr_action` stages the intent and posts a confirm button that the existing `clack_merge` / `clack_close` handlers consume.
 - **No progress card.** The channel status (`processing`, `active`, `suspended`, `closed`) shows whether the worker is busy. `report_status` milestones and each run's result post top-level; a failed run carries the recovery buttons.
-- **Context bar and views.** The bar shows the repository and branch; once the PR exists it adds the PR link and the **Rebase** and **Read reviews** actions, each forwarded to the worker. Views: the diff against the base branch (refreshed on each milestone and at run end, cut at a file boundary over 1 MB), the plan, and the PR.
+- **Context bar and views.** The bar shows the repository and branch; once the PR exists it adds the PR link and the **Rebase** and **Read reviews** actions, each forwarded to the worker. Views: the diff against the base branch (refreshed on each milestone and at run end, cut at a file boundary over 1 MB) and the plan. Slack rejects a `pull_request` view (`invalid_view_type`), so the PR shows through the context bar and the agent resource only.
 - **Repo access.** A user below the repository's `read` threshold gets a refusal and no change detail.
 
 ## Slack built-ins
@@ -22,7 +22,7 @@ Code lives in `src/codeChannels/`.
 - **Plan canvas:** a change with a plan gets it as a canvas view open to comments. Each follow-up run receives the unresolved comments, and the worker rewrites the plan with `update_plan`. If the canvas can't be attached, the plan shows as a Block Kit view.
 - **Plan steps:** a Block Kit view lists the plan's steps with **Do next** and **Skip** buttons; a dev+ click is forwarded to the worker.
 
-The `pull_request` view type, the `code_channel_action` payload and slash-command delivery in Socket Mode aren't documented by Slack; the listeners log raw payloads so the shapes can be confirmed live.
+Context-bar action clicks and slash commands both arrive in Socket Mode as slash-command requests (`command: "/<key>"`, empty `text`), handled by the command listener. The command log line names the command, user, channel and text, never the request's verification token or `response_url`.
 
 ## Opening and fallback
 

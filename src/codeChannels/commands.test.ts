@@ -115,11 +115,14 @@ describe("registerCodeChannelCommandListener", () => {
     expect(pattern.test("/close")).toBe(false);
   });
 
-  it("acks and logs the raw payload", async () => {
+  it("acks and logs the command without its token or response url", async () => {
     const info = vi.spyOn(logger, "info");
     const args = await invoke("/progress");
     expect(args.ack).toHaveBeenCalledTimes(1);
-    expect(info).toHaveBeenCalledWith(`Code channel command payload: ${JSON.stringify(args.body)}`);
+    const logged = info.mock.calls.map(([line]) => String(line)).join("\n");
+    expect(logged).toContain("/progress from U_DEV in C_CODE");
+    expect(logged).not.toContain(args.body.token);
+    expect(logged).not.toContain(args.body.response_url);
   });
 
   it("replies to /progress ephemerally with the progress text, for any role", async () => {
