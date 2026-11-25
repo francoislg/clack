@@ -55,14 +55,14 @@ describe("registerCodeChannelCommands", () => {
       { name: "rebase", description: t("codeChannels.cmd_rebase_desc") },
       { name: "reviews", description: t("codeChannels.cmd_reviews_desc") },
       { name: "merge", description: t("codeChannels.cmd_merge_desc") },
-      { name: "close", description: t("codeChannels.cmd_close_desc") },
+      { name: "close-pr", description: t("codeChannels.cmd_close_desc") },
     ]);
     expect(CODE_CHANNEL_COMMANDS.map((c) => c.name)).toEqual([
       "progress",
       "rebase",
       "reviews",
       "merge",
-      "close",
+      "close-pr",
     ]);
   });
 
@@ -108,10 +108,11 @@ describe("registerCodeChannelCommandListener", () => {
   it("matches the five commands by name", () => {
     const [pattern] = app.command.mock.calls[0] ?? [];
     if (!(pattern instanceof RegExp)) throw new Error("no pattern");
-    for (const name of ["progress", "rebase", "reviews", "merge", "close"]) {
+    for (const name of ["progress", "rebase", "reviews", "merge", "close-pr"]) {
       expect(pattern.test(`/${name}`)).toBe(true);
     }
     expect(pattern.test("/remind")).toBe(false);
+    expect(pattern.test("/close")).toBe(false);
   });
 
   it("acks and logs the raw payload", async () => {
@@ -145,16 +146,16 @@ describe("registerCodeChannelCommandListener", () => {
     expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
   });
 
-  it.each(["merge" as const, "close" as const])(
-    "stages /%s and posts its confirm button",
-    async (name) => {
-      await invoke(`/${name}`);
-      expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action: name });
-      expect(forwardContextAction).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ["/merge", "merge" as const],
+    ["/close-pr", "close" as const],
+  ])("stages %s and posts its confirm button", async (command, action) => {
+    await invoke(command);
+    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action });
+    expect(forwardContextAction).not.toHaveBeenCalled();
+  });
 
-  it.each(["/rebase", "/reviews", "/merge", "/close"])(
+  it.each(["/rebase", "/reviews", "/merge", "/close-pr"])(
     "refuses %s to a member",
     async (command) => {
       vi.mocked(getRole).mockResolvedValue("member");

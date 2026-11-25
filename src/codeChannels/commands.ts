@@ -14,7 +14,8 @@ import { setCodeChannelCommands, type CodeChannelCommand } from "./slackApi.js";
 import { recentCodeChannelMilestones } from "./stepBuffers.js";
 import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
 
-type CodeChannelCommandName = "progress" | "rebase" | "reviews" | "merge" | "close";
+// `close` is a reserved Slack command (`setCommands` returns `colliding_with_builtin`).
+type CodeChannelCommandName = "progress" | "rebase" | "reviews" | "merge" | "close-pr";
 
 /** The commands every code channel registers, with their user-facing descriptions. */
 export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
@@ -25,10 +26,10 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
   { name: "reviews", description: () => t("codeChannels.cmd_reviews_desc") },
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
-  { name: "close", description: () => t("codeChannels.cmd_close_desc") },
+  { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
 ];
 
-const COMMAND_PATTERN = /^\/(progress|rebase|reviews|merge|close)$/;
+const COMMAND_PATTERN = /^\/(progress|rebase|reviews|merge|close-pr)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
@@ -65,7 +66,7 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   stageAndPostPrConfirm,
 };
 
-/** Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/merge` and `/close`. */
+/** Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/merge` and `/close-pr`. */
 export function registerCodeChannelCommandListener(
   app: App,
   deps: CodeChannelCommandDeps = defaultCodeChannelCommandDeps,
@@ -101,8 +102,11 @@ export function registerCodeChannelCommandListener(
         return;
       }
 
-      if (name === "merge" || name === "close") {
-        await deps.stageAndPostPrConfirm(client, { entry, action: name });
+      if (name === "merge" || name === "close-pr") {
+        await deps.stageAndPostPrConfirm(client, {
+          entry,
+          action: name === "merge" ? "merge" : "close",
+        });
       }
     } catch (err) {
       logger.error(`Code channel command ${body.command} failed: ${errorMessage(err)}`);

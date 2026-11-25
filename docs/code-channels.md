@@ -18,7 +18,7 @@ Code lives in `src/codeChannels/`.
 
 - **Stop button:** a channel-level `agent_session_stopped` stops the worker's live run; the channel stays open.
 - **Summary message:** each run result becomes the channel's summary message. Once the PR exists it is the channel's agent resource.
-- **Slash commands:** `/progress` (private reply with the worker state, recent milestones and the PR), `/rebase`, `/reviews`, `/merge` and `/close`, registered with `setCommands` when the channel opens. Everything but `/progress` needs dev+.
+- **Slash commands:** `/progress` (private reply with the worker state, recent milestones and the PR), `/rebase`, `/reviews`, `/merge` and `/close-pr` (Slack reserves `/close`: `setCommands` rejects it with `colliding_with_builtin`), registered with `setCommands` when the channel opens. Everything but `/progress` needs dev+.
 - **Plan canvas:** a change with a plan gets it as a canvas view open to comments. Each follow-up run receives the unresolved comments, and the worker rewrites the plan with `update_plan`. If the canvas can't be attached, the plan shows as a Block Kit view.
 - **Plan steps:** a Block Kit view lists the plan's steps with **Do next** and **Skip** buttons; a dev+ click is forwarded to the worker.
 

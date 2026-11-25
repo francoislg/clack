@@ -365,7 +365,7 @@ The code channel SHALL point its summary message at the latest run result, and o
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `merge` and `close`. `progress` SHALL answer the invoking user privately with the worker's state. `rebase` and `reviews` SHALL be forwarded like the context-bar actions. `merge` and `close` SHALL post the confirm button. Every command except `progress` SHALL require dev+.
+Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `merge` and `close-pr` (Slack reserves `close`). `progress` SHALL answer the invoking user privately with the worker's state. `rebase` and `reviews` SHALL be forwarded like the context-bar actions. `merge` and `close-pr` SHALL post the confirm button. Every command except `progress` SHALL require dev+.
 
 #### Scenario: Progress command
 
