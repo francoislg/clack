@@ -36,7 +36,7 @@ The origin thread gets nothing at creation (Slack itself marks the origin messag
 
 ## Manifest
 
-Enabling the feature declares `features.code_channels`, requests `code_channels:manage` and `canvases:write`, and subscribes to `message.session`. The manifest doesn't accept `code_channel_action` (named only in `@slack/web-api`'s types, absent from Slack's events reference); the listener stays registered and logs any such event that arrives. Turning it on requires re-uploading the regenerated manifest and reinstalling the app so the new scope is granted.
+Enabling the feature declares `features.code_channels`, requests `code_channels:manage` and `canvases:write`, and subscribes to `message.session`. The manifest doesn't accept `code_channel_action` (named only in `@slack/web-api`'s types, absent from Slack's events reference), and Clack registers no listener for it. Turning it on requires re-uploading the regenerated manifest and reinstalling the app so the new scope is granted.
 
 ## Out of scope
 

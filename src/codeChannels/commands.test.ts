@@ -10,7 +10,7 @@ import {
   type MockSlackApp,
 } from "../slack/testBoltApp.js";
 import { stub } from "../testStubs.js";
-import { forwardContextAction } from "./actionListener.js";
+import { forwardContextAction } from "./contextActions.js";
 import {
   CODE_CHANNEL_COMMANDS,
   registerCodeChannelCommandListener,
@@ -24,7 +24,7 @@ import { recentCodeChannelMilestones } from "./stepBuffers.js";
 
 vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
-vi.mock("./actionListener.js", () => ({ forwardContextAction: vi.fn() }));
+vi.mock("./contextActions.js", () => ({ forwardContextAction: vi.fn() }));
 vi.mock("./confirm.js", () => ({ stageAndPostPrConfirm: vi.fn() }));
 vi.mock("./progressText.js", () => ({ progressText: vi.fn() }));
 vi.mock("./registry.js", () => ({ findCodeChannelByChannel: vi.fn(), isCodeChannel: vi.fn() }));

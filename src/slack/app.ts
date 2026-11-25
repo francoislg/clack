@@ -35,7 +35,6 @@ import { registerInvestigateReactionHandler } from "./handlers/investigateReacti
 import { registerInvestigationFollowHandler } from "./handlers/investigationFollow.js";
 import { registerInvestigationsHomeActions } from "./handlers/investigationsHomeActions.js";
 import { registerCodeChannelRoute } from "../codeChannels/frontRoute.js";
-import { registerCodeChannelActionListener } from "../codeChannels/actionListener.js";
 import { registerCodeChannelStepsListener } from "../codeChannels/stepsListener.js";
 import { registerCodeChannelCommandListener } from "../codeChannels/commands.js";
 import { registerConnectionHandlers } from "./handlers/connections.js";
@@ -71,7 +70,6 @@ export interface AppDeps {
   registerStopReactionHandler: typeof registerStopReactionHandler;
   registerAgentSessionStoppedHandler: typeof registerAgentSessionStoppedHandler;
   registerCodeChannelRoute: typeof registerCodeChannelRoute;
-  registerCodeChannelActionListener: typeof registerCodeChannelActionListener;
   registerCodeChannelStepsListener: typeof registerCodeChannelStepsListener;
   registerCodeChannelCommandListener: typeof registerCodeChannelCommandListener;
   registerStateQuarantineNotifier: typeof registerStateQuarantineNotifier;
@@ -106,7 +104,6 @@ export const defaultAppDeps: AppDeps = {
   registerStopReactionHandler,
   registerAgentSessionStoppedHandler,
   registerCodeChannelRoute,
-  registerCodeChannelActionListener,
   registerCodeChannelStepsListener,
   registerCodeChannelCommandListener,
   registerStateQuarantineNotifier,
@@ -183,11 +180,9 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerAutoRespondHandler(app);
 
   // Code channels: a `message` listener that routes each open code channel to its front session,
-  // the `code_channel_action` listener for the channel's context-bar actions, the plan-steps
-  // buttons and the channel's slash commands.
+  // the plan-steps buttons and the channel's slash commands.
   if (config.codeChannels?.enabled) {
     deps.registerCodeChannelRoute(app);
-    deps.registerCodeChannelActionListener(app);
     deps.registerCodeChannelStepsListener(app);
     deps.registerCodeChannelCommandListener(app);
   }

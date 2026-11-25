@@ -6,7 +6,7 @@ import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
-import { forwardContextAction } from "./actionListener.js";
+import { forwardContextAction } from "./contextActions.js";
 import { stageAndPostPrConfirm } from "./confirm.js";
 import { progressText } from "./progressText.js";
 import { findCodeChannelByChannel, isCodeChannel } from "./registry.js";

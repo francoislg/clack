@@ -2,7 +2,6 @@ import { vi } from "vitest";
 import { App } from "@slack/bolt";
 import type {
   AllMiddlewareArgs,
-  BaseSlackEvent,
   BlockAction,
   ButtonAction,
   EnvelopedEvent,
@@ -287,45 +286,6 @@ export function createMessageEventArgs(
     context: { isEnterpriseInstall: false },
     next: vi.fn<MessageEventArgs["next"]>(),
   } satisfies MessageEventArgs;
-}
-
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-/** The fields of an event payload, as Slack sends them over the wire. */
-export type EventFields = { [key: string]: JsonValue };
-
-export type CodeChannelActionArgs = SlackEventMiddlewareArgs<"code_channel_action"> &
-  AllMiddlewareArgs;
-
-/**
- * A complete set of listener arguments for a `code_channel_action` event. Bolt has no type for
- * the event, so it types the payload as `BaseSlackEvent`; `fields` is the rest of the payload,
- * as Slack would send it.
- */
-export function createCodeChannelActionArgs(
-  fields: EventFields = {},
-  opts: { client?: MockSlackClient } = {},
-) {
-  const event: BaseSlackEvent<"code_channel_action"> = { ...fields, type: "code_channel_action" };
-
-  const body: EnvelopedEvent<BaseSlackEvent<"code_channel_action">> = {
-    token: "test-token",
-    team_id: "T_TEST",
-    api_app_id: "A_TEST",
-    event,
-    type: "event_callback",
-    event_id: "Ev_TEST",
-    event_time: 1700000001,
-  };
-
-  return {
-    payload: event,
-    event,
-    body,
-    client: opts.client ?? createSlackClientMock(),
-    logger: silentLogger(),
-    context: { isEnterpriseInstall: false },
-    next: vi.fn<CodeChannelActionArgs["next"]>(),
-  } satisfies CodeChannelActionArgs;
 }
 
 export type SlashCommandArgs = SlackCommandMiddlewareArgs & AllMiddlewareArgs;

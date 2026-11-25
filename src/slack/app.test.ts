@@ -85,7 +85,6 @@ const mockRegisterAutoRespondHandler = vi.fn(() => {});
 const mockRegisterStopReactionHandler = vi.fn(() => {});
 const mockRegisterAgentSessionStoppedHandler = vi.fn(() => {});
 const mockRegisterCodeChannelRoute = vi.fn(() => {});
-const mockRegisterCodeChannelActionListener = vi.fn(() => {});
 const mockRegisterCodeChannelStepsListener = vi.fn(() => {});
 const mockRegisterCodeChannelCommandListener = vi.fn(() => {});
 
@@ -118,7 +117,6 @@ function makeDeps(): AppDeps {
     registerStopReactionHandler: mockRegisterStopReactionHandler,
     registerAgentSessionStoppedHandler: mockRegisterAgentSessionStoppedHandler,
     registerCodeChannelRoute: mockRegisterCodeChannelRoute,
-    registerCodeChannelActionListener: mockRegisterCodeChannelActionListener,
     registerCodeChannelStepsListener: mockRegisterCodeChannelStepsListener,
     registerCodeChannelCommandListener: mockRegisterCodeChannelCommandListener,
     registerStateQuarantineNotifier: vi.fn(() => {}),
@@ -151,7 +149,6 @@ function resetAllMocks() {
   mockRegisterAutoRespondHandler.mockClear();
   mockRegisterAgentSessionStoppedHandler.mockClear();
   mockRegisterCodeChannelRoute.mockClear();
-  mockRegisterCodeChannelActionListener.mockClear();
   mockRegisterCodeChannelStepsListener.mockClear();
   mockRegisterCodeChannelCommandListener.mockClear();
   MockAppConstructor.mockClear();
@@ -311,7 +308,6 @@ describe("createSlackApp", () => {
     createSlackApp(makeDeps());
 
     assert.equal(mockRegisterCodeChannelRoute.mock.calls.length, 0);
-    assert.equal(mockRegisterCodeChannelActionListener.mock.calls.length, 0);
     assert.equal(mockRegisterCodeChannelStepsListener.mock.calls.length, 0);
     assert.equal(mockRegisterCodeChannelCommandListener.mock.calls.length, 0);
   });
@@ -329,7 +325,6 @@ describe("createSlackApp", () => {
     createSlackApp(makeDeps());
 
     expect(mockRegisterCodeChannelRoute).toHaveBeenCalledWith(mockAppInstance);
-    expect(mockRegisterCodeChannelActionListener).toHaveBeenCalledWith(mockAppInstance);
     expect(mockRegisterCodeChannelStepsListener).toHaveBeenCalledWith(mockAppInstance);
     expect(mockRegisterCodeChannelCommandListener).toHaveBeenCalledWith(mockAppInstance);
   });

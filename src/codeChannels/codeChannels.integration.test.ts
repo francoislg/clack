@@ -10,11 +10,9 @@ import { _resetForTesting as resetBotIdentity } from "../slack/botIdentity.js";
 import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
 import { encodeIntentRefValue } from "../slack/blocks.js";
 import {
-  createCodeChannelActionArgs,
   createMessageEventArgs,
   createSlackAppMock,
   createSlashCommandArgs,
-  type CodeChannelActionArgs,
   type MessageEventArgs,
   type MockSlackApp,
   type SlashCommandArgs,
@@ -22,7 +20,6 @@ import {
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import type { StagedChangeIntent } from "../tools/types.js";
-import { registerCodeChannelActionListener } from "./actionListener.js";
 import { archiveCodeChannel } from "./archive.js";
 import { CODE_CHANNEL_COMMANDS, registerCodeChannelCommandListener } from "./commands.js";
 import { registerCodeChannelRoute } from "./frontRoute.js";
@@ -101,21 +98,6 @@ function messageListener(): (args: MessageEventArgs) => Promise<void> {
   };
 }
 
-type ActionListener = (args: CodeChannelActionArgs) => Promise<void>;
-
-/** Bolt types the recorded listener for its known events; the untyped event is narrowed back. */
-function isActionListener(fn: unknown): fn is ActionListener {
-  return typeof fn === "function";
-}
-
-function actionListener(): ActionListener {
-  const call = app.event.mock.calls[1];
-  expect(call?.[0]).toBe("code_channel_action");
-  const fn = call?.[1];
-  if (!isActionListener(fn)) throw new Error("no code_channel_action listener registered");
-  return fn;
-}
-
 async function runCommand(command: string, userId: string): Promise<SlashCommandArgs> {
   const listener = app.command.mock.calls[0]?.[1];
   if (typeof listener !== "function") throw new Error("no command listener registered");
@@ -163,7 +145,6 @@ beforeEach(async () => {
 
   app = createSlackAppMock();
   registerCodeChannelRoute(app);
-  registerCodeChannelActionListener(app);
   registerCodeChannelCommandListener(app);
 });
 
@@ -323,17 +304,14 @@ describe("code channel flow", () => {
     });
   });
 
-  it("forwards a rebase click from a developer to the worker", async () => {
+  it("forwards /rebase from a developer to the worker", async () => {
     const entry = await openChannel();
     await setPrStage(client, entry, PR_URL);
     client.chat.postMessage.mockClear();
 
-    await actionListener()(
-      createCodeChannelActionArgs(
-        { channel: CODE_CHANNEL, user: DEV, action_key: "rebase" },
-        { client },
-      ),
-    );
+    const args = await runCommand("/rebase", DEV);
+
+    expect(args.ack).toHaveBeenCalled();
 
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
