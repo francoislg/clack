@@ -12,12 +12,13 @@ import {
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
 import { makeFakeRunHandle } from "../../claude/runHandle.testFixtures.js";
 import { logger } from "../../logger.js";
-import type { ActiveChangeState } from "../../changes/activeState.js";
+import type { SessionContext } from "../../sessions.js";
 import type { CodeChannelEntry } from "../../codeChannels/registry.js";
 import { stub } from "../../testStubs.js";
 
 const CHANNEL = "C_TEST";
 const THREAD_TS = "1700000000.000100";
+const REASON = "stopped via Slack stop button";
 
 function createAgentSessionStoppedArgs(client: MockSlackClient) {
   return createArgs({ channel: CHANNEL, threadTs: THREAD_TS, client });
@@ -28,11 +29,12 @@ let client: MockSlackClient;
 let deps: {
   requestStop: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["requestStop"]>>;
   getActiveRunByThread: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["getActiveRunByThread"]>>;
+  findSessionByThread: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["findSessionByThread"]>>;
+  stopSessionWorker: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["stopSessionWorker"]>>;
   isCodeChannel: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["isCodeChannel"]>>;
   findCodeChannelByChannel: ReturnType<
     typeof vi.fn<AgentSessionStoppedDeps["findCodeChannelByChannel"]>
   >;
-  getActiveChange: ReturnType<typeof vi.fn<AgentSessionStoppedDeps["getActiveChange"]>>;
 };
 
 function getListener() {
@@ -49,15 +51,16 @@ beforeEach(() => {
   deps = {
     requestStop: vi.fn<AgentSessionStoppedDeps["requestStop"]>(),
     getActiveRunByThread: vi.fn<AgentSessionStoppedDeps["getActiveRunByThread"]>(),
+    findSessionByThread: vi.fn<AgentSessionStoppedDeps["findSessionByThread"]>(),
+    stopSessionWorker: vi.fn<AgentSessionStoppedDeps["stopSessionWorker"]>(),
     isCodeChannel: vi.fn<AgentSessionStoppedDeps["isCodeChannel"]>().mockReturnValue(false),
     findCodeChannelByChannel: vi.fn<AgentSessionStoppedDeps["findCodeChannelByChannel"]>(),
-    getActiveChange: vi.fn<AgentSessionStoppedDeps["getActiveChange"]>(),
   };
   registerAgentSessionStoppedHandler(app, deps);
 });
 
 describe("registerAgentSessionStoppedHandler", () => {
-  it("requests the stop and stops the live run", async () => {
+  it("requests the stop and stops the live run, leaving the worker alone", async () => {
     const run = makeFakeRunHandle("running");
     deps.getActiveRunByThread.mockReturnValue(run);
 
@@ -65,25 +68,39 @@ describe("registerAgentSessionStoppedHandler", () => {
 
     assert.deepEqual(deps.requestStop.mock.calls, [[client, CHANNEL, THREAD_TS]]);
     assert.deepEqual(deps.getActiveRunByThread.mock.calls, [[CHANNEL, THREAD_TS]]);
-    assert.deepEqual(run.stopCalls, ["stopped via Slack stop button"]);
+    assert.deepEqual(run.stopCalls, [REASON]);
+    expect(deps.stopSessionWorker).not.toHaveBeenCalled();
   });
 
-  it("does not stop a run that is no longer running", async () => {
-    const run = makeFakeRunHandle("settled");
-    deps.getActiveRunByThread.mockReturnValue(run);
-
-    await getListener()(createAgentSessionStoppedArgs(client));
-
-    assert.equal(deps.requestStop.mock.calls.length, 1);
-    assert.deepEqual(run.stopCalls, []);
-  });
-
-  it("only requests the stop when the thread has no run", async () => {
+  it("stops the thread's worker when no query run is live", async () => {
     deps.getActiveRunByThread.mockReturnValue(undefined);
+    deps.findSessionByThread.mockResolvedValue(stub<SessionContext>({ sessionId: "S1" }));
+    deps.stopSessionWorker.mockResolvedValue("stopped");
 
     await getListener()(createAgentSessionStoppedArgs(client));
 
     assert.deepEqual(deps.requestStop.mock.calls, [[client, CHANNEL, THREAD_TS]]);
+    expect(deps.findSessionByThread).toHaveBeenCalledWith(CHANNEL, THREAD_TS);
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith("S1", "U_TEST", REASON);
+  });
+
+  it("stops the thread's worker when the query run has settled", async () => {
+    deps.getActiveRunByThread.mockReturnValue(makeFakeRunHandle("settled"));
+    deps.findSessionByThread.mockResolvedValue(stub<SessionContext>({ sessionId: "S1" }));
+
+    await getListener()(createAgentSessionStoppedArgs(client));
+
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith("S1", "U_TEST", REASON);
+  });
+
+  it("only requests the stop when the thread has no session", async () => {
+    deps.getActiveRunByThread.mockReturnValue(undefined);
+    deps.findSessionByThread.mockResolvedValue(null);
+
+    await getListener()(createAgentSessionStoppedArgs(client));
+
+    assert.deepEqual(deps.requestStop.mock.calls, [[client, CHANNEL, THREAD_TS]]);
+    expect(deps.stopSessionWorker).not.toHaveBeenCalled();
   });
 
   it("logs and swallows a run that fails to stop", async () => {
@@ -97,12 +114,24 @@ describe("registerAgentSessionStoppedHandler", () => {
     await getListener()(createAgentSessionStoppedArgs(client));
 
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(run.stop).toHaveBeenCalledWith("stopped via Slack stop button");
+    expect(run.stop).toHaveBeenCalledWith(REASON);
+  });
+
+  it("logs and swallows a worker that fails to stop", async () => {
+    deps.getActiveRunByThread.mockReturnValue(undefined);
+    deps.findSessionByThread.mockResolvedValue(stub<SessionContext>({ sessionId: "S1" }));
+    deps.stopSessionWorker.mockRejectedValue(new Error("stop failed"));
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await getListener()(createAgentSessionStoppedArgs(client));
+
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the thread behavior for a thread stop in a code channel", async () => {
     deps.isCodeChannel.mockReturnValue(true);
     deps.getActiveRunByThread.mockReturnValue(undefined);
+    deps.findSessionByThread.mockResolvedValue(null);
 
     await getListener()(createAgentSessionStoppedArgs(client));
 
@@ -127,56 +156,37 @@ describe("registerAgentSessionStoppedHandler at a channel's top level", () => {
     return args;
   }
 
-  it("stops the code channel's worker run", async () => {
-    const handle = makeFakeRunHandle("running");
-    const change = stub<ActiveChangeState>({ handle });
+  it("stops the code channel's worker", async () => {
     deps.isCodeChannel.mockReturnValue(true);
     deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
-    deps.getActiveChange.mockReturnValue(change);
+    deps.stopSessionWorker.mockResolvedValue("stopped");
 
     await getListener()(createChannelLevelArgs());
 
     expect(deps.isCodeChannel).toHaveBeenCalledWith(CHANNEL);
     expect(deps.findCodeChannelByChannel).toHaveBeenCalledWith(CHANNEL);
-    expect(deps.getActiveChange).toHaveBeenCalledWith("front-session");
-    assert.deepEqual(handle.stopCalls, ["stopped via Slack stop button"]);
-    assert.deepEqual(change.cancelledBy, {
-      userId: "U_TEST",
-      reason: "stopped via Slack stop button",
-    });
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith("front-session", "U_TEST", REASON);
     expect(deps.requestStop).not.toHaveBeenCalled();
     expect(deps.getActiveRunByThread).not.toHaveBeenCalled();
   });
 
-  it("does nothing when the code channel's change has no handle", async () => {
-    const change = stub<ActiveChangeState>({});
+  it("does nothing when the channel isn't registered", async () => {
     deps.isCodeChannel.mockReturnValue(true);
-    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
-    deps.getActiveChange.mockReturnValue(change);
+    deps.findCodeChannelByChannel.mockResolvedValue(null);
 
     await getListener()(createChannelLevelArgs());
 
-    assert.equal(change.cancelledBy, undefined);
-    expect(deps.requestStop).not.toHaveBeenCalled();
-  });
-
-  it("does nothing when the code channel has no active change", async () => {
-    deps.isCodeChannel.mockReturnValue(true);
-    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
-    deps.getActiveChange.mockReturnValue(undefined);
-
-    await getListener()(createChannelLevelArgs());
-
+    expect(deps.stopSessionWorker).not.toHaveBeenCalled();
     expect(deps.requestStop).not.toHaveBeenCalled();
   });
 
   it("keeps the existing behavior outside a code channel", async () => {
     deps.getActiveRunByThread.mockReturnValue(undefined);
-    const args = createChannelLevelArgs();
 
-    await getListener()(args);
+    await getListener()(createChannelLevelArgs());
 
     expect(deps.findCodeChannelByChannel).not.toHaveBeenCalled();
     expect(deps.requestStop).toHaveBeenCalledWith(client, CHANNEL, undefined);
+    expect(deps.stopSessionWorker).not.toHaveBeenCalled();
   });
 });

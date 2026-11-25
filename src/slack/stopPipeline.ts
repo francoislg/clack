@@ -43,6 +43,30 @@ export const defaultStopPipelineDeps: StopPipelineDeps = {
 };
 
 /**
+ * Stop the session's change worker: its running handle, or its place in the worker queue
+ * when it is still waiting for a worker (reusable mode, pool at capacity), so the awaiter in
+ * startChangeWorkflow rejects with `Cancelled`. `cancelledBy` is set first so the
+ * cancellation display names who stopped it.
+ */
+export async function stopSessionWorker(
+  sessionId: string,
+  userId: string,
+  reason: string,
+  deps: Pick<StopPipelineDeps, "getActiveChange" | "cancelQueuedSession"> = defaultStopPipelineDeps,
+): Promise<"stopped" | "dequeued" | null> {
+  const activeChange = deps.getActiveChange(sessionId);
+  if (!activeChange || TERMINAL_STATUSES.includes(activeChange.status)) return null;
+  if (activeChange.handle && activeChange.handle.status === "running") {
+    activeChange.cancelledBy ??= { userId, reason };
+    await activeChange.handle.stop(reason);
+    return "stopped";
+  }
+  if (!deps.cancelQueuedSession(sessionId, reason)) return null;
+  activeChange.cancelledBy ??= { userId, reason };
+  return "dequeued";
+}
+
+/**
  * Stop any active Clack work for a thread.
  *
  * Called by both the stop-reaction handler and inline stop-emoji detection. Behaviour is
@@ -79,27 +103,9 @@ export async function stopThread(
   const session = await deps.findSessionByThread(channelId, threadTs);
 
   if (session) {
-    const activeChange = deps.getActiveChange(session.sessionId);
-    if (activeChange && !TERMINAL_STATUSES.includes(activeChange.status)) {
-      if (activeChange.handle && activeChange.handle.status === "running") {
-        if (!activeChange.cancelledBy) {
-          activeChange.cancelledBy = { userId: triggeredByUserId, reason };
-        }
-        await activeChange.handle.stop(reason);
-        result.workerAborted = true;
-      } else {
-        // No live handle — the session might be waiting on a worker (reusable
-        // mode, pool at capacity → queued). Cancel the queue entry so the
-        // awaiter in startChangeWorkflow rejects with `Cancelled` and the
-        // session unwinds cleanly.
-        if (deps.cancelQueuedSession(session.sessionId, reason)) {
-          if (!activeChange.cancelledBy) {
-            activeChange.cancelledBy = { userId: triggeredByUserId, reason };
-          }
-          result.queuedCancelled = true;
-        }
-      }
-    }
+    const worker = await stopSessionWorker(session.sessionId, triggeredByUserId, reason, deps);
+    result.workerAborted = worker === "stopped";
+    result.queuedCancelled = worker === "dequeued";
 
     if (isEngaged(session)) {
       await deps.setAttentionLevel(session.sessionId, "off");

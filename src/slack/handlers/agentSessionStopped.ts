@@ -1,10 +1,11 @@
 /**
  * Slack's agent session Stop button (`agent_session_stopped`).
  *
- * In a thread, the button cancels the thread's current work only: the live run and any pending
- * pre-analysis verdict. Unlike the stop reaction, it leaves the thread engaged, its channel
- * conversation open, and worker runs and queued turns untouched. The session status returns
- * to `active` through the working indicator once the stopped work releases its holds.
+ * In a thread, the button cancels the thread's current work: the live query run and any
+ * pending pre-analysis verdict, or, when no query run is live, the thread's change worker
+ * (running or queued). Unlike the stop reaction, it leaves the thread engaged, its channel
+ * conversation open, and queued turns untouched. The session status returns to `active`
+ * through the working indicator once the stopped work releases its holds.
  *
  * At the top level of a code channel, the button stops the channel's worker run and leaves the
  * channel as it is.
@@ -13,7 +14,8 @@ import type { App } from "@slack/bolt";
 import { logger } from "../../logger.js";
 import { getByThread } from "../activeRuns.js";
 import { requestStop } from "../agentSessionStatus.js";
-import { getActiveChange } from "../../changes/activeState.js";
+import { stopSessionWorker } from "../stopPipeline.js";
+import { findSessionByThread } from "../../sessions.js";
 import { findCodeChannelByChannel, isCodeChannel } from "../../codeChannels/registry.js";
 
 const STOP_REASON = "stopped via Slack stop button";
@@ -21,17 +23,19 @@ const STOP_REASON = "stopped via Slack stop button";
 export interface AgentSessionStoppedDeps {
   requestStop: typeof requestStop;
   getActiveRunByThread: typeof getByThread;
+  findSessionByThread: typeof findSessionByThread;
+  stopSessionWorker: typeof stopSessionWorker;
   isCodeChannel: typeof isCodeChannel;
   findCodeChannelByChannel: typeof findCodeChannelByChannel;
-  getActiveChange: typeof getActiveChange;
 }
 
 export const defaultAgentSessionStoppedDeps: AgentSessionStoppedDeps = {
   requestStop,
   getActiveRunByThread: getByThread,
+  findSessionByThread,
+  stopSessionWorker,
   isCodeChannel,
   findCodeChannelByChannel,
-  getActiveChange,
 };
 
 async function stopCodeChannelWorker(
@@ -41,12 +45,22 @@ async function stopCodeChannelWorker(
 ): Promise<void> {
   const entry = await deps.findCodeChannelByChannel(channelId);
   if (!entry) return;
-  const change = deps.getActiveChange(entry.frontSessionId);
-  if (!change?.handle || change.handle.status !== "running") return;
-  // Set cancelledBy BEFORE stopping so the workflow sees who cancelled the run.
-  change.cancelledBy = { userId, reason: STOP_REASON };
-  await change.handle.stop(STOP_REASON);
-  logger.info(`Worker run cancelled by ${userId} in code channel ${channelId}`);
+  if (await deps.stopSessionWorker(entry.frontSessionId, userId, STOP_REASON)) {
+    logger.info(`Worker run cancelled by ${userId} in code channel ${channelId}`);
+  }
+}
+
+async function stopThreadWorker(
+  deps: AgentSessionStoppedDeps,
+  channelId: string,
+  threadTs: string,
+  userId: string,
+): Promise<void> {
+  const session = await deps.findSessionByThread(channelId, threadTs);
+  if (!session) return;
+  if (await deps.stopSessionWorker(session.sessionId, userId, STOP_REASON)) {
+    logger.info(`Worker run cancelled by ${userId} in ${channelId}:${threadTs}`);
+  }
 }
 
 export function registerAgentSessionStoppedHandler(
@@ -67,12 +81,15 @@ export function registerAgentSessionStoppedHandler(
     }
     deps.requestStop(client, event.channel, event.thread_ts);
     const run = deps.getActiveRunByThread(event.channel, event.thread_ts);
-    if (run?.status !== "running") return;
     try {
-      await run.stop(STOP_REASON);
+      if (run?.status === "running") {
+        await run.stop(STOP_REASON);
+      } else if (event.thread_ts) {
+        await stopThreadWorker(deps, event.channel, event.thread_ts, event.user);
+      }
     } catch (err) {
       logger.warn(
-        `Agent session Stop failed to stop the run in ${event.channel}:${event.thread_ts}`,
+        `Agent session Stop failed to stop the work in ${event.channel}:${event.thread_ts}`,
         err,
       );
     }

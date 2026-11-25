@@ -90,7 +90,7 @@ Each mode is independently configured with its own thinking indicator and Change
 Details in [`docs/conversation-runtime.md`](docs/conversation-runtime.md).
 
 - **Task card threshold:** every `SlackStreamer` starts uncommitted and posts nothing until `streaming.taskCard.minToolCalls` qualifying tool calls (default 5) or `openAfterSeconds` (default 30); a quick answer lands with no card.
-- **Working indicator:** while Clack works on a thread its agent session is `processing` (`src/slack/agentSessionStatus.ts`). Slack's Stop button sends `agent_session_stopped` (adding it requires re-uploading the manifest), which stops the live run without disengaging the thread.
+- **Working indicator:** while Clack works on a thread its agent session is `processing` (`src/slack/agentSessionStatus.ts`). Slack's Stop button sends `agent_session_stopped` (adding it requires re-uploading the manifest), which stops the live run (or, with none, the thread's change worker) without disengaging the thread.
 - **Live runs belong to their requester:** only the requester's messages join a live run; anyone else's queue as their own turns (`enqueueTurn`, `src/slack/activeRuns.ts`). A reaction session stays with its reactor.
 - **Channel conversations:** a top-level post that sets `channel_attention_level` seeds an ephemeral auto-respond rule (`src/ephemeralRules.ts`); replies run as `channelReply` turns resuming the posting session.
 - **Warm session pool** (`claudeCode.warmPool`, on by default, `src/claude/warmPool.ts`): parked CLI processes that fresh interactive turns claim. A spare keeps the environment it was spawned with, so anything that changes it calls `warmPool.discardAll()`.

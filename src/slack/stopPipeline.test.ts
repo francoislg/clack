@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import assert from "node:assert/strict";
-import { stopThread, stopThreadAndAcknowledge, type StopPipelineDeps } from "./stopPipeline.js";
+import {
+  stopSessionWorker,
+  stopThread,
+  stopThreadAndAcknowledge,
+  type StopPipelineDeps,
+} from "./stopPipeline.js";
 import { createSlackClientMock } from "./testSlackClient.js";
 import { logger } from "../logger.js";
 import { t } from "../i18n/t.js";
@@ -407,5 +412,53 @@ describe("stopThreadAndAcknowledge", () => {
       sessionDisengaged: false,
     });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("C1"), failure);
+  });
+});
+
+describe("stopSessionWorker", () => {
+  function setupWith(activeChange: Partial<ActiveChangeState> | null, queued?: string): FakeSetup {
+    return {
+      queryHandle: null,
+      session: null,
+      activeChange,
+      disengagedSessionIds: [],
+      queuedSessionId: queued,
+    };
+  }
+
+  it("stops a running worker and records who stopped it", async () => {
+    const handle = makeFakeRunHandle("running");
+    const change: Partial<ActiveChangeState> = { status: "executing", handle };
+    const result = await stopSessionWorker("S1", "U1", "why", makeDeps(setupWith(change)));
+    assert.equal(result, "stopped");
+    assert.deepEqual(handle.stopCalls, ["why"]);
+    assert.deepEqual(change.cancelledBy, { userId: "U1", reason: "why" });
+  });
+
+  it("keeps an earlier cancelledBy", async () => {
+    const earlier = { userId: "U0", reason: "first" };
+    const change: Partial<ActiveChangeState> = {
+      status: "executing",
+      handle: makeFakeRunHandle("running"),
+      cancelledBy: earlier,
+    };
+    await stopSessionWorker("S1", "U1", "why", makeDeps(setupWith(change)));
+    assert.deepEqual(change.cancelledBy, earlier);
+  });
+
+  it("dequeues a worker that is still waiting for a slot", async () => {
+    const setup = setupWith({ status: "executing" }, "S1");
+    const result = await stopSessionWorker("S1", "U1", "why", makeDeps(setup));
+    assert.equal(result, "dequeued");
+    assert.deepEqual(setup.cancelQueuedCalls, [{ sessionId: "S1", reason: "why" }]);
+  });
+
+  it("does nothing for a finished change or no change", async () => {
+    const finished: Partial<ActiveChangeState> = {
+      status: "completed",
+      handle: makeFakeRunHandle("running"),
+    };
+    assert.equal(await stopSessionWorker("S1", "U1", "why", makeDeps(setupWith(finished))), null);
+    assert.equal(await stopSessionWorker("S1", "U1", "why", makeDeps(setupWith(null))), null);
   });
 });
