@@ -713,6 +713,9 @@ export const en = {
     ":test_tube: The tester baseline's `{command}` command for `{repo}` rejected its invocation (exit 2). Check `baseline` in `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} testing",
   "homeTab.workers.tester_slot": "slot {slot}",
+  "homeTab.code_channels_header": "Open code channels",
+  "homeTab.code_channels_pr": "PR",
+  "homeTab.code_channels_more": "…and {count} more open",
 
   // ─── Spinoff (split a slice into a separate sibling PR) ─────────────
   "changes.spinoff.patch_apply_failed":
@@ -732,10 +735,10 @@ export const en = {
 
   // ─── Code channels ─────────────────────────────────────────────────
   "codeChannels.kickoff":
-    "*Working on `{branch}`* in `{repo}`, requested by <@{user}>.\n{description}\n<{originLink}|Original conversation>\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\n<{originLink}|Original conversation>\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
   "codeChannels.kickoff_no_link":
-    "*Working on `{branch}`* in `{repo}`, requested by <@{user}>.\n{description}\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
-  "codeChannels.forwarded_request": "<@{user}> asked for: {request}",
+    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+  "codeChannels.forwarded_request": "{who} asked for: {request}",
   "codeChannels.run_succeeded": "✅ Done. {summary}",
   "codeChannels.run_succeeded_pr": "✅ Done. {summary}\nPR: {prUrl}",
   "codeChannels.run_failed": "❌ The run failed: {error}",
@@ -750,7 +753,7 @@ export const en = {
   "codeChannels.archived_discarded": "The change was discarded. This channel is now archived.",
   "codeChannels.archived_done": "This work was marked done. This channel is now archived.",
   "codeChannels.origin_done": "`{branch}` was marked done. The work happened in <#{channel}>.",
-  "codeChannels.done_started": "<@{user}> marked this work done",
+  "codeChannels.done_started": "{who} marked this work done",
   "codeChannels.confirm_done_prompt":
     "Mark `{branch}` done and archive this channel? Its PR, if it has one, stays as it is on GitHub.",
   "codeChannels.confirm_done_button": "Mark done",
@@ -782,8 +785,8 @@ export const en = {
   "codeChannels.cmd_merge_desc": "Merge the PR (asks for confirmation)",
   "codeChannels.cmd_close_desc": "Close the PR without merging (asks for confirmation)",
   "codeChannels.cmd_record_desc": "Record the change in action (optionally say what to film)",
-  "codeChannels.record_started": "<@{user}> asked for a recording: {focus}",
-  "codeChannels.run_started_command": "<@{user}> started *{command}*",
+  "codeChannels.record_started": "{who} asked for a recording: {focus}",
+  "codeChannels.run_started_command": "{who} started *{command}*",
   "codeChannels.record_queued":
     "<@{user}> asked for a recording. It starts when the current work finishes.",
   "codeChannels.record_dropped":

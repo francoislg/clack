@@ -88,4 +88,30 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("noise (not worth a change: upsert_idea open=false");
     expect(prompt).not.toContain("a quiet triage with no new source activity");
   });
+  it("re-stages a change whose code channel worker was busy instead of grooming it", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain(
+      "A change_busy entry (in recentChangeOutcomes or the activity) means the branch's code channel worker was busy",
+    );
+    expect(prompt).toContain("do NOT groom the unit and do NOT treat it as refused");
+    expect(prompt).toContain("stage it again on a later fire");
+  });
+
+  it("works a PR whose code channel a developer opened like the idler's own PR", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain(
+      "A PR whose code channel a developer opened is worked like your own PR: address new reviews, rebase and push by staging a change on its branch",
+    );
+    expect(prompt).toContain("which runs in that channel");
+  });
+
+  it("posts a short mention-free line in the unit's code channel when it acts without staging a change", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain(
+      "WITHOUT staging a change, call find_code_channel for the unit's repo and branch",
+    );
+    expect(prompt).toContain("include that channel in deliver_to with one short line");
+    expect(prompt).toContain("That line contains no @mention and no <@…>");
+    expect(prompt).toContain("Post nothing extra when the fire stages a change");
+  });
 });

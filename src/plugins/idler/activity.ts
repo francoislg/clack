@@ -6,11 +6,15 @@ export type ActivitySdk = Pick<ClackSdk, "readFile" | "writeFile">;
 
 const ACTIVITY_PATH = "activity.json";
 
-/** The kinds core writes when a change the idler staged ends; Claude never writes them. */
+/**
+ * The kinds core writes when a change the idler staged ends, or never starts because its code
+ * channel's worker was busy (`change_busy`); Claude never writes them.
+ */
 export const CHANGE_OUTCOME_KINDS = [
   "change_succeeded",
   "change_failed",
   "change_refused",
+  "change_busy",
 ] as const;
 
 /** The kind core writes when a change the idler staged opens its code channel and starts. */

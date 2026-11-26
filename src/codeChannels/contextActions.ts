@@ -1,4 +1,5 @@
 import type { App } from "@slack/bolt";
+import { requesterLabel } from "../changeOutcomeListeners.js";
 import { t } from "../i18n/t.js";
 import type { CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts } from "./ports.js";
@@ -51,7 +52,10 @@ export async function forwardContextAction(
   }
   const note = await client.chat.postMessage({
     channel: entry.channelId,
-    text: t("codeChannels.forwarded_request", { user: userId, request: known.label() }),
+    text: t("codeChannels.forwarded_request", {
+      who: requesterLabel(userId),
+      request: known.label(),
+    }),
   });
   const outcome = await forward(client, entry, known.request, userId, note.ts);
   await settleForwardNote(client, entry.channelId, userId, note.ts, outcome);

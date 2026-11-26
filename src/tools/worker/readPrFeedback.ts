@@ -6,6 +6,7 @@ import { getActiveChange, type ActiveChangeState } from "../../changes/activeSta
 import { parsePrUrl } from "../../changes/pr.js";
 import { getOctokit } from "../../github.js";
 import { errorMessage } from "../../errors.js";
+import { isClackLogin } from "./clackIdentity.js";
 
 const PR_FEEDBACK_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
@@ -88,14 +89,8 @@ function authorOf(node: AuthoredNode): { author: string; trusted: boolean } {
   };
 }
 
-/**
- * The viewer is Clack's own GitHub identity. GitHub reports a GitHub App viewer as
- * `name[bot]` while that app's comments carry the author login `name`.
- */
 function isFromClack(node: AuthoredNode, viewerLogin: string): boolean {
-  if (!node.author) return false;
-  const login = node.author.login;
-  return login === viewerLogin || login === viewerLogin.replace(/\[bot\]$/, "");
+  return isClackLogin(node.author?.login, viewerLogin);
 }
 
 export function createReadPrFeedbackTool(

@@ -6,6 +6,7 @@ import { stub } from "../testStubs.js";
 import { deferred } from "../testDeferred.js";
 import type { ChangePlan, ChangeRequest } from "../changes/types.js";
 import { getActiveChange, type ActiveChangeState } from "../changes/activeState.js";
+import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 import { getSession, type SessionContext } from "../sessions.js";
 import { getChangeRecoveryBlocks } from "../slack/blocks.js";
 import { holdChannelStatus, setChannelReleaseStatus } from "../slack/agentSessionStatus.js";
@@ -51,6 +52,10 @@ vi.mock("./ports.js", () => {
   return { codeChannelPorts: () => ports };
 });
 vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
+vi.mock("../changeOutcomeListeners.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../changeOutcomeListeners.js")>()),
+  notifyChangeOutcome: vi.fn(),
+}));
 vi.mock("../sessions.js", () => ({ getSession: vi.fn() }));
 vi.mock("../slack/blocks.js", () => ({ getChangeRecoveryBlocks: vi.fn() }));
 vi.mock("../slack/agentSessionStatus.js", () => ({
@@ -163,7 +168,7 @@ async function drainMicrotasks(): Promise<void> {
 function startPost(): { channel: string; text: string } {
   return {
     channel: "C_CODE",
-    text: t("codeChannels.forwarded_request", { user: "U1", request: "Fix login" }),
+    text: t("codeChannels.forwarded_request", { who: "<@U1>", request: "Fix login" }),
   };
 }
 
@@ -592,7 +597,7 @@ describe("runCodeChannelFollowUp", () => {
     expect(postedArgs()).toEqual([
       {
         channel: "C_CODE",
-        text: t("codeChannels.run_started_command", { user: "U1", command: "review" }),
+        text: t("codeChannels.run_started_command", { who: "<@U1>", command: "review" }),
       },
       { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Reviewed" }) },
     ]);
@@ -612,12 +617,29 @@ describe("runCodeChannelFollowUp", () => {
 
     expect(postedArgs()[0]).toEqual({
       channel: "C_CODE",
-      text: t("codeChannels.run_started_command", { user: "U3", command: "merge" }),
+      text: t("codeChannels.run_started_command", { who: "<@U3>", command: "merge" }),
     });
     expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
       threadTs: "5.5",
       userId: "U3",
     });
+  });
+
+  it("names a plugin requester by the plugin's name in the start message", async () => {
+    const session = stub<SessionContext>({
+      userId: "U1",
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+    await runCodeChannelFollowUp(client, session, "merge", undefined, undefined, {
+      requesterId: "plugin:idler",
+    });
+
+    const text = t("codeChannels.run_started_command", { who: "idler", command: "merge" });
+    expect(postedArgs()[0]).toEqual({ channel: "C_CODE", text });
+    expect(text).toContain("idler");
+    expect(text).not.toContain("<@");
   });
 
   it("uses an update's instructions as its start message", async () => {
@@ -671,6 +693,7 @@ describe("runCodeChannelFollowUp", () => {
 
   it("appends the plan canvas's unresolved comments to the instructions", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     const comments = [{ id: "c1", quoted_text: "Step 2", text: "Why?" }];
@@ -695,6 +718,7 @@ describe("runCodeChannelFollowUp", () => {
 
   it("uses the comments block alone when there are no instructions", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(findCodeChannelByChannel).mockResolvedValue({ ...entry, planCanvasId: "F_PLAN" });
@@ -714,6 +738,7 @@ describe("runCodeChannelFollowUp", () => {
     ["a canvas read failure", { ok: false as const, error: "canvas_not_found" }, []],
   ])("leaves the instructions unchanged on %s", async (_label, canvas, lines) => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(findCodeChannelByChannel).mockResolvedValue({ ...entry, planCanvasId: "F_PLAN" });
@@ -728,6 +753,7 @@ describe("runCodeChannelFollowUp", () => {
 
   it("does not read a canvas when the entry has none", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
@@ -744,6 +770,7 @@ describe("runCodeChannelFollowUp", () => {
     ["done", "done"],
   ] as const)("archives the channel after a successful %s", async (command, outcome) => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     const fresh = { ...entry, prUrl: PR_URL };
@@ -770,12 +797,13 @@ describe("runCodeChannelFollowUp", () => {
 
     expect(postedArgs()[0]).toEqual({
       channel: "C_CODE",
-      text: t("codeChannels.done_started", { user: "U3" }),
+      text: t("codeChannels.done_started", { who: "<@U3>" }),
     });
   });
 
   it("does not archive after a failed merge", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "conflict" });
@@ -787,6 +815,7 @@ describe("runCodeChannelFollowUp", () => {
 
   it("does not archive after a successful update", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
@@ -806,7 +835,7 @@ describe("runCodeChannelFollowUp", () => {
 
 describe("forwardToCodeChannelWorker", () => {
   const forwarded = (): string =>
-    t("codeChannels.forwarded_request", { user: "U2", request: "add a test" });
+    t("codeChannels.forwarded_request", { who: "<@U2>", request: "add a test" });
 
   it("pushes the request into a live run", async () => {
     const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
@@ -848,6 +877,7 @@ describe("forwardToCodeChannelWorker", () => {
   it("starts an update run on an idle change", async () => {
     vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(getSession).mockResolvedValue(session);
@@ -874,6 +904,7 @@ describe("forwardToCodeChannelWorker", () => {
   it("hands a given start message to the update run it starts", async () => {
     vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
     const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(getSession).mockResolvedValue(session);
@@ -885,6 +916,113 @@ describe("forwardToCodeChannelWorker", () => {
     expect(postedArgs()).not.toContainEqual(expect.objectContaining({ text: forwarded() }));
     expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
       threadTs: "7.7",
+    });
+  });
+
+  it("reports busy to a plugin while the change has a live run, without joining it", async () => {
+    const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+    );
+
+    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "plugin:idler");
+
+    expect(outcome).toBe("busy");
+    expect(sendUpdate).not.toHaveBeenCalled();
+  });
+
+  it("still lets a human join a live run", async () => {
+    const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+    );
+
+    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+    expect(outcome).toBe("joined_live_run");
+    expect(sendUpdate).toHaveBeenCalledOnce();
+  });
+
+  describe("a plugin's update run", () => {
+    const codeChannel = { channelId: "C_CODE", repo: "app", branch: "fix-login" };
+
+    beforeEach(() => {
+      vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    });
+
+    async function forwardAndSettle(requesterId: string): Promise<void> {
+      await forwardToCodeChannelWorker(client, entry, "add a test", requesterId);
+      await vi.mocked(trackShutdownWork).mock.calls[0][1];
+    }
+
+    it("notifies succeeded with the PR url", async () => {
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({ codeChannel }));
+      vi.mocked(handleFollowUp).mockResolvedValue({ success: true, prUrl: PR_URL });
+
+      await forwardAndSettle("plugin:idler");
+
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+        repo: "app",
+        branch: "fix-login",
+        codeChannelId: "C_CODE",
+        status: "succeeded",
+        prUrl: PR_URL,
+      });
+    });
+
+    it("notifies failed with the error", async () => {
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({ codeChannel }));
+      vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "tests broke" });
+
+      await forwardAndSettle("plugin:idler");
+
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+        repo: "app",
+        branch: "fix-login",
+        codeChannelId: "C_CODE",
+        status: "failed",
+        error: "tests broke",
+      });
+    });
+
+    it("notifies refused when no run happened", async () => {
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({}));
+
+      await forwardAndSettle("plugin:idler");
+
+      expect(handleFollowUp).not.toHaveBeenCalled();
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+        repo: "app",
+        branch: "fix-login",
+        codeChannelId: "C_CODE",
+        status: "refused",
+      });
+    });
+
+    it("notifies errored when the run rejects", async () => {
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({ codeChannel }));
+      vi.mocked(findCodeChannelByChannel).mockRejectedValue(new Error("slack down"));
+
+      await forwardToCodeChannelWorker(client, entry, "add a test", "plugin:idler");
+      await expect(vi.mocked(trackShutdownWork).mock.calls[0][1]).rejects.toThrow("slack down");
+
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+        repo: "app",
+        branch: "fix-login",
+        codeChannelId: "C_CODE",
+        status: "errored",
+        error: "slack down",
+      });
+    });
+
+    it("notifies nothing for a human requester", async () => {
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({ codeChannel }));
+      vi.mocked(handleFollowUp).mockResolvedValue({ success: true, prUrl: PR_URL });
+
+      await forwardAndSettle("U2");
+
+      expect(handleFollowUp).toHaveBeenCalledOnce();
+      expect(notifyChangeOutcome).not.toHaveBeenCalled();
     });
   });
 });
@@ -930,7 +1068,7 @@ describe("runCodeChannelRecording", () => {
   function recordStartedPost(): { channel: string; text: string } {
     return {
       channel: "C_CODE",
-      text: t("codeChannels.record_started", { user: "U2", focus: "the login" }),
+      text: t("codeChannels.record_started", { who: "<@U2>", focus: "the login" }),
     };
   }
 
@@ -1109,6 +1247,7 @@ describe("runCodeChannelRecording", () => {
 describe("pending recording after a front-session run", () => {
   const followUpSession = (): SessionContext =>
     stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
 

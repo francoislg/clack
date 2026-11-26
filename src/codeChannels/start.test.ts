@@ -3,18 +3,22 @@ import { t } from "../i18n/t.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import { deferred } from "../testDeferred.js";
-import { getConfig, type Config } from "../config.js";
+import { findRepoByName, getConfig, type Config, type RepositoryConfig } from "../config.js";
 import type { SpinoffIntentData } from "../changes/spinoff.js";
 import type { StagedChangeIntent } from "../tools/types.js";
 import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
+import { findOpenPrForBranch } from "./existingPr.js";
 import { openCodeChannel } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
 import { startInCodeChannel } from "./start.js";
+import { setPrStage } from "./views.js";
 import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 
-vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
+vi.mock("../config.js", () => ({ getConfig: vi.fn(), findRepoByName: vi.fn() }));
+vi.mock("./existingPr.js", () => ({ findOpenPrForBranch: vi.fn() }));
+vi.mock("./views.js", () => ({ setPrStage: vi.fn() }));
 vi.mock("./ports.js", () => {
   const ports = {
     provisionSpinoffSiblings: vi.fn(),
@@ -26,7 +30,10 @@ vi.mock("./ports.js", () => {
 vi.mock("./open.js", () => ({ openCodeChannel: vi.fn() }));
 vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn() }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
-vi.mock("../changeOutcomeListeners.js", () => ({ notifyChangeOutcome: vi.fn() }));
+vi.mock("../changeOutcomeListeners.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../changeOutcomeListeners.js")>()),
+  notifyChangeOutcome: vi.fn(),
+}));
 
 const { provisionSpinoffSiblings, forwardToCodeChannelWorker, runCodeChannelStart } =
   codeChannelPorts();
@@ -87,7 +94,7 @@ describe("startInCodeChannel", () => {
     expect(findOpenCodeChannel).toHaveBeenCalledWith("app", "fix-login");
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C_CODE",
-      text: t("codeChannels.forwarded_request", { user: "U1", request: "Fix login" }),
+      text: t("codeChannels.forwarded_request", { who: "<@U1>", request: "Fix login" }),
     });
     expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(client, entry, "Fix login", "U1");
     expect(openCodeChannel).not.toHaveBeenCalled();
@@ -106,7 +113,7 @@ describe("startInCodeChannel", () => {
         [
           {
             channel: "C_CODE",
-            text: t("codeChannels.forwarded_request", { user: "U1", request: "Fix login" }),
+            text: t("codeChannels.forwarded_request", { who: "<@U1>", request: "Fix login" }),
           },
         ],
       ]);
@@ -211,6 +218,77 @@ describe("startInCodeChannel", () => {
     expect(notifyChangeOutcome).not.toHaveBeenCalled();
   });
 
+  describe("a plugin's request to an open channel", () => {
+    const plugin = (): SlackDeliveryContext => ({ ...slack, userId: "plugin:idler" });
+    const outcomeFor = (status: string): unknown => ({
+      repo: "app",
+      branch: "fix-login",
+      status,
+      codeChannelId: "C_CODE",
+    });
+
+    beforeEach(() => {
+      vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+    });
+
+    it("reports busy while recording, posting and forwarding nothing", async () => {
+      vi.mocked(isRecording).mockReturnValue(true);
+
+      const handled = await startInCodeChannel(intent, plugin());
+
+      expect(handled).toBe(true);
+      expect(forwardToCodeChannelWorker).not.toHaveBeenCalled();
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", outcomeFor("busy"));
+    });
+
+    it("reports a failed forward as errored and never falls back to the thread", async () => {
+      vi.mocked(forwardToCodeChannelWorker).mockRejectedValue(new Error("boom"));
+
+      const handled = await startInCodeChannel(intent, plugin());
+
+      expect(handled).toBe(true);
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", {
+        repo: "app",
+        branch: "fix-login",
+        status: "errored",
+        error: "boom",
+        codeChannelId: "C_CODE",
+      });
+    });
+
+    it.each([
+      ["recording", "busy"],
+      ["busy", "busy"],
+      ["no_change", "refused"],
+      ["started_update", "started"],
+    ] as const)("reports a %s forward as %s and posts nothing", async (forward, status) => {
+      vi.mocked(forwardToCodeChannelWorker).mockResolvedValue(forward);
+
+      const handled = await startInCodeChannel(intent, plugin());
+
+      expect(handled).toBe(true);
+      expect(forwardToCodeChannelWorker).toHaveBeenCalledWith(
+        client,
+        entry,
+        "Fix login",
+        "plugin:idler",
+      );
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+      expect(notifyChangeOutcome).toHaveBeenCalledWith("plugin:idler", outcomeFor(status));
+    });
+
+    it("reports nothing and posts nothing when it joins a live run", async () => {
+      vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("joined_live_run");
+
+      await startInCodeChannel(intent, plugin());
+
+      expect(client.chat.postMessage).not.toHaveBeenCalled();
+      expect(notifyChangeOutcome).not.toHaveBeenCalled();
+    });
+  });
+
   it("falls back to the thread ts and the origin privacy", async () => {
     vi.mocked(getConfig).mockReturnValue(stub<Config>({}));
     const { originMessageTs: _omit, ...withoutOrigin } = slack;
@@ -290,6 +368,87 @@ describe("startInCodeChannel", () => {
     await startInCodeChannel(intent, { ...slack, channelId: "" });
 
     expect(vi.mocked(openCodeChannel).mock.calls[0]?.[1]).not.toHaveProperty("origin");
+  });
+
+  describe("a change that continues the branch's remote head", () => {
+    let repo: RepositoryConfig;
+    let config: Config;
+
+    beforeEach(() => {
+      intent = { ...intent, resumeRemoteBranch: true };
+      repo = { name: "app", url: "https://github.com/org/app.git", description: "" };
+      config = stub<Config>({ codeChannels: { privacy: "private" } });
+      vi.mocked(getConfig).mockReturnValue(config);
+      vi.mocked(findRepoByName).mockReturnValue(repo);
+    });
+
+    it("stages the branch's open PR and starts the change with it", async () => {
+      vi.mocked(findOpenPrForBranch).mockResolvedValue({
+        url: "https://github.com/org/app/pull/7",
+        title: "Fix login",
+      });
+
+      await startInCodeChannel(intent, slack);
+
+      expect(findRepoByName).toHaveBeenCalledWith("app", config);
+      expect(findOpenPrForBranch).toHaveBeenCalledWith(repo, "fix-login");
+      expect(setPrStage).toHaveBeenCalledWith(
+        client,
+        entry,
+        "https://github.com/org/app/pull/7",
+        "Fix login",
+      );
+      expect(vi.mocked(runCodeChannelStart).mock.calls[0]?.[3]).toEqual({
+        branchName: "fix-login",
+        description: "Fix login",
+        targetRepo: "app",
+        plan: "1. do it",
+        resumeRemoteBranch: true,
+        existingPrUrl: "https://github.com/org/app/pull/7",
+      });
+    });
+
+    it("still starts the change with the PR when staging it fails", async () => {
+      vi.mocked(findOpenPrForBranch).mockResolvedValue({
+        url: "https://github.com/org/app/pull/7",
+        title: "Fix login",
+      });
+      vi.mocked(setPrStage).mockRejectedValue(new Error("boom"));
+
+      await expect(startInCodeChannel(intent, slack)).resolves.toBe(true);
+      expect(vi.mocked(runCodeChannelStart).mock.calls[0]?.[3]).toHaveProperty(
+        "existingPrUrl",
+        "https://github.com/org/app/pull/7",
+      );
+    });
+
+    it("stages nothing and starts without a PR when the branch has none", async () => {
+      vi.mocked(findOpenPrForBranch).mockResolvedValue(undefined);
+
+      await startInCodeChannel(intent, slack);
+
+      expect(findOpenPrForBranch).toHaveBeenCalledWith(repo, "fix-login");
+      expect(setPrStage).not.toHaveBeenCalled();
+      expect(vi.mocked(runCodeChannelStart).mock.calls[0]?.[3]).not.toHaveProperty("existingPrUrl");
+    });
+
+    it("looks up nothing when the repo is not configured", async () => {
+      vi.mocked(findRepoByName).mockReturnValue(undefined);
+
+      await startInCodeChannel(intent, slack);
+
+      expect(findOpenPrForBranch).not.toHaveBeenCalled();
+      expect(setPrStage).not.toHaveBeenCalled();
+      expect(runCodeChannelStart).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("looks up no PR when the change does not continue the remote head", async () => {
+    await startInCodeChannel(intent, slack);
+
+    expect(findOpenPrForBranch).not.toHaveBeenCalled();
+    expect(setPrStage).not.toHaveBeenCalled();
+    expect(vi.mocked(runCodeChannelStart).mock.calls[0]?.[3]).not.toHaveProperty("existingPrUrl");
   });
 
   it("returns false and starts nothing when the channel cannot be opened", async () => {

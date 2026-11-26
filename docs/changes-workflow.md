@@ -14,6 +14,8 @@ The thread's review follow-up and a code channel's **Read reviews** both run `PR
 
 Optional, opt-in via `changesWorkflow.requirePRReviewers` (default `false`). When `true`, the worker prompt instructs Claude to choose reviewers and `ensure_pr` requests them (`octokit.pulls.requestReviewers`) after creating the PR, excluding the author (case-insensitive). Reviewer resolution maps Slack users → GitHub logins via a core `github` field on the user registry (`UserRecord.github.username`), settable by the `update_user` MCP tool (github editable by anyone; display_name self/admin-only). Worker runs have no GitHub MCP and no `update_user`, so the worker passes only logins it was given (in its prompt, the request or the conversation); a person whose login it doesn't know is left out, never guessed from a name. The flag is intent only: reviewer-request failures (missing scope, 422, unresolved list) **never fail PR creation** — they surface as a non-fatal `warning` in the `ensure_pr` result.
 
+On a branch that already has an open PR, `ensure_pr` rewrites its title and description only when Clack's own GitHub identity opened it (the `viewer { login }` comparison in `src/tools/worker/clackIdentity.ts`, shared with `read_pr_feedback`). A PR a person opened, or one checked while that identity can't be read, keeps its text, and the result carries `description_kept: true` with a note.
+
 **GitHub App scope requirements** (only when `requirePRReviewers` is enabled): the GitHub App needs `pulls.requestReviewers` (write). There is no fail-fast boot check — a missing scope degrades to a runtime warning, consistent with the never-fail-PR contract.
 
 ## Worktree models — disposable vs reusable pool

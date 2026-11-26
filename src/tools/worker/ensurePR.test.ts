@@ -4,6 +4,8 @@ import { createEnsurePRTool, type EnsurePRDeps } from "./ensurePR.js";
 import type { WorkerToolContext } from "../types.js";
 import { makeWorkerCtx } from "./testCtx.js";
 import { parseToolResult } from "../testToolResult.js";
+import type { Octokit } from "@octokit/rest";
+import { stub } from "../../testStubs.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -29,6 +31,7 @@ function makeDeps() {
   const mockUpdateActiveChangePrUrl = vi.fn<(...args: unknown[]) => void>();
   const mockUpdateActiveChangeStatus = vi.fn<(...args: unknown[]) => void>();
   const mockAppendExecutionLog = vi.fn<(...args: unknown[]) => void>();
+  const mockFetchClackLogin = vi.fn<EnsurePRDeps["fetchClackLogin"]>(async () => "clack-app[bot]");
 
   const deps: EnsurePRDeps = {
     getOctokit: mockGetOctokit as EnsurePRDeps["getOctokit"],
@@ -37,6 +40,7 @@ function makeDeps() {
     updateActiveChangePrUrl: mockUpdateActiveChangePrUrl,
     updateActiveChangeStatus: mockUpdateActiveChangeStatus,
     appendExecutionLog: mockAppendExecutionLog,
+    fetchClackLogin: mockFetchClackLogin,
   };
 
   return {
@@ -47,6 +51,7 @@ function makeDeps() {
     mockUpdateActiveChangePrUrl,
     mockUpdateActiveChangeStatus,
     mockAppendExecutionLog,
+    mockFetchClackLogin,
   };
 }
 
@@ -429,5 +434,119 @@ describe("ensurePR tool", () => {
     const listArgs = mockList.mock.calls[0]!;
     assert.equal(listArgs[0].head, `org:${ctx.branchName}`);
     assert.equal(listArgs[0].state, "open");
+  });
+
+  describe("existing open PR title and description", () => {
+    function setup(authorLogin: string) {
+      const mockUpdate = vi.fn<Octokit["pulls"]["update"]>();
+      const mockRequestReviewers = vi.fn<Octokit["pulls"]["requestReviewers"]>();
+      const octokit = stub<Octokit>({
+        pulls: {
+          list: vi.fn(async () => ({
+            data: [
+              {
+                number: 12,
+                html_url: "https://github.com/org/my-repo/pull/12",
+                user: { login: authorLogin },
+              },
+            ],
+          })),
+          update: mockUpdate,
+          requestReviewers: mockRequestReviewers,
+        },
+      });
+      const made = makeDeps();
+      made.mockGetOctokit.mockResolvedValue(octokit);
+      return { ...made, octokit, mockUpdate, mockRequestReviewers };
+    }
+
+    it("updates a PR Clack opened", async () => {
+      const { deps, octokit, mockUpdate, mockFetchClackLogin, mockUpdateActiveChangePrUrl } =
+        setup("clack-app");
+
+      const toolDef = createEnsurePRTool(makeCtx(), deps);
+      const result = await toolDef.handler(
+        { title: "New title", summary: "New body", reviewers: undefined },
+        { sessionId: "test" },
+      );
+
+      const parsed = parseToolResult(result);
+      assert.equal(parsed.success, true);
+      assert.equal(parsed.description_kept, undefined);
+      assert.equal(parsed.updated, true);
+      assert.equal(parsed.note, undefined);
+      assert.deepEqual(mockFetchClackLogin.mock.calls, [[octokit]]);
+      assert.deepEqual(mockUpdate.mock.calls, [
+        [
+          {
+            owner: "org",
+            repo: "my-repo",
+            pull_number: 12,
+            title: "New title",
+            body: "New body",
+          },
+        ],
+      ]);
+      assert.equal(mockUpdateActiveChangePrUrl.mock.calls.length, 1);
+    });
+
+    it("still requests reviewers on a PR someone else opened", async () => {
+      const { deps, mockUpdate, mockRequestReviewers } = setup("alice");
+
+      const ctx = makeCtx({ requirePRReviewers: true, requestingUserGithubUsername: "alice" });
+      const toolDef = createEnsurePRTool(ctx, deps);
+      await toolDef.handler(
+        { title: "New title", summary: "New body", reviewers: ["bob"] },
+        { sessionId: "test" },
+      );
+
+      assert.equal(mockUpdate.mock.calls.length, 0);
+      assert.equal(mockRequestReviewers.mock.calls.length, 1);
+      assert.deepEqual(mockRequestReviewers.mock.calls[0]![0], {
+        owner: "org",
+        repo: "my-repo",
+        pull_number: 12,
+        reviewers: ["bob"],
+      });
+    });
+
+    it("leaves a PR someone else opened as it is", async () => {
+      const { deps, mockUpdate, mockUpdateActiveChangePrUrl, mockUpdateActiveChangeStatus } =
+        setup("alice");
+
+      const toolDef = createEnsurePRTool(makeCtx(), deps);
+      const result = await toolDef.handler(
+        { title: "New title", summary: "New body", reviewers: undefined },
+        { sessionId: "test" },
+      );
+
+      const parsed = parseToolResult(result);
+      assert.equal(parsed.success, true);
+      assert.equal(parsed.description_kept, true);
+      assert.equal(parsed.updated, false);
+      assert.ok(String(parsed.note).includes("not opened by Clack"));
+      assert.equal(mockUpdate.mock.calls.length, 0);
+      assert.equal(mockUpdateActiveChangePrUrl.mock.calls.length, 1);
+      assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 1);
+    });
+
+    it("leaves the PR as it is when Clack's identity cannot be read", async () => {
+      const { deps, mockUpdate, mockFetchClackLogin, mockUpdateActiveChangePrUrl } =
+        setup("clack-app");
+      mockFetchClackLogin.mockRejectedValue(new Error("graphql down"));
+
+      const toolDef = createEnsurePRTool(makeCtx(), deps);
+      const result = await toolDef.handler(
+        { title: "New title", summary: "New body", reviewers: undefined },
+        { sessionId: "test" },
+      );
+
+      const parsed = parseToolResult(result);
+      assert.equal(parsed.success, true);
+      assert.equal(parsed.description_kept, true);
+      assert.ok(String(parsed.note).includes("identity could not be read"));
+      assert.equal(mockUpdate.mock.calls.length, 0);
+      assert.equal(mockUpdateActiveChangePrUrl.mock.calls.length, 1);
+    });
   });
 });

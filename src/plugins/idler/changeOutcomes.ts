@@ -31,6 +31,7 @@ const OUTCOME_KINDS: Record<PluginChangeOutcome["status"], IdlerActivityEntry["k
   failed: "change_failed",
   errored: "change_failed",
   refused: "change_refused",
+  busy: "change_busy",
 };
 
 /**

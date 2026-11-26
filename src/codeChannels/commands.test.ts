@@ -22,7 +22,12 @@ import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
 import { isRecording, recordingSessionId } from "./recordingState.js";
-import { findCodeChannelByChannel, isCodeChannel, type CodeChannelEntry } from "./registry.js";
+import {
+  findCodeChannelByChannel,
+  isCodeChannel,
+  updateCodeChannel,
+  type CodeChannelEntry,
+} from "./registry.js";
 import { setCodeChannelCommands } from "./slackApi.js";
 import { recentCodeChannelMilestones, recentCodeChannelSteps } from "./stepBuffers.js";
 
@@ -37,6 +42,7 @@ vi.mock("./registry.js", () => ({
   findCodeChannelByChannel: vi.fn(),
   isCodeChannel: vi.fn(),
   listOpenCodeChannels: vi.fn(),
+  updateCodeChannel: vi.fn(),
 }));
 vi.mock("./slackApi.js", () => ({ setCodeChannelCommands: vi.fn() }));
 vi.mock("./stepBuffers.js", () => ({
@@ -95,10 +101,12 @@ describe("registerCodeChannelCommands", () => {
 });
 
 describe("reregisterOpenCodeChannelCommands", () => {
+  const KNOWN: CodeChannelEntry = { ...ENTRY, isPrivate: false };
   let client: MockSlackClient;
   let deps: {
     listOpenCodeChannels: Mock<() => Promise<CodeChannelEntry[]>>;
     registerCodeChannelCommands: Mock<typeof registerCodeChannelCommands>;
+    updateCodeChannel: Mock<typeof updateCodeChannel>;
   };
 
   beforeEach(() => {
@@ -107,11 +115,12 @@ describe("reregisterOpenCodeChannelCommands", () => {
     deps = {
       listOpenCodeChannels: vi.fn<() => Promise<CodeChannelEntry[]>>(),
       registerCodeChannelCommands: vi.fn<typeof registerCodeChannelCommands>(),
+      updateCodeChannel: vi.fn<typeof updateCodeChannel>(),
     };
   });
 
   it("registers the commands of each open channel in turn", async () => {
-    deps.listOpenCodeChannels.mockResolvedValue([ENTRY, { ...ENTRY, channelId: "C_TWO" }]);
+    deps.listOpenCodeChannels.mockResolvedValue([KNOWN, { ...KNOWN, channelId: "C_TWO" }]);
     deps.registerCodeChannelCommands.mockResolvedValue();
 
     await reregisterOpenCodeChannelCommands(client, deps);
@@ -123,7 +132,7 @@ describe("reregisterOpenCodeChannelCommands", () => {
   });
 
   it("logs a channel's failure and goes on with the next", async () => {
-    deps.listOpenCodeChannels.mockResolvedValue([ENTRY, { ...ENTRY, channelId: "C_TWO" }]);
+    deps.listOpenCodeChannels.mockResolvedValue([KNOWN, { ...KNOWN, channelId: "C_TWO" }]);
     deps.registerCodeChannelCommands
       .mockRejectedValueOnce(new Error("rate_limited"))
       .mockResolvedValueOnce();
@@ -143,6 +152,62 @@ describe("reregisterOpenCodeChannelCommands", () => {
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("disk gone"));
     expect(deps.registerCodeChannelCommands).not.toHaveBeenCalled();
+  });
+
+  it("records the privacy Slack reports for a channel that has none", async () => {
+    deps.listOpenCodeChannels.mockResolvedValue([ENTRY, { ...ENTRY, channelId: "C_TWO" }]);
+    deps.registerCodeChannelCommands.mockResolvedValue();
+    deps.updateCodeChannel.mockResolvedValue();
+    client.conversations.info
+      .mockResolvedValueOnce({ ok: true, channel: { id: "C_CODE", is_private: true } })
+      .mockResolvedValueOnce({ ok: true, channel: { id: "C_TWO", is_private: false } });
+
+    await reregisterOpenCodeChannelCommands(client, deps);
+
+    expect(client.conversations.info.mock.calls).toEqual([
+      [{ channel: "C_CODE" }],
+      [{ channel: "C_TWO" }],
+    ]);
+    expect(deps.updateCodeChannel.mock.calls).toEqual([
+      ["C_CODE", { isPrivate: true }],
+      ["C_TWO", { isPrivate: false }],
+    ]);
+  });
+
+  it("leaves a channel whose privacy is recorded alone", async () => {
+    deps.listOpenCodeChannels.mockResolvedValue([{ ...ENTRY, isPrivate: true }]);
+    deps.registerCodeChannelCommands.mockResolvedValue();
+
+    await reregisterOpenCodeChannelCommands(client, deps);
+
+    expect(client.conversations.info).not.toHaveBeenCalled();
+    expect(deps.updateCodeChannel).not.toHaveBeenCalled();
+  });
+
+  it("records nothing when Slack returns no channel", async () => {
+    deps.listOpenCodeChannels.mockResolvedValue([ENTRY]);
+    deps.registerCodeChannelCommands.mockResolvedValue();
+    client.conversations.info.mockResolvedValue({ ok: true });
+
+    await reregisterOpenCodeChannelCommands(client, deps);
+
+    expect(deps.updateCodeChannel).not.toHaveBeenCalled();
+  });
+
+  it("logs a privacy lookup failure and goes on with the next channel", async () => {
+    deps.listOpenCodeChannels.mockResolvedValue([ENTRY, { ...ENTRY, channelId: "C_TWO" }]);
+    deps.registerCodeChannelCommands.mockResolvedValue();
+    deps.updateCodeChannel.mockResolvedValue();
+    client.conversations.info
+      .mockRejectedValueOnce(new Error("channel_not_found"))
+      .mockResolvedValueOnce({ ok: true, channel: { id: "C_TWO", is_private: true } });
+    const warn = vi.spyOn(logger, "warn");
+
+    await expect(reregisterOpenCodeChannelCommands(client, deps)).resolves.toBeUndefined();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("C_CODE: channel_not_found"));
+    expect(deps.registerCodeChannelCommands).toHaveBeenCalledWith(client, "C_TWO");
+    expect(deps.updateCodeChannel.mock.calls).toEqual([["C_TWO", { isPrivate: true }]]);
   });
 });
 

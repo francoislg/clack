@@ -530,6 +530,28 @@ describe("startChangeWorkflow", () => {
     assert.equal(ref.channelId, "C001");
   });
 
+  it("starts the change with the branch's existing PR as its PR", async () => {
+    await startChangeWorkflow(
+      makeRequest(),
+      makePlan({ existingPrUrl: "https://github.com/org/my-repo/pull/7" }),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(mockSetActiveChange).toHaveBeenCalledTimes(1);
+    expect(mockSetActiveChange.mock.calls[0][1].prUrl).toBe(
+      "https://github.com/org/my-repo/pull/7",
+    );
+  });
+
+  it("starts the change with no PR when the plan has no existing PR", async () => {
+    await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, makeDeps());
+
+    expect(mockSetActiveChange).toHaveBeenCalledTimes(1);
+    expect(mockSetActiveChange.mock.calls[0][1]).not.toHaveProperty("prUrl");
+  });
+
   it("creates a new worktree when none exists", async () => {
     mockGetSession.mockImplementation(async () =>
       makeSessionContext({

@@ -101,7 +101,12 @@ import { buildClackTools } from "../tools/server.js";
 import { workerDataAccess, type DataAccess } from "../agentSandbox/credentialGuard.js";
 import { PR_FEEDBACK_REQUEST } from "./prFeedbackRequest.js";
 import { defaultSpinoffGitOps } from "./spinoff.js";
-import { notifyChangeOutcome, type PluginChangeOutcome } from "../changeOutcomeListeners.js";
+import {
+  changeResultOutcome,
+  isPluginRequester,
+  notifyChangeOutcome,
+  type PluginChangeOutcome,
+} from "../changeOutcomeListeners.js";
 import { findOpenCodeChannel, isCodeChannel } from "../codeChannels/registry.js";
 import type { StreamEvent } from "../streaming/types.js";
 import { errorMessage } from "../errors.js";
@@ -425,14 +430,7 @@ interface StartChangeOptions {
 }
 
 function changeOutcomeOf(plan: ChangePlan, result: ChangeResult): PluginChangeOutcome {
-  const status = result.success ? "succeeded" : result.refused ? "refused" : "failed";
-  return {
-    repo: plan.targetRepo,
-    branch: plan.branchName,
-    status,
-    ...(result.prUrl && { prUrl: result.prUrl }),
-    ...(!result.success && result.error && { error: result.error }),
-  };
+  return { repo: plan.targetRepo, branch: plan.branchName, ...changeResultOutcome(result) };
 }
 
 /**
@@ -715,11 +713,6 @@ async function acquireWithStaleClaimFallback(
 
 type AdoptionOutcome = { kind: "none" } | { kind: "refused"; error: string } | { kind: "adopted" };
 
-/** Plugin-managed cron jobs run as `plugin:<ownerKey>`. */
-function isPluginSystemActor(userId: string): boolean {
-  return userId.startsWith("plugin:");
-}
-
 /**
  * Try to re-home an existing change session for this branch into the requesting
  * conversation. Returns "none" when there is nothing to adopt (no session, own
@@ -755,7 +748,7 @@ async function maybeAdoptChangeSession(
 
   const ownerRef = deps.getActiveChangeRef(existing.sessionId);
   // Plugin system actors already passed the dev-tier change-request gate and own no changes themselves.
-  if (ownerRef && ownerRef.userId !== request.userId && !isPluginSystemActor(request.userId)) {
+  if (ownerRef && ownerRef.userId !== request.userId && !isPluginRequester(request.userId)) {
     const role = await deps.getUserRole(request.userId);
     if (!meetsMinimumRole(role, "admin")) {
       return {
@@ -1046,6 +1039,7 @@ async function runAcquiredChangeWorkflow(
     repo: plan.targetRepo,
     description: plan.description,
     ...(isTest && { kind: "test" as const }),
+    ...(plan.existingPrUrl && { prUrl: plan.existingPrUrl }),
     worktree: undefined, // set below after worktree creation
     status: "executing",
     startedAt: new Date(),

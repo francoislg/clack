@@ -1,4 +1,11 @@
 import type { WebClient } from "@slack/web-api";
+import {
+  changeResultOutcome,
+  isPluginRequester,
+  notifyChangeOutcome,
+  requesterLabel,
+  type PluginChangeOutcome,
+} from "../changeOutcomeListeners.js";
 import type { ChangeRequest, ChangePlan, ChangeResult, FollowUpCommand } from "../changes/types.js";
 import { getActiveChange } from "../changes/activeState.js";
 import { getSession, type SessionContext } from "../sessions.js";
@@ -293,7 +300,10 @@ export async function runCodeChannelStart(
   const startTs = await postStartMessage(
     client,
     entry.channelId,
-    t("codeChannels.forwarded_request", { user: request.userId, request: plan.description }),
+    t("codeChannels.forwarded_request", {
+      who: requesterLabel(request.userId),
+      request: plan.description,
+    }),
   );
   const result = await runInChannel(
     client,
@@ -337,7 +347,10 @@ export async function runCodeChannelRecording(
     const startTs = await postStartMessage(
       client,
       entry.channelId,
-      t("codeChannels.record_started", { user: requesterId, focus: plan.description }),
+      t("codeChannels.record_started", {
+        who: requesterLabel(requesterId),
+        focus: plan.description,
+      }),
     );
     const mode = getConfig().codeChannels?.recordingDelivery ?? "channel";
     const inThread = startTs !== undefined && mode === "thread";
@@ -440,8 +453,8 @@ export async function runCodeChannelFollowUp(
     command === "update" && instructions
       ? instructions
       : command === "done"
-        ? t("codeChannels.done_started", { user: requester })
-        : t("codeChannels.run_started_command", { user: requester, command });
+        ? t("codeChannels.done_started", { who: requesterLabel(requester) })
+        : t("codeChannels.run_started_command", { who: requesterLabel(requester), command });
   const startTs = start.ts ?? (await postStartMessage(client, entry.channelId, startText));
   const result = await runInChannel(
     client,
@@ -497,8 +510,16 @@ export function isWorkerBusy(entry: CodeChannelEntry): boolean {
   return active.handle !== undefined || BUSY_STATUSES.has(active.status);
 }
 
+/** How a forwarded update run ended, as a plugin's change outcome; no run reads as refused. */
+function forwardedRunOutcome(
+  result: ChangeResult | null,
+): Pick<PluginChangeOutcome, "status" | "prUrl" | "error"> {
+  return result ? changeResultOutcome(result) : { status: "refused" };
+}
+
 /**
  * Hands a request to the channel's worker: joins its live run, or starts an update run. A
+ * plugin requester never joins a live run: it gets `busy`. A
  * started run uses `startTs`, a message the caller already posted, as its start message, and
  * posts one naming the request when absent.
  */
@@ -512,8 +533,10 @@ export async function forwardToCodeChannelWorker(
   if (isRecording(entry.channelId)) return "recording";
   const active = getActiveChange(entry.frontSessionId);
   if (!active) return "no_change";
-  const text = t("codeChannels.forwarded_request", { user: requesterId, request });
+  const fromPlugin = isPluginRequester(requesterId);
+  const text = t("codeChannels.forwarded_request", { who: requesterLabel(requesterId), request });
   if (active.handle) {
+    if (fromPlugin) return "busy";
     await active.handle.sendUpdate(text);
     return "joined_live_run";
   }
@@ -525,7 +548,29 @@ export async function forwardToCodeChannelWorker(
     runCodeChannelFollowUp(client, session, "update", text, undefined, {
       requesterId,
       ts: startTs,
-    }),
+    }).then(
+      async (result) => {
+        if (!fromPlugin) return;
+        await notifyChangeOutcome(requesterId, {
+          repo: entry.repo,
+          branch: entry.branch,
+          codeChannelId: entry.channelId,
+          ...forwardedRunOutcome(result),
+        });
+      },
+      async (err: unknown) => {
+        if (fromPlugin) {
+          await notifyChangeOutcome(requesterId, {
+            repo: entry.repo,
+            branch: entry.branch,
+            codeChannelId: entry.channelId,
+            status: "errored",
+            error: errorMessage(err),
+          });
+        }
+        throw err;
+      },
+    ),
   ).catch((err: unknown) => {
     logger.warn(`Code channel ${entry.channelId} forwarded update failed: ${errorMessage(err)}`);
   });

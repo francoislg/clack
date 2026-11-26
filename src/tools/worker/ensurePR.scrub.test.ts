@@ -25,6 +25,7 @@ function makeDeps(pulls: PullsStub): EnsurePRDeps {
     updateActiveChangePrUrl: vi.fn(),
     updateActiveChangeStatus: vi.fn(),
     appendExecutionLog: vi.fn(),
+    fetchClackLogin: vi.fn(async () => "clack-app[bot]"),
   };
 }
 
@@ -59,7 +60,13 @@ describe("ensurePR tool redaction", () => {
     const mockUpdate = vi.fn(async () => ({ data: {} }));
     const deps = makeDeps({
       list: vi.fn(async () => ({
-        data: [{ number: 10, html_url: "https://github.com/org/my-repo/pull/10" }],
+        data: [
+          {
+            number: 10,
+            html_url: "https://github.com/org/my-repo/pull/10",
+            user: { login: "clack-app" },
+          },
+        ],
       })),
       update: mockUpdate,
     });

@@ -19,6 +19,7 @@ import { discoverSkillPluginInfo } from "../skillPlugins.js";
 import { type UserSkill } from "../userSkills.js";
 import { buildUserSkillsSection } from "./userSkillsHomeTab.js";
 import { buildRepoLines, buildWorkersSection } from "./workersHomeTab.js";
+import { buildOpenCodeChannelsSection } from "./codeChannelsHomeTab.js";
 import { slackDate } from "./slackDate.js";
 import { getRules, type AutoRespondRule } from "../autoRespond.js";
 import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "../sessions.js";
@@ -231,6 +232,7 @@ export async function buildHomeView(
   // quarantine-clear buttons are admin-gated server-side.
   if (userIsDev) {
     blocks.push(...buildWorkersSection(deps));
+    blocks.push(...(await buildOpenCodeChannelsSection(userId)));
   }
 
   // Help section (visible to all)

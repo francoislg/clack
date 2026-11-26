@@ -68,6 +68,18 @@ vi.mock("../connections/secretsKey.js", async (importOriginal) => ({
 }));
 vi.mock("../connections/store.js", () => ({ getConnection: connectionMocks.getConnection }));
 
+const codeChannelsSectionMock = vi.hoisted(() =>
+  vi.fn<typeof import("./codeChannelsHomeTab.js").buildOpenCodeChannelsSection>(),
+);
+vi.mock("./codeChannelsHomeTab.js", () => ({
+  buildOpenCodeChannelsSection: codeChannelsSectionMock,
+}));
+
+beforeEach(() => {
+  codeChannelsSectionMock.mockReset();
+  codeChannelsSectionMock.mockResolvedValue([]);
+});
+
 // ============================================================================
 // Mocks
 // ============================================================================
@@ -634,6 +646,30 @@ describe("buildHomeView", () => {
 // ============================================================================
 // buildRoleManagementSection
 // ============================================================================
+
+describe("buildHomeView — open code channels", () => {
+  it("adds the open code channels section for a dev", async () => {
+    setDefaultMocks("dev");
+    const section: KnownBlock[] = [
+      { type: "divider" },
+      { type: "section", text: { type: "mrkdwn", text: "*code channels marker*" } },
+    ];
+    codeChannelsSectionMock.mockResolvedValue(section);
+
+    const view = await buildHomeView({ userId: "U001" }, makeDeps());
+
+    expect(codeChannelsSectionMock).toHaveBeenCalledWith("U001");
+    assert.ok(getSectionTexts(view.blocks as KnownBlock[]).includes("*code channels marker*"));
+  });
+
+  it("does not build the section for a member", async () => {
+    setDefaultMocks("member");
+
+    await buildHomeView({ userId: "U001" }, makeDeps());
+
+    expect(codeChannelsSectionMock).not.toHaveBeenCalled();
+  });
+});
 
 describe("buildRoleManagementSection", () => {
   beforeEach(() => {

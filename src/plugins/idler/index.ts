@@ -32,6 +32,7 @@ import {
   createRecordActivityTool,
 } from "./tools/activity.js";
 import { createRecordFireOutcomeTool } from "./tools/fireOutcome.js";
+import { createFindCodeChannelTool } from "./tools/codeChannel.js";
 import {
   createAddChannelTool,
   createAddRepoTool,
@@ -89,6 +90,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   ledger.registerTool("admin", createRecordFireOutcomeTool(sdk), "Recording idler fire outcome");
   ledger.registerTool("admin", createReadActivityTool(sdk), "Reading idler activity");
   ledger.registerTool("admin", createClearActivityTool(sdk), "Clearing idler activity");
+  ledger.registerTool("admin", createFindCodeChannelTool(sdk), "Finding code channel — {branch}");
 
   // Admin management surface — on demand via attach_integration("idler:management").
   const management = sdk.registerToolGroup("management", { description: MANAGEMENT_DESCRIPTION });

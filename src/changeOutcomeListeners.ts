@@ -2,14 +2,40 @@
 // A change requested by plugin X carries the requester id `plugin:X`.
 import { logger } from "./logger.js";
 
+/** The status, PR and error a finished change run reports to the plugin that requested it. */
+export function changeResultOutcome(result: {
+  success: boolean;
+  refused?: boolean;
+  prUrl?: string;
+  error?: string;
+}): Pick<PluginChangeOutcome, "status" | "prUrl" | "error"> {
+  const status = result.success ? "succeeded" : result.refused ? "refused" : "failed";
+  return {
+    status,
+    ...(result.prUrl && { prUrl: result.prUrl }),
+    ...(!result.success && result.error && { error: result.error }),
+  };
+}
+
+/** Plugin-managed requesters (cron jobs, plugin-requested changes) run as `plugin:<name>`. */
+export function isPluginRequester(id: string): boolean {
+  return id.startsWith("plugin:");
+}
+
+/** How a requester is shown in Slack text: the plugin's name, or a user mention. */
+export function requesterLabel(id: string): string {
+  return isPluginRequester(id) ? id.slice("plugin:".length) : `<@${id}>`;
+}
+
 /**
  * A change workflow requested by a plugin: `started` when it opens its code channel, then how
- * it ended.
+ * it ended. `busy` means the plugin's request reached a code channel whose worker was running,
+ * busy or recording, and nothing started.
  */
 export interface PluginChangeOutcome {
   repo: string;
   branch: string;
-  status: "started" | "succeeded" | "failed" | "refused" | "errored";
+  status: "started" | "succeeded" | "failed" | "refused" | "errored" | "busy";
   prUrl?: string;
   error?: string;
   /** The change's open code channel, when code channels are enabled and one exists. */

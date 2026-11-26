@@ -1,4 +1,5 @@
 import type { WebClient } from "@slack/web-api";
+import { requesterLabel } from "../changeOutcomeListeners.js";
 import type { CodeChannelPrivacy } from "../configSchemas.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
@@ -107,13 +108,14 @@ export async function openCodeChannel(
 ): Promise<CodeChannelEntry | null> {
   const { repo, branch, description, plan, requesterId, origin, privacy } = params;
   let channelId: string;
+  const isPrivate = origin !== undefined && privacy === "private";
   try {
     const n = await countArchivedCodeChannels(repo, branch);
     const name = codeChannelName(branch, n);
     const created = await createCodeChannel(client, {
       name,
       sessionId: codeChannelSessionId(repo, branch, n),
-      isPrivate: origin !== undefined && privacy === "private",
+      isPrivate,
       ...(origin && { origin: { channelId: origin.channelId, messageTs: origin.messageTs } }),
     });
     if (!created.ok) {
@@ -134,11 +136,16 @@ export async function openCodeChannel(
       ? t("codeChannels.kickoff", {
           branch,
           repo,
-          user: requesterId,
+          who: requesterLabel(requesterId),
           description,
           originLink: link,
         })
-      : t("codeChannels.kickoff_no_link", { branch, repo, user: requesterId, description });
+      : t("codeChannels.kickoff_no_link", {
+          branch,
+          repo,
+          who: requesterLabel(requesterId),
+          description,
+        });
     const res = await client.chat.postMessage({ channel: channelId, text });
     if (!res.ts) return await abandon(client, channelId, new Error("kickoff missing ts"));
     kickoffTs = res.ts;
@@ -177,6 +184,8 @@ export async function openCodeChannel(
     frontSessionId,
     kickoffTs,
     createdAt: new Date().toISOString(),
+    requesterId,
+    isPrivate,
     ...(origin && {
       originChannelId: origin.channelId,
       originTs: origin.messageTs,

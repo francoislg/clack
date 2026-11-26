@@ -35,6 +35,8 @@ import { connectionsFetch } from "../../connections/fetch.js";
 import { stageConnectionAction } from "../../connections/pendingActions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { logger } from "../../logger.js";
+import { getConfig, type Config } from "../../config.js";
+import { findOpenCodeChannel, type CodeChannelEntry } from "../../codeChannels/registry.js";
 
 vi.mock("../../connections/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/registry.js")>()),
@@ -46,6 +48,14 @@ vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
 vi.mock("../../connections/pendingActions.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/pendingActions.js")>()),
   stageConnectionAction: vi.fn(),
+}));
+vi.mock("../../config.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../config.js")>()),
+  getConfig: vi.fn(),
+}));
+vi.mock("../../codeChannels/registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../codeChannels/registry.js")>()),
+  findOpenCodeChannel: vi.fn(),
 }));
 vi.mock("../../slack/pluginRefKinds.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../slack/pluginRefKinds.js")>()),
@@ -1914,6 +1924,39 @@ describe("ClackSdk", () => {
       // @ts-expect-error -- exercising the runtime guard against a non-function handler
       expect(() => sdk.onChangeOutcome(42)).toThrow("onChangeOutcome: handler must be a function");
       expect(registerChangeOutcomeListener).not.toHaveBeenCalled();
+    });
+
+    it("findOpenCodeChannel returns null without reading the registry while code channels are disabled", async () => {
+      vi.mocked(getConfig).mockReturnValue(stub<Config>({ codeChannels: { enabled: false } }));
+      const { sdk } = makeSdk();
+
+      await expect(sdk.findOpenCodeChannel("web", "feat/x")).resolves.toBeNull();
+      expect(findOpenCodeChannel).not.toHaveBeenCalled();
+    });
+
+    it("findOpenCodeChannel returns the registry's open channel id when code channels are enabled", async () => {
+      vi.mocked(getConfig).mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
+      vi.mocked(findOpenCodeChannel).mockResolvedValue(
+        stub<CodeChannelEntry>({ repo: "web", branch: "feat/x", channelId: "C123" }),
+      );
+      const { sdk } = makeSdk();
+
+      await expect(sdk.findOpenCodeChannel("web", "feat/x")).resolves.toEqual({
+        channelId: "C123",
+      });
+      expect(findOpenCodeChannel).toHaveBeenCalledWith("web", "feat/x");
+    });
+
+    it("findOpenCodeChannel logs and returns null when the lookup throws", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const { sdk } = makeSdk("test-plugin", {
+        findOpenCodeChannel: vi.fn<NonNullable<ClackSdkDeps["findOpenCodeChannel"]>>(async () => {
+          throw new Error("boom");
+        }),
+      });
+
+      await expect(sdk.findOpenCodeChannel("web", "feat/x")).resolves.toBeNull();
+      expect(warn).toHaveBeenCalledWith("[test-plugin]", expect.stringContaining("boom"));
     });
 
     it("missedRuns resolves the plugin's own job and returns computed dates", async () => {

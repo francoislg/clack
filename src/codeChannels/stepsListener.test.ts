@@ -96,7 +96,7 @@ describe("registerCodeChannelStepsListener", () => {
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C_CODE",
       text: t("codeChannels.forwarded_request", {
-        user: "U_DEV",
+        who: "<@U_DEV>",
         request: `${t("codeChannels.step_next")}: Fix`,
       }),
     });
@@ -115,7 +115,7 @@ describe("registerCodeChannelStepsListener", () => {
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C_CODE",
       text: t("codeChannels.forwarded_request", {
-        user: "U_DEV",
+        who: "<@U_DEV>",
         request: `${t("codeChannels.step_skip")}: Read`,
       }),
     });

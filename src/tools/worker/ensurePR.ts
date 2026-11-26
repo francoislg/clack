@@ -3,13 +3,15 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { Octokit } from "@octokit/rest";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
-import { getOctokit, parseRepoUrl } from "../../github.js";
+import { getOctokit, listOpenPrsForBranch, parseRepoUrl } from "../../github.js";
 import { updateActiveChangePrUrl, updateActiveChangeStatus } from "../../changes/activeState.js";
 import { appendExecutionLog } from "../../changes/persistence.js";
 import { findRepoByName, type Config, type RepositoryConfig } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { scrub } from "../../secretRedaction.js";
 import type { ChangeStatus } from "../../changes/types.js";
+import { logger } from "../../logger.js";
+import { fetchClackLogin, isClackLogin } from "./clackIdentity.js";
 
 export interface EnsurePRDeps {
   getOctokit: (scope?: { repoUrl: string }) => Promise<Octokit>;
@@ -18,6 +20,7 @@ export interface EnsurePRDeps {
   updateActiveChangePrUrl: (sessionId: string, prUrl: string) => void;
   updateActiveChangeStatus: (sessionId: string, status: ChangeStatus) => void;
   appendExecutionLog: (branchName: string, message: string) => void;
+  fetchClackLogin: (octokit: Octokit) => Promise<string>;
 }
 
 export const defaultEnsurePRDeps: EnsurePRDeps = {
@@ -27,7 +30,13 @@ export const defaultEnsurePRDeps: EnsurePRDeps = {
   updateActiveChangePrUrl,
   updateActiveChangeStatus,
   appendExecutionLog,
+  fetchClackLogin,
 };
+
+const NOT_CLACK_PR_NOTE =
+  "This PR was not opened by Clack, so its title and description were left as they are; describe your changes in a PR comment if needed.";
+const IDENTITY_UNKNOWN_NOTE =
+  "Clack's GitHub identity could not be read, so this PR's title and description were left as they are; describe your changes in a PR comment if needed.";
 
 /**
  * Drop the author (case-insensitive) and any duplicates from the reviewer list, preserving
@@ -118,24 +127,32 @@ export function createEnsurePRTool(
         const octokit = await deps.getOctokit({ repoUrl: ctx.repoUrl });
 
         // Check for existing open PRs on this branch
-        const { data: existingPRs } = await octokit.pulls.list({
-          owner,
-          repo: repoName,
-          head: `${owner}:${ctx.branchName}`,
-          state: "open",
-        });
+        const existingPRs = await listOpenPrsForBranch(octokit, owner, repoName, ctx.branchName);
 
         if (existingPRs.length > 0) {
           const existingPR = existingPRs[0];
-          // Update the PR title and body to reflect the latest changes
-          await octokit.pulls.update({
-            owner,
-            repo: repoName,
-            pull_number: existingPR.number,
-            title: scrub(args.title),
-            body: scrub(args.summary),
-          });
-          deps.appendExecutionLog(ctx.branchName, `ensure_pr: updated PR ${existingPR.html_url}`);
+          let keptNote: string | undefined;
+          try {
+            const viewerLogin = await deps.fetchClackLogin(octokit);
+            if (!isClackLogin(existingPR.user?.login, viewerLogin)) keptNote = NOT_CLACK_PR_NOTE;
+          } catch (error) {
+            logger.warn("ensure_pr: could not read Clack's GitHub identity:", error);
+            keptNote = IDENTITY_UNKNOWN_NOTE;
+          }
+          // Only a PR Clack opened gets its title and body rewritten
+          if (!keptNote) {
+            await octokit.pulls.update({
+              owner,
+              repo: repoName,
+              pull_number: existingPR.number,
+              title: scrub(args.title),
+              body: scrub(args.summary),
+            });
+          }
+          deps.appendExecutionLog(
+            ctx.branchName,
+            `ensure_pr: ${keptNote ? "kept the text of" : "updated"} PR ${existingPR.html_url}`,
+          );
           deps.updateActiveChangePrUrl(ctx.sessionId, existingPR.html_url);
           deps.updateActiveChangeStatus(ctx.sessionId, "pr_created");
 
@@ -153,7 +170,8 @@ export function createEnsurePRTool(
             success: true,
             pr_url: existingPR.html_url,
             created: false,
-            updated: true,
+            updated: !keptNote,
+            ...(keptNote && { description_kept: true, note: keptNote }),
             ...(warning && { warning }),
           });
         }
@@ -181,12 +199,7 @@ export function createEnsurePRTool(
           // GitHub returns 422 if a PR already exists for this head/base combo
           const status = (createError as { status?: number }).status;
           if (status === 422) {
-            const { data: retryPRs } = await octokit.pulls.list({
-              owner,
-              repo: repoName,
-              head: `${owner}:${ctx.branchName}`,
-              state: "open",
-            });
+            const retryPRs = await listOpenPrsForBranch(octokit, owner, repoName, ctx.branchName);
             if (retryPRs.length > 0) {
               prUrl = retryPRs[0].html_url;
               prNumber = retryPRs[0].number;

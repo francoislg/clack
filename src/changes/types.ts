@@ -60,6 +60,11 @@ export interface ChangePlan {
    * change is a continuation (e.g. the idler advancing one of Clack's own open PRs). Default false.
    */
   resumeRemoteBranch?: boolean;
+  /**
+   * An open PR the branch already has, set when the change continues an existing PR; the change
+   * starts with it as its PR.
+   */
+  existingPrUrl?: string;
   /** Tester runs only: forces the isolated data mode. */
   isolatedData?: boolean;
   /**

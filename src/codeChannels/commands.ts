@@ -16,6 +16,7 @@ import {
   findCodeChannelByChannel,
   isCodeChannel,
   listOpenCodeChannels,
+  updateCodeChannel,
   type CodeChannelEntry,
 } from "./registry.js";
 import { setCodeChannelCommands, type CodeChannelCommand } from "./slackApi.js";
@@ -63,13 +64,31 @@ export async function registerCodeChannelCommands(
   }
 }
 
+/** Records whether the channel is private, read from Slack. A failure is logged. */
+async function backfillPrivacy(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  update: typeof updateCodeChannel,
+): Promise<void> {
+  try {
+    const result = await client.conversations.info({ channel: entry.channelId });
+    if (!result.channel) return;
+    await update(entry.channelId, { isPrivate: result.channel.is_private === true });
+  } catch (err) {
+    logger.warn(
+      `Could not record the privacy of code channel ${entry.channelId}: ${errorMessage(err)}`,
+    );
+  }
+}
+
 /**
  * Registers the commands of every open code channel again, one channel at a time, so a channel
- * opened before a command existed gets it. Failures are logged; this never throws.
+ * opened before a command existed gets it, and records the privacy of a channel that has none.
+ * Failures are logged; this never throws.
  */
 export async function reregisterOpenCodeChannelCommands(
   client: WebClient,
-  deps = { listOpenCodeChannels, registerCodeChannelCommands },
+  deps = { listOpenCodeChannels, registerCodeChannelCommands, updateCodeChannel },
 ): Promise<void> {
   let entries: CodeChannelEntry[];
   try {
@@ -85,6 +104,9 @@ export async function reregisterOpenCodeChannelCommands(
       logger.warn(
         `Could not register commands in code channel ${entry.channelId}: ${errorMessage(err)}`,
       );
+    }
+    if (entry.isPrivate === undefined) {
+      await backfillPrivacy(client, entry, deps.updateCodeChannel);
     }
   }
 }

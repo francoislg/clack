@@ -199,7 +199,7 @@ describe("code channel flow", () => {
       text: t("codeChannels.kickoff", {
         branch: BRANCH,
         repo: REPO,
-        user: DEV,
+        who: `<@${DEV}>`,
         description: "Add a login form",
         originLink: "https://slack.test/origin",
       }),
@@ -297,7 +297,10 @@ describe("code channel flow", () => {
     expect(client.agents.conversations.create).toHaveBeenCalledTimes(1);
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
-      text: t("codeChannels.forwarded_request", { user: DEV, request: "Also add a reset link" }),
+      text: t("codeChannels.forwarded_request", {
+        who: `<@${DEV}>`,
+        request: "Also add a reset link",
+      }),
     });
     expect(ports.forwardToCodeChannelWorker).toHaveBeenCalledWith(
       client,
@@ -345,7 +348,7 @@ describe("code channel flow", () => {
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
       text: t("codeChannels.forwarded_request", {
-        user: DEV,
+        who: `<@${DEV}>`,
         request: t("codeChannels.bar_rebase"),
       }),
     });
@@ -457,7 +460,7 @@ describe("code channel flow", () => {
 
     expect(client.chat.postMessage).toHaveBeenNthCalledWith(1, {
       channel: CODE_CHANNEL,
-      text: t("codeChannels.forwarded_request", { user: DEV, request: "Add a login form" }),
+      text: t("codeChannels.forwarded_request", { who: `<@${DEV}>`, request: "Add a login form" }),
     });
     const startPostOrder = client.chat.postMessage.mock.invocationCallOrder[0] ?? Infinity;
     const workflowOrder = ports.startChangeWorkflow.mock.invocationCallOrder[0] ?? -Infinity;
@@ -609,7 +612,7 @@ describe("recording", () => {
     );
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
-      text: t("codeChannels.record_started", { user: DEV, focus: "the signup flow" }),
+      text: t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
     });
     const after = getActiveChange(entry.frontSessionId);
     expect(after).toBe(frontChange);
@@ -647,7 +650,7 @@ describe("recording", () => {
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
     expect(client.chat.postMessage).not.toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
-      text: t("codeChannels.record_started", { user: DEV, focus: "the signup flow" }),
+      text: t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
     });
   });
 
@@ -658,7 +661,8 @@ describe("recording", () => {
       channel: CODE_CHANNEL,
       ts:
         "text" in args &&
-        args.text === t("codeChannels.record_started", { user: DEV, focus: "the signup flow" })
+        args.text ===
+          t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" })
           ? START_TS
           : KICKOFF_TS,
     }));

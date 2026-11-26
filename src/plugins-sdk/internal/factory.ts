@@ -29,6 +29,7 @@ import { findByPluginOwner, createJob, updateJob, deleteJob } from "../../cronJo
 import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
 import { registerCronFireGate } from "../../cronFireGates.js";
 import { registerChangeOutcomeListener } from "../../changeOutcomeListeners.js";
+import { findOpenCodeChannel } from "../../codeChannels/registry.js";
 import { registerThreadSession } from "../../sessions.js";
 import { clackQuery as defaultClackQuery } from "../../claude/query.js";
 import { getConfig } from "../../config.js";
@@ -119,6 +120,15 @@ function assertInsidePluginFolderSync(pluginDir: string, path: string): void {
   if (!isPathInsideSync(join(pluginDir, path), pluginDir)) {
     throw new Error(`Path escapes the plugin data folder: ${path}`);
   }
+}
+
+async function defaultFindOpenCodeChannel(
+  repo: string,
+  branch: string,
+): Promise<{ channelId: string } | null> {
+  if (!getConfig().codeChannels?.enabled) return null;
+  const entry = await findOpenCodeChannel(repo, branch);
+  return entry ? { channelId: entry.channelId } : null;
 }
 
 export const defaultClackSdkDeps: ClackSdkDeps = {
@@ -310,6 +320,17 @@ export function createClackSdk(
       }
       const register = deps.registerChangeOutcomeListener ?? registerChangeOutcomeListener;
       register(pluginName, handler);
+    },
+    async findOpenCodeChannel(repo, branch) {
+      const find = deps.findOpenCodeChannel ?? defaultFindOpenCodeChannel;
+      try {
+        return await find(repo, branch);
+      } catch (err) {
+        pluginLogger.warn(
+          `findOpenCodeChannel(${repo}, ${branch}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+      }
     },
     registerToolGroup(name: string, options: { description: string }): ToolGroupHandle {
       assertGroupName("registerToolGroup", name);

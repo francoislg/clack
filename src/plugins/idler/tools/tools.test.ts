@@ -1,10 +1,10 @@
-import { describe, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, beforeEach, afterEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTestClackSdk } from "../../../plugins-sdk/testHelpers.js";
+import { createTestClackSdk, parseToolResult } from "../../../plugins-sdk/testHelpers.js";
 import type { ClackSdk, ClackSdkMemory, MemoryEntry } from "../../../plugins-sdk/sdk.js";
 import { createMemorySurface } from "../../../plugins-sdk/testHelpers.js";
 import { en as idlerEn, fr as idlerFr } from "../i18n/strings.js";
@@ -16,6 +16,7 @@ import {
   createRecordActivityTool,
 } from "./activity.js";
 import { createRecordFireOutcomeTool } from "./fireOutcome.js";
+import { createFindCodeChannelTool } from "./codeChannel.js";
 import { loadBreakerState, saveBreakerState, windowKeyFor } from "../breaker.js";
 import {
   createAddRepoTool,
@@ -614,6 +615,7 @@ describe("idler change outcomes in list_top_ideas", () => {
         detail: "org/r b2: https://github.com/org/r/pull/1",
       },
       { at: "2026-11-17T04:00:00.000Z", kind: "change_refused", detail: "org/r b3: no" },
+      { at: "2026-11-17T05:00:00.000Z", kind: "change_busy", detail: "org/r b4: busy" },
     ]);
     assert.deepEqual((await rawList(sdk)).recentChangeOutcomes, [
       { at: "2026-11-17T01:00:00.000Z", kind: "change_failed", detail: "org/r b1: boom" },
@@ -623,6 +625,7 @@ describe("idler change outcomes in list_top_ideas", () => {
         detail: "org/r b2: https://github.com/org/r/pull/1",
       },
       { at: "2026-11-17T04:00:00.000Z", kind: "change_refused", detail: "org/r b3: no" },
+      { at: "2026-11-17T05:00:00.000Z", kind: "change_busy", detail: "org/r b4: busy" },
     ]);
   });
 
@@ -742,7 +745,7 @@ describe("idler activity tools", () => {
   it("record_activity refuses the change_* kinds core records", () => {
     const sdk = buildSdk(tempDir);
     const kind = createRecordActivityTool(sdk).inputSchema.kind;
-    for (const k of ["change_succeeded", "change_failed", "change_refused"]) {
+    for (const k of ["change_succeeded", "change_failed", "change_refused", "change_busy"]) {
       assert.equal(kind.safeParse(k).success, false, k);
     }
     assert.equal(kind.safeParse("pr_opened").success, true);
@@ -765,6 +768,37 @@ describe("idler activity tools", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("idler find_code_channel tool", () => {
+  let tempDir: string;
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "idler-code-channel-"));
+  });
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("returns the open code channel of the repo and branch", async () => {
+    const findOpenCodeChannel = vi.fn<ClackSdk["findOpenCodeChannel"]>(async () => ({
+      channelId: "C123",
+    }));
+    const { sdk } = createTestClackSdk("idler", tempDir, { findOpenCodeChannel });
+
+    const res = await callTool(createFindCodeChannelTool(sdk), { repo: "web", branch: "feat/x" });
+
+    assert.deepEqual(parseToolResult(res), { channelId: "C123" });
+    expect(findOpenCodeChannel).toHaveBeenCalledWith("web", "feat/x");
+  });
+
+  it("returns a null channelId when the branch has no open code channel", async () => {
+    const findOpenCodeChannel = vi.fn<ClackSdk["findOpenCodeChannel"]>(async () => null);
+    const { sdk } = createTestClackSdk("idler", tempDir, { findOpenCodeChannel });
+
+    const res = await callTool(createFindCodeChannelTool(sdk), { repo: "web", branch: "feat/x" });
+
+    assert.deepEqual(parseToolResult(res), { channelId: null });
   });
 });
 

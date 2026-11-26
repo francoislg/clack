@@ -765,11 +765,14 @@ export interface ClackSdk {
    * Register a listener called when a change workflow this plugin requested (requester
    * `plugin:<name>`) opens its code channel (`started`, with `codeChannelId`) and when it ends:
    * `succeeded` (with `prUrl` when a PR exists), `failed` or `refused` (with `error`), or
-   * `errored` when the workflow threw. Listeners run in registration
+   * `errored` when the workflow threw. `busy` means the request reached a code channel whose
+   * worker was running, busy or recording, and nothing started. Listeners run in registration
    * order; a throwing listener is logged and does not affect the workflow or later
    * listeners. Registrations are cleared and re-collected on soft restart.
    */
   onChangeOutcome(handler: (outcome: PluginChangeOutcome) => void | Promise<void>): void;
+  /** The open code channel of a repo and branch, or null when there is none or code channels are disabled. */
+  findOpenCodeChannel(repo: string, branch: string): Promise<{ channelId: string } | null>;
   /**
    * Cron occurrences of one of this plugin's own jobs that were expected but never
    * started: canonical slot times strictly after `max(lastRunAt ?? createdAt, now − 14d)`
@@ -1084,6 +1087,11 @@ export interface ClackSdkDeps {
   registerCronFireGate?: typeof registerCronFireGate;
   /** Backs `sdk.onChangeOutcome` — optional; defaults to the real `registerChangeOutcomeListener`. */
   registerChangeOutcomeListener?: typeof registerChangeOutcomeListener;
+  /**
+   * Backs `sdk.findOpenCodeChannel` — optional; defaults to the code channels registry, returning
+   * null while code channels are disabled.
+   */
+  findOpenCodeChannel?: (repo: string, branch: string) => Promise<{ channelId: string } | null>;
   /** Backs `sdk.missedRuns` — optional in tests that don't exercise catch-up. */
   computeMissedRuns?: typeof computeMissedRuns;
   /**

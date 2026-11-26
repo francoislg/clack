@@ -42,7 +42,7 @@ describe("forwardContextAction", () => {
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C_CODE",
       text: t("codeChannels.forwarded_request", {
-        user: USER,
+        who: `<@${USER}>`,
         request: t("codeChannels.bar_rebase"),
       }),
     });
@@ -56,7 +56,7 @@ describe("forwardContextAction", () => {
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C_CODE",
       text: t("codeChannels.forwarded_request", {
-        user: USER,
+        who: `<@${USER}>`,
         request: t("codeChannels.bar_reviews"),
       }),
     });

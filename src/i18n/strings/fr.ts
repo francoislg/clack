@@ -741,6 +741,9 @@ export const fr: Partial<Record<StringKey, string>> = {
     ":test_tube: La commande `{command}` de la base de test de référence de `{repo}` a refusé son invocation (code 2). Vérifiez `baseline` dans `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} en test",
   "homeTab.workers.tester_slot": "emplacement {slot}",
+  "homeTab.code_channels_header": "Canaux de code ouverts",
+  "homeTab.code_channels_pr": "PR",
+  "homeTab.code_channels_more": "…et {count} autres ouverts",
 
   // ─── Spinoff (split a slice into a separate sibling PR) ─────────────
   "changes.spinoff.patch_apply_failed":
@@ -760,10 +763,10 @@ export const fr: Partial<Record<StringKey, string>> = {
 
   // ─── Code channels ─────────────────────────────────────────────────
   "codeChannels.kickoff":
-    "*Travail sur `{branch}`* dans `{repo}`, demandé par <@{user}>.\n{description}\n<{originLink}|Conversation d'origine>\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\n<{originLink}|Conversation d'origine>\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
   "codeChannels.kickoff_no_link":
-    "*Travail sur `{branch}`* dans `{repo}`, demandé par <@{user}>.\n{description}\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
-  "codeChannels.forwarded_request": "<@{user}> a demandé : {request}",
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+  "codeChannels.forwarded_request": "{who} a demandé : {request}",
   "codeChannels.run_succeeded": "✅ Terminé. {summary}",
   "codeChannels.run_succeeded_pr": "✅ Terminé. {summary}\nPR : {prUrl}",
   "codeChannels.run_failed": "❌ L'exécution a échoué : {error}",
@@ -780,7 +783,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.archived_done": "Ce travail a été marqué terminé. Ce canal est maintenant archivé.",
   "codeChannels.origin_done":
     "`{branch}` a été marqué terminé. Le travail a eu lieu dans <#{channel}>.",
-  "codeChannels.done_started": "<@{user}> a marqué ce travail terminé",
+  "codeChannels.done_started": "{who} a marqué ce travail terminé",
   "codeChannels.confirm_done_prompt":
     "Marquer `{branch}` comme terminé et archiver ce canal? Sa PR, s'il y en a une, reste telle quelle sur GitHub.",
   "codeChannels.confirm_done_button": "Marquer terminé",
@@ -815,8 +818,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
   "codeChannels.cmd_record_desc":
     "Enregistrer le changement en action (précisez au besoin quoi filmer)",
-  "codeChannels.record_started": "<@{user}> a demandé un enregistrement : {focus}",
-  "codeChannels.run_started_command": "<@{user}> a lancé *{command}*",
+  "codeChannels.record_started": "{who} a demandé un enregistrement : {focus}",
+  "codeChannels.run_started_command": "{who} a lancé *{command}*",
   "codeChannels.record_queued":
     "<@{user}> a demandé un enregistrement. Il commencera quand le travail en cours sera terminé.",
   "codeChannels.record_dropped":

@@ -51,6 +51,12 @@ A recording is a tester run on the channel's branch whose videos post in the cha
 
 At Accept (`startInCodeChannel`, `src/codeChannels/start.ts`), a branch with an open channel gets the request forwarded there. Otherwise `openCodeChannel` creates the channel with the clicked message as its origin, posts a kickoff message, creates the channel's front session (indexed at the kickoff message, with `codeChannel` set), sets the context bar and the plan canvas, and records the entry in `data/state/code-channels.json`. If any step fails, the half-made channel is archived and the change runs in its thread as it does without the feature. Test runs ("test this PR") always stay in their thread.
 
+The entry records `requesterId` (a Slack user id, or `plugin:<name>`) and `isPrivate`. A channel recorded without its privacy gets it from `conversations.info` when `reregisterOpenCodeChannelCommands` runs at boot and on soft restart; one still without it reads as private. A change that continues an existing branch (`continue_existing_pr`) looks up the branch's open PR when its channel opens (`src/codeChannels/existingPr.ts`): the PR becomes the channel's resource and the change starts with it as its PR, so the PR link, `/record` and the completion monitor work before the first push. The Home Tab's "Open code channels" section (`src/slack/codeChannelsHomeTab.ts`, dev+) lists every open channel newest first, with its repo, branch and PR, up to 15; a private channel is listed only to its requester.
+
+### Plugin requests
+
+One code channel serves a PR whoever asks for its work, including a plugin such as the idler. A plugin's request (requester `plugin:<name>`) forwarded into an open channel never joins a live run. While the worker runs or is busy, or a recording runs, it starts nothing, posts nothing and the plugin hears `busy`; a channel with no change left gives `refused`, and a failed forward gives `errored` (it never falls back to the thread). Otherwise it starts an update run, the plugin hears `started` with the channel id, then `succeeded` (with the PR) or `failed` when the run ends. Code-channel messages name a requester through `requesterLabel` (`src/changeOutcomeListeners.ts`): a user as a mention, a plugin by its name, so plugin activity mentions no one.
+
 The origin thread gets nothing at creation (Slack itself marks the origin message with the session and a channel card) and gets the final outcome when the channel is archived.
 
 ## Privacy and membership

@@ -58,7 +58,7 @@ The system SHALL provide a `git_push` MCP tool that pushes the current branch to
 
 ### Requirement: ensure_pr Tool
 
-The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or returns an existing one (idempotent). The tool SHALL accept an OPTIONAL `reviewers` argument (a list of GitHub logins chosen by Claude's judgement); when reviewers are provided, the tool SHALL, after creating or locating the PR, issue a reviewer request via Octokit (`pulls.requestReviewers`) with the PR author excluded. The reviewer request SHALL be non-fatal.
+The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or returns an existing one (idempotent). The tool SHALL accept an OPTIONAL `reviewers` argument (a list of GitHub logins chosen by Claude's judgement); when reviewers are provided, the tool SHALL, after creating or locating the PR, issue a reviewer request via Octokit (`pulls.requestReviewers`) with the PR author excluded. The reviewer request SHALL be non-fatal. It SHALL rewrite only a PR Clack opened.
 
 #### Scenario: Author login source and matching
 
@@ -74,7 +74,7 @@ The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or 
 #### Scenario: No reviewers means the plain PR path
 
 - **WHEN** no `reviewers` argument is provided (or `requirePRReviewers` is disabled)
-- **THEN** the tool behaves exactly as before — no reviewer request is made and no warning is emitted
+- **THEN** no reviewer request is made and no warning is emitted
 
 #### Scenario: Create new PR
 
@@ -89,6 +89,22 @@ The system SHALL provide an `ensure_pr` MCP tool that creates a pull request or 
 - **WHEN** Claude calls `ensure_pr` and an open PR already exists for the branch
 - **THEN** the tool returns `{ success: true, pr_url: "<url>", created: false }`
 - **AND** updates the session's `prUrl` as a side effect
+
+#### Scenario: Existing PR opened by Clack
+
+- **WHEN** the existing open PR was opened by Clack's own GitHub identity
+- **THEN** its title and description are replaced with the ones Claude passed
+
+#### Scenario: Existing PR opened by a person
+
+- **WHEN** the existing open PR was opened by a person
+- **THEN** its title and description are left as they are
+- **AND** the result says so, so Claude can describe its work in a PR comment instead
+
+#### Scenario: Clack's identity cannot be read
+
+- **WHEN** Clack's own GitHub login cannot be fetched
+- **THEN** the existing PR's title and description are left as they are, and the result says so
 
 #### Scenario: PR creation fails
 

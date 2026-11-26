@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
+import type { Octokit } from "@octokit/rest";
 import {
   clearGitHubTokenCache,
   getGitAuthEnv,
@@ -10,6 +11,7 @@ import {
   getRepoScopedToken,
   getTokenFreeCloneUrl,
   gitHubCredentialsExist,
+  listOpenPrsForBranch,
   loadGitHubCredentials,
   parseRepoUrl,
   scopePermissions,
@@ -336,5 +338,19 @@ describe("parseRepoUrl", () => {
 
   it("throws for empty string", () => {
     assert.throws(() => parseRepoUrl(""), /Cannot parse repository URL/);
+  });
+});
+
+describe("listOpenPrsForBranch", () => {
+  it("lists the open PRs whose head is the branch", async () => {
+    const list = vi.fn().mockResolvedValue({ data: [{ number: 7 }] });
+    const octokit = stub<Octokit>({ pulls: { list } });
+
+    const prs = await listOpenPrsForBranch(octokit, "org", "app", "fix-login");
+
+    assert.deepEqual(prs, [{ number: 7 }]);
+    assert.deepEqual(list.mock.calls, [
+      [{ owner: "org", repo: "app", head: "org:fix-login", state: "open" }],
+    ]);
   });
 });

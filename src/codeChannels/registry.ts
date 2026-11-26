@@ -18,6 +18,8 @@ export const codeChannelEntryZod = z.object({
   diffHash: z.string().optional(),
   prUrl: z.string().optional(),
   planCanvasId: z.string().optional(),
+  requesterId: z.string().optional(),
+  isPrivate: z.boolean().optional(),
 });
 
 export type CodeChannelEntry = z.infer<typeof codeChannelEntryZod>;
@@ -83,7 +85,7 @@ export async function recordCodeChannel(entry: CodeChannelEntry): Promise<void> 
 
 export async function updateCodeChannel(
   channelId: string,
-  patch: Partial<Pick<CodeChannelEntry, "diffHash" | "prUrl" | "planCanvasId">>,
+  patch: Partial<Pick<CodeChannelEntry, "diffHash" | "prUrl" | "planCanvasId" | "isPrivate">>,
 ): Promise<void> {
   await mutate((entries) =>
     entries.map((e) => (e.channelId === channelId ? { ...e, ...patch } : e)),

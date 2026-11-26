@@ -143,4 +143,20 @@ describe("recordChangeOutcome", () => {
       detail: "org/repo b: refused",
     });
   });
+
+  it("logs a busy change without counting it", async () => {
+    await recordChangeOutcome(sdk, {
+      repo: "org/repo",
+      branch: "idler/fix",
+      status: "busy",
+      codeChannelId: "CCODE1",
+    });
+    expect(appendActivity).toHaveBeenCalledWith(sdk, {
+      at: expect.any(String),
+      kind: "change_busy",
+      detail: "org/repo idler/fix: busy (channel: <#CCODE1>)",
+      codeChannelId: "CCODE1",
+    });
+    expect(recordProductive).not.toHaveBeenCalled();
+  });
 });

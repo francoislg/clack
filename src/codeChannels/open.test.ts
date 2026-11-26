@@ -109,7 +109,7 @@ describe("openCodeChannel", () => {
       text: t("codeChannels.kickoff", {
         branch: "clack/fix-login",
         repo: "app",
-        user: "U1",
+        who: "<@U1>",
         description: "Fix login",
         originLink: LINK,
       }),
@@ -137,6 +137,8 @@ describe("openCodeChannel", () => {
       frontSessionId: "SID",
       kickoffTs: "2.0",
       createdAt: expect.any(String),
+      requesterId: "U1",
+      isPrivate: false,
       originChannelId: "C_ORIGIN",
       originTs: "1.5",
       originThreadTs: "1.0",
@@ -177,7 +179,7 @@ describe("openCodeChannel", () => {
     for (const [, , view] of vi.mocked(setCodeChannelView).mock.calls) {
       expect(view.view_key).not.toBe("plan-steps");
     }
-    expect(entry).toMatchObject({ planCanvasId: "F_PLAN" });
+    expect(entry).toMatchObject({ planCanvasId: "F_PLAN", requesterId: "U1", isPrivate: true });
     expect(recordCodeChannel).toHaveBeenCalledWith(entry);
     expect(createSession).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -241,7 +243,7 @@ describe("openCodeChannel", () => {
       text: t("codeChannels.kickoff_no_link", {
         branch: "clack/fix-login",
         repo: "app",
-        user: "U1",
+        who: "<@U1>",
         description: "Fix login",
       }),
     });
@@ -258,6 +260,8 @@ describe("openCodeChannel", () => {
       frontSessionId: "SID",
       kickoffTs: "2.0",
       createdAt: expect.any(String),
+      requesterId: "U1",
+      isPrivate: false,
     });
     expect(recordCodeChannel).toHaveBeenCalledWith(entry);
   });
@@ -300,7 +304,7 @@ describe("openCodeChannel", () => {
       text: t("codeChannels.kickoff_no_link", {
         branch: "clack/fix-login",
         repo: "app",
-        user: "U1",
+        who: "<@U1>",
         description: "Fix login",
       }),
     });

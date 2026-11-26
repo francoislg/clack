@@ -1,5 +1,6 @@
 import type { App, BlockAction, ButtonAction } from "@slack/bolt";
 import { z } from "zod";
+import { requesterLabel } from "../changeOutcomeListeners.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
@@ -130,7 +131,10 @@ async function handleStepAction(
   const label = next ? t("codeChannels.step_next") : t("codeChannels.step_skip");
   const note = await client.chat.postMessage({
     channel: channelId,
-    text: t("codeChannels.forwarded_request", { user: userId, request: `${label}: ${step}` }),
+    text: t("codeChannels.forwarded_request", {
+      who: requesterLabel(userId),
+      request: `${label}: ${step}`,
+    }),
   });
   const request = next ? `Do this plan step next: ${step}` : `Skip this plan step: ${step}`;
   const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId, note.ts);

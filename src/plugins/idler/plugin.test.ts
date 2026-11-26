@@ -276,6 +276,7 @@ describe("idler plugin reconcile", () => {
       .sort();
     assert.deepEqual(ledgerTools, [
       "clear_activity",
+      "find_code_channel",
       "list_top_ideas",
       "read_activity",
       "record_activity",

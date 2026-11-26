@@ -245,6 +245,22 @@ export async function getOctokit(scope?: { repoUrl: string }): Promise<Octokit> 
   return octokitInstance;
 }
 
+/** The open PRs whose head is `branch` in `owner/repo`. */
+export async function listOpenPrsForBranch(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  branch: string,
+) {
+  const { data } = await octokit.pulls.list({
+    owner,
+    repo,
+    head: `${owner}:${branch}`,
+    state: "open",
+  });
+  return data;
+}
+
 /**
  * Parse a repository URL into owner/repo.
  * Accepts: "owner/repo", "https://github.com/owner/repo.git", "https://github.com/owner/repo"

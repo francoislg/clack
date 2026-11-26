@@ -3,6 +3,9 @@ import {
   registerChangeOutcomeListener,
   notifyChangeOutcome,
   clearChangeOutcomeListeners,
+  changeResultOutcome,
+  isPluginRequester,
+  requesterLabel,
   type PluginChangeOutcome,
 } from "./changeOutcomeListeners.js";
 import { logger } from "./logger.js";
@@ -82,5 +85,48 @@ describe("changeOutcomeListeners", () => {
     await notifyChangeOutcome("plugin:idler", outcome);
 
     expect(idler).not.toHaveBeenCalled();
+  });
+});
+
+describe("isPluginRequester", () => {
+  it("is true for a plugin id", () => {
+    expect(isPluginRequester("plugin:idler")).toBe(true);
+  });
+
+  it("is false for a Slack user id", () => {
+    expect(isPluginRequester("U123")).toBe(false);
+  });
+});
+
+describe("requesterLabel", () => {
+  it("returns the plugin's name for a plugin id", () => {
+    expect(requesterLabel("plugin:idler")).toBe("idler");
+  });
+
+  it("returns a user mention for a Slack user id", () => {
+    expect(requesterLabel("U123")).toBe("<@U123>");
+  });
+});
+
+describe("changeResultOutcome", () => {
+  it("reports a success with its PR", () => {
+    expect(changeResultOutcome({ success: true, prUrl: "https://x/pull/1" })).toEqual({
+      status: "succeeded",
+      prUrl: "https://x/pull/1",
+    });
+  });
+
+  it("reports a refusal with its error", () => {
+    expect(changeResultOutcome({ success: false, refused: true, error: "no access" })).toEqual({
+      status: "refused",
+      error: "no access",
+    });
+  });
+
+  it("reports a failure with its error", () => {
+    expect(changeResultOutcome({ success: false, error: "tests broke" })).toEqual({
+      status: "failed",
+      error: "tests broke",
+    });
   });
 });

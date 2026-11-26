@@ -69,6 +69,7 @@ const IDENTICAL_OK = new Set<StringKey>([
   "home.workers.header", // "Workers" — technical pool term
   "home.workers.session_suffix", // " · session `{id}`"
   "home.scheduled.pause", // "Pause"
+  "homeTab.code_channels_pr", // "PR" — pull request abbreviation kept in FR
   // Markup / placeholder-only values with no translatable words.
   "home.status.access_plus", // "{role}+"
   "home.status.skill_plugin_entry", // "• *{name}*{suffix}"

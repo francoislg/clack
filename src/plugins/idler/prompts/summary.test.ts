@@ -55,6 +55,10 @@ describe("buildSummaryPrompt", () => {
     );
   });
 
+  it("leaves busy outcomes out of the digest", () => {
+    expect(prompt).toContain("Skip `change_busy` entries");
+  });
+
   it("instructs rendering digest items as Slack hyperlinks", () => {
     expect(prompt).toContain("<url|label>");
   });
