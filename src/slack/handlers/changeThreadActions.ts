@@ -157,7 +157,7 @@ async function runFollowUp(
       command,
       additionalInstructions,
       userFeedback,
-      userId,
+      { requesterId: userId },
     );
     return;
   }

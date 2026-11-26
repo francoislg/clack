@@ -6,8 +6,10 @@ import { forwardContextAction } from "./contextActions.js";
 import type { CodeChannelEntry } from "./registry.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
 import { isRecording } from "./recordingState.js";
+import { settleForwardNote } from "./forwardNotice.js";
 
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
+vi.mock("./forwardNotice.js", () => ({ settleForwardNote: vi.fn() }));
 
 const USER = "U_DEV";
 const REBASE_REQUEST =
@@ -30,9 +32,10 @@ describe("forwardContextAction", () => {
     client = createSlackClientMock();
     forward = vi.fn<typeof forwardToCodeChannelWorker>().mockResolvedValue("joined_live_run");
     vi.mocked(isRecording).mockReturnValue(false);
+    client.chat.postMessage.mockResolvedValue({ ok: true, ts: "9.9" });
   });
 
-  it("posts the rebase note and forwards the rebase request", async () => {
+  it("posts the rebase note and forwards the rebase request with it as the start message", async () => {
     const handled = await forwardContextAction(client, ENTRY, "rebase", USER, forward);
 
     expect(handled).toBe(true);
@@ -43,10 +46,10 @@ describe("forwardContextAction", () => {
         request: t("codeChannels.bar_rebase"),
       }),
     });
-    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER);
+    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER, "9.9");
   });
 
-  it("posts the reviews note and forwards the PR feedback request", async () => {
+  it("posts the reviews note and forwards the PR feedback request with it as the start message", async () => {
     const handled = await forwardContextAction(client, ENTRY, "reviews", USER, forward);
 
     expect(handled).toBe(true);
@@ -57,7 +60,7 @@ describe("forwardContextAction", () => {
         request: t("codeChannels.bar_reviews"),
       }),
     });
-    expect(forward).toHaveBeenCalledWith(client, ENTRY, PR_FEEDBACK_REQUEST, USER);
+    expect(forward).toHaveBeenCalledWith(client, ENTRY, PR_FEEDBACK_REQUEST, USER, "9.9");
   });
 
   it("tells the clicker a recording is running and forwards nothing", async () => {
@@ -76,18 +79,12 @@ describe("forwardContextAction", () => {
     expect(forward).not.toHaveBeenCalled();
   });
 
-  it("tells the clicker a recording is running when the forward reports one", async () => {
-    forward.mockResolvedValue("recording");
+  it("settles its note with the forward's outcome", async () => {
+    forward.mockResolvedValue("busy");
 
-    const handled = await forwardContextAction(client, ENTRY, "rebase", USER, forward);
+    await forwardContextAction(client, ENTRY, "rebase", USER, forward);
 
-    expect(handled).toBe(true);
-    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER);
-    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
-      channel: "C_CODE",
-      user: USER,
-      text: t("codeChannels.recording_running"),
-    });
+    expect(settleForwardNote).toHaveBeenCalledWith(client, "C_CODE", USER, "9.9", "busy");
   });
 
   it("returns false and does nothing for an unknown key", async () => {

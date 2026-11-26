@@ -814,6 +814,9 @@ export const fr: Partial<Record<StringKey, string>> = {
     "L'exécution ne s'est pas terminée, donc l'enregistrement demandé par <@{user}> a été annulé. Utilisez Enregistrer de nouveau quand le travail sera terminé.",
   "codeChannels.recording_running":
     "Un enregistrement est en cours. Réessayez quand il sera terminé.",
+  "codeChannels.worker_busy":
+    "Le worker est occupé par une autre opération. Réessayez quand elle sera terminée.",
+  "codeChannels.no_active_change": "Ce canal n'a aucun changement actif auquel envoyer cela.",
   "codeChannels.record_disabled":
     "L'enregistrement n'est pas disponible : le testeur est désactivé.",
   "codeChannels.record_no_pr":

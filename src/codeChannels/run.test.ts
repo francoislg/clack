@@ -606,7 +606,9 @@ describe("runCodeChannelFollowUp", () => {
     client.chat.postMessage.mockResolvedValueOnce({ ok: true, ts: "5.5" });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "merge", undefined, undefined, "U3");
+    await runCodeChannelFollowUp(client, session, "merge", undefined, undefined, {
+      requesterId: "U3",
+    });
 
     expect(postedArgs()[0]).toEqual({
       channel: "C_CODE",
@@ -630,20 +632,41 @@ describe("runCodeChannelFollowUp", () => {
     expect(postedArgs()[0]).toEqual({ channel: "C_CODE", text: "<@U2> asked for: do it" });
   });
 
-  it("posts recording_running and runs nothing while a recording is running", async () => {
+  it("uses a given start message instead of posting one", async () => {
     const session = stub<SessionContext>({
+      userId: "U1",
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, { ts: "7.7" });
+
+    expect(postedArgs()).not.toContainEqual(expect.objectContaining({ text: "do it" }));
+    expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
+      threadTs: "7.7",
+    });
+  });
+
+  it("tells the requester a recording is running and runs nothing", async () => {
+    const session = stub<SessionContext>({
+      userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
     vi.mocked(isRecording).mockReturnValue(true);
 
-    const result = await runCodeChannelFollowUp(client, session, "update", "do it");
+    const result = await runCodeChannelFollowUp(client, session, "update", "do it", undefined, {
+      requesterId: "U3",
+    });
 
     expect(result).toEqual({ success: false, error: "A recording is running" });
     expect(isRecording).toHaveBeenCalledWith("C_CODE");
     expect(handleFollowUp).not.toHaveBeenCalled();
-    expect(postedArgs()).toEqual([
-      { channel: "C_CODE", text: t("codeChannels.recording_running") },
-    ]);
+    expect(postedArgs()).toEqual([]);
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      user: "U3",
+      text: t("codeChannels.recording_running"),
+    });
   });
 
   it("appends the plan canvas's unresolved comments to the instructions", async () => {
@@ -828,17 +851,22 @@ describe("forwardToCodeChannelWorker", () => {
       undefined,
     );
   });
-});
 
-describe("forwardToCodeChannelWorker while recording", () => {
-  it("reports recording without touching the change", async () => {
-    vi.mocked(isRecording).mockReturnValue(true);
+  it("hands a given start message to the update run it starts", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    const session = stub<SessionContext>({
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(getSession).mockResolvedValue(session);
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+    await forwardToCodeChannelWorker(client, entry, "add a test", "U2", "7.7");
+    await vi.mocked(trackShutdownWork).mock.calls[0][1];
 
-    expect(outcome).toBe("recording");
-    expect(isRecording).toHaveBeenCalledWith("C_CODE");
-    expect(getActiveChange).not.toHaveBeenCalled();
+    expect(postedArgs()).not.toContainEqual(expect.objectContaining({ text: forwarded() }));
+    expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
+      threadTs: "7.7",
+    });
   });
 });
 

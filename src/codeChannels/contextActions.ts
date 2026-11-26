@@ -2,6 +2,7 @@ import type { App } from "@slack/bolt";
 import { t } from "../i18n/t.js";
 import type { CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts } from "./ports.js";
+import { settleForwardNote } from "./forwardNotice.js";
 import { isRecording } from "./recordingState.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
 import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
@@ -22,9 +23,10 @@ const ACTION_REQUESTS: Record<string, { label: () => string; request: string }> 
 };
 
 /**
- * Posts a top-level note naming who asked and forwards a context-bar action's English request to
- * the channel's worker; while a recording runs, tells the clicker so instead. Returns false,
- * forwarding nothing, when `key` is not a known action.
+ * Posts a top-level note naming who asked, then forwards a context-bar action's English request
+ * to the channel's worker; a run the forward starts uses that note as its start message. While a
+ * recording runs, tells the clicker so instead. Returns false, forwarding nothing, when `key` is
+ * not a known action. A refused forward removes the note and tells the clicker why.
  */
 export async function forwardContextAction(
   client: App["client"],
@@ -47,11 +49,11 @@ export async function forwardContextAction(
     await postRecordingNotice();
     return true;
   }
-  await client.chat.postMessage({
+  const note = await client.chat.postMessage({
     channel: entry.channelId,
     text: t("codeChannels.forwarded_request", { user: userId, request: known.label() }),
   });
-  const outcome = await forward(client, entry, known.request, userId);
-  if (outcome === "recording") await postRecordingNotice();
+  const outcome = await forward(client, entry, known.request, userId, note.ts);
+  await settleForwardNote(client, entry.channelId, userId, note.ts, outcome);
   return true;
 }

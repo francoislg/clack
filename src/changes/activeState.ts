@@ -310,6 +310,7 @@ export function clearActiveChange(sessionId: string, cleanupFolder: boolean = fa
   const change = activeChanges.get(sessionId);
   activeChanges.delete(sessionId);
   sessionRefs.delete(sessionId);
+  testerRunActivityWrittenAt.delete(sessionId);
   if (cleanupFolder && change && change.kind !== "test") {
     deps.removeSessionFolder(change.branch);
   }
@@ -381,6 +382,26 @@ export function recordTesterRunClip(sessionId: string, clip: TesterRunClip): voi
   if (!change?.testerRun || !ref) return;
   change.testerRun.clips.push(clip);
   change.lastActivityAt = new Date();
+  persistTesterRun(sessionId, change, ref);
+}
+
+/** Least time between two activity writes of a tester run's record. */
+export const TESTER_RUN_ACTIVITY_WRITE_MS = 60_000;
+const testerRunActivityWrittenAt = new Map<string, number>();
+
+/**
+ * Note activity on the session's tester run, writing its record at most once per
+ * `TESTER_RUN_ACTIVITY_WRITE_MS`. No-op when the session has no tester run.
+ */
+export function noteTesterRunActivity(sessionId: string): void {
+  const change = activeChanges.get(sessionId);
+  const ref = sessionRefs.get(sessionId);
+  if (!change?.testerRun || !ref) return;
+  const now = new Date();
+  change.lastActivityAt = now;
+  const writtenAt = testerRunActivityWrittenAt.get(sessionId);
+  if (writtenAt !== undefined && now.getTime() - writtenAt < TESTER_RUN_ACTIVITY_WRITE_MS) return;
+  testerRunActivityWrittenAt.set(sessionId, now.getTime());
   persistTesterRun(sessionId, change, ref);
 }
 

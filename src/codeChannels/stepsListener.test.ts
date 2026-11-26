@@ -9,6 +9,7 @@ import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackC
 import type { CodeChannelEntry } from "./registry.js";
 import { parsePlanSteps } from "./planSteps.js";
 import { isRecording } from "./recordingState.js";
+import { settleForwardNote } from "./forwardNotice.js";
 import { registerCodeChannelStepsListener, type CodeChannelStepsDeps } from "./stepsListener.js";
 
 vi.mock("./planSteps.js", async (importOriginal) => {
@@ -16,6 +17,7 @@ vi.mock("./planSteps.js", async (importOriginal) => {
   return { ...actual, parsePlanSteps: vi.fn() };
 });
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
+vi.mock("./forwardNotice.js", () => ({ settleForwardNote: vi.fn() }));
 vi.mock("../logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -48,7 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   app = createSlackAppMock();
   client = createSlackClientMock();
-  client.chat.postMessage.mockResolvedValue({ ok: true });
+  client.chat.postMessage.mockResolvedValue({ ok: true, ts: "9.9" });
   client.chat.postEphemeral.mockResolvedValue({ ok: true });
   deps = {
     findCodeChannelByChannel: vi
@@ -103,6 +105,7 @@ describe("registerCodeChannelStepsListener", () => {
       ENTRY,
       "Do this plan step next: Fix",
       "U_DEV",
+      "9.9",
     );
   });
 
@@ -121,6 +124,7 @@ describe("registerCodeChannelStepsListener", () => {
       ENTRY,
       "Skip this plan step: Read",
       "U_DEV",
+      "9.9",
     );
   });
 
@@ -136,6 +140,7 @@ describe("registerCodeChannelStepsListener", () => {
       entry,
       "Do this plan step next: step 5",
       "U_DEV",
+      "9.9",
     );
   });
 
@@ -169,6 +174,7 @@ describe("registerCodeChannelStepsListener", () => {
       entry,
       "Do this plan step next: Fix it",
       "U_DEV",
+      "9.9",
     );
   });
 
@@ -187,22 +193,12 @@ describe("registerCodeChannelStepsListener", () => {
     expect(deps.forwardToCodeChannelWorker).not.toHaveBeenCalled();
   });
 
-  it("tells the clicker a recording is running when the forward reports one", async () => {
-    deps.forwardToCodeChannelWorker.mockResolvedValue("recording");
+  it("settles its note with the forward's outcome", async () => {
+    deps.forwardToCodeChannelWorker.mockResolvedValue("no_change");
 
     await click("code_channel_step_next", value(1));
 
-    expect(deps.forwardToCodeChannelWorker).toHaveBeenCalledWith(
-      client,
-      ENTRY,
-      "Do this plan step next: Fix",
-      "U_DEV",
-    );
-    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
-      channel: "C_CODE",
-      user: "U_DEV",
-      text: t("codeChannels.recording_running"),
-    });
+    expect(settleForwardNote).toHaveBeenCalledWith(client, "C_CODE", "U_DEV", "9.9", "no_change");
   });
 
   it("refuses a member ephemerally", async () => {

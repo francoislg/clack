@@ -7,6 +7,7 @@ import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "./ports.js";
+import { settleForwardNote } from "./forwardNotice.js";
 import { isRecording } from "./recordingState.js";
 import type { forwardToCodeChannelWorker } from "./run.js";
 import { getPlanCanvas } from "./slackApi.js";
@@ -127,13 +128,13 @@ async function handleStepAction(
   const step = await stepText(client, entry, body, index, deps);
   const next = action.action_id === STEP_NEXT_ACTION_ID;
   const label = next ? t("codeChannels.step_next") : t("codeChannels.step_skip");
-  await client.chat.postMessage({
+  const note = await client.chat.postMessage({
     channel: channelId,
     text: t("codeChannels.forwarded_request", { user: userId, request: `${label}: ${step}` }),
   });
   const request = next ? `Do this plan step next: ${step}` : `Skip this plan step: ${step}`;
-  const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId);
-  if (outcome === "recording") await postRecordingNotice();
+  const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId, note.ts);
+  await settleForwardNote(client, channelId, userId, note.ts, outcome);
 }
 
 /** Runs a plan-steps view's "Do next" and "Skip" buttons through the channel's worker. */

@@ -1,4 +1,5 @@
 import { describe, it, beforeEach, expect, vi } from "vitest";
+import { stub } from "../testStubs.js";
 import assert from "node:assert/strict";
 import type {
   SDKAssistantMessage,
@@ -66,9 +67,16 @@ vi.mock("./persistence.js", async (importOriginal) => {
 const executionLogRunIdMock = vi.hoisted(() =>
   vi.fn<(typeof import("./activeState.js"))["executionLogRunId"]>(() => undefined),
 );
+const noteTesterRunActivityMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./activeState.js"))["noteTesterRunActivity"]>(),
+);
 vi.mock("./activeState.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./activeState.js")>();
-  return { ...original, executionLogRunId: executionLogRunIdMock };
+  return {
+    ...original,
+    executionLogRunId: executionLogRunIdMock,
+    noteTesterRunActivity: noteTesterRunActivityMock,
+  };
 });
 
 vi.mock("../skillPlugins.js", async (importOriginal) => {
@@ -320,6 +328,30 @@ describe("executeChange — tester runs (kind: 'test')", () => {
       "feature/login",
       "Deliverable gate: passed",
       "run-1",
+    );
+  });
+
+  it("notes tester-run activity on each message and leaves thinking-token events out of the log", async () => {
+    const thinkingTokens = stub<SDKMessage>({ type: "system", subtype: "thinking_tokens" });
+    clackSessionMock.mockImplementation(() =>
+      makeRunFromMessages([
+        thinkingTokens,
+        assistantToolUse("mcp__clack__report_status"),
+        successResult("done"),
+      ]),
+    );
+
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    expect(noteTesterRunActivityMock).toHaveBeenCalledTimes(3);
+    expect(noteTesterRunActivityMock).toHaveBeenCalledWith("s1");
+    expect(appendExecutionLogMock.mock.calls.map((call) => call[1])).not.toContain(
+      "Event: system:thinking_tokens",
     );
   });
 

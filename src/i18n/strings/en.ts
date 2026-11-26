@@ -781,6 +781,9 @@ export const en = {
   "codeChannels.record_dropped":
     "The run didn't finish, so the recording <@{user}> asked for was dropped. Use Record again when the work is done.",
   "codeChannels.recording_running": "A recording is running. Try again when it finishes.",
+  "codeChannels.worker_busy":
+    "The worker is busy with another operation. Try again when it finishes.",
+  "codeChannels.no_active_change": "This channel has no active change to send that to.",
   "codeChannels.record_disabled": "Recording isn't available: the tester is turned off.",
   "codeChannels.record_no_pr": "Recording needs a PR. Try again once the worker has opened one.",
   "codeChannels.progress_worker_running": "The worker is running.",

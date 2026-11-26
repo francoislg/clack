@@ -354,6 +354,7 @@ describe("code channel flow", () => {
       { ...entry, prUrl: PR_URL },
       REBASE_REQUEST,
       DEV,
+      expect.any(String),
     );
   });
 

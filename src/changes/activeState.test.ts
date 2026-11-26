@@ -21,6 +21,8 @@ import {
   executionLogRunId,
   recordTesterRunClip,
   finishTesterRun,
+  noteTesterRunActivity,
+  TESTER_RUN_ACTIVITY_WRITE_MS,
   type ActiveStateDeps,
   type ActiveChangeState,
   type SessionRef,
@@ -806,6 +808,41 @@ describe("persistence of a test-kind change", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("writes a tester run's activity at most once per write interval", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:05:00Z"));
+      const depsSpy = makeDeps();
+      setActiveStateDeps(depsSpy);
+      setActiveChange("session-activity", makeChange({ kind: "test" }), makeRef());
+      vi.mocked(depsSpy.writeTesterRunRecord).mockClear();
+
+      noteTesterRunActivity("session-activity");
+      vi.advanceTimersByTime(TESTER_RUN_ACTIVITY_WRITE_MS - 1);
+      noteTesterRunActivity("session-activity");
+      expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(1);
+      expect(lastRecord(depsSpy)[1].lastActivityAt).toBe("2026-01-01T00:05:00.000Z");
+
+      vi.advanceTimersByTime(1);
+      noteTesterRunActivity("session-activity");
+      expect(depsSpy.writeTesterRunRecord).toHaveBeenCalledTimes(2);
+      expect(lastRecord(depsSpy)[1].lastActivityAt).toBe("2026-01-01T00:06:00.000Z");
+      clearActiveChange("session-activity");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores activity for a session without a tester run", () => {
+    const depsSpy = makeDeps();
+    setActiveStateDeps(depsSpy);
+    setActiveChange("session-1", makeChange(), makeRef());
+
+    noteTesterRunActivity("session-1");
+
+    expect(depsSpy.writeTesterRunRecord).not.toHaveBeenCalled();
   });
 
   it("ignores clips and results for a session without a tester run", () => {

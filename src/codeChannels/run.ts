@@ -409,15 +409,17 @@ export async function runCodeChannelFollowUp(
   command: FollowUpCommand,
   instructions?: string,
   userFeedback?: string,
-  requesterId?: string,
+  start: { requesterId?: string; ts?: string } = {},
 ): Promise<ChangeResult | null> {
   if (!session.codeChannel) return null;
   const entry = await findCodeChannelByChannel(session.codeChannel.channelId);
   if (!entry) return null;
+  const requester = start.requesterId ?? session.userId;
   if (isRecording(entry.channelId)) {
     try {
-      await client.chat.postMessage({
+      await client.chat.postEphemeral({
         channel: entry.channelId,
+        user: requester,
         text: t("codeChannels.recording_running"),
       });
     } catch (err) {
@@ -433,13 +435,12 @@ export async function runCodeChannelFollowUp(
       ? `${instructions}${comments}`
       : comments.trimStart()
     : instructions;
-  const requester = requesterId ?? session.userId;
   // A forwarded update's instructions already name who asked.
   const startText =
     command === "update" && instructions
       ? instructions
       : t("codeChannels.run_started_command", { user: requester, command });
-  const startTs = await postStartMessage(client, entry.channelId, startText);
+  const startTs = start.ts ?? (await postStartMessage(client, entry.channelId, startText));
   const result = await runInChannel(
     client,
     entry,
@@ -493,11 +494,17 @@ export function isWorkerBusy(entry: CodeChannelEntry): boolean {
   return active.handle !== undefined || BUSY_STATUSES.has(active.status);
 }
 
+/**
+ * Hands a request to the channel's worker: joins its live run, or starts an update run. A
+ * started run uses `startTs`, a message the caller already posted, as its start message, and
+ * posts one naming the request when absent.
+ */
 export async function forwardToCodeChannelWorker(
   client: WebClient,
   entry: CodeChannelEntry,
   request: string,
   requesterId: string,
+  startTs?: string,
 ): Promise<ForwardOutcome> {
   if (isRecording(entry.channelId)) return "recording";
   const active = getActiveChange(entry.frontSessionId);
@@ -512,7 +519,10 @@ export async function forwardToCodeChannelWorker(
   if (!session) return "no_change";
   trackShutdownWork(
     `code-channel:${entry.branch}`,
-    runCodeChannelFollowUp(client, session, "update", text, undefined, requesterId),
+    runCodeChannelFollowUp(client, session, "update", text, undefined, {
+      requesterId,
+      ts: startTs,
+    }),
   ).catch((err: unknown) => {
     logger.warn(`Code channel ${entry.channelId} forwarded update failed: ${errorMessage(err)}`);
   });

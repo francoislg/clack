@@ -45,7 +45,7 @@ import {
 } from "../agentSandbox/credentialGuard.js";
 import { join } from "node:path";
 import { getSecureDirSync } from "../secureDir.js";
-import { executionLogRunId, getActiveChange } from "./activeState.js";
+import { executionLogRunId, getActiveChange, noteTesterRunActivity } from "./activeState.js";
 import {
   detectPlatformError,
   platformLimitMessage,
@@ -116,6 +116,8 @@ export async function runClaude(options: {
   branchName?: string;
   /** Tester run id: the run's log lines go to that run's own log instead of the change's. */
   logRunId?: string;
+  /** Fires on every SDK message the run receives. */
+  onActivity?: () => void;
   onProgress?: (message: string) => void;
   onEvent?: (event: StreamEvent) => void | Promise<void>;
   resumeSessionId?: string;
@@ -267,6 +269,7 @@ export async function runClaude(options: {
     for await (const message of run.messages) {
       lastOutputTime = Date.now();
       outputReceived = true;
+      options.onActivity?.();
 
       const parsed = await parser.process(message);
 
@@ -304,7 +307,12 @@ export async function runClaude(options: {
       } else if (
         message.type !== "tool_progress" &&
         message.type !== "assistant" &&
-        message.type !== "user"
+        message.type !== "user" &&
+        !(
+          message.type === "system" &&
+          "subtype" in message &&
+          message.subtype === "thinking_tokens"
+        )
       ) {
         const subtype = "subtype" in message ? message.subtype : undefined;
         log?.(`Event: ${message.type}${subtype ? ":" + subtype : ""}`);
@@ -755,6 +763,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
       disallowedTools,
       branchName: plan.branchName,
       logRunId: executionLogRunId(sessionId),
+      onActivity: () => noteTesterRunActivity(sessionId),
       mcpServers,
       toolRedactions: testerTools.toolRedactions,
       dataAccess: testerDataAccess({
