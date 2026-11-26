@@ -748,6 +748,14 @@ export const en = {
   "codeChannels.archived_closed":
     "The PR was closed without merging. This channel is now archived.",
   "codeChannels.archived_discarded": "The change was discarded. This channel is now archived.",
+  "codeChannels.archived_done": "This work was marked done. This channel is now archived.",
+  "codeChannels.origin_done": "`{branch}` was marked done. The work happened in <#{channel}>.",
+  "codeChannels.done_started": "<@{user}> marked this work done",
+  "codeChannels.confirm_done_prompt":
+    "Mark `{branch}` done and archive this channel? Its PR, if it has one, stays as it is on GitHub.",
+  "codeChannels.confirm_done_button": "Mark done",
+  "codeChannels.cmd_done_desc":
+    "Mark the work done and archive this channel, leaving the PR as it is (asks for confirmation)",
   "codeChannels.origin_merged": "✅ `{branch}` was merged. The work happened in <#{channel}>.",
   "codeChannels.origin_closed":
     "`{branch}` was closed without merging. The work happened in <#{channel}>.",

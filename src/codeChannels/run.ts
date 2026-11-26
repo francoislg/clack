@@ -439,7 +439,9 @@ export async function runCodeChannelFollowUp(
   const startText =
     command === "update" && instructions
       ? instructions
-      : t("codeChannels.run_started_command", { user: requester, command });
+      : command === "done"
+        ? t("codeChannels.done_started", { user: requester })
+        : t("codeChannels.run_started_command", { user: requester, command });
   const startTs = start.ts ?? (await postStartMessage(client, entry.channelId, startText));
   const result = await runInChannel(
     client,
@@ -476,6 +478,7 @@ const ARCHIVE_OUTCOMES: Partial<Record<FollowUpCommand, CodeChannelOutcome>> = {
   merge: "merged",
   close: "closed",
   discard: "discarded",
+  done: "done",
 };
 
 export type ForwardOutcome =

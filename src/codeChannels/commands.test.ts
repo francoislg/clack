@@ -17,7 +17,7 @@ import {
   registerCodeChannelCommands,
   reregisterOpenCodeChannelCommands,
 } from "./commands.js";
-import { stageAndPostPrConfirm } from "./confirm.js";
+import { postDoneConfirm, stageAndPostPrConfirm } from "./confirm.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
@@ -29,7 +29,7 @@ import { recentCodeChannelMilestones, recentCodeChannelSteps } from "./stepBuffe
 vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
 vi.mock("./contextActions.js", () => ({ forwardContextAction: vi.fn() }));
-vi.mock("./confirm.js", () => ({ stageAndPostPrConfirm: vi.fn() }));
+vi.mock("./confirm.js", () => ({ stageAndPostPrConfirm: vi.fn(), postDoneConfirm: vi.fn() }));
 vi.mock("./ports.js", () => ({ codeChannelPorts: vi.fn() }));
 vi.mock("./progressText.js", () => ({ progressText: vi.fn() }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn(), recordingSessionId: vi.fn() }));
@@ -60,7 +60,7 @@ describe("registerCodeChannelCommands", () => {
     client = createSlackClientMock();
   });
 
-  it("registers the six commands with their descriptions", async () => {
+  it("registers the seven commands with their descriptions", async () => {
     vi.mocked(setCodeChannelCommands).mockResolvedValue({ ok: true });
     await registerCodeChannelCommands(client, "C_CODE");
     expect(setCodeChannelCommands).toHaveBeenCalledWith(client, "C_CODE", [
@@ -70,6 +70,7 @@ describe("registerCodeChannelCommands", () => {
       { name: "record", description: t("codeChannels.cmd_record_desc") },
       { name: "merge", description: t("codeChannels.cmd_merge_desc") },
       { name: "close-pr", description: t("codeChannels.cmd_close_desc") },
+      { name: "done", description: t("codeChannels.cmd_done_desc") },
     ]);
     expect(CODE_CHANNEL_COMMANDS.map((c) => c.name)).toEqual([
       "progress",
@@ -78,6 +79,7 @@ describe("registerCodeChannelCommands", () => {
       "record",
       "merge",
       "close-pr",
+      "done",
     ]);
   });
 
@@ -168,6 +170,7 @@ describe("registerCodeChannelCommandListener", () => {
     vi.mocked(getRole).mockResolvedValue("dev");
     vi.mocked(forwardContextAction).mockResolvedValue(true);
     vi.mocked(stageAndPostPrConfirm).mockResolvedValue();
+    vi.mocked(postDoneConfirm).mockResolvedValue();
     vi.mocked(progressText).mockReturnValue("PROGRESS");
     vi.mocked(recentCodeChannelMilestones).mockReturnValue(["Tests pass"]);
     vi.mocked(isRecording).mockReturnValue(false);
@@ -176,10 +179,10 @@ describe("registerCodeChannelCommandListener", () => {
     registerCodeChannelCommandListener(app);
   });
 
-  it("matches the six commands by name", () => {
+  it("matches the seven commands by name", () => {
     const [pattern] = app.command.mock.calls[0] ?? [];
     if (!(pattern instanceof RegExp)) throw new Error("no pattern");
-    for (const name of ["progress", "rebase", "reviews", "record", "merge", "close-pr"]) {
+    for (const name of ["progress", "rebase", "reviews", "record", "merge", "close-pr", "done"]) {
       expect(pattern.test(`/${name}`)).toBe(true);
     }
     expect(pattern.test("/remind")).toBe(false);
@@ -269,7 +272,7 @@ describe("registerCodeChannelCommandListener", () => {
     expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
   });
 
-  it.each(["rebase", "reviews", "merge", "close-pr"])(
+  it.each(["rebase", "reviews", "merge", "close-pr", "done"])(
     "refuses /%s while a recording runs",
     async (name) => {
       vi.mocked(isRecording).mockReturnValue(true);
@@ -281,8 +284,15 @@ describe("registerCodeChannelCommandListener", () => {
       });
       expect(forwardContextAction).not.toHaveBeenCalled();
       expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
+      expect(postDoneConfirm).not.toHaveBeenCalled();
     },
   );
+
+  it("posts the done confirm button on /done", async () => {
+    await invoke("/done");
+    expect(postDoneConfirm).toHaveBeenCalledWith(client, ENTRY);
+    expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
+  });
 
   it("requests a recording with the command's trimmed text", async () => {
     requestRecording.mockResolvedValue("started");
@@ -321,7 +331,7 @@ describe("registerCodeChannelCommandListener", () => {
     expect(forwardContextAction).not.toHaveBeenCalled();
   });
 
-  it.each(["/rebase", "/reviews", "/record", "/merge", "/close-pr"])(
+  it.each(["/rebase", "/reviews", "/record", "/merge", "/close-pr", "/done"])(
     "refuses %s to a member",
     async (command) => {
       vi.mocked(getRole).mockResolvedValue("member");

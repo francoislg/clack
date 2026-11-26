@@ -8,18 +8,20 @@ import { clearCodeChannelSteps } from "./stepBuffers.js";
 import { archiveCodeChannelConversation, setContextBar } from "./slackApi.js";
 import { archivedContextBar } from "./views.js";
 
-export type CodeChannelOutcome = "merged" | "closed" | "discarded";
+export type CodeChannelOutcome = "merged" | "closed" | "discarded" | "done";
 
 const SUMMARY_KEYS = {
   merged: "codeChannels.archived_merged",
   closed: "codeChannels.archived_closed",
   discarded: "codeChannels.archived_discarded",
+  done: "codeChannels.archived_done",
 } as const;
 
 const ORIGIN_KEYS = {
   merged: "codeChannels.origin_merged",
   closed: "codeChannels.origin_closed",
   discarded: "codeChannels.origin_discarded",
+  done: "codeChannels.origin_done",
 } as const;
 
 async function step<T>(

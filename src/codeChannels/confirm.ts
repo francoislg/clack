@@ -77,3 +77,32 @@ export async function stageAndPostPrConfirm(
     branch: entry.branch,
   });
 }
+
+/** Action id of the `/done` confirm button, handled with the change-thread recovery actions. */
+export const DONE_CONFIRM_ACTION_ID = "clack_done_change";
+
+/**
+ * Posts a code channel's `/done` confirm button. The button carries the front session id; its
+ * click marks the change done and archives the channel.
+ */
+export async function postDoneConfirm(client: WebClient, entry: CodeChannelEntry): Promise<void> {
+  const text = t("codeChannels.confirm_done_prompt", { branch: entry.branch });
+  await client.chat.postMessage({
+    channel: entry.channelId,
+    text,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text } },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            action_id: `${DONE_CONFIRM_ACTION_ID}_0`,
+            text: { type: "plain_text", text: t("codeChannels.confirm_done_button") },
+            value: JSON.stringify({ s: entry.frontSessionId }),
+          },
+        ],
+      },
+    ],
+  });
+}

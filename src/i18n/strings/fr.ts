@@ -777,6 +777,15 @@ export const fr: Partial<Record<StringKey, string>> = {
     "La PR a été fermée sans fusion. Ce canal est maintenant archivé.",
   "codeChannels.archived_discarded":
     "Le changement a été abandonné. Ce canal est maintenant archivé.",
+  "codeChannels.archived_done": "Ce travail a été marqué terminé. Ce canal est maintenant archivé.",
+  "codeChannels.origin_done":
+    "`{branch}` a été marqué terminé. Le travail a eu lieu dans <#{channel}>.",
+  "codeChannels.done_started": "<@{user}> a marqué ce travail terminé",
+  "codeChannels.confirm_done_prompt":
+    "Marquer `{branch}` comme terminé et archiver ce canal? Sa PR, s'il y en a une, reste telle quelle sur GitHub.",
+  "codeChannels.confirm_done_button": "Marquer terminé",
+  "codeChannels.cmd_done_desc":
+    "Marquer le travail terminé et archiver ce canal, sans toucher à la PR (demande une confirmation)",
   "codeChannels.origin_merged":
     "✅ `{branch}` a été fusionnée. Le travail s'est fait dans <#{channel}>.",
   "codeChannels.origin_closed":

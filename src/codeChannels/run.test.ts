@@ -741,6 +741,7 @@ describe("runCodeChannelFollowUp", () => {
     ["merge", "merged"],
     ["close", "closed"],
     ["discard", "discarded"],
+    ["done", "done"],
   ] as const)("archives the channel after a successful %s", async (command, outcome) => {
     const session = stub<SessionContext>({
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
@@ -753,6 +754,24 @@ describe("runCodeChannelFollowUp", () => {
     await runCodeChannelFollowUp(client, session, command);
 
     expect(archiveCodeChannel).toHaveBeenCalledWith(client, fresh, outcome);
+  });
+
+  it("names who marked the work done in a done run's start message", async () => {
+    const session = stub<SessionContext>({
+      userId: "U1",
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+    vi.mocked(archiveCodeChannel).mockResolvedValue();
+
+    await runCodeChannelFollowUp(client, session, "done", undefined, undefined, {
+      requesterId: "U3",
+    });
+
+    expect(postedArgs()[0]).toEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.done_started", { user: "U3" }),
+    });
   });
 
   it("does not archive after a failed merge", async () => {

@@ -301,8 +301,8 @@ beforeEach(() => {
 // ============================================================================
 
 describe("registerChangeThreadActionHandlers — registration", () => {
-  it("registers seven action handlers", () => {
-    assert.equal(registeredHandlers.size, 7, "should register exactly seven action handlers");
+  it("registers eight action handlers", () => {
+    assert.equal(registeredHandlers.size, 8, "should register exactly eight action handlers");
   });
 
   it("registers handlers for review, merge, update, and close", () => {
@@ -318,6 +318,7 @@ describe("registerChangeThreadActionHandlers — registration", () => {
     assert.ok(patterns.some((p) => p.includes("clack_continue_change")));
     assert.ok(patterns.some((p) => p.includes("clack_restart_change")));
     assert.ok(patterns.some((p) => p.includes("clack_discard_change")));
+    assert.ok(patterns.some((p) => p.includes("clack_done_change")));
   });
 });
 

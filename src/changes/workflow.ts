@@ -1295,6 +1295,40 @@ async function runAcquiredChangeWorkflow(
   };
 }
 
+const DONE_SUMMARY = "Marked done. The PR, if any, was left as it is.";
+
+/**
+ * Ends a change without touching its PR: releases its workspace and marks it completed. A
+ * change that is already completed or cancelled only loses its workspace. Refused while the
+ * worker is busy.
+ */
+async function markChangeDone(
+  sessionId: string,
+  activeChange: ActiveChangeState,
+  deps: WorkflowDeps,
+): Promise<ChangeResult> {
+  const busyStatuses: ChangeStatus[] = ["executing", "reviewing", "merging"];
+  if (activeChange.handle || busyStatuses.includes(activeChange.status)) {
+    return {
+      success: false,
+      error: `This change is currently ${activeChange.status}. Please wait for it to finish before marking it done.`,
+    };
+  }
+  const worker = poolWorkerForChange(activeChange, deps.pool);
+  if (worker) {
+    try {
+      await deps.pool.release(worker, "discarded");
+    } catch (err) {
+      return { success: false, error: `Failed to release the workspace: ${errorMessage(err)}` };
+    }
+  }
+  activeChange.worktree = undefined;
+  if (activeChange.status !== "completed" && activeChange.status !== "cancelled") {
+    deps.updateActiveChangeStatus(sessionId, "completed", "Marked done by user");
+  }
+  return { success: true, summary: DONE_SUMMARY };
+}
+
 /**
  * Handle a follow-up command in a change thread.
  * Operates on the unified session's activeChange.
@@ -1313,8 +1347,11 @@ export async function handleFollowUp(
 
   const activeChange = session.activeChange;
   if (!activeChange) {
-    return { success: false, error: "No active change in this thread." };
+    return command === "done"
+      ? { success: true, summary: DONE_SUMMARY }
+      : { success: false, error: "No active change in this thread." };
   }
+  if (command === "done") return markChangeDone(session.sessionId, activeChange, deps);
 
   // A tester run is terminal by design: there is no PR to review/merge/update, and the
   // recovery commands would re-run the branch through the full-privilege implement

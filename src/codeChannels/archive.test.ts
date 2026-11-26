@@ -64,16 +64,18 @@ const SUMMARY_KEYS = {
   merged: "codeChannels.archived_merged",
   closed: "codeChannels.archived_closed",
   discarded: "codeChannels.archived_discarded",
+  done: "codeChannels.archived_done",
 } as const;
 
 const ORIGIN_KEYS = {
   merged: "codeChannels.origin_merged",
   closed: "codeChannels.origin_closed",
   discarded: "codeChannels.origin_discarded",
+  done: "codeChannels.origin_done",
 } as const;
 
 describe("archiveCodeChannel", () => {
-  it.each<CodeChannelOutcome>(["merged", "closed", "discarded"])(
+  it.each<CodeChannelOutcome>(["merged", "closed", "discarded", "done"])(
     "runs every step in order for %s",
     async (outcome) => {
       await archiveCodeChannel(client, entry, outcome);

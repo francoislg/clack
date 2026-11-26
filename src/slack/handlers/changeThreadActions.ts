@@ -32,6 +32,7 @@ import type { StreamerLike } from "./delivery/types.js";
 import type { UserRole } from "../../roles.js";
 import { trackShutdownWork } from "../../shutdown.js";
 import { runCodeChannelFollowUp } from "../../codeChannels/run.js";
+import { DONE_CONFIRM_ACTION_ID } from "../../codeChannels/confirm.js";
 
 export interface ChangeThreadActionsDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -389,4 +390,5 @@ export function registerChangeThreadActionHandlers(
   registerRecoveryActionHandler(app, "clack_continue_change", "continue", deps);
   registerRecoveryActionHandler(app, "clack_restart_change", "restart", deps);
   registerRecoveryActionHandler(app, "clack_discard_change", "discard", deps);
+  registerRecoveryActionHandler(app, DONE_CONFIRM_ACTION_ID, "done", deps);
 }

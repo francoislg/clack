@@ -1883,6 +1883,84 @@ describe("handleFollowUp", () => {
         assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 0);
       });
     });
+
+    describe("done", () => {
+      it.each(["pr_created", "failed"] as const)(
+        "releases the worker and completes a %s change",
+        async (status) => {
+          const release = vi.fn<WorkerPool["release"]>(async () => {});
+          const session = failedSession({ status });
+
+          const result = await handleFollowUp(
+            session,
+            "done",
+            undefined,
+            undefined,
+            depsWithPool({ release }),
+          );
+
+          assert.equal(result.success, true);
+          assert.equal(release.mock.calls.length, 1);
+          assert.equal(release.mock.calls[0][1], "discarded");
+          const lastStatus = mockUpdateActiveChangeStatus.mock.calls.at(-1);
+          assert.equal(lastStatus?.[1], "completed");
+          assert.equal(session.activeChange?.worktree, undefined);
+        },
+      );
+
+      it("leaves a completed change's status alone", async () => {
+        const session = failedSession({ status: "completed", worktree: undefined });
+
+        const result = await handleFollowUp(session, "done", undefined, undefined, makeDeps());
+
+        assert.equal(result.success, true);
+        assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 0);
+      });
+
+      it("refuses while the worker is busy", async () => {
+        const release = vi.fn<WorkerPool["release"]>(async () => {});
+        const session = failedSession({ status: "executing" });
+
+        const result = await handleFollowUp(
+          session,
+          "done",
+          undefined,
+          undefined,
+          depsWithPool({ release }),
+        );
+
+        assert.equal(result.success, false);
+        assert.ok(result.error?.includes("executing"));
+        assert.equal(release.mock.calls.length, 0);
+      });
+
+      it("succeeds with nothing to do when the session has no active change", async () => {
+        const session = makeSessionContext({ activeChange: undefined });
+
+        const result = await handleFollowUp(session, "done", undefined, undefined, makeDeps());
+
+        assert.equal(result.success, true);
+      });
+
+      it("surfaces a release failure and keeps the change's status", async () => {
+        const release = vi.fn<WorkerPool["release"]>(async () => {
+          throw new Error("git is wedged");
+        });
+        const session = failedSession({ status: "pr_created" });
+
+        const result = await handleFollowUp(
+          session,
+          "done",
+          undefined,
+          undefined,
+          depsWithPool({ release }),
+        );
+
+        assert.equal(result.success, false);
+        assert.ok(result.error?.includes("git is wedged"));
+        assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 0);
+      });
+    });
   });
 
   describe("common behavior", () => {

@@ -126,7 +126,8 @@ export type FollowUpCommand =
   | "close"
   | "continue"
   | "restart"
-  | "discard";
+  | "discard"
+  | "done";
 
 /** Commands that act on a `failed` change instead of a live PR. */
 export const RECOVERY_COMMANDS: ReadonlySet<FollowUpCommand> = new Set([

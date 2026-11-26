@@ -3,7 +3,12 @@ import { t } from "../i18n/t.js";
 import { appendStagedIntents } from "../sessions.js";
 import { encodeIntentRefValue } from "../slack/blocks.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
-import { postPrConfirm, stageAndPostPrConfirm } from "./confirm.js";
+import {
+  DONE_CONFIRM_ACTION_ID,
+  postDoneConfirm,
+  postPrConfirm,
+  stageAndPostPrConfirm,
+} from "./confirm.js";
 import type { CodeChannelEntry } from "./registry.js";
 
 vi.mock("../sessions.js", () => ({ appendStagedIntents: vi.fn() }));
@@ -121,5 +126,31 @@ describe("stageAndPostPrConfirm", () => {
       "disk full",
     );
     expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("postDoneConfirm", () => {
+  it("posts the done confirm button carrying the front session id", async () => {
+    await postDoneConfirm(client, ENTRY);
+
+    const text = t("codeChannels.confirm_done_prompt", { branch: "clack/fix/x" });
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      text,
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text } },
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              action_id: `${DONE_CONFIRM_ACTION_ID}_0`,
+              text: { type: "plain_text", text: t("codeChannels.confirm_done_button") },
+              value: JSON.stringify({ s: "sess-front" }),
+            },
+          ],
+        },
+      ],
+    });
   });
 });

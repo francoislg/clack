@@ -400,7 +400,7 @@ The code channel SHALL point its summary message at the latest run result, and o
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `record`, `merge` and `close-pr` (Slack reserves `close`). `progress` SHALL answer privately with the worker's state; `rebase` and `reviews` SHALL be forwarded like the bar actions; `record` SHALL make a record request; `merge` and `close-pr` SHALL post the confirm button. All but `progress` SHALL require dev+. Boot SHALL register the commands again for every open channel.
+Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `record`, `merge`, `close-pr` (Slack reserves `close`) and `done`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `record` SHALL make a record request; `merge`, `close-pr` and `done` SHALL post a confirm button. All but `progress` SHALL require dev+. Boot SHALL register the commands again for every open channel.
 
 #### Scenario: Progress command
 
@@ -411,6 +411,11 @@ Each code channel SHALL register the agent commands `progress`, `rebase`, `revie
 
 - **WHEN** a user below dev runs `/merge` in a code channel
 - **THEN** they get a private refusal and no confirm button is posted
+
+#### Scenario: Done command
+
+- **WHEN** a dev+ user runs `/done` and confirms it while no worker run is live
+- **THEN** the change is completed, its workspace is released, its PR is left as it is and the channel is archived
 
 #### Scenario: Channel opened before the command existed
 
