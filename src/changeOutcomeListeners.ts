@@ -2,11 +2,14 @@
 // A change requested by plugin X carries the requester id `plugin:X`.
 import { logger } from "./logger.js";
 
-/** How a change workflow requested by a plugin ended. */
+/**
+ * A change workflow requested by a plugin: `started` when it opens its code channel, then how
+ * it ended.
+ */
 export interface PluginChangeOutcome {
   repo: string;
   branch: string;
-  status: "succeeded" | "failed" | "refused" | "errored";
+  status: "started" | "succeeded" | "failed" | "refused" | "errored";
   prUrl?: string;
   error?: string;
   /** The change's open code channel, when code channels are enabled and one exists. */

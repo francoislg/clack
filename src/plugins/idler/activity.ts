@@ -13,6 +13,9 @@ export const CHANGE_OUTCOME_KINDS = [
   "change_refused",
 ] as const;
 
+/** The kind core writes when a change the idler staged opens its code channel and starts. */
+export const CHANGE_STARTED_KIND = "change_started";
+
 const entrySchema = z.object({
   /** ISO timestamp the action was logged (caller-stamped — scripts have no clock). */
   at: z.string(),
@@ -25,6 +28,7 @@ const entrySchema = z.object({
     "failure",
     "expired",
     "closed",
+    CHANGE_STARTED_KIND,
     ...CHANGE_OUTCOME_KINDS,
   ]),
   /** Unit key the action relates to, when applicable. */

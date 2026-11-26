@@ -1,3 +1,4 @@
+import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 import type { ChangePlan, ChangeRequest } from "../changes/types.js";
 import { getConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
@@ -133,6 +134,12 @@ export async function startInCodeChannel(
     ...(intent.isolatedData && { isolatedData: true }),
   };
 
+  await notifyChangeOutcome(userId, {
+    repo: intent.repo,
+    branch: intent.branch,
+    status: "started",
+    codeChannelId: entry.channelId,
+  });
   const result = await codeChannelPorts().runCodeChannelStart(client, entry, request, plan);
 
   if (result.success && result.spinoffs && result.spinoffs.length > 0) {

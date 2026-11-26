@@ -119,6 +119,22 @@ describe("recordChangeOutcome", () => {
     },
   );
 
+  it("logs a started change with its code channel, without counting it", async () => {
+    await recordChangeOutcome(sdk, {
+      repo: "org/repo",
+      branch: "idler/fix",
+      status: "started",
+      codeChannelId: "CCODE1",
+    });
+    expect(appendActivity).toHaveBeenCalledWith(sdk, {
+      at: expect.any(String),
+      kind: "change_started",
+      detail: "org/repo idler/fix: started (channel: <#CCODE1>)",
+      codeChannelId: "CCODE1",
+    });
+    expect(recordProductive).not.toHaveBeenCalled();
+  });
+
   it("falls back to the status when the outcome has no PR URL or error", async () => {
     await recordChangeOutcome(sdk, { repo: "org/repo", branch: "b", status: "refused" });
     expect(appendActivity).toHaveBeenCalledWith(sdk, {

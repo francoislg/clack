@@ -40,9 +40,18 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("clear_activity");
   });
 
-  it("shows a change's code channel link beside its PR", () => {
+  it("shows a change's code channel link beside the change", () => {
     expect(prompt).toContain(
-      "When a change_* entry's `detail` carries a code channel link (`<#C…>`), show that channel link as-is beside the change's PR.",
+      "When a change_* entry's `detail` carries a code channel link (`<#C…>`), show that channel link as-is beside the change (beside its PR when it has one).",
+    );
+  });
+
+  it("lists started changes with no outcome yet as in progress, once", () => {
+    expect(prompt).toContain(
+      "In progress — the `change_started` entries whose repo and branch have no later `change_succeeded`, `change_failed` or `change_refused` entry",
+    );
+    expect(prompt).toContain(
+      "A change with both a `change_started` and a later outcome entry is listed once, under its outcome.",
     );
   });
 
@@ -87,7 +96,7 @@ describe("buildSummaryPrompt", () => {
     expect(prompt).toContain("`change_succeeded` entries");
     expect(prompt).toContain("`change_failed` and `change_refused` entries, each with its reason");
     expect(prompt).toContain(
-      "Report a change only from its change_* entry — a unit's own notes or a staged proposal are not outcomes; never say a worker launched or pushed unless a change_* entry shows it.",
+      "Report a change only from its change_* entries — a unit's own notes or a staged proposal are not outcomes; never say a worker launched unless a change_* entry shows it, or pushed unless a change_succeeded entry shows it.",
     );
   });
 

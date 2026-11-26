@@ -763,8 +763,9 @@ export interface ClackSdk {
   ): void;
   /**
    * Register a listener called when a change workflow this plugin requested (requester
-   * `plugin:<name>`) ends: `succeeded` (with `prUrl` when a PR exists), `failed` or `refused`
-   * (with `error`), or `errored` when the workflow threw. Listeners run in registration
+   * `plugin:<name>`) opens its code channel (`started`, with `codeChannelId`) and when it ends:
+   * `succeeded` (with `prUrl` when a PR exists), `failed` or `refused` (with `error`), or
+   * `errored` when the workflow threw. Listeners run in registration
    * order; a throwing listener is logged and does not affect the workflow or later
    * listeners. Registrations are cleared and re-collected on soft restart.
    */

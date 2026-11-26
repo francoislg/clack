@@ -12,6 +12,7 @@ import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
 import { startInCodeChannel } from "./start.js";
+import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 
 vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
 vi.mock("./ports.js", () => {
@@ -25,6 +26,7 @@ vi.mock("./ports.js", () => {
 vi.mock("./open.js", () => ({ openCodeChannel: vi.fn() }));
 vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn() }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
+vi.mock("../changeOutcomeListeners.js", () => ({ notifyChangeOutcome: vi.fn() }));
 
 const { provisionSpinoffSiblings, forwardToCodeChannelWorker, runCodeChannelStart } =
   codeChannelPorts();
@@ -185,6 +187,28 @@ describe("startInCodeChannel", () => {
       },
     );
     expect(provisionSpinoffSiblings).not.toHaveBeenCalled();
+  });
+
+  it("tells the requester's change listeners the change started in its new channel", async () => {
+    await startInCodeChannel(intent, slack);
+
+    expect(notifyChangeOutcome).toHaveBeenCalledWith("U1", {
+      repo: "app",
+      branch: "fix-login",
+      status: "started",
+      codeChannelId: "C_CODE",
+    });
+    expect(vi.mocked(notifyChangeOutcome).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(runCodeChannelStart).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reports no start when the request joins an open channel", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+
+    await startInCodeChannel(intent, slack);
+
+    expect(notifyChangeOutcome).not.toHaveBeenCalled();
   });
 
   it("falls back to the thread ts and the origin privacy", async () => {
