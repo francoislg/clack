@@ -585,3 +585,84 @@ describe("ReusablePool queue drain on idle-transitions", () => {
     assert.equal(w5.claimedBy, "session-5");
   });
 });
+
+describe("ReusablePool.idleSweepCandidates and queuedRepos", () => {
+  const originalCwd = process.cwd();
+  const MINUTE = 60_000;
+
+  beforeEach(() => {
+    rmSync(tmpBase, { recursive: true, force: true });
+    mkdirSync(join(tmpDataDir, "repositories", "test-repo"), { recursive: true });
+    mkdirSync(join(tmpDataDir, "repositories", "other-repo"), { recursive: true });
+    mkdirSync(tmpWorktreesDir, { recursive: true });
+    process.chdir(tmpBase);
+    gitState.dirtyFiles = "";
+    gitState.revListCount = "0";
+    gitState.throwCheckoutBranch = "";
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    rmSync(tmpBase, { recursive: true, force: true });
+  });
+
+  function makeOtherRepo(): RepositoryConfig {
+    return {
+      name: "other-repo",
+      url: "https://github.com/org/other-repo.git",
+      description: "other",
+    };
+  }
+
+  it("repo filter returns only that repo's eligible workers", async () => {
+    const pool = makePool();
+    const mine = await pool.acquire(makeRepo(), "feat/a", "session-1");
+    const other = await pool.acquire(makeOtherRepo(), "feat/b", "session-2");
+    const latest = Math.max(mine.lastUsedAt.getTime(), other.lastUsedAt.getTime());
+    const now = new Date(latest + 60 * MINUTE);
+
+    const candidates = await pool.idleSweepCandidates(now, {
+      repo: "test-repo",
+      minIdleMs: MINUTE,
+    });
+
+    assert.deepEqual(candidates, [mine]);
+  });
+
+  it("minIdleMs sets the idle threshold", async () => {
+    const pool = makePool();
+    const worker = await pool.acquire(makeRepo(), "feat/a", "session-1");
+    const now = new Date(worker.lastUsedAt.getTime() + 20 * MINUTE);
+
+    assert.deepEqual(await pool.idleSweepCandidates(now, { minIdleMs: 15 * MINUTE }), [worker]);
+    assert.deepEqual(await pool.idleSweepCandidates(now, { minIdleMs: 30 * MINUTE }), []);
+  });
+
+  it("uses idleReleaseHours when no filter is given", async () => {
+    const pool = makePool();
+    const worker = await pool.acquire(makeRepo(), "feat/a", "session-1");
+    const base = worker.lastUsedAt.getTime();
+
+    assert.deepEqual(await pool.idleSweepCandidates(new Date(base + 23 * 60 * MINUTE)), []);
+    assert.deepEqual(await pool.idleSweepCandidates(new Date(base + 25 * 60 * MINUTE)), [worker]);
+  });
+
+  it("queuedRepos is empty when nothing is queued", () => {
+    const pool = makePool();
+
+    assert.deepEqual(pool.queuedRepos(), new Set());
+  });
+
+  it("queuedRepos returns the repos of queued entries", async () => {
+    const pool = makePool();
+    await pool.acquire(makeRepo(), "clack/fix/b1", "session-1");
+    await pool.acquire(makeRepo(), "clack/fix/b2", "session-2");
+    await pool.acquire(makeRepo(), "clack/fix/b3", "session-3");
+    const queued = pool.acquire(makeRepo(), "clack/fix/b4", "session-4");
+    assert.equal(pool.queueDepth("test-repo"), 1);
+
+    assert.deepEqual(pool.queuedRepos(), new Set(["test-repo"]));
+    const pending = await Promise.race([queued.then(() => "resolved"), Promise.resolve("pending")]);
+    assert.equal(pending, "pending");
+  });
+});

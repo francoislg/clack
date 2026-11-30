@@ -10,24 +10,17 @@ import {
   clearActiveChange,
   detachActiveChangeWorktree,
 } from "./activeState.js";
-import { getPool, lazyDefaultPool } from "../workers/index.js";
-import { ReusablePool } from "../workers/reusablePool.js";
+import { lazyDefaultPool } from "../workers/index.js";
 import { poolWorkerForChange } from "./poolWorker.js";
-import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
+import type { ReleaseReason, WorkerPool } from "../workers/types.js";
 import { getSlackClient } from "../slack/slackClient.js";
 import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
-
-/**
- * Structural surface of `ReusablePool` used by the monitor tick (idle sweep +
- * queue-drain backstop). Defined here so tests can stub the behavior without
- * standing up a real pool. The class implements this implicitly via its public
- * methods.
- */
-export interface IdleSweepPool {
-  idleSweepCandidates(now?: Date): Promise<Worker[]>;
-  detachIfClean(worker: Worker, options?: { treatUnpushedAsDirty?: boolean }): Promise<boolean>;
-  pumpQueuedRepos(): void;
-}
+import {
+  defaultGetReusablePool,
+  reclaimIdleWorker,
+  tryDetachIdleWorker,
+  type IdleSweepPool,
+} from "./idleReclaim.js";
 
 // ============================================================================
 // Dependency Injection
@@ -50,13 +43,6 @@ export interface MonitorDeps {
   clearActiveChange: typeof clearActiveChange;
   detachActiveChangeWorktree: typeof detachActiveChangeWorktree;
   getSlackClient: typeof getSlackClient;
-}
-
-function defaultGetReusablePool(): IdleSweepPool | null {
-  const config = getConfig();
-  if (!config.changesWorkflow?.reusableFolders?.enabled) return null;
-  const pool = getPool(config);
-  return pool instanceof ReusablePool ? pool : null;
 }
 
 export const defaultMonitorDeps: MonitorDeps = {
@@ -206,67 +192,13 @@ export async function runIdleSweep(): Promise<void> {
   let quarantined = 0;
   let skipped = 0;
 
+  const idleReleaseHours =
+    deps.getConfig().changesWorkflow?.reusableFolders?.idleReleaseHours ?? 24;
   for (const worker of candidates) {
-    const sessionId = worker.claimedBy;
-    if (!sessionId) {
-      skipped++;
-      continue;
-    }
-
-    const session = await deps.getSession(sessionId);
-    const activeChange = session?.activeChange;
-    if (!activeChange) {
-      skipped++;
-      continue;
-    }
-
-    // Only detach idle sessions: pr_created (work is on the PR) or failed
-    // (recovery window expired) — others are still actively executing.
-    if (activeChange.status !== "pr_created" && activeChange.status !== "failed") {
-      skipped++;
-      continue;
-    }
-
-    // Never detach while a Claude run is in flight, even if past the cutoff
-    if (activeChange.handle) {
-      skipped++;
-      continue;
-    }
-
-    // The claim can move to another session (adoption) while getSession awaited;
-    // re-check so the sweep never detaches a worker out from under its new owner.
-    if (worker.claimedBy !== sessionId) {
-      skipped++;
-      continue;
-    }
-
-    try {
-      // A failed session may hold committed-but-unpushed work (a pr_created one
-      // cannot — the PR implies a pushed branch); quarantine instead of releasing
-      // so a later `checkout -B` from origin can't destroy it.
-      const ok = await pool.detachIfClean(worker, {
-        treatUnpushedAsDirty: activeChange.status === "failed",
-      });
-      if (ok) {
-        deps.detachActiveChangeWorktree(sessionId);
-        detached++;
-        logger.info(
-          `Idle-release: detached worker ${worker.id} from session ${sessionId} ` +
-            `(branch ${worker.currentBranch ?? "?"} freed for re-acquire)`,
-        );
-      } else {
-        // detachIfClean returns false when the worker was dirty and is now quarantined.
-        // Keep the session bound — admin must clear the quarantine before re-acquire.
-        quarantined++;
-        logger.warn(
-          `Idle-release: worker ${worker.id} had dirty tracked files; quarantined ` +
-            `instead of detaching. Session ${sessionId} retains its claim.`,
-        );
-      }
-    } catch (err) {
-      logger.warn(`Idle-release: failed to detach worker ${worker.id}: ${errorMessage(err)}`);
-      skipped++;
-    }
+    const outcome = await tryDetachIdleWorker(pool, worker, idleReleaseHours * 3600_000, deps);
+    if (outcome === "detached") detached++;
+    else if (outcome === "quarantined") quarantined++;
+    else skipped++;
   }
 
   if (detached > 0 || quarantined > 0) {
@@ -328,6 +260,23 @@ export async function runCompletionCheck(): Promise<void> {
 }
 
 /**
+ * For each repo with queued change requests, detaches one session-bound worker
+ * idle past `reclaimAfterMinutes` so the queue can claim it. A failure on one
+ * repo is logged and the next repo still runs. Reusable-mode only.
+ */
+export async function runQueuedReclaims(): Promise<void> {
+  const pool = deps.getReusablePool();
+  if (!pool) return;
+  for (const repo of pool.queuedRepos()) {
+    try {
+      await reclaimIdleWorker(repo, deps);
+    } catch (err) {
+      logger.warn(`Reclaim for ${repo} failed: ${errorMessage(err)}`);
+    }
+  }
+}
+
+/**
  * Backstop the reusable pool's queue drain. Every idle-transition already drains its
  * own queue, so this is a no-op unless one failed to — in which case the periodic tick
  * recovers the stranded waiter by handing it an idle worker. Reusable-mode only.
@@ -382,6 +331,11 @@ export function startCompletionMonitor(): void {
       await runIdleSweep();
     } catch (error) {
       logger.error("Idle sweep failed:", error);
+    }
+    try {
+      await runQueuedReclaims();
+    } catch (error) {
+      logger.error("Queued reclaim failed:", error);
     }
     try {
       runQueueDrainBackstop();

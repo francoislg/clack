@@ -90,6 +90,8 @@ export interface ReusableFoldersConfig {
   maxQueueDepth?: number;
   /** Detach session-bound idle workers after this many hours of no activity. */
   idleReleaseHours?: number;
+  /** Minutes a session-bound worker must sit idle before a queued request may claim it. */
+  reclaimAfterMinutes?: number;
   /** Quarantine workers with modified-tracked files instead of branch-switching. */
   dirtyTrackedQuarantine?: boolean;
 }

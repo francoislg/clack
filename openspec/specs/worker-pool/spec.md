@@ -18,11 +18,11 @@ The system SHALL support `changesWorkflow.reusableFolders` configuration that se
 #### Scenario: Enable reusable pool
 - **WHEN** `changesWorkflow.reusableFolders.enabled` is `true`
 - **THEN** the system uses the reusable worker pool for all change requests
-- **AND** honors `minimumProvisioned`, `maxConcurrent`, `maxQueueDepth`, `idleReleaseHours`, and `dirtyTrackedQuarantine` from the same config block
+- **AND** honors `minimumProvisioned`, `maxConcurrent`, `maxQueueDepth`, `idleReleaseHours`, `reclaimAfterMinutes`, and `dirtyTrackedQuarantine` from the same config block
 
 #### Scenario: Default values
 - **WHEN** `reusableFolders` is enabled but individual fields are omitted
-- **THEN** defaults apply: `minimumProvisioned: 0`, `maxConcurrent: 3`, `maxQueueDepth: 5`, `idleReleaseHours: 24`, `dirtyTrackedQuarantine: true`
+- **THEN** defaults apply: `minimumProvisioned: 0`, `maxConcurrent: 3`, `maxQueueDepth: 5`, `idleReleaseHours: 24`, `reclaimAfterMinutes: 15`, `dirtyTrackedQuarantine: true`
 
 ### Requirement: Worker Identity and Folder Layout
 
@@ -119,7 +119,7 @@ The system SHALL acquire a worker for a (repo, branch, sessionId) request via a 
 - **GIVEN** a busy worker holds the requested branch under another session's claim
 - **WHEN** acquire is called
 - **THEN** the pool rejects regardless of whether the claiming session is actively running Claude
-- **AND** session adoption, orphan detection, and takeover are the caller's (changes-workflow layer's) responsibility, via the claim-reassignment and `detachIfClean` primitives
+- **AND** session adoption, orphan detection, takeover, and reclaim eligibility are the caller's (changes-workflow layer's) responsibility, via the claim-reassignment, saturation-notice, and `detachIfClean` primitives
 
 #### Scenario: Idle worker available, switch branch
 - **GIVEN** at least one idle worker exists for the repo
@@ -143,12 +143,13 @@ The system SHALL acquire a worker for a (repo, branch, sessionId) request via a 
 - **AND** the queue depth is below `maxQueueDepth`
 - **WHEN** acquire is called
 - **THEN** the request is enqueued FIFO per repo
-- **AND** the awaiter resolves when a worker for the repo next becomes available through ANY idle-transition — release, idle-release detach, or quarantine discard — not only via `release()`
+- **AND** a reclaim attempt for the repo starts per the idle-workspace reclaim requirement
+- **AND** the awaiter resolves when a worker for the repo next becomes available through ANY idle-transition — release, idle-release detach, reclaim, or quarantine discard — not only via `release()`
 
 #### Scenario: Pool exhausted, queue full
 - **GIVEN** the pool is at `maxConcurrent` and the queue is at `maxQueueDepth`
 - **WHEN** acquire is called
-- **THEN** the call rejects with a `PoolExhausted` error
+- **THEN** the call rejects with a `PoolExhausted` error without attempting a reclaim (the queued requests already started one each)
 - **AND** the caller surfaces a user-facing message that the pool is at capacity
 
 ### Requirement: Branch Switching with Dirty-Worker Quarantine
@@ -483,6 +484,11 @@ The system SHALL drain the per-repo FIFO queue whenever a worker for that repo b
 - **THEN** the queue is drained and the queued waiter is handed the freed worker
 - **AND** the waiter's `acquire` promise resolves rather than remaining pending indefinitely
 
+#### Scenario: Reclaim drains the queue
+- **GIVEN** the pool is saturated and a request is queued for a repo
+- **WHEN** an idle-workspace reclaim detaches a worker (making it idle)
+- **THEN** the queue is drained and the head-of-queue waiter is handed the freed worker
+
 #### Scenario: Quarantine discard drains the queue
 - **GIVEN** a request is queued for a repo and no idle worker exists
 - **WHEN** an admin discards-and-restores a quarantined worker, returning it to idle
@@ -496,7 +502,7 @@ The system SHALL drain the per-repo FIFO queue whenever a worker for that repo b
 
 #### Scenario: Concurrent idle-transitions do not double-fulfill
 - **GIVEN** multiple requests are queued for a repo
-- **AND** two workers for that repo become available near-simultaneously (e.g. a `release()` and an idle-release detach, or a free-path and the monitor backstop)
+- **AND** two workers for that repo become available near-simultaneously (e.g. a `release()` and an idle-release detach, a reclaim and the monitor backstop, or two reclaims)
 - **WHEN** each transition triggers a queue drain
 - **THEN** each freed worker fulfills exactly one waiter, dequeued in FIFO order
 - **AND** no queued entry is handed to more than one waiter, and no waiter receives more than one worker
@@ -523,3 +529,77 @@ The reusable pool SHALL support reassigning a busy worker's claim to a different
 - **GIVEN** a worker whose status is `quarantined`, `initializing`, `failed`, or `idle`
 - **WHEN** a claim reassignment is attempted
 - **THEN** the reassignment is rejected and the worker's record is unchanged
+
+### Requirement: Worker Idle Clock
+
+A busy worker's idle time SHALL be measured from the latest of its claim, the end of its session's most recent Claude run, and the session's latest change activity (status change, tester run, idler action). The idle-release sweep and the idle-workspace reclaim SHALL both use this clock.
+
+#### Scenario: Run end restarts the idle clock
+- **GIVEN** a worker claimed at 10:00 whose run ends at 10:40
+- **WHEN** eligibility is checked at 10:50 with `reclaimAfterMinutes: 15`
+- **THEN** the worker counts as idle for 10 minutes and is not reclaimable
+
+#### Scenario: Follow-up run on the same worker
+- **GIVEN** a worker whose session runs a follow-up on its existing claim
+- **WHEN** the follow-up run ends
+- **THEN** the idle clock restarts at that run's end
+
+### Requirement: Idle Workspace Reclaim
+
+When a repo's pool is saturated and a request is queued, the system SHALL detach the longest-idle eligible worker of that repo and hand it to the queue. A worker is eligible when its session's change is `pr_created` or `failed`, it has no live run, and it has been idle at least `reclaimAfterMinutes`. Detach follows the idle-release rules: clean workers are detached, dirty ones quarantined.
+
+#### Scenario: Saturated pool reclaims an idle workspace
+- **GIVEN** all 3 workers of a repo are busy, one claimed by a `pr_created` session with no live run, idle for 20 minutes
+- **WHEN** a new change request for that repo calls acquire
+- **THEN** that worker is detached from its session, switched to `origin/<defaultBranch>`, and handed to the request
+- **AND** the request's queue ack still reports its position
+
+#### Scenario: Grace period protects a recent worker
+- **GIVEN** all workers of a repo are busy and the only `pr_created` one has been idle 5 minutes
+- **WHEN** a new request calls acquire
+- **THEN** no worker is reclaimed and the request stays queued
+
+#### Scenario: Zero grace reclaims at once
+- **GIVEN** `reclaimAfterMinutes: 0` and a saturated repo with an eligible worker whose run just ended
+- **WHEN** a request queues for that repo
+- **THEN** that worker is reclaimed without waiting
+
+#### Scenario: Recent idler action protects a worker
+- **GIVEN** the idler acted on a worker's change less than `reclaimAfterMinutes` ago
+- **WHEN** a reclaim runs
+- **THEN** that worker is not reclaimed, as the idle-release sweep already defers to idler work
+
+#### Scenario: Longest-idle is chosen
+- **GIVEN** two eligible workers idle 20 and 40 minutes
+- **WHEN** a reclaim runs for one queued request
+- **THEN** the worker idle 40 minutes is reclaimed and the other stays bound
+
+#### Scenario: Running workers are never reclaimed
+- **GIVEN** a worker whose session has a live run, or whose change is neither `pr_created` nor `failed`
+- **WHEN** a reclaim runs
+- **THEN** that worker is not detached regardless of idle time
+
+#### Scenario: Dirty or unpushed workers are quarantined, not reclaimed
+- **GIVEN** the chosen eligible worker has modified tracked files, or belongs to a `failed` session with unpushed commits
+- **WHEN** the reclaim runs
+- **THEN** the worker is quarantined, the session keeps its claim, and the reclaim tries the next eligible worker
+
+#### Scenario: Monitor tick reclaims for a waiting request
+- **GIVEN** a queued request whose repo had no eligible worker when it queued
+- **WHEN** a change-monitor tick runs after a worker crosses `reclaimAfterMinutes`
+- **THEN** that worker is reclaimed and the queued request resolves with it
+
+#### Scenario: No reclaim without a queued request
+- **GIVEN** eligible idle workers past `reclaimAfterMinutes` and no queued request for the repo
+- **WHEN** the change-monitor tick runs
+- **THEN** no worker is detached before `idleReleaseHours`
+
+#### Scenario: Reclaimed session re-acquires on follow-up
+- **GIVEN** a session whose worker was reclaimed
+- **WHEN** that session receives a follow-up (for example a rebase)
+- **THEN** it keeps its branch, PR and change state and acquires a workspace through the normal decision tree
+
+#### Scenario: Claim moved during the reclaim
+- **GIVEN** a reclaim chose a worker, and before the detach the worker's claim moved or its session started a run
+- **WHEN** the reclaim re-checks the worker
+- **THEN** it skips that worker and tries the next eligible one

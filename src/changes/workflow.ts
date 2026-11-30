@@ -24,6 +24,7 @@ import {
   detachStaleClaimedWorker,
 } from "../workers/index.js";
 import { AlreadyInFlight } from "../workers/errors.js";
+import { reclaimIdleWorker } from "./idleReclaim.js";
 import { forceResetBranch } from "../workers/branchSwitch.js";
 import { poolWorkerForChange } from "./poolWorker.js";
 import { workerToWorktreeInfo, type Worker, type WorkerPool } from "../workers/types.js";
@@ -183,6 +184,7 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   getUserRole: typeof getRole;
   reassignWorkerClaim: typeof reassignWorkerClaim;
   detachStaleClaimedWorker: typeof detachStaleClaimedWorker;
+  reclaimIdleWorker: typeof reclaimIdleWorker;
   forceResetBranch: (worker: Worker, repo: RepositoryConfig, branch: string) => Promise<void>;
   applySlicePatch: (worktreePath: string, patchPath: string) => Promise<void>;
   getUserRecord: typeof getUserRecord;
@@ -231,6 +233,7 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   getUserRole: getRole,
   reassignWorkerClaim,
   detachStaleClaimedWorker,
+  reclaimIdleWorker: (repo) => reclaimIdleWorker(repo),
   forceResetBranch,
   applySlicePatch: defaultSpinoffGitOps.applySlicePatch,
   getUserRecord,
@@ -685,8 +688,18 @@ async function acquireWithStaleClaimFallback(
   options?: Parameters<WorkerPool["acquire"]>[3],
   logRunId?: string,
 ): Promise<Worker> {
+  // A queued acquire frees the longest-idle session-bound worker past the grace period, if any.
+  const acquireOptions: Parameters<WorkerPool["acquire"]>[3] = {
+    ...options,
+    onQueued: (position) => {
+      options?.onQueued?.(position);
+      void deps
+        .reclaimIdleWorker(repo.name)
+        .catch((err) => logger.warn(`Reclaim for ${repo.name} failed: ${errorMessage(err)}`));
+    },
+  };
   try {
-    return await deps.pool.acquire(repo, branch, sessionId, options);
+    return await deps.pool.acquire(repo, branch, sessionId, acquireOptions);
   } catch (err) {
     if (!(err instanceof AlreadyInFlight)) throw err;
     if (deps.classifyChangeSession(err.claimedBy) !== "orphan") {
@@ -707,7 +720,7 @@ async function acquireWithStaleClaimFallback(
       `Detached stale claim (orphaned session ${err.claimedBy}) — retrying acquire`,
       logRunId,
     );
-    return await deps.pool.acquire(repo, branch, sessionId, options);
+    return await deps.pool.acquire(repo, branch, sessionId, acquireOptions);
   }
 }
 
@@ -1220,6 +1233,7 @@ async function runAcquiredChangeWorkflow(
     };
   } finally {
     activeChange.handle = undefined;
+    activeChange.lastActivityAt = new Date();
   }
 
   // Store SDK session ID for resuming follow-ups
@@ -1819,5 +1833,6 @@ The instructions above were generated from the user's full Slack thread context 
     }
   } finally {
     activeChange.handle = undefined;
+    activeChange.lastActivityAt = new Date();
   }
 }

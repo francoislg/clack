@@ -413,6 +413,13 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
               default: 24,
               required: false,
             },
+            reclaimAfterMinutes: {
+              type: "number",
+              description:
+                "Minutes an idle session-bound worker keeps its workspace before a queued request may claim it.",
+              default: 15,
+              required: false,
+            },
             dirtyTrackedQuarantine: {
               type: "boolean",
               description: "Quarantine dirty workers instead of branch-switching.",

@@ -168,6 +168,7 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     getUserRole: vi.fn(async () => "dev" as const),
     reassignWorkerClaim: vi.fn(() => true),
     detachStaleClaimedWorker: vi.fn(async () => "detached" as const),
+    reclaimIdleWorker: vi.fn(async () => false),
     forceResetBranch: vi.fn(async () => {}),
     applySlicePatch: vi.fn(async () => {}),
     getUserRecord: vi.fn(async () => null),

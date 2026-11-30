@@ -166,6 +166,7 @@ export const reusableFoldersZod: z.ZodType<ReusableFoldersConfig> = z
     maxConcurrent: z.number().catch(3),
     maxQueueDepth: z.number().catch(5),
     idleReleaseHours: z.number().catch(24),
+    reclaimAfterMinutes: z.number().catch(15),
     dirtyTrackedQuarantine: z.boolean().catch(true),
   })
   .transform((r) => ({
@@ -174,6 +175,7 @@ export const reusableFoldersZod: z.ZodType<ReusableFoldersConfig> = z
     maxConcurrent: r.maxConcurrent ?? 3,
     maxQueueDepth: r.maxQueueDepth ?? 5,
     idleReleaseHours: r.idleReleaseHours ?? 24,
+    reclaimAfterMinutes: r.reclaimAfterMinutes ?? 15,
     dirtyTrackedQuarantine: r.dirtyTrackedQuarantine ?? true,
   }));
 

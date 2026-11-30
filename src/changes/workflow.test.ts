@@ -167,6 +167,7 @@ const mockReassignWorkerClaim = vi.fn<WorkflowDeps["reassignWorkerClaim"]>(() =>
 const mockDetachStaleClaimedWorker = vi.fn<WorkflowDeps["detachStaleClaimedWorker"]>(
   async () => "detached",
 );
+const mockReclaimIdleWorker = vi.fn<WorkflowDeps["reclaimIdleWorker"]>(async () => false);
 
 // Types for test assertions
 type ExecuteChangeCallArg = Omit<ExecuteChangeOptions, "plan"> & {
@@ -211,6 +212,7 @@ function makeDeps(): WorkflowDeps {
     getUserRole: mockGetUserRole,
     reassignWorkerClaim: mockReassignWorkerClaim,
     detachStaleClaimedWorker: mockDetachStaleClaimedWorker,
+    reclaimIdleWorker: mockReclaimIdleWorker,
     forceResetBranch: mockForceResetBranch,
     applySlicePatch: mockApplySlicePatch,
     getUserRecord: mockGetUserRecord,
@@ -353,6 +355,7 @@ function resetMocks(): void {
   mockGetUserRole.mockClear();
   mockReassignWorkerClaim.mockClear();
   mockDetachStaleClaimedWorker.mockClear();
+  mockReclaimIdleWorker.mockReset().mockImplementation(async () => false);
   mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
   mockFindOpenCodeChannel.mockReset().mockImplementation(async () => null);
 
@@ -1073,6 +1076,66 @@ describe("startChangeWorkflow", () => {
     await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, deps);
 
     assert.equal(waitingDuringAcquire, false);
+    assert.equal(mockReclaimIdleWorker.mock.calls.length, 0);
+  });
+
+  it("starts an idle reclaim for the repo when the acquire queues, keeping the queue log", async () => {
+    const deps = makeDeps();
+    deps.pool = {
+      ...deps.pool,
+      acquire: async (repo, branch, sessionId, options) => {
+        options?.onQueued?.(1);
+        return makeWorkerFor(branch, sessionId, await mockCreateWorktree(repo, branch));
+      },
+    };
+
+    await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, deps);
+
+    assert.equal(mockExecuteChange.mock.calls.length, 1);
+    assert.deepEqual(mockReclaimIdleWorker.mock.calls, [["my-repo"]]);
+    assert.ok(
+      mockAppendExecutionLog.mock.calls.some((c) =>
+        c[1].includes("Queued for worker (position 1)"),
+      ),
+    );
+  });
+
+  it("does not fail the acquire when the idle reclaim rejects", async () => {
+    mockReclaimIdleWorker.mockRejectedValue(new Error("reclaim boom"));
+    const deps = makeDeps();
+    deps.pool = {
+      ...deps.pool,
+      acquire: async (repo, branch, sessionId, options) => {
+        options?.onQueued?.(1);
+        return makeWorkerFor(branch, sessionId, await mockCreateWorktree(repo, branch));
+      },
+    };
+
+    await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, deps);
+
+    assert.equal(mockExecuteChange.mock.calls.length, 1);
+    assert.equal(mockReclaimIdleWorker.mock.calls.length, 1);
+  });
+
+  describe("lastActivityAt after the run", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("refreshes lastActivityAt once the initial run ends", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-02-01T10:00:00Z"));
+      const runEnd = new Date("2026-02-01T10:05:00Z");
+      mockExecuteChange.mockImplementationOnce(async () => {
+        vi.setSystemTime(runEnd);
+        return { success: true, summary: "Changes implemented" };
+      });
+
+      await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, makeDeps());
+
+      const registered = mockSetActiveChange.mock.calls.at(-1)?.[1];
+      assert.equal(registered?.lastActivityAt.getTime(), runEnd.getTime());
+    });
   });
 
   it("clears the change (and its waiting marker) when acquire rejects", async () => {
@@ -1998,6 +2061,26 @@ describe("handleFollowUp", () => {
       assert.ok(activeChange.lastActivityAt <= after);
     });
 
+    it("refreshes lastActivityAt once the follow-up run ends", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-02-01T10:00:00Z"));
+        const runEnd = new Date("2026-02-01T10:05:00Z");
+        mockExecuteChange.mockImplementationOnce(async () => {
+          vi.setSystemTime(runEnd);
+          return { success: true, summary: "Reviewed" };
+        });
+        const activeChange = makeActiveChangeState({ status: "pr_created" });
+        const session = makeSessionContext({ activeChange });
+
+        await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+
+        assert.equal(activeChange.lastActivityAt.getTime(), runEnd.getTime());
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("builds worker context with correct parameters", async () => {
       const session = makeSessionContext({
         sessionId: "session-456",
@@ -2422,7 +2505,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
 
     const options = getCaptured();
     assert.equal(options.length, 1);
-    assert.deepEqual(options[0], { resumeRemoteBranch: true });
+    assert.equal(options[0]?.resumeRemoteBranch, true);
   });
 
   it("re-acquires a failed non-PR change from the default branch", async () => {
@@ -2441,7 +2524,27 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
 
     const options = getCaptured();
     assert.equal(options.length, 1);
-    assert.deepEqual(options[0], { resumeRemoteBranch: false });
+    assert.equal(options[0]?.resumeRemoteBranch, false);
+  });
+
+  it("starts an idle reclaim for the repo when the re-acquire queues", async () => {
+    mockGetConfig.mockImplementation(() => reusableConfig);
+    const deps = makeDeps();
+    const basePool = deps.pool;
+    deps.pool = {
+      ...basePool,
+      acquire: async (repo, branch, sessionId, options) => {
+        options?.onQueued?.(1);
+        return basePool.acquire(repo, branch, sessionId, options);
+      },
+    };
+    const session = makeSessionContext({
+      activeChange: makeActiveChangeState({ status: "pr_created", worktree: undefined }),
+    });
+
+    await handleFollowUp(session, "update", "more work", undefined, deps);
+
+    assert.deepEqual(mockReclaimIdleWorker.mock.calls, [["my-repo"]]);
   });
 
   it("surfaces a remotely-deleted branch as the follow-up error", async () => {

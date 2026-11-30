@@ -444,6 +444,7 @@ describe("loadConfig", () => {
     assert.equal(rf?.maxConcurrent, 3);
     assert.equal(rf?.maxQueueDepth, 5);
     assert.equal(rf?.idleReleaseHours, 24);
+    assert.equal(rf?.reclaimAfterMinutes, 15);
     assert.equal(rf?.dirtyTrackedQuarantine, true);
   });
 
@@ -483,6 +484,7 @@ describe("loadConfig", () => {
             maxConcurrent: 4,
             maxQueueDepth: 10,
             idleReleaseHours: 48,
+            reclaimAfterMinutes: 30,
             dirtyTrackedQuarantine: false,
           },
         },
@@ -496,6 +498,7 @@ describe("loadConfig", () => {
     assert.equal(rf?.maxConcurrent, 4);
     assert.equal(rf?.maxQueueDepth, 10);
     assert.equal(rf?.idleReleaseHours, 48);
+    assert.equal(rf?.reclaimAfterMinutes, 30);
     assert.equal(rf?.dirtyTrackedQuarantine, false);
   });
 
@@ -507,6 +510,7 @@ describe("loadConfig", () => {
           enabled: true,
           reusableFolders: {
             maxConcurrent: "three",
+            reclaimAfterMinutes: "thirty",
             enabled: "yes",
           },
         },
@@ -517,6 +521,7 @@ describe("loadConfig", () => {
     const rf = cfg.changesWorkflow?.reusableFolders;
     // Non-number is ignored, default is used
     assert.equal(rf?.maxConcurrent, 3);
+    assert.equal(rf?.reclaimAfterMinutes, 15);
     // Non-bool is ignored, default is false
     assert.equal(rf?.enabled, false);
   });

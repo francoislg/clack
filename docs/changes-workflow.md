@@ -31,10 +31,13 @@ Reusable pool config block (under `changesWorkflow.reusableFolders`):
 - `minimumProvisioned` — workers warmed at boot per repo (sequential per-repo to avoid port-allocation races; start with 1)
 - `maxConcurrent` — hard cap on pool size per repo
 - `maxQueueDepth` — FIFO queue bound; requests beyond this are rejected with `PoolExhausted`
-- `idleReleaseHours` — busy workers idle past this duration on a `pr_created` session with no live handle get detached (clean: `git checkout origin/<default>` + clear claim, the session re-acquires on the next follow-up) or quarantined (dirty)
+- `idleReleaseHours` (default 24) — busy workers idle past this duration on a `pr_created` or `failed` session with no live handle get detached (clean: `git checkout origin/<default>` + clear claim, the session re-acquires on the next follow-up) or quarantined (dirty, or a failed session with unpushed commits)
+- `reclaimAfterMinutes` (default 15) — when a request queues because every worker of its repo is taken, the worker idle longest past this duration (same eligibility as `idleReleaseHours`) is detached the same way and handed to the queue. The monitor tick retries for repos that still have waiters. `maxConcurrent` therefore limits concurrent runs: a finished change keeps its workspace only until someone needs it, after the grace period
 - `dirtyTrackedQuarantine` — when modified-tracked files are present at release/switch, the worker is quarantined instead of releasing; the owner gets a DM and admins see a "Discard & restore" button in the Home Tab
 
 The pool implementation lives in `src/workers/`. `DisposablePool` and `ReusablePool` both implement `WorkerPool` from `src/workers/types.ts`; the factory in `src/workers/index.ts` picks based on the config flag. `src/changes/workflow.ts`, `src/changes/monitor.ts`, and `src/changes/restore.ts` depend on the abstract interface.
+
+A worker's idle clock runs from the latest of its claim, the end of its session's last run, and the session's latest change activity (`activeChange.lastActivityAt`), so a long run is not reclaimable the moment it ends. The idle-release sweep and the reclaim share one session-aware detach in `src/changes/idleReclaim.ts`; the pool itself stays unaware of sessions.
 
 ## Cold-PR resume acquire mode
 

@@ -71,6 +71,7 @@ export class ReusablePool implements WorkerPool {
       maxConcurrent: config.maxConcurrent ?? 3,
       maxQueueDepth: config.maxQueueDepth ?? 5,
       idleReleaseHours: config.idleReleaseHours ?? 24,
+      reclaimAfterMinutes: config.reclaimAfterMinutes ?? 15,
       dirtyTrackedQuarantine: config.dirtyTrackedQuarantine ?? true,
     };
   }
@@ -268,8 +269,12 @@ export class ReusablePool implements WorkerPool {
    * no repo has both a waiter and an idle worker.
    */
   pumpQueuedRepos(): void {
-    const repos = new Set(this.queue.list().map((e) => e.repo));
-    for (const repo of repos) this.pumpQueue(repo);
+    for (const repo of this.queuedRepos()) this.pumpQueue(repo);
+  }
+
+  /** Repos that currently have queued waiters. */
+  queuedRepos(): Set<string> {
+    return new Set(this.queue.list().map((e) => e.repo));
   }
 
   /**
@@ -525,17 +530,24 @@ export class ReusablePool implements WorkerPool {
   }
 
   /**
-   * Idle release sweep — detach busy workers idle past `idleReleaseHours`.
-   * The caller (monitor.ts) is responsible for filtering by session-state
-   * (pr_created, no live handle) before invoking detach via release().
-   * This sweep itself just identifies candidates; the actual detach is performed
-   * by `detachIfClean`.
+   * Busy, claimed workers whose `lastUsedAt` is older than the threshold.
+   * `filter.minIdleMs` sets the idle threshold (default `idleReleaseHours`);
+   * `filter.repo` limits the candidates to that repo's workers.
+   * This only lists candidates: the caller (src/changes/idleReclaim.ts) filters
+   * them by session state and detaches through `detachIfClean`.
    */
-  async idleSweepCandidates(now: Date = new Date()): Promise<Worker[]> {
+  async idleSweepCandidates(
+    now: Date = new Date(),
+    filter?: { repo?: string; minIdleMs?: number },
+  ): Promise<Worker[]> {
     if (!this.reconciled) await this.reconcile();
-    const cutoff = now.getTime() - this.config.idleReleaseHours * 3600_000;
+    const cutoff = now.getTime() - (filter?.minIdleMs ?? this.config.idleReleaseHours * 3600_000);
     return this.workers.filter(
-      (w) => w.status === "busy" && w.claimedBy !== null && w.lastUsedAt.getTime() < cutoff,
+      (w) =>
+        w.status === "busy" &&
+        w.claimedBy !== null &&
+        w.lastUsedAt.getTime() < cutoff &&
+        (filter?.repo === undefined || w.repo === filter.repo),
     );
   }
 

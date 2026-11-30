@@ -9,10 +9,11 @@ import {
   runQueueDrainBackstop,
   startCompletionMonitor,
   stopCompletionMonitor,
+  runQueuedReclaims,
   setMonitorDeps,
-  type IdleSweepPool,
   type MonitorDeps,
 } from "./monitor.js";
+import { reclaimIdleWorker, tryDetachIdleWorker, type IdleSweepPool } from "./idleReclaim.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import type { Config, RepositoryConfig } from "../config.js";
 import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
@@ -21,6 +22,12 @@ import { logger } from "../logger.js";
 
 vi.mock("../codeChannels/archive.js", () => ({
   archiveCodeChannelForBranch: vi.fn(async () => {}),
+}));
+
+vi.mock("./idleReclaim.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./idleReclaim.js")>()),
+  tryDetachIdleWorker: vi.fn(),
+  reclaimIdleWorker: vi.fn(),
 }));
 
 type ReleaseFn = (worker: Worker, reason: ReleaseReason) => Promise<void>;
@@ -111,6 +118,8 @@ function makeDeps(overrides: Partial<MonitorDeps> = {}): MonitorDeps {
 
 beforeEach(() => {
   vi.mocked(archiveCodeChannelForBranch).mockClear();
+  vi.mocked(tryDetachIdleWorker).mockReset();
+  vi.mocked(reclaimIdleWorker).mockReset();
   setMonitorDeps(makeDeps());
   stopCompletionMonitor();
 });
@@ -700,18 +709,20 @@ function makeWorkerRecord(over: Partial<Worker> = {}): Worker {
 
 function makeSweepPool(over: {
   candidates?: Worker[];
+  idleSweepCandidates?: IdleSweepPool["idleSweepCandidates"];
   detachIfClean?: (w: Worker, o?: { treatUnpushedAsDirty?: boolean }) => Promise<boolean>;
   pumpQueuedRepos?: () => void;
+  queuedRepos?: () => Set<string>;
 }): IdleSweepPool {
   return {
-    idleSweepCandidates: async () => over.candidates ?? [],
+    idleSweepCandidates: over.idleSweepCandidates ?? (async () => over.candidates ?? []),
     detachIfClean: over.detachIfClean ?? (async () => true),
     pumpQueuedRepos: over.pumpQueuedRepos ?? (() => {}),
+    queuedRepos: over.queuedRepos ?? (() => new Set()),
   };
 }
 
 type SessionFn = MonitorDeps["getSession"];
-type DetachFn = MonitorDeps["detachActiveChangeWorktree"];
 
 function sessionReturning(activeChange: ActiveChangeState | undefined): SessionFn {
   const session: Awaited<ReturnType<SessionFn>> = {
@@ -738,362 +749,76 @@ function sessionReturning(activeChange: ActiveChangeState | undefined): SessionF
   return fn;
 }
 
-function makeFakeHandle(): ActiveChangeState["handle"] {
-  const handle: ActiveChangeState["handle"] = {
-    sendUpdate: async () => {},
-    stop: async () => {},
-    futureResponse: Promise.resolve({ success: true, answer: "" }),
-    status: "running",
-    hasPendingInput: () => false,
-    consumePendingPushedTexts: () => [],
-    hasDelivered: () => false,
-  };
-  return handle;
-}
-
 describe("runIdleSweep", () => {
   it("is a no-op when reusable mode is off (getReusablePool returns null)", async () => {
-    const detachCalls: number[] = [];
-    const detachStub: DetachFn = () => {
-      detachCalls.push(1);
-    };
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () => null,
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
+    setMonitorDeps(makeDeps({ getReusablePool: () => null }));
     await runIdleSweep();
-    assert.equal(detachCalls.length, 0);
+    expect(tryDetachIdleWorker).not.toHaveBeenCalled();
   });
 
-  it("does nothing when there are no idle candidates", async () => {
-    const detachCalls: string[] = [];
-    const detachStub: DetachFn = (sessionId) => {
-      detachCalls.push(sessionId);
-    };
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () => makeSweepPool({ candidates: [] }),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
+  it("attempts nothing when there are no idle candidates", async () => {
+    setMonitorDeps(makeDeps({ getReusablePool: () => makeSweepPool({ candidates: [] }) }));
     await runIdleSweep();
-    assert.equal(detachCalls.length, 0);
+    expect(tryDetachIdleWorker).not.toHaveBeenCalled();
   });
 
-  it("detaches a clean worker bound to a pr_created session with no live handle", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    const detachCalls: string[] = [];
-    let detachedWorker: Worker | null = null;
-    const detachStub: DetachFn = (sessionId) => {
-      detachCalls.push(sessionId);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async (w) => {
-              detachedWorker = w;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "pr_created", handle: undefined })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
+  it("tries each candidate in order with the default 24h cutoff", async () => {
+    const w1 = makeWorkerRecord({ id: "worker-1" });
+    const w2 = makeWorkerRecord({ id: "worker-2" });
+    const pool = makeSweepPool({ candidates: [w1, w2] });
+    const deps = makeDeps({ getReusablePool: () => pool });
+    setMonitorDeps(deps);
+    vi.mocked(tryDetachIdleWorker).mockResolvedValue("skipped");
 
     await runIdleSweep();
 
-    assert.equal(detachedWorker, worker);
-    assert.deepEqual(detachCalls, ["session-1"]);
+    expect(vi.mocked(tryDetachIdleWorker).mock.calls).toEqual([
+      [pool, w1, 24 * 3_600_000, deps],
+      [pool, w2, 24 * 3_600_000, deps],
+    ]);
   });
 
-  it("skips a worker whose claim moved to another session while getSession awaited", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    let detachCalled = false;
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-    // Simulate an adoption interleaving with the sweep: the claim moves during
-    // the session fetch.
-    const getSession: SessionFn = async (sessionId) => {
-      worker.claimedBy = "session-2";
-      const base = sessionReturning(makeActiveChange({ status: "pr_created", handle: undefined }));
-      return base(sessionId);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-        getSession,
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
-
-    await runIdleSweep();
-
-    assert.equal(detachCalled, false);
-    assert.equal(detached.length, 0);
-  });
-
-  it("skips workers whose session is not pr_created (still executing)", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    let detachCalled = false;
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "executing" })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
-
-    await runIdleSweep();
-
-    assert.equal(detachCalled, false);
-    assert.equal(detached.length, 0);
-  });
-
-  it("skips workers whose session has a live Claude run handle", async () => {
+  it("uses the configured idleReleaseHours as the cutoff", async () => {
     const worker = makeWorkerRecord();
-    let detachCalled = false;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(
-          makeActiveChange({ status: "pr_created", handle: makeFakeHandle() }),
-        ),
-      }),
-    );
-
-    await runIdleSweep();
-    assert.equal(detachCalled, false);
-  });
-
-  it("does NOT detach the session when the worker is dirty (quarantined instead)", async () => {
-    const worker = makeWorkerRecord();
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => false, // dirty → quarantine, no detach
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "pr_created" })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
-
-    await runIdleSweep();
-    assert.equal(detached.length, 0);
-  });
-
-  it("continues to next candidate when one detach throws", async () => {
-    const w1 = makeWorkerRecord({ id: "worker-1", claimedBy: "session-1" });
-    const w2 = makeWorkerRecord({
-      id: "worker-2",
-      claimedBy: "session-2",
-      currentBranch: "feat/other",
+    const pool = makeSweepPool({ candidates: [worker] });
+    const deps = makeDeps({
+      getConfig: vi.fn(() =>
+        fakeConfig({ enabled: true, reusableFolders: { enabled: true, idleReleaseHours: 2 } }),
+      ),
+      getReusablePool: () => pool,
     });
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [w1, w2],
-            detachIfClean: async (w) => {
-              if (w.id === "worker-1") throw new Error("boom");
-              return true;
-            },
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "pr_created" })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
+    setMonitorDeps(deps);
+    vi.mocked(tryDetachIdleWorker).mockResolvedValue("skipped");
 
     await runIdleSweep();
-    assert.deepEqual(detached, ["session-2"]);
+
+    expect(tryDetachIdleWorker).toHaveBeenCalledWith(pool, worker, 2 * 3_600_000, deps);
   });
 
-  it("skips workers with no claimedBy", async () => {
-    const worker = makeWorkerRecord({ claimedBy: null });
-    let detachCalled = false;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-      }),
-    );
+  it("logs a summary counting each outcome", async () => {
+    const candidates = ["w1", "w2", "w3", "w4"].map((id) => makeWorkerRecord({ id }));
+    setMonitorDeps(makeDeps({ getReusablePool: () => makeSweepPool({ candidates }) }));
+    vi.mocked(tryDetachIdleWorker)
+      .mockResolvedValueOnce("detached")
+      .mockResolvedValueOnce("quarantined")
+      .mockResolvedValueOnce("detached")
+      .mockResolvedValueOnce("skipped");
+    const info = vi.spyOn(logger, "info");
 
     await runIdleSweep();
-    assert.equal(detachCalled, false);
+
+    expect(info).toHaveBeenCalledWith("Idle-release sweep: 2 detached, 1 quarantined, 1 skipped");
   });
 
-  it("skips workers whose session no longer has an activeChange", async () => {
-    const worker = makeWorkerRecord();
-    let detachCalled = false;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(undefined),
-      }),
-    );
-
-    await runIdleSweep();
-    assert.equal(detachCalled, false);
-  });
-
-  it("releases a clean, fully-pushed worker bound to a failed session", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-    let detachOptions: { treatUnpushedAsDirty?: boolean } | undefined;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async (_w, o) => {
-              detachOptions = o;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "failed", handle: undefined })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
+  it("logs no summary when every candidate is skipped", async () => {
+    const candidates = [makeWorkerRecord()];
+    setMonitorDeps(makeDeps({ getReusablePool: () => makeSweepPool({ candidates }) }));
+    vi.mocked(tryDetachIdleWorker).mockResolvedValue("skipped");
+    const info = vi.spyOn(logger, "info");
 
     await runIdleSweep();
 
-    assert.deepEqual(detached, ["session-1"]);
-    assert.deepEqual(detachOptions, { treatUnpushedAsDirty: true });
-  });
-
-  it("does not apply unpushed-commit protection to pr_created sessions", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    let detachOptions: { treatUnpushedAsDirty?: boolean } | undefined;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async (_w, o) => {
-              detachOptions = o;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "pr_created", handle: undefined })),
-      }),
-    );
-
-    await runIdleSweep();
-
-    assert.deepEqual(detachOptions, { treatUnpushedAsDirty: false });
-  });
-
-  it("keeps the session bound when a failed worker is quarantined (dirty or unpushed)", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    const detached: string[] = [];
-    const detachStub: DetachFn = (s) => {
-      detached.push(s);
-    };
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => false,
-          }),
-        getSession: sessionReturning(makeActiveChange({ status: "failed", handle: undefined })),
-        detachActiveChangeWorktree: detachStub,
-      }),
-    );
-
-    await runIdleSweep();
-    assert.equal(detached.length, 0);
-  });
-
-  it("never releases a failed session with a live Claude run handle", async () => {
-    const worker = makeWorkerRecord({ claimedBy: "session-1" });
-    let detachCalled = false;
-
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            candidates: [worker],
-            detachIfClean: async () => {
-              detachCalled = true;
-              return true;
-            },
-          }),
-        getSession: sessionReturning(
-          makeActiveChange({ status: "failed", handle: makeFakeHandle() }),
-        ),
-      }),
-    );
-
-    await runIdleSweep();
-    assert.equal(detachCalled, false);
+    expect(info).not.toHaveBeenCalled();
   });
 });
 
@@ -1119,5 +844,52 @@ describe("runQueueDrainBackstop", () => {
     runQueueDrainBackstop();
 
     assert.equal(pumped, 1);
+  });
+});
+
+describe("runQueuedReclaims", () => {
+  it("is a no-op when reusable mode is off (getReusablePool returns null)", async () => {
+    setMonitorDeps(makeDeps({ getReusablePool: () => null }));
+    await expect(runQueuedReclaims()).resolves.toBeUndefined();
+    expect(reclaimIdleWorker).not.toHaveBeenCalled();
+  });
+
+  it("reclaims once for each queued repo", async () => {
+    const deps = makeDeps({
+      getReusablePool: () => makeSweepPool({ queuedRepos: () => new Set(["repo-a", "repo-b"]) }),
+    });
+    setMonitorDeps(deps);
+    vi.mocked(reclaimIdleWorker).mockResolvedValue(true);
+
+    await runQueuedReclaims();
+
+    expect(vi.mocked(reclaimIdleWorker).mock.calls).toEqual([
+      ["repo-a", deps],
+      ["repo-b", deps],
+    ]);
+  });
+
+  it("attempts nothing when no repo has a queue", async () => {
+    setMonitorDeps(makeDeps({ getReusablePool: () => makeSweepPool({}) }));
+
+    await runQueuedReclaims();
+
+    expect(reclaimIdleWorker).not.toHaveBeenCalled();
+  });
+
+  it("keeps going to the next repo when one repo's reclaim fails", async () => {
+    const deps = makeDeps({
+      getReusablePool: () => makeSweepPool({ queuedRepos: () => new Set(["repo-a", "repo-b"]) }),
+    });
+    setMonitorDeps(deps);
+    vi.mocked(reclaimIdleWorker)
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(true);
+    const warn = vi.spyOn(logger, "warn");
+
+    await runQueuedReclaims();
+
+    expect(warn).toHaveBeenCalledWith("Reclaim for repo-a failed: boom");
+    expect(reclaimIdleWorker).toHaveBeenCalledWith("repo-b", deps);
   });
 });
