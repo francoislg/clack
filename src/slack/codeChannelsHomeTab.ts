@@ -1,6 +1,7 @@
 import type { KnownBlock } from "@slack/types";
 import { getConfig } from "../config.js";
 import { listOpenCodeChannels, type CodeChannelEntry } from "../codeChannels/registry.js";
+import { isPluginRequester } from "../changeOutcomeListeners.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
@@ -11,6 +12,16 @@ const MAX_TEXT_CHARS = 2900;
 function channelLine(entry: CodeChannelEntry): string {
   const base = `<#${entry.channelId}> · ${entry.repo} · \`${entry.branch}\``;
   return entry.prUrl ? `${base} · <${entry.prUrl}|${t("homeTab.code_channels_pr")}>` : base;
+}
+
+/**
+ * A public channel shows to every viewer, a private one to its requester. A private channel no
+ * person opened (a plugin's, or one recorded without its requester) also shows to admins.
+ */
+function isVisible(entry: CodeChannelEntry, viewerId: string, viewerIsAdmin: boolean): boolean {
+  if (entry.isPrivate === false || entry.requesterId === viewerId) return true;
+  const openedByNobody = !entry.requesterId || isPluginRequester(entry.requesterId);
+  return viewerIsAdmin && openedByNobody;
 }
 
 function codeChannelsEnabled(readConfig: typeof getConfig): boolean {
@@ -24,6 +35,7 @@ function codeChannelsEnabled(readConfig: typeof getConfig): boolean {
 /** Home-tab section listing the open code channels the viewer can see, newest first. */
 export async function buildOpenCodeChannelsSection(
   viewerId: string,
+  viewerIsAdmin: boolean,
   deps = { listOpenCodeChannels, getConfig },
 ): Promise<KnownBlock[]> {
   if (!codeChannelsEnabled(deps.getConfig)) return [];
@@ -35,8 +47,7 @@ export async function buildOpenCodeChannelsSection(
     logger.warn(`Home tab could not list the open code channels: ${errorMessage(err)}`);
     return [];
   }
-  // A channel with no recorded privacy reads as private.
-  const visible = entries.filter((e) => e.isPrivate === false || e.requesterId === viewerId);
+  const visible = entries.filter((e) => isVisible(e, viewerId, viewerIsAdmin));
   if (visible.length === 0) return [];
 
   const sorted = [...visible].sort((a, b) => b.createdAt.localeCompare(a.createdAt));

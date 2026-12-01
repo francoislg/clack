@@ -232,7 +232,7 @@ export async function buildHomeView(
   // quarantine-clear buttons are admin-gated server-side.
   if (userIsDev) {
     blocks.push(...buildWorkersSection(deps));
-    blocks.push(...(await buildOpenCodeChannelsSection(userId)));
+    blocks.push(...(await buildOpenCodeChannelsSection(userId, userIsAdmin)));
   }
 
   // Help section (visible to all)

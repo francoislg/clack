@@ -42,7 +42,10 @@ describe("buildOpenCodeChannelsSection", () => {
     getConfig.mockReturnValue(enabledConfig(false));
     listOpenCodeChannels.mockResolvedValue([entry()]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
     expect(listOpenCodeChannels).not.toHaveBeenCalled();
@@ -53,7 +56,10 @@ describe("buildOpenCodeChannelsSection", () => {
       throw new Error("not loaded");
     });
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
   });
@@ -61,7 +67,10 @@ describe("buildOpenCodeChannelsSection", () => {
   it("returns nothing when the open channels cannot be listed", async () => {
     listOpenCodeChannels.mockRejectedValue(new Error("disk gone"));
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
   });
@@ -69,7 +78,10 @@ describe("buildOpenCodeChannelsSection", () => {
   it("returns nothing when no channel is open", async () => {
     listOpenCodeChannels.mockResolvedValue([]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
     expect(listOpenCodeChannels).toHaveBeenCalledOnce();
@@ -86,7 +98,10 @@ describe("buildOpenCodeChannelsSection", () => {
       }),
     ]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks[0]).toEqual({ type: "divider" });
     expect(sectionText(blocks)).toBe(
@@ -103,7 +118,10 @@ describe("buildOpenCodeChannelsSection", () => {
       entry({ channelId: "C_PRIV", isPrivate: true, requesterId: "U_OTHER" }),
     ]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
   });
@@ -111,7 +129,60 @@ describe("buildOpenCodeChannelsSection", () => {
   it("hides a channel with no recorded privacy from every viewer", async () => {
     listOpenCodeChannels.mockResolvedValue([entry({ isPrivate: undefined })]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
+
+    expect(blocks).toEqual([]);
+  });
+
+  it("shows an admin a private channel a plugin opened", async () => {
+    listOpenCodeChannels.mockResolvedValue([
+      entry({ channelId: "C_IDLER", isPrivate: true, requesterId: "plugin:idler" }),
+    ]);
+
+    const blocks = await buildOpenCodeChannelsSection("U1", true, {
+      listOpenCodeChannels,
+      getConfig,
+    });
+
+    expect(sectionText(blocks)).toContain("<#C_IDLER>");
+  });
+
+  it("shows an admin a private channel with no recorded requester", async () => {
+    listOpenCodeChannels.mockResolvedValue([entry({ channelId: "C_OLD", isPrivate: true })]);
+
+    const blocks = await buildOpenCodeChannelsSection("U1", true, {
+      listOpenCodeChannels,
+      getConfig,
+    });
+
+    expect(sectionText(blocks)).toContain("<#C_OLD>");
+  });
+
+  it("hides from an admin a private channel another person opened", async () => {
+    listOpenCodeChannels.mockResolvedValue([
+      entry({ channelId: "C_PRIV", isPrivate: true, requesterId: "U_OTHER" }),
+    ]);
+
+    const blocks = await buildOpenCodeChannelsSection("U1", true, {
+      listOpenCodeChannels,
+      getConfig,
+    });
+
+    expect(blocks).toEqual([]);
+  });
+
+  it("hides a plugin's private channel from a non-admin", async () => {
+    listOpenCodeChannels.mockResolvedValue([
+      entry({ isPrivate: true, requesterId: "plugin:idler" }),
+    ]);
+
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(blocks).toEqual([]);
   });
@@ -121,7 +192,10 @@ describe("buildOpenCodeChannelsSection", () => {
       entry({ channelId: "C_MINE", isPrivate: true, requesterId: "U1" }),
     ]);
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     expect(sectionText(blocks)).toContain("<#C_MINE>");
   });
@@ -136,7 +210,10 @@ describe("buildOpenCodeChannelsSection", () => {
       ),
     );
 
-    const blocks = await buildOpenCodeChannelsSection("U1", { listOpenCodeChannels, getConfig });
+    const blocks = await buildOpenCodeChannelsSection("U1", false, {
+      listOpenCodeChannels,
+      getConfig,
+    });
 
     const lines = sectionText(blocks).split("\n");
     expect(lines).toHaveLength(17);

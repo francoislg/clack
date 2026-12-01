@@ -658,8 +658,17 @@ describe("buildHomeView — open code channels", () => {
 
     const view = await buildHomeView({ userId: "U001" }, makeDeps());
 
-    expect(codeChannelsSectionMock).toHaveBeenCalledWith("U001");
+    expect(codeChannelsSectionMock).toHaveBeenCalledWith("U001", false);
     assert.ok(getSectionTexts(view.blocks as KnownBlock[]).includes("*code channels marker*"));
+  });
+
+  it("tells the section an admin is viewing", async () => {
+    setDefaultMocks("admin");
+    codeChannelsSectionMock.mockResolvedValue([]);
+
+    await buildHomeView({ userId: "U001" }, makeDeps());
+
+    expect(codeChannelsSectionMock).toHaveBeenCalledWith("U001", true);
   });
 
   it("does not build the section for a member", async () => {
