@@ -172,6 +172,7 @@ import { createReportStatusTool } from "./worker/reportStatus.js";
 import { createUpdatePlanTool } from "./worker/updatePlan.js";
 import { isCodeChannel } from "../codeChannels/registry.js";
 import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
+import { createUploadScreenshotsTool } from "./worker/uploadScreenshots.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
 import { createReadPrFeedbackTool } from "./worker/readPrFeedback.js";
 import { createReplyToReviewThreadTool } from "./worker/replyToReviewThread.js";
@@ -1366,12 +1367,13 @@ function workerToolsResult(
 /**
  * Tester toolbelt — strictly less privileged than the worker set. No PR/push tools
  * (`git_push`/`ensure_pr`/`merge_pr`/`close_pr` are omitted, git stays read-only);
- * gains `record_and_upload` for delivering the session recording.
+ * gains `record_and_upload` and `upload_screenshots` for delivering clips and screenshots.
  */
 function buildTesterTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   const tools = [
     createReportStatusTool(ctx),
     createRecordAndUploadTool(ctx),
+    createUploadScreenshotsTool(ctx),
     createRememberTool(),
     createRecallTool(),
   ];

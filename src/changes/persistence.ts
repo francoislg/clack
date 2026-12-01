@@ -173,14 +173,22 @@ export async function readSessionState(branchName: string): Promise<PersistedSes
 
 const TESTER_RUNS_DIR = "tester-runs";
 
-/** One clip a tester run uploaded to Slack. */
-export interface TesterRunClip {
+interface TesterRunClipBase {
   title: string;
   fileId?: string;
   permalink?: string;
   /** ISO timestamp of the upload. */
   uploadedAt: string;
 }
+
+/** One clip or screenshot set a tester run uploaded to Slack; a clip without `kind` is a video. */
+export type TesterRunClip =
+  | (TesterRunClipBase & { kind?: "video" })
+  | (TesterRunClipBase & {
+      kind: "screenshots";
+      /** One entry per uploaded image, in upload order. */
+      files: Array<{ fileId?: string; permalink?: string }>;
+    });
 
 /** The saved record of one tester run (`tester-runs/<runId>.json` in the branch folder). */
 export interface TesterRunRecord {

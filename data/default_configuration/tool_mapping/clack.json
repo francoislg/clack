@@ -334,6 +334,12 @@
     "record_and_upload": {
       "label": { "en": "Uploading clip \"{title}\"", "fr": "Téléversement du clip « {title} »" }
     },
+    "upload_screenshots": {
+      "label": {
+        "en": "Uploading screenshots \"{title}\"",
+        "fr": "Téléversement des captures « {title} »"
+      }
+    },
     "schedule_reminder": {
       "label": {
         "en": "Scheduling reminder to <#{channel}>",

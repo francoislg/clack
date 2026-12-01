@@ -546,6 +546,21 @@ describe("writeTesterRunRecord / readTesterRunRecord", () => {
   it("returns null when the record does not exist", async () => {
     assert.equal(await readTesterRunRecord("feat/fix-bug", "missing"), null);
   });
+
+  it("reads back clips that carry no kind unchanged", async () => {
+    const record = makeTesterRunRecord({
+      clips: [
+        {
+          title: "Login",
+          permalink: "https://slack/F1",
+          uploadedAt: "2026-01-15T10:03:00.000Z",
+        },
+      ],
+    });
+    fsState.files.set(recordPath, JSON.stringify(record));
+
+    assert.deepEqual(await readTesterRunRecord("feat/fix-bug", "1768471200000-abcdef12"), record);
+  });
 });
 
 // ============================================================================

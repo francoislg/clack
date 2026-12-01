@@ -105,7 +105,7 @@ describe("buildTesterSystemPrompt", () => {
 
   it("records one browser session per flow while verifying it", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("VERIFY AND RECORD — one browser session per flow"));
+    assert.ok(prompt.includes("VERIFY — one browser session per flow"));
     assert.ok(prompt.includes("Open a fresh browser session"));
     assert.ok(prompt.includes("re-run ONLY this flow"));
     assert.ok(prompt.includes("Never re-record a flow whose take was clean"));
@@ -115,12 +115,19 @@ describe("buildTesterSystemPrompt", () => {
     assert.ok(!prompt.includes("throwaway browser session"));
   });
 
-  it("delivers each clean clip with a title as soon as its flow is done", () => {
+  it("delivers each flow with a title as soon as it is done", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("Deliver each clean clip as soon as its flow is done"));
-    assert.ok(prompt.includes("with a title naming the flow"));
-    assert.ok(prompt.includes("It picks the newest recording"));
+    assert.ok(prompt.includes("Deliver each flow as soon as it is done"));
+    assert.ok(prompt.includes("a title naming the flow"));
+    assert.ok(prompt.includes("it picks the newest recording"));
     assert.ok(prompt.includes("video_file"));
+  });
+
+  it("delivers a flow as a clip by default, or as screenshots", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(prompt.includes("upload_screenshots"));
+    assert.ok(prompt.includes("a clip is the default"));
+    assert.ok(prompt.includes("WITHOUT a filename"));
   });
 
   it("delivers each flow's verdict in its clip description and keeps the wrap-up short", () => {
@@ -347,8 +354,9 @@ describe("buildTesterCorrectivePrompt", () => {
     assert.ok(prompt.includes("report_status"));
     assert.ok(prompt.includes("Close the browser session"));
     assert.ok(prompt.includes("Nothing will wake you"));
-    assert.ok(prompt.includes("Deliver each finished flow's clip that was not delivered yet"));
+    assert.ok(prompt.includes("Deliver each finished flow that was not delivered yet"));
     assert.ok(prompt.includes("one record_and_upload call per clip"));
+    assert.ok(prompt.includes("upload_screenshots"));
     assert.ok(prompt.includes("and a short description of what it shows and the verdict"));
     assert.ok(prompt.includes("Finish with a short wrap-up via report_status"));
   });
@@ -373,8 +381,7 @@ describe("buildTesterUserPrompt", () => {
     assert.ok(prompt.includes("exercise the login flow"));
     assert.ok(prompt.includes("Fiona"));
     assert.ok(prompt.includes("feature/login"));
-    assert.ok(
-      prompt.includes("Deliver each flow's clip with its description via record_and_upload"),
-    );
+    assert.ok(prompt.includes("Deliver each flow's clip (record_and_upload)"));
+    assert.ok(prompt.includes("upload_screenshots"));
   });
 });

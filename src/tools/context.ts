@@ -103,7 +103,10 @@ export interface BuildWorkerContextParams {
   /** Run kind: `"test"` selects the tester toolbelt. Absent reads as `"implement"`. */
   kind?: ChangeKind;
   silent?: boolean;
-  /** When true, `report_status` and `record_and_upload` post top-level, without `thread_ts`. */
+  /**
+   * When true, `report_status`, `record_and_upload` and `upload_screenshots` post top-level,
+   * without `thread_ts`.
+   */
   topLevel?: boolean;
   config: Config;
   requirePRReviewers?: boolean;

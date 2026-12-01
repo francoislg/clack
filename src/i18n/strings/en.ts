@@ -784,7 +784,8 @@ export const en = {
   "codeChannels.cmd_reviews_desc": "Address the review comments on the PR",
   "codeChannels.cmd_merge_desc": "Merge the PR (asks for confirmation)",
   "codeChannels.cmd_close_desc": "Close the PR without merging (asks for confirmation)",
-  "codeChannels.cmd_record_desc": "Record the change in action (optionally say what to film)",
+  "codeChannels.cmd_record_desc":
+    "Record the change in action, as clips or screenshots (optionally say what to show)",
   "codeChannels.record_started": "{who} asked for a recording: {focus}",
   "codeChannels.run_started_command": "{who} started *{command}*",
   "codeChannels.record_queued":

@@ -8,7 +8,7 @@ import { findCodeChannelByChannel } from "../../codeChannels/registry.js";
 import type { RecordRequestOutcome, requestRecording } from "../../codeChannels/record.js";
 
 const OUTCOME_MESSAGES: Record<RecordRequestOutcome, string> = {
-  started: "The recording started; its videos post in this channel.",
+  started: "The recording started; its clips or screenshots post in this channel.",
   queued: "The worker is running; the recording starts when it finishes.",
   recording: "A recording is already running.",
   refused_role: "Only dev+ can request a recording.",
@@ -22,12 +22,14 @@ export function createRequestRecordingTool(
 ) {
   return tool(
     "request_recording",
-    "Ask for a recording of this code channel's change: a tester run that films the change and posts the videos here. If the worker is running, the recording starts when it finishes.",
+    "Ask for a recording of this code channel's change: a tester run that shows the change and posts its clips and/or screenshots here. If the worker is running, the recording starts when it finishes.",
     {
       text: z
         .string()
         .optional()
-        .describe("What the recording should exercise; omit to use the change's description"),
+        .describe(
+          "What the recording should exercise, including a screenshot or a recording when the requester asks for one; omit to use the change's description",
+        ),
     },
     async (args) => {
       const channelId = ctx.session.codeChannel?.channelId;

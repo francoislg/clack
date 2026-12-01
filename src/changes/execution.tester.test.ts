@@ -439,6 +439,26 @@ describe("executeChange — tester deliverable gate", () => {
     assert.ok(logLines().includes("Deliverable gate: passed"));
   });
 
+  it("passes the gate on a screenshots-only run without any corrective resume", async () => {
+    clackSessionMock.mockImplementation(() =>
+      makeRunFromMessages([
+        assistantToolUse("mcp__clack__upload_screenshots"),
+        successResult("done"),
+      ]),
+    );
+
+    const result = await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(clackSessionMock.mock.calls.length, 1);
+    assert.ok(logLines().includes("Deliverable gate: passed"));
+  });
+
   it("trips the gate and succeeds when the corrective resume delivers", async () => {
     clackSessionMock
       .mockImplementationOnce(deliverableFreeRun)

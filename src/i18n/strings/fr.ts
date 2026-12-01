@@ -817,7 +817,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_merge_desc": "Fusionner la PR (demande une confirmation)",
   "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
   "codeChannels.cmd_record_desc":
-    "Enregistrer le changement en action (précisez au besoin quoi filmer)",
+    "Enregistrer le changement en action, en clips ou en captures d'écran (précisez au besoin ce qu'il faut montrer)",
   "codeChannels.record_started": "{who} a demandé un enregistrement : {focus}",
   "codeChannels.run_started_command": "{who} a lancé *{command}*",
   "codeChannels.record_queued":

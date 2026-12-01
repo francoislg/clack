@@ -14,7 +14,7 @@
 #    "host.docker.internal" and sidecarUrl to "http://localhost:8931/mcp".
 #
 # Recordings land in ./data/tester/recordings (mounted at /recordings in the
-# sidecar). data/ is already the main container's mounted volume, so Clack sees
+# sidecar), and screenshots in its screenshots/ subfolder (the config's outputDir). data/ is already the main container's mounted volume, so Clack sees
 # them without extra plumbing — set config.tester.recordingsDir accordingly
 # ("data/tester/recordings" locally, "/app/data/tester/recordings" in Docker).
 #

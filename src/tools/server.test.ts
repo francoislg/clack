@@ -1740,6 +1740,11 @@ describe("buildClackTools — worker mode", () => {
     assert.ok(!result.toolNames.includes("record_and_upload"));
   });
 
+  it("does not expose upload_screenshots in the implement toolbelt", () => {
+    const result = buildClackTools(makeWorkerCtx());
+    assert.ok(!result.toolNames.includes("upload_screenshots"));
+  });
+
   it("includes the memory faculty (remember + recall)", () => {
     const result = buildClackTools(makeWorkerCtx());
     assert.ok(result.toolNames.includes("remember"));
@@ -1790,10 +1795,11 @@ describe("buildClackTools — tester mode (kind: 'test')", () => {
     }
   });
 
-  it("includes report_status and record_and_upload", () => {
+  it("includes report_status, record_and_upload and upload_screenshots", () => {
     const result = buildClackTools(makeWorkerCtx({ kind: "test" }));
     assert.ok(result.toolNames.includes("report_status"));
     assert.ok(result.toolNames.includes("record_and_upload"));
+    assert.ok(result.toolNames.includes("upload_screenshots"));
   });
 
   it("includes the memory faculty (remember + recall)", () => {

@@ -3,8 +3,9 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { WebClient } from "@slack/web-api";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import type { Config } from "../../config.js";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { getSlackClient } from "../../slack/slackClient.js";
@@ -12,8 +13,13 @@ import { errorMessage } from "../../errors.js";
 import { logger } from "../../logger.js";
 import { scrub } from "../../secretRedaction.js";
 import { markUploaded, reservePath, type UploadedFileInfo } from "../../managedFiles/files.js";
-import { TESTER_OWNER } from "../../managedFiles/roots.js";
+import { TESTER_OWNER, type resolveInRoot } from "../../managedFiles/roots.js";
 import { recordTesterRunClip } from "../../changes/activeState.js";
+import {
+  deliveryFilename,
+  resolveInRecordings,
+  testerUploadDestination,
+} from "./testerDelivery.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -141,36 +147,18 @@ export interface RecordAndUploadDeps {
   reservePath: (opts: { root: "recordings"; owner: string; name: string }) => Promise<string>;
   markUploaded: (absPath: string, info: UploadedFileInfo) => Promise<void>;
   recordTesterRunClip: typeof recordTesterRunClip;
+  resolveRecording: (config: Config, relPath: string) => ReturnType<typeof resolveInRoot>;
 }
 
 export const defaultRecordAndUploadDeps: RecordAndUploadDeps = {
   getSlackClient,
   findLatestRecording,
+  resolveRecording: resolveInRecordings,
   transcodeToMp4,
   reservePath: (opts) => reservePath(opts),
   markUploaded: (absPath, info) => markUploaded(absPath, info),
   recordTesterRunClip,
 };
-
-const CLIP_SLUG_MAX = 60;
-
-/** Slack filename for a flow clip: branch plus a slug of the title, suffixed `-2`, `-3`, …
- * when the name is already in `used`. Does not mutate `used`. */
-export function clipFilename(branchName: string, title: string, used: ReadonlySet<string>): string {
-  const branch = branchName.replace(/\//g, "-");
-  const slug =
-    title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, CLIP_SLUG_MAX)
-      .replace(/-+$/, "") || "clip";
-  let candidate = `test-${branch}-${slug}.mp4`;
-  for (let n = 2; used.has(candidate); n++) {
-    candidate = `test-${branch}-${slug}-${n}.mp4`;
-  }
-  return candidate;
-}
 
 export function createRecordAndUploadTool(
   ctx: WorkerToolContext,
@@ -223,14 +211,11 @@ export function createRecordAndUploadTool(
 
       let webmPath: string | null;
       if (args.video_file) {
-        const candidate = resolve(tester.recordingsDir, args.video_file);
-        // path.relative-based containment: a bare startsWith would let a sibling dir
-        // ("recordings-x") or "../" hop pass the prefix check.
-        const rel = relative(resolve(tester.recordingsDir), candidate);
-        if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+        const resolved = await deps.resolveRecording(ctx.config, args.video_file);
+        if (!resolved.ok && resolved.reason === "outside") {
           return errorResult("video_file must be inside the recordings directory.");
         }
-        webmPath = existsSync(candidate) ? candidate : null;
+        webmPath = resolved.ok ? resolve(tester.recordingsDir, args.video_file) : null;
       } else {
         webmPath = deps.findLatestRecording(tester.recordingsDir);
       }
@@ -251,7 +236,7 @@ export function createRecordAndUploadTool(
 
       // Claim the recording and filename before the first await, so an overlapping call
       // for the same recording is refused; a failed delivery releases both for a retry.
-      const filename = clipFilename(ctx.branchName, args.title, usedFilenames);
+      const filename = deliveryFilename(ctx.branchName, args.title, "mp4", usedFilenames);
       deliveredRecordings.add(recordingKey);
       usedFilenames.add(filename);
       const fail = (message: string) => {
@@ -290,11 +275,7 @@ export function createRecordAndUploadTool(
           title: scrub(args.title),
           initial_comment: scrub(args.description),
         };
-        const result = await client.filesUploadV2(
-          ctx.topLevel
-            ? { channel_id: ctx.channelId, ...upload }
-            : { channel_id: ctx.channelId, thread_ts: ctx.threadTs, ...upload },
-        );
+        const result = await client.filesUploadV2({ ...testerUploadDestination(ctx), ...upload });
         uploaded = result.files?.[0]?.files?.[0];
       } catch (error) {
         return fail(
@@ -316,6 +297,7 @@ export function createRecordAndUploadTool(
 
       try {
         deps.recordTesterRunClip(ctx.sessionId, {
+          kind: "video",
           title: scrub(args.title),
           fileId: uploaded?.id,
           permalink: uploaded?.permalink,

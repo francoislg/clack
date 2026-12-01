@@ -107,6 +107,7 @@ const GATED_SENTINELS = [
   "clack/submit_response",
   "clack/git_push",
   "clack/record_and_upload",
+  "clack/upload_screenshots",
   "clack/search_messages",
   "clack/attach_integration",
   "clack/load_skill",

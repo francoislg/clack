@@ -302,8 +302,8 @@ export interface WorkerToolContext {
   /** When true, `report_status` suppresses its Slack post (silent change run). */
   silent?: boolean;
   /**
-   * When true, `report_status` and `record_and_upload` post top-level in `channelId`, without
-   * `thread_ts`.
+   * When true, `report_status`, `record_and_upload` and `upload_screenshots` post top-level in
+   * `channelId`, without `thread_ts`.
    */
   topLevel?: boolean;
   /** Full app configuration */

@@ -26,8 +26,9 @@ export function createRunTestTool(
   return tool(
     "run_test",
     "Run a QA test session: boots the app from a branch in a workspace, seeds data, drives it " +
-      "in a browser, records a video, and uploads the recording to this thread. By default the " +
-      "branch must already exist on the remote (a PR's head branch); set new_branch to test " +
+      "in a browser, and delivers each flow to this thread as a video clip, screenshots, or " +
+      "both. By default the branch must already exist on the remote (a PR's head branch); set " +
+      "new_branch to test " +
       "current behavior without a PR. Before staging, ALWAYS investigate the change first — read " +
       "the diff and the affected files, identify which app/package actually exercises the changed " +
       "code, and author test_focus as a concrete plan (target app, the flow that reaches the " +
@@ -63,7 +64,9 @@ export function createRunTestTool(
             "this change affects (e.g. an admin client when the fix lives in a UI package the hub " +
             "consumes). Do NOT copy boot/setup knowledge from recalled memories (ports, seed " +
             "strategy, auth workarounds): the tester receives learned setup notes directly, and " +
-            "repeating them here freezes potentially stale facts as authoritative instructions.",
+            "repeating them here freezes potentially stale facts as authoritative instructions. " +
+            "When the requester asks to see a screenshot or a recording (e.g. 'show me a " +
+            "screenshot of the title screen'), say so here: the tester delivers that medium.",
         ),
       isolated: z
         .boolean()

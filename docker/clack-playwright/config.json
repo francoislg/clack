@@ -1,4 +1,5 @@
 {
+  "outputDir": "/recordings/screenshots",
   "browser": {
     "contextOptions": {
       "recordVideo": {

@@ -8,7 +8,6 @@ import {
   buildCondenseFilter,
   buildFreezeDetectArgs,
   buildTranscodeArgs,
-  clipFilename,
   parseFreezes,
   createRecordAndUploadTool,
   findLatestRecording,
@@ -19,6 +18,7 @@ import { logger } from "../../logger.js";
 import { makeWorkerCtx, makeWorkerConfig } from "./testCtx.js";
 import type { WorkerToolContext } from "../types.js";
 import { createSlackClientMock } from "../../slack/testSlackClient.js";
+import { resolveInRecordings } from "./testerDelivery.js";
 
 const tmpBase = resolve(tmpdir(), `record-upload-${process.pid}`);
 const DESCRIPTION = "Logged in with valid credentials; the dashboard loaded. Works.";
@@ -43,6 +43,7 @@ function makeDeps(overrides?: Partial<RecordAndUploadDeps>) {
     reservePath: vi.fn(async (opts: { name: string }) => join(tmpBase, opts.name)),
     markUploaded: vi.fn(async () => {}),
     recordTesterRunClip: vi.fn<RecordAndUploadDeps["recordTesterRunClip"]>(),
+    resolveRecording: resolveInRecordings,
     ...overrides,
   };
   return { deps, client };
@@ -234,23 +235,30 @@ describe("record_and_upload tool", () => {
   });
 
   it("rejects a video_file that escapes the recordings directory", async () => {
-    const { deps, client } = makeDeps();
-    const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
+    const sibling = resolve(tmpBase, "..", "record-upload-sibling");
+    mkdirSync(sibling, { recursive: true });
+    writeFileSync(join(sibling, "evil.webm"), "video-bytes");
+    try {
+      const { deps, client } = makeDeps();
+      const toolDef = createRecordAndUploadTool(makeTesterCtx(), deps);
 
-    const result = await toolDef.handler(
-      {
-        title: "Login flow",
-        description: DESCRIPTION,
-        video_file: "../record-upload-sibling/evil.webm",
-        target: undefined,
-      },
-      { sessionId: "t" },
-    );
+      const result = await toolDef.handler(
+        {
+          title: "Login flow",
+          description: DESCRIPTION,
+          video_file: "../record-upload-sibling/evil.webm",
+          target: undefined,
+        },
+        { sessionId: "t" },
+      );
 
-    const parsed = parseToolResult(result);
-    assert.equal(result.isError, true);
-    assert.ok(parsed.error.includes("inside the recordings directory"));
-    expect(client.filesUploadV2).not.toHaveBeenCalled();
+      const parsed = parseToolResult(result);
+      assert.equal(result.isError, true);
+      assert.ok(parsed.error.includes("inside the recordings directory"));
+      expect(client.filesUploadV2).not.toHaveBeenCalled();
+    } finally {
+      rmSync(sibling, { recursive: true, force: true });
+    }
   });
 
   it("rejects '.' (the recordings directory itself) as a video_file", async () => {
@@ -459,6 +467,7 @@ describe("record_and_upload tool", () => {
     );
 
     expect(deps.recordTesterRunClip).toHaveBeenCalledExactlyOnceWith(ctx.sessionId, {
+      kind: "video",
       title: "Login flow",
       fileId: "F42",
       permalink: "https://slack/F42",
@@ -694,37 +703,5 @@ describe("record_and_upload tool", () => {
       client.filesUploadV2.mock.calls[1][0].filename,
       "test-clack-fix-my-branch-login-flow.mp4",
     );
-  });
-});
-
-describe("clipFilename", () => {
-  it("replaces slashes in the branch name with dashes", () => {
-    assert.equal(clipFilename("feature/x", "Login", new Set()), "test-feature-x-login.mp4");
-  });
-
-  it("collapses runs of punctuation into one dash and trims the ends", () => {
-    assert.equal(
-      clipFilename("b", "  Case B: unknown country, button disabled!! ", new Set()),
-      "test-b-case-b-unknown-country-button-disabled.mp4",
-    );
-  });
-
-  it("falls back to 'clip' for an empty or symbol-only title", () => {
-    assert.equal(clipFilename("b", "", new Set()), "test-b-clip.mp4");
-    assert.equal(clipFilename("b", "!!! ???", new Set()), "test-b-clip.mp4");
-  });
-
-  it("caps the slug at 60 characters without a trailing dash", () => {
-    const title = `${"a".repeat(59)} bcdef`;
-    assert.equal(clipFilename("b", title, new Set()), `test-b-${"a".repeat(59)}.mp4`);
-    assert.equal(clipFilename("b", "x".repeat(80), new Set()), `test-b-${"x".repeat(60)}.mp4`);
-  });
-
-  it("suffixes -2 then -3 when the name is taken, without mutating used", () => {
-    const used = new Set(["test-b-login.mp4"]);
-    assert.equal(clipFilename("b", "Login", used), "test-b-login-2.mp4");
-    used.add("test-b-login-2.mp4");
-    assert.equal(clipFilename("b", "Login", used), "test-b-login-3.mp4");
-    assert.deepEqual([...used], ["test-b-login.mp4", "test-b-login-2.mp4"]);
   });
 });

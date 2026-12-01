@@ -730,19 +730,21 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
   });
   const testerTools = buildClackTools(workerCtx);
 
-  // Deliverable tracking: a tester run must end having called record_and_upload and/or
-  // report_status. Tool names arrive on the event stream as full MCP names
-  // (mcp__clack__record_and_upload), so match on the trailing segment.
+  // Deliverable tracking: a tester run must end having called record_and_upload,
+  // upload_screenshots and/or report_status. Tool names arrive on the event stream as full
+  // MCP names (mcp__clack__record_and_upload), so match on the trailing segment.
   let deliveredRecording = false;
+  let deliveredScreenshots = false;
   let deliveredReport = false;
   const spyOnEvent = async (event: StreamEvent): Promise<void> => {
     if (event.type === "tool_start") {
       if (event.toolName.endsWith("record_and_upload")) deliveredRecording = true;
+      if (event.toolName.endsWith("upload_screenshots")) deliveredScreenshots = true;
       if (event.toolName.endsWith("report_status")) deliveredReport = true;
     }
     await onEvent?.(event);
   };
-  const delivered = () => deliveredRecording || deliveredReport;
+  const delivered = () => deliveredRecording || deliveredScreenshots || deliveredReport;
 
   const systemPrompt = buildTesterSystemPrompt(promptOpts);
   const mcpServers = {
@@ -802,7 +804,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
 
     appendExecutionLog(
       plan.branchName,
-      "Deliverable gate: tripped (run ended without record_and_upload or report_status)",
+      "Deliverable gate: tripped (run ended without record_and_upload, upload_screenshots or report_status)",
       executionLogRunId(sessionId),
     );
 

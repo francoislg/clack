@@ -61,7 +61,7 @@ describe("request_recording", () => {
   });
 
   it.each([
-    ["started", "The recording started; its videos post in this channel."],
+    ["started", "The recording started; its clips or screenshots post in this channel."],
     ["queued", "The worker is running; the recording starts when it finishes."],
     ["recording", "A recording is already running."],
     ["refused_role", "Only dev+ can request a recording."],
