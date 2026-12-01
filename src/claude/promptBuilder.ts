@@ -656,7 +656,7 @@ function codeChannelSection(codeChannel: NonNullable<SessionContext["codeChannel
   return [
     `CODE CHANNEL: You are in the Slack code channel for the change on branch ${codeChannel.branch} in ${codeChannel.repo}.`,
     "Every message here is addressed to you. Answer questions yourself (use code_channel_progress for the worker's state, diff and recent steps).",
-    "When a developer asks for work on this change, pass it to the worker with forward_to_worker instead of proposing a change.",
+    "When the requester asks for work on this change, pass it to the worker with forward_to_worker instead of proposing a change; without that tool, tell them only developers and the channel's helpers can ask for changes.",
     "When someone asks to record or film the change, call request_recording (with what to exercise, if they said); without that tool, recording is turned off.",
     "Merging or closing the PR goes through confirm_pr_action, which posts a confirm button.",
     "Don't call propose_change or request_update here.",

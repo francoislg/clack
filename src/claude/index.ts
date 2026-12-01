@@ -56,6 +56,7 @@ import type { ChannelReplyTurn } from "../ephemeralRules.js";
 import type { SlackBlocks } from "../slack/blocks.js";
 import { extractDisplayText } from "../slack/blockText.js";
 import { buildQueryContext } from "../tools/context.js";
+import { resolveTurnCodeChannelAccess } from "../codeChannels/access.js";
 import { buildClackTools } from "../tools/server.js";
 import {
   resolveTurnConnections,
@@ -349,6 +350,11 @@ export async function buildQuerySetup(
   const allowMultiMessage = session.triggerType === "scheduled";
   const maxAdditionalMessages = config.submitResponse?.maxAdditionalMessages;
 
+  const codeChannelAccess =
+    session.codeChannel && config.codeChannels?.enabled
+      ? await resolveTurnCodeChannelAccess({ userId, role }, session.codeChannel.channelId)
+      : undefined;
+
   const toolCtx = buildQueryContext({
     userId,
     role,
@@ -376,6 +382,7 @@ export async function buildQuerySetup(
     hasPendingInput,
     consumePendingPushedTexts,
     connectionAccess,
+    ...(codeChannelAccess !== undefined && { codeChannelAccess }),
   });
   const clackTools = buildClackTools(toolCtx);
   // Tool groups this turn's gates left empty are not offered in the catalog.

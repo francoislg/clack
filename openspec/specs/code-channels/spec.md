@@ -177,7 +177,7 @@ In a code channel turn, Clack SHALL answer questions and discussion itself, in a
 
 ### Requirement: Clack forwards change requests to the worker
 
-When a dev+ user's message in a code channel asks for work on the change, Clack SHALL forward it to the channel's worker. If the worker is running, the request SHALL join the live run without interrupting it. If the worker is idle, the request SHALL start a run. Requests from users below dev SHALL NOT be forwarded. A plugin's request SHALL follow the plugin request rule instead.
+When a message in a code channel asks for work on the change and comes from a dev+ user with write access to the repository or from one of the channel's helpers, Clack SHALL forward it to the worker. A running worker SHALL take the request into its live run without interruption. An idle worker SHALL start a run. Other users' requests SHALL NOT be forwarded. A plugin's request SHALL follow the plugin request rule instead.
 
 #### Scenario: Request while the worker runs
 
@@ -191,12 +191,22 @@ When a dev+ user's message in a code channel asks for work on the change, Clack 
 
 #### Scenario: Request from a member
 
-- **WHEN** a user below dev asks for a change in a code channel
+- **WHEN** a user below dev who is not a helper of the channel asks for a change in a code channel
+- **THEN** nothing is forwarded and Clack answers that only developers can ask for changes
+
+#### Scenario: Request from a helper
+
+- **WHEN** a helper of the channel posts a change request while no worker runs
+- **THEN** a worker run starts with that request
+
+#### Scenario: Dev below the write threshold
+
+- **WHEN** a dev whose role is below the repository's `write` threshold asks for a change in its code channel
 - **THEN** nothing is forwarded and Clack answers that only developers can ask for changes
 
 ### Requirement: Merge and close need confirmation
 
-In a code channel, merging or closing the PR SHALL run only after a dev+ user confirms it with a button. Forwarding SHALL never merge or close the PR. A user below dev SHALL get no confirm button.
+In a code channel, merging or closing the PR SHALL run only after a dev+ user confirms it with a button. Forwarding SHALL never merge or close the PR. A dev+ user with write access or a helper of the channel SHALL get the confirm button when they ask; anyone else SHALL get no confirm button.
 
 #### Scenario: Merge requested in a message
 
@@ -205,8 +215,13 @@ In a code channel, merging or closing the PR SHALL run only after a dev+ user co
 
 #### Scenario: Merge requested by a member
 
-- **WHEN** a user below dev asks to merge or close in a code channel
+- **WHEN** a user below dev who is not a helper of the channel asks to merge or close in a code channel
 - **THEN** Clack posts no confirm button and answers that only developers can do this
+
+#### Scenario: Merge requested by a helper
+
+- **WHEN** a helper of the channel posts "merge it"
+- **THEN** Clack posts a confirm button, and a click from the helper is refused while a click from a dev+ user runs the merge
 
 ### Requirement: Worker output in a code channel
 
@@ -292,7 +307,7 @@ The system SHALL keep the code channel's context bar showing the change as one `
 
 ### Requirement: Context bar actions are forwarded to the worker
 
-Clicking Rebase or Read reviews SHALL forward a fixed request to the channel's worker, the same way a dev+ message is forwarded. **Rebase** asks the worker to rebase onto the default branch, resolve conflicts and force-push with lease. **Read reviews** runs one review feedback round: the worker reads the PR's feedback, fixes what improves the code, pushes, replies on each review thread and posts a round comment. A click from a user below dev SHALL get an ephemeral notice and forward nothing.
+Clicking Rebase or Read reviews SHALL forward a fixed request to the channel's worker, like a forwarded message. **Rebase** asks the worker to rebase onto the default branch, resolve conflicts and force-push with lease. **Read reviews** runs one review round: the worker reads the PR's feedback, fixes what improves the code, pushes, replies on each review thread and posts a round comment. A click from a user who cannot forward SHALL get an ephemeral notice and forward nothing.
 
 #### Scenario: Rebase clicked while idle
 
@@ -306,8 +321,13 @@ Clicking Rebase or Read reviews SHALL forward a fixed request to the channel's w
 
 #### Scenario: Click without permission
 
-- **WHEN** a user below dev clicks an action
+- **WHEN** a user below dev who is not a helper of the channel clicks an action
 - **THEN** nothing is forwarded and the user gets an ephemeral notice
+
+#### Scenario: Helper runs /rebase
+
+- **WHEN** a helper of the channel runs `/rebase` while no worker runs
+- **THEN** a worker run starts that rebases the branch
 
 ### Requirement: Code channel views
 
@@ -411,7 +431,7 @@ The code channel SHALL point its summary message at the latest run result. Once 
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `record`, `merge`, `close-pr` (Slack reserves `close`) and `done`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `record` SHALL make a record request; `merge`, `close-pr` and `done` SHALL post a confirm button. All but `progress` SHALL require dev+. Boot SHALL register the commands again for every open channel.
+Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `record`, `merge`, `close-pr` (Slack reserves `close`), `done` and `helpers`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `record` SHALL make a record request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` a helper. Boot SHALL register them again for every open channel.
 
 #### Scenario: Progress command
 
@@ -420,7 +440,7 @@ Each code channel SHALL register the agent commands `progress`, `rebase`, `revie
 
 #### Scenario: Merge command by a member
 
-- **WHEN** a user below dev runs `/merge` in a code channel
+- **WHEN** a user below dev who is not a helper of the channel runs `/merge` in a code channel
 - **THEN** they get a private refusal and no confirm button is posted
 
 #### Scenario: Done command
@@ -428,10 +448,15 @@ Each code channel SHALL register the agent commands `progress`, `rebase`, `revie
 - **WHEN** a dev+ user runs `/done` and confirms it while no worker run is live
 - **THEN** the change is completed, its workspace is released, its PR is left as it is and the channel is archived
 
+#### Scenario: Done command by a helper
+
+- **WHEN** a helper of the channel runs `/done`
+- **THEN** they get a private refusal and no confirm button is posted
+
 #### Scenario: Channel opened before the command existed
 
-- **WHEN** the process boots with an open code channel whose commands lack `record`
-- **THEN** the channel's commands are registered again and include `record`
+- **WHEN** the process boots with an open code channel whose commands lack `helpers`
+- **THEN** the channel's commands are registered again and include `helpers`
 
 #### Scenario: Registration fails for one channel
 

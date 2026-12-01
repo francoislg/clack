@@ -735,9 +735,9 @@ export const en = {
 
   // ─── Code channels ─────────────────────────────────────────────────
   "codeChannels.kickoff":
-    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\n<{originLink}|Original conversation>\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\n<{originLink}|Original conversation>\nAsk me anything here; developers and this channel's helpers can ask for changes and I'll pass them to the worker.",
   "codeChannels.kickoff_no_link":
-    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\nAsk me anything here; developers can ask for changes and I'll pass them to the worker.",
+    "*Working on `{branch}`* in `{repo}`, requested by {who}.\n{description}\nAsk me anything here; developers and this channel's helpers can ask for changes and I'll pass them to the worker.",
   "codeChannels.forwarded_request": "{who} asked for: {request}",
   "codeChannels.run_succeeded": "✅ Done. {summary}",
   "codeChannels.run_succeeded_pr": "✅ Done. {summary}\nPR: {prUrl}",
@@ -810,6 +810,22 @@ export const en = {
   "codeChannels.progress_no_milestones": "No milestones yet.",
   "codeChannels.progress_pr": "PR: {prUrl}",
   "codeChannels.progress_no_pr": "No PR yet.",
+  "codeChannels.cmd_helpers_desc": "List this channel's helpers, or add or remove one (developers)",
+  "codeChannels.helpers_hint": "[add|remove @user]",
+  "codeChannels.helpers_usage":
+    "Use `/helpers` to list helpers, or `/helpers add @someone` / `/helpers remove @someone`.",
+  "codeChannels.helpers_list": "Helpers of this channel:\n{list}",
+  "codeChannels.helpers_list_line": "• <@{user}> (added by <@{by}>)",
+  "codeChannels.helpers_none": "This channel has no helpers.",
+  "codeChannels.helpers_is_dev":
+    "<@{user}> is already a developer, so they can do this without being a helper.",
+  "codeChannels.helpers_no_read":
+    "<@{user}> can't read this repository, so they can't be a helper.",
+  "codeChannels.helpers_already": "<@{user}> is already a helper of this channel.",
+  "codeChannels.helpers_not_helper": "<@{user}> is not a helper of this channel.",
+  "codeChannels.helpers_added":
+    "<@{dev}> made <@{user}> a helper of this channel: they can ask for changes, rebase, read reviews, record, run plan steps and ask for a merge or close.",
+  "codeChannels.helpers_removed": "<@{dev}> removed <@{user}> as a helper of this channel.",
 
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":

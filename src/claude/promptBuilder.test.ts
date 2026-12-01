@@ -503,6 +503,8 @@ describe("buildPrompt", () => {
       ),
     );
     assert.ok(prompt.includes("forward_to_worker"));
+    assert.ok(prompt.includes("When the requester asks for work on this change"));
+    assert.ok(prompt.includes("the channel's helpers"));
     assert.ok(
       prompt.includes(
         "When someone asks to record or film the change, call request_recording (with what to exercise, if they said); without that tool, recording is turned off.",

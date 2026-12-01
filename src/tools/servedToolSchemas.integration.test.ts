@@ -207,6 +207,7 @@ function buildEveryToolset(config: Config): void {
           buildQueryContext({
             userId: "U_TEST",
             role: "owner",
+            codeChannelAccess: "dev",
             session: sessionFor(triggerType),
             config,
             changesWorkflowEnabled: true,
@@ -229,7 +230,13 @@ function buildEveryToolset(config: Config): void {
     }
   }
 
-  for (const kind of ["implement", "test"] as const) {
+  const workerVariants = [
+    { kind: "implement" },
+    { kind: "test" },
+    { kind: "implement", prOutcome: "merge" },
+    { kind: "implement", prOutcome: "close" },
+  ] as const;
+  for (const variant of workerVariants) {
     buildClackTools(
       buildWorkerContext({
         worktreePath: "/nonexistent/worktree",
@@ -239,7 +246,7 @@ function buildEveryToolset(config: Config): void {
         channelId: "C_TEST",
         threadTs: "1111.2222",
         sessionId: "served-tool-schemas",
-        kind,
+        ...variant,
         config,
       }),
     );
@@ -255,6 +262,7 @@ async function inlineMeasurementsByTrigger(config: Config): Promise<Map<TriggerT
       buildQueryContext({
         userId: "U_TEST",
         role: "owner",
+        codeChannelAccess: "dev",
         session: sessionFor(triggerType),
         config,
         changesWorkflowEnabled: true,

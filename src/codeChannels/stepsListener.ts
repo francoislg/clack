@@ -4,8 +4,8 @@ import { requesterLabel } from "../changeOutcomeListeners.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
-import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
+import { resolveCodeChannelAccess } from "./access.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "./ports.js";
 import { settleForwardNote } from "./forwardNotice.js";
@@ -51,6 +51,7 @@ const containerBlocksZod = z
 export interface CodeChannelStepsDeps {
   findCodeChannelByChannel: typeof findCodeChannelByChannel;
   getRole: typeof getRole;
+  resolveCodeChannelAccess: typeof resolveCodeChannelAccess;
   getPlanCanvas: typeof getPlanCanvas;
   hasCodeChannelPorts: typeof hasCodeChannelPorts;
   forwardToCodeChannelWorker: typeof forwardToCodeChannelWorker;
@@ -59,6 +60,7 @@ export interface CodeChannelStepsDeps {
 export const defaultCodeChannelStepsDeps: CodeChannelStepsDeps = {
   findCodeChannelByChannel,
   getRole,
+  resolveCodeChannelAccess,
   getPlanCanvas,
   hasCodeChannelPorts,
   forwardToCodeChannelWorker: (...args) => codeChannelPorts().forwardToCodeChannelWorker(...args),
@@ -104,8 +106,11 @@ async function handleStepAction(
   const entry = await deps.findCodeChannelByChannel(channelId);
   if (!entry || entry.archivedAt !== undefined) return;
 
-  const role = await deps.getRole(userId);
-  if (!canRequestChanges(role)) {
+  const access = await deps.resolveCodeChannelAccess(
+    { userId, role: await deps.getRole(userId) },
+    entry,
+  );
+  if (access === "none") {
     await client.chat.postEphemeral({
       channel: channelId,
       user: userId,

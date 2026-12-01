@@ -4,7 +4,6 @@ import { t } from "../i18n/t.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { stub } from "../testStubs.js";
 import type { Config } from "../config.js";
-import { canRequestChanges } from "../permissions.js";
 import { trackShutdownWork } from "../shutdown.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -14,7 +13,7 @@ import { requestRecording, type RecordDeps } from "./record.js";
 
 vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
-vi.mock("../permissions.js", () => ({ canRequestChanges: vi.fn() }));
+vi.mock("./access.js", () => ({ resolveCodeChannelAccess: vi.fn() }));
 vi.mock("../shutdown.js", () => ({ trackShutdownWork: vi.fn() }));
 vi.mock("../errors.js", () => ({ errorMessage: vi.fn() }));
 vi.mock("../logger.js", () => ({
@@ -30,6 +29,7 @@ let entry: CodeChannelEntry;
 let deps: {
   getRole: ReturnType<typeof vi.fn<RecordDeps["getRole"]>>;
   getConfig: ReturnType<typeof vi.fn<RecordDeps["getConfig"]>>;
+  resolveCodeChannelAccess: ReturnType<typeof vi.fn<RecordDeps["resolveCodeChannelAccess"]>>;
   isWorkerBusy: ReturnType<typeof vi.fn<RecordDeps["isWorkerBusy"]>>;
   runCodeChannelRecording: ReturnType<typeof vi.fn<RecordDeps["runCodeChannelRecording"]>>;
 };
@@ -52,26 +52,62 @@ beforeEach(() => {
     getConfig: vi
       .fn<RecordDeps["getConfig"]>()
       .mockReturnValue(stub<Config>({ tester: { enabled: true } })),
+    resolveCodeChannelAccess: vi
+      .fn<RecordDeps["resolveCodeChannelAccess"]>()
+      .mockResolvedValue("dev"),
     isWorkerBusy: vi.fn<RecordDeps["isWorkerBusy"]>().mockReturnValue(false),
     runCodeChannelRecording: vi
       .fn<RecordDeps["runCodeChannelRecording"]>()
       .mockResolvedValue({ success: true }),
   };
-  vi.mocked(canRequestChanges).mockReturnValue(true);
   vi.mocked(isRecording).mockReturnValue(false);
   vi.mocked(trackShutdownWork).mockImplementation((_label, work) => work);
 });
 
 describe("requestRecording", () => {
-  it("refuses a requester who can't request changes", async () => {
+  it("refuses a requester with no access to the channel", async () => {
     deps.getRole.mockResolvedValue("member");
-    vi.mocked(canRequestChanges).mockReturnValue(false);
+    deps.resolveCodeChannelAccess.mockResolvedValue("none");
 
     const outcome = await requestRecording(client, entry, "U1", "the login", deps);
 
     expect(outcome).toBe("refused_role");
     expect(deps.getRole).toHaveBeenCalledWith("U1");
-    expect(canRequestChanges).toHaveBeenCalledWith("member");
+    expect(deps.resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U1", role: "member" },
+      entry,
+    );
+    expect(deps.runCodeChannelRecording).not.toHaveBeenCalled();
+    expect(setPendingRecording).not.toHaveBeenCalled();
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("starts the recording for a helper", async () => {
+    deps.getRole.mockResolvedValue("member");
+    deps.resolveCodeChannelAccess.mockResolvedValue("helper");
+
+    const outcome = await requestRecording(client, entry, "U1", "the login", deps);
+
+    expect(outcome).toBe("started");
+    expect(deps.resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U1", role: "member" },
+      entry,
+    );
+    expect(deps.runCodeChannelRecording).toHaveBeenCalledWith(client, entry, "U1", "the login");
+  });
+
+  it("queues the request for a helper while the worker is busy", async () => {
+    deps.getRole.mockResolvedValue("member");
+    deps.resolveCodeChannelAccess.mockResolvedValue("helper");
+    deps.isWorkerBusy.mockReturnValue(true);
+
+    const outcome = await requestRecording(client, entry, "U1", "the login", deps);
+
+    expect(outcome).toBe("queued");
+    expect(setPendingRecording).toHaveBeenCalledWith("C_CODE", {
+      text: "the login",
+      requesterId: "U1",
+    });
     expect(deps.runCodeChannelRecording).not.toHaveBeenCalled();
   });
 

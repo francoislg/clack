@@ -3,9 +3,9 @@ import { getConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
-import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
 import { trackShutdownWork } from "../shutdown.js";
+import { resolveCodeChannelAccess } from "./access.js";
 import { isRecording, setPendingRecording } from "./recordingState.js";
 import type { CodeChannelEntry } from "./registry.js";
 import { isWorkerBusy, runCodeChannelRecording } from "./run.js";
@@ -21,6 +21,7 @@ export type RecordRequestOutcome =
 export interface RecordDeps {
   getRole: typeof getRole;
   getConfig: typeof getConfig;
+  resolveCodeChannelAccess: typeof resolveCodeChannelAccess;
   isWorkerBusy: typeof isWorkerBusy;
   runCodeChannelRecording: typeof runCodeChannelRecording;
 }
@@ -28,6 +29,7 @@ export interface RecordDeps {
 const defaultRecordDeps: RecordDeps = {
   getRole,
   getConfig,
+  resolveCodeChannelAccess,
   isWorkerBusy,
   runCodeChannelRecording,
 };
@@ -40,7 +42,11 @@ export async function requestRecording(
   text?: string,
   deps: RecordDeps = defaultRecordDeps,
 ): Promise<RecordRequestOutcome> {
-  if (!canRequestChanges(await deps.getRole(requesterId))) return "refused_role";
+  const access = await deps.resolveCodeChannelAccess(
+    { userId: requesterId, role: await deps.getRole(requesterId) },
+    entry,
+  );
+  if (access === "none") return "refused_role";
   if (!deps.getConfig().tester?.enabled) return "tester_disabled";
   if (!entry.prUrl) return "no_pr";
   if (isRecording(entry.channelId)) return "recording";

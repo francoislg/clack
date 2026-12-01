@@ -19,6 +19,7 @@ import type { SlackRef } from "../slack/slackRefs.js";
 import type { SpinoffIntentData } from "../changes/spinoff.js";
 import type { ChangeKind } from "../changes/types.js";
 import type { TurnConnectionAccess } from "./pluginConnectionGate.js";
+import type { CodeChannelAccess } from "../codeChannels/access.js";
 
 // ============================================================================
 // Query handle — shared mutable ref for the SDK Query object
@@ -249,6 +250,8 @@ export interface QueryToolContext {
    * tools are absent.
    */
   connectionAccess?: TurnConnectionAccess;
+  /** What the requester can do in this turn's code channel; absent outside code channels. */
+  codeChannelAccess?: CodeChannelAccess;
   /**
    * Owns the session's MCP-server lifecycle — tracks session-start servers, attached
    * servers, the effective registry, and wraps every `setMcpServers` call so the
@@ -299,6 +302,12 @@ export interface WorkerToolContext {
    * `record_and_upload` instead). Absent reads as `"implement"` — the classic worker set.
    */
   kind?: ChangeKind;
+  /**
+   * The confirmed PR outcome this run carries out. `merge_pr` is registered only for `"merge"` and
+   * `close_pr` only for `"close"`, so no other run (an implement or update run, including one a
+   * forwarded request started) can merge or close the PR.
+   */
+  prOutcome?: "merge" | "close";
   /** When true, `report_status` suppresses its Slack post (silent change run). */
   silent?: boolean;
   /**

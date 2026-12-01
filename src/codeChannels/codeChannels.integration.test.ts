@@ -135,7 +135,14 @@ beforeEach(async () => {
   vi.mocked(getConfig).mockReturnValue(
     stub<Config>({
       codeChannels: { enabled: true, privacy: "origin" },
-      repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+      repositories: [
+        {
+          name: REPO,
+          url: "https://github.example/acme/web.git",
+          description: "",
+          access: { read: "member", write: "dev" },
+        },
+      ],
     }),
   );
   await saveRoles({ owner: null, admins: [], devs: [DEV] });
@@ -225,7 +232,12 @@ describe("code channel flow", () => {
     );
     expect(client.agents.conversations.setCommands).toHaveBeenCalledWith({
       channel_id: CODE_CHANNEL,
-      commands: CODE_CHANNEL_COMMANDS.map((c) => ({ name: c.name, description: c.description() })),
+      commands: CODE_CHANNEL_COMMANDS.map((c) => ({
+        name: c.name,
+        description: c.description(),
+        ...(c.argumentHint && { argument_hint: c.argumentHint() }),
+        ...(c.shouldEscape && { should_escape: true }),
+      })),
     });
 
     expect(entry).toMatchObject({
@@ -566,7 +578,14 @@ describe("recording", () => {
     vi.mocked(getConfig).mockReturnValue(
       stub<Config>({
         codeChannels: { enabled: true, privacy: "origin" },
-        repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+        repositories: [
+          {
+            name: REPO,
+            url: "https://github.example/acme/web.git",
+            description: "",
+            access: { read: "member", write: "dev" },
+          },
+        ],
         tester: { enabled: true },
       }),
     );
@@ -696,7 +715,14 @@ describe("recording", () => {
     vi.mocked(getConfig).mockReturnValue(
       stub<Config>({
         codeChannels: { enabled: true, privacy: "origin", recordingDelivery: "thread" },
-        repositories: [{ name: REPO, url: "https://github.example/acme/web.git", description: "" }],
+        repositories: [
+          {
+            name: REPO,
+            url: "https://github.example/acme/web.git",
+            description: "",
+            access: { read: "member", write: "dev" },
+          },
+        ],
         tester: { enabled: true },
       }),
     );
@@ -716,5 +742,106 @@ describe("recording", () => {
       thread_ts: START_TS,
     });
     expect(postedThreads()).not.toContain(KICKOFF_TS);
+  });
+});
+
+describe("helpers", () => {
+  const MEMBER = "UMEMBER";
+
+  async function addMemberAsHelper(): Promise<CodeChannelEntry> {
+    const entry = await openChannel();
+    await setPrStage(client, entry, PR_URL);
+    client.chat.postMessage.mockClear();
+
+    await runCommand(`/helpers add <@${MEMBER}|maya>`, DEV);
+
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.helpers_added", { dev: DEV, user: MEMBER }),
+    });
+    client.chat.postMessage.mockClear();
+    const updated = await findCodeChannelByChannel(CODE_CHANNEL);
+    if (!updated) throw new Error("code channel not recorded");
+    return updated;
+  }
+
+  it("a dev adds a member as helper, who can then rebase but not finish", async () => {
+    const entry = await addMemberAsHelper();
+
+    await runCommand("/rebase", MEMBER);
+
+    expect(ports.forwardToCodeChannelWorker).toHaveBeenCalledWith(
+      client,
+      entry,
+      REBASE_REQUEST,
+      MEMBER,
+      expect.any(String),
+    );
+    ports.forwardToCodeChannelWorker.mockClear();
+    client.chat.postMessage.mockClear();
+
+    const done = await runCommand("/done", MEMBER);
+
+    expect(done.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.dev_only"),
+    });
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("a helper stops counting once whoever added them is demoted", async () => {
+    await addMemberAsHelper();
+    await saveRoles({ owner: null, admins: [], devs: [] });
+
+    const args = await runCommand("/rebase", MEMBER);
+
+    expect(args.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.dev_only"),
+    });
+    expect(ports.forwardToCodeChannelWorker).not.toHaveBeenCalled();
+  });
+
+  it("a helper stops counting once the write threshold rises above whoever added them", async () => {
+    await addMemberAsHelper();
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({
+        codeChannels: { enabled: true, privacy: "origin" },
+        repositories: [
+          {
+            name: REPO,
+            url: "https://github.example/acme/web.git",
+            description: "",
+            access: { read: "member", write: "admin" },
+          },
+        ],
+      }),
+    );
+
+    const args = await runCommand("/rebase", MEMBER);
+
+    expect(args.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.dev_only"),
+    });
+    expect(ports.forwardToCodeChannelWorker).not.toHaveBeenCalled();
+  });
+
+  it("a member cannot add a helper", async () => {
+    await openChannel();
+
+    const add = await runCommand("/helpers add <@UOTHER>", MEMBER);
+
+    expect(add.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.dev_only"),
+    });
+
+    const list = await runCommand("/helpers", MEMBER);
+
+    expect(list.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.helpers_none"),
+    });
   });
 });

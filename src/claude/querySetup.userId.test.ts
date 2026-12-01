@@ -86,6 +86,10 @@ vi.mock("./connectionServerTurn.js", () => ({
   reattachConnectionServers: vi.fn(async () => {}),
 }));
 
+vi.mock("../codeChannels/access.js", () => ({
+  resolveTurnCodeChannelAccess: vi.fn(),
+}));
+
 vi.mock("../tools/pluginConnectionGate.js", () => ({
   resolveTurnConnections: vi.fn(),
 }));
@@ -142,6 +146,8 @@ import { buildPrompt, buildSystemPrompt } from "./promptBuilder.js";
 import { getLoadedPlugins } from "../plugins-core/state.js";
 import type { PluginLoadResult } from "../plugins-sdk/sdk.js";
 import { resolveTurnConnections } from "../tools/pluginConnectionGate.js";
+import { resolveTurnCodeChannelAccess } from "../codeChannels/access.js";
+import { getConfig, type Config } from "../config.js";
 import type { ClackQueryToolsResult } from "../tools/types.js";
 import { clackSession, type ClackSessionRun } from "./query.js";
 import { createRunHandle } from "./runHandle.js";
@@ -1040,5 +1046,79 @@ describe("askClaude warm spares", () => {
     expect(params).not.toHaveProperty("spare");
     expect(warmPool.claim).not.toHaveBeenCalled();
     expect(warmPool.noteColdStart).not.toHaveBeenCalled();
+  });
+});
+
+describe("buildQuerySetup code-channel access", () => {
+  function codeChannelsConfig(): Config {
+    return stub<Config>({
+      repositories: [],
+      cron: { userSchedules: false },
+      submitResponse: {},
+      claudeCode: stub<Config["claudeCode"]>({ model: "claude-3-5-sonnet-20241022" }),
+      codeChannels: { enabled: true },
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stubBuildQueryContext();
+  });
+
+  it("resolves the requester's access to the session's code channel and passes it to the context", async () => {
+    vi.mocked(getConfig).mockReturnValue(codeChannelsConfig());
+    vi.mocked(resolveTurnCodeChannelAccess).mockResolvedValue("helper");
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "clack/fix/x" },
+    });
+
+    await buildQuerySetup(
+      session,
+      { requester: { userId: "U_SPEAKER", username: "speaker" }, role: "member" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(resolveTurnCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_SPEAKER", role: "member" },
+      "C_CODE",
+    );
+    expect(vi.mocked(buildQueryContext)).toHaveBeenCalledWith(
+      expect.objectContaining({ codeChannelAccess: "helper" }),
+    );
+  });
+
+  it("does not resolve code-channel access when code channels are disabled", async () => {
+    vi.mocked(getConfig).mockReturnValue({
+      ...codeChannelsConfig(),
+      codeChannels: { enabled: false },
+    });
+
+    await buildQuerySetup(
+      makeSession({ codeChannel: { channelId: "C_CODE", repo: "app", branch: "clack/fix/x" } }),
+      { role: "dev" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(resolveTurnCodeChannelAccess).not.toHaveBeenCalled();
+    expect(vi.mocked(buildQueryContext).mock.calls[0]?.[0]).not.toHaveProperty("codeChannelAccess");
+  });
+
+  it("does not resolve code-channel access for a session outside a code channel", async () => {
+    vi.mocked(getConfig).mockReturnValue(codeChannelsConfig());
+
+    await buildQuerySetup(
+      makeSession(),
+      { role: "dev" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    expect(resolveTurnCodeChannelAccess).not.toHaveBeenCalled();
+    expect(vi.mocked(buildQueryContext).mock.calls[0]?.[0]).not.toHaveProperty("codeChannelAccess");
   });
 });

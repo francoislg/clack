@@ -21,6 +21,10 @@ vi.mock("../config.js", () => ({
   getStateDir: vi.fn(() => "/tmp/state"),
 }));
 
+vi.mock("../codeChannels/access.js", () => ({
+  resolveTurnCodeChannelAccess: vi.fn(),
+}));
+
 vi.mock("../memory/trackedKinds.js", () => ({
   trackedMemoryKindsForRole: vi.fn(async () => []),
 }));

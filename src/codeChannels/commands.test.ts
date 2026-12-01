@@ -10,6 +10,7 @@ import {
   type MockSlackApp,
 } from "../slack/testBoltApp.js";
 import { stub } from "../testStubs.js";
+import { resolveCodeChannelAccess } from "./access.js";
 import { forwardContextAction } from "./contextActions.js";
 import {
   CODE_CHANNEL_COMMANDS,
@@ -18,6 +19,7 @@ import {
   reregisterOpenCodeChannelCommands,
 } from "./commands.js";
 import { postDoneConfirm, stageAndPostPrConfirm } from "./confirm.js";
+import { handleHelpersCommand } from "./helpersCommand.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
@@ -33,8 +35,10 @@ import { recentCodeChannelMilestones, recentCodeChannelSteps } from "./stepBuffe
 
 vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
+vi.mock("./access.js", () => ({ resolveCodeChannelAccess: vi.fn() }));
 vi.mock("./contextActions.js", () => ({ forwardContextAction: vi.fn() }));
 vi.mock("./confirm.js", () => ({ stageAndPostPrConfirm: vi.fn(), postDoneConfirm: vi.fn() }));
+vi.mock("./helpersCommand.js", () => ({ handleHelpersCommand: vi.fn() }));
 vi.mock("./ports.js", () => ({ codeChannelPorts: vi.fn() }));
 vi.mock("./progressText.js", () => ({ progressText: vi.fn() }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn(), recordingSessionId: vi.fn() }));
@@ -66,7 +70,7 @@ describe("registerCodeChannelCommands", () => {
     client = createSlackClientMock();
   });
 
-  it("registers the seven commands with their descriptions", async () => {
+  it("registers the eight commands with their descriptions", async () => {
     vi.mocked(setCodeChannelCommands).mockResolvedValue({ ok: true });
     await registerCodeChannelCommands(client, "C_CODE");
     expect(setCodeChannelCommands).toHaveBeenCalledWith(client, "C_CODE", [
@@ -77,6 +81,12 @@ describe("registerCodeChannelCommands", () => {
       { name: "merge", description: t("codeChannels.cmd_merge_desc") },
       { name: "close-pr", description: t("codeChannels.cmd_close_desc") },
       { name: "done", description: t("codeChannels.cmd_done_desc") },
+      {
+        name: "helpers",
+        description: t("codeChannels.cmd_helpers_desc"),
+        argument_hint: t("codeChannels.helpers_hint"),
+        should_escape: true,
+      },
     ]);
     expect(CODE_CHANNEL_COMMANDS.map((c) => c.name)).toEqual([
       "progress",
@@ -86,6 +96,7 @@ describe("registerCodeChannelCommands", () => {
       "merge",
       "close-pr",
       "done",
+      "helpers",
     ]);
   });
 
@@ -233,6 +244,7 @@ describe("registerCodeChannelCommandListener", () => {
     vi.mocked(isCodeChannel).mockReturnValue(true);
     vi.mocked(findCodeChannelByChannel).mockResolvedValue(ENTRY);
     vi.mocked(getRole).mockResolvedValue("dev");
+    vi.mocked(resolveCodeChannelAccess).mockResolvedValue("dev");
     vi.mocked(forwardContextAction).mockResolvedValue(true);
     vi.mocked(stageAndPostPrConfirm).mockResolvedValue();
     vi.mocked(postDoneConfirm).mockResolvedValue();
@@ -244,10 +256,19 @@ describe("registerCodeChannelCommandListener", () => {
     registerCodeChannelCommandListener(app);
   });
 
-  it("matches the seven commands by name", () => {
+  it("matches the eight commands by name", () => {
     const [pattern] = app.command.mock.calls[0] ?? [];
     if (!(pattern instanceof RegExp)) throw new Error("no pattern");
-    for (const name of ["progress", "rebase", "reviews", "record", "merge", "close-pr", "done"]) {
+    for (const name of [
+      "progress",
+      "rebase",
+      "reviews",
+      "record",
+      "merge",
+      "close-pr",
+      "done",
+      "helpers",
+    ]) {
       expect(pattern.test(`/${name}`)).toBe(true);
     }
     expect(pattern.test("/remind")).toBe(false);
@@ -359,6 +380,19 @@ describe("registerCodeChannelCommandListener", () => {
     expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
   });
 
+  it("passes /helpers to its handler without checking access itself", async () => {
+    vi.mocked(handleHelpersCommand).mockResolvedValue();
+    const args = await invoke("/helpers", "U_DEV", "C_CODE", "add <@U2|maya>");
+    expect(handleHelpersCommand).toHaveBeenCalledWith({
+      client,
+      entry: ENTRY,
+      userId: "U_DEV",
+      text: "add <@U2|maya>",
+      respond: args.respond,
+    });
+    expect(resolveCodeChannelAccess).not.toHaveBeenCalled();
+  });
+
   it("requests a recording with the command's trimmed text", async () => {
     requestRecording.mockResolvedValue("started");
     const args = await invoke("/record", "U_DEV", "C_CODE", "  the login page  ");
@@ -397,10 +431,15 @@ describe("registerCodeChannelCommandListener", () => {
   });
 
   it.each(["/rebase", "/reviews", "/record", "/merge", "/close-pr", "/done"])(
-    "refuses %s to a member",
+    "refuses %s to a user with no access to the channel",
     async (command) => {
       vi.mocked(getRole).mockResolvedValue("member");
+      vi.mocked(resolveCodeChannelAccess).mockResolvedValue("none");
       const args = await invoke(command, "U_MEMBER");
+      expect(resolveCodeChannelAccess).toHaveBeenCalledWith(
+        { userId: "U_MEMBER", role: "member" },
+        ENTRY,
+      );
       expect(args.respond).toHaveBeenCalledWith({
         response_type: "ephemeral",
         text: t("codeChannels.dev_only"),
@@ -410,6 +449,43 @@ describe("registerCodeChannelCommandListener", () => {
       expect(requestRecording).not.toHaveBeenCalled();
     },
   );
+
+  it("forwards /rebase for a helper", async () => {
+    vi.mocked(getRole).mockResolvedValue("member");
+    vi.mocked(resolveCodeChannelAccess).mockResolvedValue("helper");
+    await invoke("/rebase", "U_HELPER");
+    expect(resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_HELPER", role: "member" },
+      ENTRY,
+    );
+    expect(forwardContextAction).toHaveBeenCalledWith(client, ENTRY, "rebase", "U_HELPER");
+  });
+
+  it("stages /merge for a helper", async () => {
+    vi.mocked(getRole).mockResolvedValue("member");
+    vi.mocked(resolveCodeChannelAccess).mockResolvedValue("helper");
+    await invoke("/merge", "U_HELPER");
+    expect(resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_HELPER", role: "member" },
+      ENTRY,
+    );
+    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action: "merge" });
+  });
+
+  it("refuses /done to a helper", async () => {
+    vi.mocked(getRole).mockResolvedValue("member");
+    vi.mocked(resolveCodeChannelAccess).mockResolvedValue("helper");
+    const args = await invoke("/done", "U_HELPER");
+    expect(resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_HELPER", role: "member" },
+      ENTRY,
+    );
+    expect(args.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.dev_only"),
+    });
+    expect(postDoneConfirm).not.toHaveBeenCalled();
+  });
 
   it("ignores a channel that is not a code channel", async () => {
     vi.mocked(isCodeChannel).mockReturnValue(false);

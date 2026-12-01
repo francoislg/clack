@@ -763,9 +763,9 @@ export const fr: Partial<Record<StringKey, string>> = {
 
   // ─── Code channels ─────────────────────────────────────────────────
   "codeChannels.kickoff":
-    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\n<{originLink}|Conversation d'origine>\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\n<{originLink}|Conversation d'origine>\nPosez-moi vos questions ici; les développeurs et les aides de ce canal peuvent demander des modifications et je les transmettrai au worker.",
   "codeChannels.kickoff_no_link":
-    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\nPosez-moi vos questions ici; les développeurs peuvent demander des modifications et je les transmettrai au worker.",
+    "*Travail sur `{branch}`* dans `{repo}`, demandé par {who}.\n{description}\nPosez-moi vos questions ici; les développeurs et les aides de ce canal peuvent demander des modifications et je les transmettrai au worker.",
   "codeChannels.forwarded_request": "{who} a demandé : {request}",
   "codeChannels.run_succeeded": "✅ Terminé. {summary}",
   "codeChannels.run_succeeded_pr": "✅ Terminé. {summary}\nPR : {prUrl}",
@@ -845,6 +845,23 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.progress_no_milestones": "Aucun jalon pour l'instant.",
   "codeChannels.progress_pr": "PR : {prUrl}",
   "codeChannels.progress_no_pr": "Pas encore de PR.",
+  "codeChannels.cmd_helpers_desc":
+    "Lister les aides de ce canal, ou en ajouter ou en retirer un (développeurs)",
+  "codeChannels.helpers_hint": "[add|remove @utilisateur]",
+  "codeChannels.helpers_usage":
+    "Utilisez `/helpers` pour lister les aides, ou `/helpers add @quelqu'un` / `/helpers remove @quelqu'un`.",
+  "codeChannels.helpers_list": "Aides de ce canal :\n{list}",
+  "codeChannels.helpers_list_line": "• <@{user}> (ajouté par <@{by}>)",
+  "codeChannels.helpers_none": "Ce canal n'a aucun aide.",
+  "codeChannels.helpers_is_dev":
+    "<@{user}> est déjà développeur et peut donc faire ceci sans être aide.",
+  "codeChannels.helpers_no_read":
+    "<@{user}> ne peut pas lire ce dépôt et ne peut donc pas être aide.",
+  "codeChannels.helpers_already": "<@{user}> est déjà aide de ce canal.",
+  "codeChannels.helpers_not_helper": "<@{user}> n'est pas aide de ce canal.",
+  "codeChannels.helpers_added":
+    "<@{dev}> a fait de <@{user}> un aide de ce canal : il peut demander des changements, faire un rebase, lire les revues, enregistrer, exécuter les étapes du plan et demander une fusion ou une fermeture.",
+  "codeChannels.helpers_removed": "<@{dev}> a retiré <@{user}> des aides de ce canal.",
 
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":

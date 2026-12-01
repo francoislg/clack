@@ -4,10 +4,11 @@ import { getActiveChange } from "../changes/activeState.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
-import { canRequestChanges } from "../permissions.js";
 import { getRole } from "../roles.js";
+import { resolveCodeChannelAccess } from "./access.js";
 import { forwardContextAction } from "./contextActions.js";
 import { postDoneConfirm, stageAndPostPrConfirm } from "./confirm.js";
+import { handleHelpersCommand } from "./helpersCommand.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { progressText, type ProgressRecording } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
@@ -31,12 +32,15 @@ type CodeChannelCommandName =
   | "record"
   | "merge"
   | "close-pr"
-  | "done";
+  | "done"
+  | "helpers";
 
 /** The commands every code channel registers, with their user-facing descriptions. */
 export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   name: CodeChannelCommandName;
   description: () => string;
+  argumentHint?: () => string;
+  shouldEscape?: true;
 }> = [
   { name: "progress", description: () => t("codeChannels.cmd_progress_desc") },
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
@@ -45,19 +49,29 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
   { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
   { name: "done", description: () => t("codeChannels.cmd_done_desc") },
+  {
+    name: "helpers",
+    description: () => t("codeChannels.cmd_helpers_desc"),
+    argumentHint: () => t("codeChannels.helpers_hint"),
+    shouldEscape: true,
+  },
 ];
 
-const COMMAND_PATTERN = /^\/(progress|rebase|reviews|record|merge|close-pr|done)$/;
+const COMMAND_PATTERN = /^\/(progress|rebase|reviews|record|merge|close-pr|done|helpers)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
   client: WebClient,
   channelId: string,
 ): Promise<void> {
-  const commands: CodeChannelCommand[] = CODE_CHANNEL_COMMANDS.map((command) => ({
-    name: command.name,
-    description: command.description(),
-  }));
+  const commands: CodeChannelCommand[] = CODE_CHANNEL_COMMANDS.map(
+    ({ name, description, argumentHint, shouldEscape }) => ({
+      name,
+      description: description(),
+      ...(argumentHint && { argument_hint: argumentHint() }),
+      ...(shouldEscape && { should_escape: true }),
+    }),
+  );
   const result = await setCodeChannelCommands(client, channelId, commands);
   if (!result.ok) {
     logger.warn(`Code channel ${channelId} runs without commands: ${result.error}`);
@@ -125,6 +139,7 @@ export interface CodeChannelCommandDeps {
   isCodeChannel: typeof isCodeChannel;
   findCodeChannelByChannel: typeof findCodeChannelByChannel;
   getRole: typeof getRole;
+  resolveCodeChannelAccess: typeof resolveCodeChannelAccess;
   getActiveChange: typeof getActiveChange;
   recentCodeChannelMilestones: typeof recentCodeChannelMilestones;
   forwardContextAction: typeof forwardContextAction;
@@ -132,12 +147,14 @@ export interface CodeChannelCommandDeps {
   postDoneConfirm: typeof postDoneConfirm;
   requestRecording: CodeChannelPorts["requestRecording"];
   recentCodeChannelSteps: typeof recentCodeChannelSteps;
+  handleHelpersCommand: typeof handleHelpersCommand;
 }
 
 export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   isCodeChannel,
   findCodeChannelByChannel,
   getRole,
+  resolveCodeChannelAccess,
   getActiveChange,
   recentCodeChannelMilestones,
   forwardContextAction,
@@ -145,6 +162,7 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   postDoneConfirm,
   requestRecording: (...args) => codeChannelPorts().requestRecording(...args),
   recentCodeChannelSteps,
+  handleHelpersCommand,
 };
 
 /** The running recording `/progress` reports, or `"starting"` before its run is tracked. */
@@ -162,10 +180,11 @@ function progressRecording(
 }
 
 /**
- * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/record`, `/merge`, `/close-pr`
- * and `/done`. Every command but `/progress` is dev+. `/rebase`, `/reviews`, `/merge`,
+ * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/record`, `/merge`, `/close-pr`,
+ * `/done` and `/helpers`. Every command but `/progress` needs a dev with write access or one of the channel's helpers; `/done` needs a dev. `/rebase`, `/reviews`, `/merge`,
  * `/close-pr` and `/done` are refused while a recording runs. `/record` answers ephemerally only when no recording starts or queues; a
- * started or queued recording posts in the channel.
+ * started or queued recording posts in the channel. `/helpers` checks its own access (listing is
+ * for anyone).
  */
 export function registerCodeChannelCommandListener(
   app: App,
@@ -195,7 +214,22 @@ export function registerCodeChannelCommandListener(
         return;
       }
 
-      if (!canRequestChanges(await deps.getRole(body.user_id))) {
+      if (name === "helpers") {
+        await deps.handleHelpersCommand({
+          client,
+          entry,
+          userId: body.user_id,
+          text: body.text ?? "",
+          respond,
+        });
+        return;
+      }
+
+      const access = await deps.resolveCodeChannelAccess(
+        { userId: body.user_id, role: await deps.getRole(body.user_id) },
+        entry,
+      );
+      if (access === "none" || (name === "done" && access !== "dev")) {
         await respond({ response_type: "ephemeral", text: t("codeChannels.dev_only") });
         return;
       }

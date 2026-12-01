@@ -82,6 +82,8 @@ export interface BuildQueryContextParams {
   consumePendingPushedTexts?: () => string[];
   /** See {@link QueryToolContext.connectionAccess}. */
   connectionAccess?: QueryToolContext["connectionAccess"];
+  /** See {@link QueryToolContext.codeChannelAccess}. */
+  codeChannelAccess?: QueryToolContext["codeChannelAccess"];
 }
 
 export function buildQueryContext(params: BuildQueryContextParams): QueryToolContext {
@@ -102,6 +104,8 @@ export interface BuildWorkerContextParams {
   sessionId: string;
   /** Run kind: `"test"` selects the tester toolbelt. Absent reads as `"implement"`. */
   kind?: ChangeKind;
+  /** See {@link WorkerToolContext.prOutcome}. */
+  prOutcome?: "merge" | "close";
   silent?: boolean;
   /**
    * When true, `report_status`, `record_and_upload` and `upload_screenshots` post top-level,

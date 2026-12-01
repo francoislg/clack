@@ -1571,6 +1571,34 @@ describe("handleFollowUp", () => {
     });
   });
 
+  describe("worker context PR outcome", () => {
+    it.each(["merge", "close"] as const)(
+      "passes prOutcome %s to the worker context",
+      async (command) => {
+        const session = makeSessionContext({
+          activeChange: makeActiveChangeState({ status: "pr_created" }),
+        });
+
+        await handleFollowUp(session, command, undefined, undefined, makeDeps());
+
+        expect(mockBuildWorkerContext).toHaveBeenCalledWith(
+          expect.objectContaining({ prOutcome: command }),
+        );
+      },
+    );
+
+    it("passes no prOutcome for an update", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+
+      await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+
+      expect(mockBuildWorkerContext).toHaveBeenCalledTimes(1);
+      expect(mockBuildWorkerContext.mock.calls[0][0]).not.toHaveProperty("prOutcome");
+    });
+  });
+
   describe("merge command", () => {
     it("sets status to merging", async () => {
       const session = makeSessionContext({

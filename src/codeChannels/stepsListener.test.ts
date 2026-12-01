@@ -39,6 +39,9 @@ let deps: {
     typeof vi.fn<CodeChannelStepsDeps["findCodeChannelByChannel"]>
   >;
   getRole: ReturnType<typeof vi.fn<CodeChannelStepsDeps["getRole"]>>;
+  resolveCodeChannelAccess: ReturnType<
+    typeof vi.fn<CodeChannelStepsDeps["resolveCodeChannelAccess"]>
+  >;
   getPlanCanvas: ReturnType<typeof vi.fn<CodeChannelStepsDeps["getPlanCanvas"]>>;
   hasCodeChannelPorts: ReturnType<typeof vi.fn<CodeChannelStepsDeps["hasCodeChannelPorts"]>>;
   forwardToCodeChannelWorker: ReturnType<
@@ -57,6 +60,9 @@ beforeEach(() => {
       .fn<CodeChannelStepsDeps["findCodeChannelByChannel"]>()
       .mockResolvedValue(ENTRY),
     getRole: vi.fn<CodeChannelStepsDeps["getRole"]>().mockResolvedValue("dev"),
+    resolveCodeChannelAccess: vi
+      .fn<CodeChannelStepsDeps["resolveCodeChannelAccess"]>()
+      .mockResolvedValue("dev"),
     getPlanCanvas: vi
       .fn<CodeChannelStepsDeps["getPlanCanvas"]>()
       .mockResolvedValue({ ok: true, content: "1. Read\n2. Fix", comments: [] }),
@@ -201,8 +207,27 @@ describe("registerCodeChannelStepsListener", () => {
     expect(settleForwardNote).toHaveBeenCalledWith(client, "C_CODE", "U_DEV", "9.9", "no_change");
   });
 
-  it("refuses a member ephemerally", async () => {
+  it("forwards a helper's click", async () => {
     deps.getRole.mockResolvedValue("member");
+    deps.resolveCodeChannelAccess.mockResolvedValue("helper");
+
+    await click("code_channel_step_next", value(1));
+
+    expect(deps.resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_DEV", role: "member" },
+      ENTRY,
+    );
+    expect(deps.forwardToCodeChannelWorker).toHaveBeenCalledWith(
+      client,
+      ENTRY,
+      "Do this plan step next: Fix",
+      "U_DEV",
+      "9.9",
+    );
+  });
+
+  it("refuses a user without access ephemerally", async () => {
+    deps.resolveCodeChannelAccess.mockResolvedValue("none");
 
     await click("code_channel_step_next", value(0));
 

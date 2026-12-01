@@ -3,6 +3,14 @@ import { getCodeChannelsPath } from "../config.js";
 import { createArrayStore } from "../state/resilientStore.js";
 import { createWriteChain } from "../state/writeChain.js";
 
+export const codeChannelHelperZod = z.object({
+  userId: z.string(),
+  grantedBy: z.string(),
+  grantedAt: z.string(),
+});
+
+export type CodeChannelHelper = z.infer<typeof codeChannelHelperZod>;
+
 // Graceful (permissive) reader: persisted state, so no `.strict()`, no enums and no date coercion.
 export const codeChannelEntryZod = z.object({
   repo: z.string(),
@@ -20,6 +28,7 @@ export const codeChannelEntryZod = z.object({
   planCanvasId: z.string().optional(),
   requesterId: z.string().optional(),
   isPrivate: z.boolean().optional(),
+  helpers: z.array(codeChannelHelperZod).optional(),
 });
 
 export type CodeChannelEntry = z.infer<typeof codeChannelEntryZod>;
@@ -92,26 +101,59 @@ export async function updateCodeChannel(
   );
 }
 
-/**
- * Marks the channel archived, under the registry's write chain, when no one has yet. Returns
- * whether this caller set `archivedAt`: false when the channel is unknown or already archived.
- */
-export async function claimCodeChannelArchive(channelId: string): Promise<boolean> {
-  const claimed = await serialize(async () => {
+/** Patches an open entry under the write chain when `applies` accepts it; returns whether it did. */
+async function patchOpenEntry(
+  channelId: string,
+  applies: (entry: CodeChannelEntry) => boolean,
+  patch: (entry: CodeChannelEntry) => Partial<CodeChannelEntry>,
+): Promise<boolean> {
+  return serialize(async () => {
     const current = await store.load();
     const target = current.find((e) => e.channelId === channelId);
-    if (!target || target.archivedAt !== undefined) return false;
-    const archivedAt = new Date().toISOString();
+    if (!target || target.archivedAt !== undefined || !applies(target)) return false;
     const saved = await store.save(
-      current.map((e) => (e.channelId === channelId ? { ...e, archivedAt } : e)),
+      current.map((e) => (e.channelId === channelId ? { ...e, ...patch(e) } : e)),
     );
     if (!saved) {
       throw new Error("Failed to save the code channels registry");
     }
     return true;
   });
+}
+
+/**
+ * Marks the channel archived, under the registry's write chain, when no one has yet. Returns
+ * whether this caller set `archivedAt`: false when the channel is unknown or already archived.
+ */
+export async function claimCodeChannelArchive(channelId: string): Promise<boolean> {
+  const claimed = await patchOpenEntry(
+    channelId,
+    () => true,
+    () => ({ archivedAt: new Date().toISOString() }),
+  );
   if (claimed) openChannels.delete(channelId);
   return claimed;
+}
+
+/** Adds a helper to an open code channel; false when unknown, archived, or already a helper. */
+export async function addCodeChannelHelper(
+  channelId: string,
+  helper: CodeChannelHelper,
+): Promise<boolean> {
+  return patchOpenEntry(
+    channelId,
+    (entry) => !entry.helpers?.some((h) => h.userId === helper.userId),
+    (entry) => ({ helpers: [...(entry.helpers ?? []), helper] }),
+  );
+}
+
+/** Removes a helper from an open code channel; false when unknown, archived, or not a helper. */
+export async function removeCodeChannelHelper(channelId: string, userId: string): Promise<boolean> {
+  return patchOpenEntry(
+    channelId,
+    (entry) => entry.helpers?.some((h) => h.userId === userId) ?? false,
+    (entry) => ({ helpers: (entry.helpers ?? []).filter((h) => h.userId !== userId) }),
+  );
 }
 
 export async function initCodeChannelIndex(): Promise<void> {

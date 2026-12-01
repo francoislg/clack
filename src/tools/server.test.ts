@@ -23,6 +23,7 @@ import { SkillsManager } from "../claude/skillsManager.js";
 import { makeWorkerConfig, makeWorkerCtx } from "./worker/testCtx.js";
 import type { Config } from "../config.js";
 import type { UserRole } from "../roles.js";
+import type { CodeChannelAccess } from "../codeChannels/access.js";
 import { recordSessionAccessGrant, type SessionContext } from "../sessions.js";
 import type { SlackRef } from "../slack/slackRefs.js";
 import { setLoadedPlugins } from "../plugins-core/state.js";
@@ -1723,7 +1724,6 @@ describe("buildClackTools — worker mode", () => {
       "git_fetch",
       "await_ci",
       "ensure_pr",
-      "merge_pr",
       "report_status",
       "read_pr_feedback",
       "reply_to_review_thread",
@@ -1733,6 +1733,24 @@ describe("buildClackTools — worker mode", () => {
     ]) {
       assert.ok(result.toolNames.includes(name), `expected worker tool ${name}`);
     }
+  });
+
+  it("registers neither merge_pr nor close_pr without a confirmed PR outcome", () => {
+    const result = buildClackTools(makeWorkerCtx());
+    expect(result.toolNames).not.toContain("merge_pr");
+    expect(result.toolNames).not.toContain("close_pr");
+  });
+
+  it("registers only merge_pr for a merge run", () => {
+    const result = buildClackTools(makeWorkerCtx({ prOutcome: "merge" }));
+    expect(result.toolNames).toContain("merge_pr");
+    expect(result.toolNames).not.toContain("close_pr");
+  });
+
+  it("registers only close_pr for a close run", () => {
+    const result = buildClackTools(makeWorkerCtx({ prOutcome: "close" }));
+    expect(result.toolNames).toContain("close_pr");
+    expect(result.toolNames).not.toContain("merge_pr");
   });
 
   it("does not expose record_and_upload in the implement toolbelt", () => {
@@ -2325,6 +2343,7 @@ describe("buildClackTools — code-channel tools", () => {
     slackClient?: boolean;
     changesWorkflowEnabled?: boolean;
     testerEnabled?: boolean;
+    codeChannelAccess?: CodeChannelAccess;
   }): QueryToolContext {
     const base = makeQueryCtx();
     return makeQueryCtx({
@@ -2339,6 +2358,7 @@ describe("buildClackTools — code-channel tools", () => {
         ...base.session,
         ...(opts.inCodeChannel !== false && { codeChannel: CODE_CHANNEL }),
       },
+      ...(opts.codeChannelAccess !== undefined && { codeChannelAccess: opts.codeChannelAccess }),
     });
   }
 
@@ -2348,13 +2368,13 @@ describe("buildClackTools — code-channel tools", () => {
   });
 
   it("registers the progress read and the dev+ tools for a dev in a code channel", () => {
-    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    const names = buildClackTools(ctxFor({ role: "dev", codeChannelAccess: "dev" })).toolNames;
     expect(names).toContain("code_channel_progress");
     for (const name of DEV_TOOLS) expect(names).toContain(name);
   });
 
   it("registers only the progress read for a member", () => {
-    const names = buildClackTools(ctxFor({ role: "member" })).toolNames;
+    const names = buildClackTools(ctxFor({ role: "member", codeChannelAccess: "none" })).toolNames;
     expect(names).toContain("code_channel_progress");
     for (const name of DEV_TOOLS) expect(names).not.toContain(name);
   });
@@ -2375,60 +2395,73 @@ describe("buildClackTools — code-channel tools", () => {
 
   it("registers forward_to_worker for a dev in a code channel when the ports are set", () => {
     setPorts();
-    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    const names = buildClackTools(ctxFor({ role: "dev", codeChannelAccess: "dev" })).toolNames;
     expect(codeChannelPorts).toHaveBeenCalled();
     expect(names).toContain("forward_to_worker");
   });
 
   it("does not register forward_to_worker when the ports are not set", () => {
     vi.mocked(hasCodeChannelPorts).mockReturnValue(false);
-    const names = buildClackTools(ctxFor({ role: "dev" })).toolNames;
+    const names = buildClackTools(ctxFor({ role: "dev", codeChannelAccess: "dev" })).toolNames;
     expect(codeChannelPorts).not.toHaveBeenCalled();
     expect(names).not.toContain("forward_to_worker");
   });
 
   it("does not register forward_to_worker for a member", () => {
     setPorts();
-    const names = buildClackTools(ctxFor({ role: "member" })).toolNames;
+    const names = buildClackTools(ctxFor({ role: "member", codeChannelAccess: "none" })).toolNames;
     expect(names).not.toContain("forward_to_worker");
   });
 
   it("registers request_recording for a dev in a code channel when the tester is enabled", () => {
     setPorts();
-    const names = buildClackTools(ctxFor({ role: "dev", testerEnabled: true })).toolNames;
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: true }),
+    ).toolNames;
     expect(names).toContain("request_recording");
   });
 
   it("does not register request_recording when the tester is disabled", () => {
     setPorts();
-    const names = buildClackTools(ctxFor({ role: "dev", testerEnabled: false })).toolNames;
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: false }),
+    ).toolNames;
     expect(names).toContain("forward_to_worker");
     expect(names).not.toContain("request_recording");
   });
 
   it("does not register request_recording for a member", () => {
     setPorts();
-    const names = buildClackTools(ctxFor({ role: "member", testerEnabled: true })).toolNames;
+    const names = buildClackTools(
+      ctxFor({ role: "member", codeChannelAccess: "none", testerEnabled: true }),
+    ).toolNames;
     expect(names).not.toContain("request_recording");
   });
 
   it("does not register request_recording outside a code channel", () => {
     setPorts();
     const names = buildClackTools(
-      ctxFor({ role: "dev", testerEnabled: true, inCodeChannel: false }),
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: true, inCodeChannel: false }),
     ).toolNames;
     expect(names).not.toContain("request_recording");
   });
 
   it("drops propose_change and request_update in a code channel", () => {
-    const names = buildClackTools(ctxFor({ role: "dev", changesWorkflowEnabled: true })).toolNames;
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", changesWorkflowEnabled: true }),
+    ).toolNames;
     expect(names).not.toContain("propose_change");
     expect(names).not.toContain("request_update");
   });
 
   it("keeps propose_change and request_update outside a code channel", () => {
     const names = buildClackTools(
-      ctxFor({ role: "dev", changesWorkflowEnabled: true, inCodeChannel: false }),
+      ctxFor({
+        role: "dev",
+        codeChannelAccess: "dev",
+        changesWorkflowEnabled: true,
+        inCodeChannel: false,
+      }),
     ).toolNames;
     expect(names).toContain("propose_change");
     expect(names).toContain("request_update");
@@ -2439,8 +2472,40 @@ describe("buildClackTools — code-channel tools", () => {
     ["with the feature off", { enabled: false }],
     ["without a Slack client", { slackClient: false }],
   ] as const)("registers none of them %s", (_label, opts) => {
-    const names = buildClackTools(ctxFor({ role: "owner", ...opts })).toolNames;
+    const names = buildClackTools(
+      ctxFor({ role: "owner", codeChannelAccess: "dev", ...opts }),
+    ).toolNames;
     expect(names).not.toContain("code_channel_progress");
     for (const name of DEV_TOOLS) expect(names).not.toContain(name);
+  });
+
+  it("registers the hand-off tools for a member helper of the channel, without dev+ or admin tools", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({
+        role: "member",
+        codeChannelAccess: "helper",
+        testerEnabled: true,
+        changesWorkflowEnabled: true,
+      }),
+    ).toolNames;
+    expect(names).toContain("forward_to_worker");
+    expect(names).toContain("confirm_pr_action");
+    expect(names).toContain("request_recording");
+    expect(names).not.toContain("propose_change");
+    expect(names).not.toContain("cancel_worker_run");
+    expect(names).not.toContain("admin_set_role");
+    expect(names).not.toContain("propose_config_update");
+  });
+
+  it("registers none of the hand-off tools for a dev without access to the channel", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "none", testerEnabled: true }),
+    ).toolNames;
+    expect(names).toContain("code_channel_progress");
+    expect(names).not.toContain("forward_to_worker");
+    expect(names).not.toContain("confirm_pr_action");
+    expect(names).not.toContain("request_recording");
   });
 });

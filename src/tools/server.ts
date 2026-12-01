@@ -788,10 +788,10 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     }
   }
 
-  // Code-channel front turns: the progress read for everyone, worker hand-off and PR confirm for dev+.
+  // Code-channel front turns: the progress read for everyone, worker hand-off and PR confirm for devs and the channel's helpers.
   if (inCodeChannel && ctx.slackClient) {
     tools.push(createCodeChannelProgressTool(ctx));
-    if (canRequestChanges(ctx.role)) {
+    if (ctx.codeChannelAccess === "dev" || ctx.codeChannelAccess === "helper") {
       tools.push(createConfirmPrActionTool(ctx, intentStore));
       if (hasCodeChannelPorts()) {
         tools.push(createForwardToWorkerTool(ctx, codeChannelPorts().forwardToCodeChannelWorker));
@@ -1407,8 +1407,8 @@ function buildWorkerTools(ctx: WorkerToolContext): ClackWorkerToolsResult {
   tools.push(createGitFetchTool(ctx));
   tools.push(createAwaitCiTool(ctx));
   tools.push(createEnsurePRTool(ctx));
-  tools.push(createMergePRTool(ctx));
-  tools.push(createClosePRTool(ctx));
+  if (ctx.prOutcome === "merge") tools.push(createMergePRTool(ctx));
+  if (ctx.prOutcome === "close") tools.push(createClosePRTool(ctx));
   tools.push(createResolveReviewThreadTool(ctx, defaultResolveReviewThreadDeps, ctx.repoUrl));
   tools.push(createReadPrFeedbackTool(ctx));
   tools.push(createReplyToReviewThreadTool(ctx));

@@ -1480,6 +1480,7 @@ export async function handleFollowUp(
     threadTs: session.threadTs,
     sessionId: session.sessionId,
     ...(isCodeChannel(session.channelId) && { topLevel: true }),
+    ...((command === "merge" || command === "close") && { prOutcome: command }),
     config,
     requirePRReviewers: config.changesWorkflow?.requirePRReviewers ?? false,
     requestingUserGithubUsername: requesterRecord?.github?.username ?? null,
