@@ -23,13 +23,19 @@ export class WorkerQueue {
    * Push an entry to the back of the repo's queue. Returns the promise that resolves
    * when the entry is dequeued and given a worker, or rejects if cancelled.
    */
-  enqueueAndWait(repo: string, branch: string, sessionId: string): Promise<Worker> {
+  enqueueAndWait(
+    repo: string,
+    branch: string,
+    sessionId: string,
+    resumeRemoteBranch?: boolean,
+  ): Promise<Worker> {
     return new Promise<Worker>((resolve, reject) => {
       const entry: QueueEntry = {
         repo,
         branch,
         sessionId,
         enqueuedAt: new Date(),
+        resumeRemoteBranch,
         resolve,
         reject,
         cancel: (reason?: string) => this.removeEntry(entry, reason),

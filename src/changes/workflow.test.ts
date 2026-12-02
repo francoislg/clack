@@ -18,6 +18,7 @@ import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
 import { isCodeChannel } from "../codeChannels/registry.js";
+import { logger } from "../logger.js";
 
 vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
@@ -339,7 +340,7 @@ function resetMocks(): void {
   mockGetActiveChangeForUser.mockClear();
   mockCountActiveChangesForUser.mockClear();
   mockUpdateActiveChangeStatus.mockClear();
-  mockAppendExecutionLog.mockClear();
+  mockAppendExecutionLog.mockReset();
   mockReadSessionState.mockClear();
   mockExecuteChange.mockClear();
   mockRunClaudeInWorktree.mockClear();
@@ -640,6 +641,175 @@ describe("startChangeWorkflow", () => {
     assert.ok(result.error?.includes("disk full"));
     assert.equal(mockClearActiveChange.mock.calls.length, 1);
     assert.equal(mockClearActiveChange.mock.calls[0][0], "session-123");
+  });
+
+  describe("workspace acquire failure", () => {
+    function withPoolSpies(deps: WorkflowDeps): {
+      acquire: ReturnType<typeof vi.fn<WorkerPool["acquire"]>>;
+      release: ReturnType<typeof vi.fn<WorkerPool["release"]>>;
+    } {
+      const basePool = deps.pool;
+      const acquire = vi.fn<WorkerPool["acquire"]>((repo, branch, sessionId, options) =>
+        basePool.acquire(repo, branch, sessionId, options),
+      );
+      const release = vi.fn<WorkerPool["release"]>(async () => {});
+      deps.pool = { ...basePool, acquire, release };
+      return { acquire, release };
+    }
+
+    it("logs, marks the change failed before clearing it, and releases nothing when the acquire rejects", async () => {
+      const deps = makeDeps();
+      const { acquire, release } = withPoolSpies(deps);
+      acquire.mockRejectedValue(new Error("disk full"));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Failed to create workspace");
+      expect(result.error).toContain("disk full");
+      expect(mockAppendExecutionLog).toHaveBeenCalledWith(
+        "feat/test-branch",
+        "Workspace acquire failed: disk full",
+        undefined,
+      );
+      expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith(
+        "session-123",
+        "failed",
+        "Workspace acquire failed: disk full",
+      );
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+      const failedAt = mockUpdateActiveChangeStatus.mock.invocationCallOrder[0];
+      const clearedAt = mockClearActiveChange.mock.invocationCallOrder[0];
+      expect(failedAt).toBeLessThan(clearedAt);
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it("still clears the change when logging the acquire failure throws", async () => {
+      const deps = makeDeps();
+      const { acquire } = withPoolSpies(deps);
+      acquire.mockRejectedValue(new Error("disk full"));
+      mockAppendExecutionLog.mockImplementation((_branch, message) => {
+        if (message.startsWith("Workspace acquire failed")) throw new Error("log write failed");
+      });
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+      );
+
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Failed to create workspace");
+      expect(result.error).toContain("disk full");
+    });
+
+    it("still releases the worker, fails and clears the change when logging a setup failure throws", async () => {
+      const deps = makeDeps();
+      const { acquire, release } = withPoolSpies(deps);
+      mockRunWorktreeSetup.mockRejectedValue(new Error("npm install failed"));
+      mockAppendExecutionLog.mockImplementation((_branch, message) => {
+        if (message.startsWith("Workspace acquire failed")) throw new Error("log write failed");
+      });
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+      );
+
+      const worker = await acquire.mock.results[0].value;
+      expect(release).toHaveBeenCalledWith(worker, "discarded");
+      expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith(
+        "session-123",
+        "failed",
+        "Workspace acquire failed: npm install failed",
+      );
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("Logging the acquire failure for feat/test-branch failed"),
+      );
+      expect(result.success).toBe(false);
+    });
+
+    it("discards the acquired worker when worktree setup rejects", async () => {
+      const deps = makeDeps();
+      const { acquire, release } = withPoolSpies(deps);
+      mockRunWorktreeSetup.mockRejectedValue(new Error("npm install failed"));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+      );
+
+      const worker = await acquire.mock.results[0].value;
+      expect(worker.setupComplete).toBe(false);
+      expect(result.success).toBe(false);
+      expect(release).toHaveBeenCalledWith(worker, "discarded");
+    });
+
+    it("leaves a worker borrowed through claimAs alone when worktree setup rejects", async () => {
+      const deps = makeDeps();
+      const { acquire, release } = withPoolSpies(deps);
+      mockRunWorktreeSetup.mockRejectedValue(new Error("npm install failed"));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+        undefined,
+        { claimAs: "session-owner" },
+      );
+
+      expect(acquire.mock.calls[0][2]).toBe("session-owner");
+      expect(result.success).toBe(false);
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it("logs a failed release and still fails the change when worktree setup rejects", async () => {
+      const deps = makeDeps();
+      const { release } = withPoolSpies(deps);
+      mockRunWorktreeSetup.mockRejectedValue(new Error("npm install failed"));
+      release.mockRejectedValue(new Error("pool unavailable"));
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+      );
+
+      expect(warn).toHaveBeenCalledWith(
+        "Worker release after failed setup failed for feat/test-branch: pool unavailable",
+      );
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+      expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith(
+        "session-123",
+        "failed",
+        "Workspace acquire failed: npm install failed",
+      );
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Failed to create workspace");
+      expect(result.error).toContain("npm install failed");
+    });
   });
 
   it("returns error and sets status to failed on execution failure", async () => {

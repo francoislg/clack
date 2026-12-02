@@ -43,6 +43,7 @@ const PLUGIN_FORWARD_STATUSES = {
   busy: "busy",
   no_change: "refused",
   started_update: "started",
+  started_run: "started",
   joined_live_run: undefined,
 } as const satisfies Record<ForwardOutcome, PluginChangeOutcome["status"] | undefined>;
 
@@ -94,8 +95,8 @@ async function forwardToOpenChannel(
     );
     if (outcome === "recording") {
       await postRecordingNotice();
-    } else if (outcome !== "started_update") {
-      // A started update posts the request itself, as its run's start message.
+    } else if (outcome !== "started_update" && outcome !== "started_run") {
+      // A started update or run posts the request itself, as its run's start message.
       await client.chat.postMessage({
         channel: existing.channelId,
         text: t("codeChannels.forwarded_request", {

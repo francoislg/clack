@@ -58,6 +58,15 @@ describe("WorkerQueue.depth and list", () => {
     assert.deepEqual(repos, ["repo-a", "repo-b"]);
   });
 
+  it("keeps resumeRemoteBranch on the entry", async () => {
+    const q = new WorkerQueue();
+    const pending = q.enqueueAndWait("repo-a", "feat/1", "s1", true);
+    const [entry] = q.list();
+    assert.equal(entry.resumeRemoteBranch, true);
+    entry.cancel();
+    await assert.rejects(pending, Cancelled);
+  });
+
   it("list(repo) returns only the repo's entries", () => {
     const q = new WorkerQueue();
     park(q, "repo-a", "x", "sx");

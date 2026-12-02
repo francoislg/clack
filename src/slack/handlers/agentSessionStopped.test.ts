@@ -15,6 +15,7 @@ import { logger } from "../../logger.js";
 import type { SessionContext } from "../../sessions.js";
 import type { CodeChannelEntry } from "../../codeChannels/registry.js";
 import { stub } from "../../testStubs.js";
+import { t } from "../../i18n/t.js";
 
 const CHANNEL = "C_TEST";
 const THREAD_TS = "1700000000.000100";
@@ -203,7 +204,44 @@ describe("registerAgentSessionStoppedHandler at a channel's top level", () => {
     expect(info).toHaveBeenCalledWith(`Recording cancelled by U_TEST in code channel ${CHANNEL}`);
   });
 
-  it("does nothing when the channel isn't registered", async () => {
+  it("tells the stopping user when nothing was running in the code channel", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    deps.stopSessionWorker.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(client.chat.postEphemeral.mock.calls).toEqual([
+      [{ channel: CHANNEL, user: "U_TEST", text: t("stop.nothing_running") }],
+    ]);
+  });
+
+  it("still tells the stopping user nothing was running when one stop rejects", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    deps.stopSessionWorker
+      .mockRejectedValueOnce(new Error("front stop failed"))
+      .mockResolvedValueOnce(null);
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(client.chat.postEphemeral.mock.calls).toEqual([
+      [{ channel: CHANNEL, user: "U_TEST", text: t("stop.nothing_running") }],
+    ]);
+  });
+
+  it("posts no notice when a code channel worker was stopped", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    deps.stopSessionWorker.mockResolvedValueOnce(null).mockResolvedValueOnce("stopped");
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("stops nothing and says so when the channel isn't registered", async () => {
     deps.isCodeChannel.mockReturnValue(true);
     deps.findCodeChannelByChannel.mockResolvedValue(null);
 
@@ -211,6 +249,11 @@ describe("registerAgentSessionStoppedHandler at a channel's top level", () => {
 
     expect(deps.stopSessionWorker).not.toHaveBeenCalled();
     expect(deps.requestStop).not.toHaveBeenCalled();
+    expect(client.chat.postEphemeral).toHaveBeenCalledWith({
+      channel: CHANNEL,
+      user: "U_TEST",
+      text: t("stop.nothing_running"),
+    });
   });
 
   it("keeps the existing behavior outside a code channel", async () => {

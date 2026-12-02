@@ -45,6 +45,8 @@ export interface QueueEntry {
   branch: string;
   sessionId: string;
   enqueuedAt: Date;
+  /** Check the branch out from its own remote head instead of the default branch. */
+  resumeRemoteBranch?: boolean;
   resolve: (worker: Worker) => void;
   reject: (err: Error) => void;
   /** Drop the entry from the queue and reject the awaiter. */

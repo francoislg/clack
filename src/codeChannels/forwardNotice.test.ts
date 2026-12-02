@@ -31,7 +31,7 @@ describe("settleForwardNote", () => {
     });
   });
 
-  it.each(["joined_live_run", "started_update"] as const)(
+  it.each(["joined_live_run", "started_update", "started_run"] as const)(
     "leaves the note alone on %s",
     async (outcome) => {
       await settleForwardNote(client, "C_CODE", "U1", "9.9", outcome);

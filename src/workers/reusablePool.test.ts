@@ -19,7 +19,11 @@ const gitState = vi.hoisted(() => ({
   revListCount: "0",
   throwCheckoutBranch: "",
   throwWorktreeAdd: false,
+  remoteBranches: [] as string[],
 }));
+
+// Records the args of every fake `git.fetch` / `git.raw` call.
+const gitCalls = vi.hoisted(() => ({ fetch: vi.fn(), raw: vi.fn() }));
 
 vi.mock("./staleLocks.js", () => ({ clearStaleIndexLocks: vi.fn() }));
 
@@ -29,9 +33,14 @@ vi.mock("./staleLocks.js", () => ({ clearStaleIndexLocks: vi.fn() }));
 // `mkdirSync` is only invoked inside `raw()` at test runtime, after imports init.
 vi.mock("../repositories.js", () => {
   const makeFakeGit = (path?: string) => ({
-    fetch: async () => "",
+    fetch: async (args?: string[]) => {
+      gitCalls.fetch(args);
+      return "";
+    },
     branchLocal: async () => ({ all: [] as string[] }),
+    branch: async () => ({ all: gitState.remoteBranches }),
     raw: async (args: string[]) => {
+      gitCalls.raw(args);
       // `git checkout -B <branch> origin/<default>` — let a test force a branch-switch
       // failure to exercise queue fulfillment-error isolation.
       if (
@@ -635,6 +644,54 @@ describe("ReusablePool queue drain on idle-transitions", () => {
     pool.pumpQueuedRepos();
     const w5 = await p5;
     assert.equal(w5.claimedBy, "session-5");
+  });
+
+  it("a queued resumeRemoteBranch acquire checks out the branch's own remote head", async () => {
+    const { pool, w1 } = await saturate();
+    gitState.remoteBranches = ["origin/clack/fix/b4"];
+    const queued = pool.acquire(makeRepo(), "clack/fix/b4", "session-4", {
+      resumeRemoteBranch: true,
+    });
+    gitCalls.fetch.mockClear();
+    gitCalls.raw.mockClear();
+
+    await pool.release(w1, "pr_merged");
+    await queued;
+
+    assert.deepEqual(gitCalls.fetch.mock.calls, [
+      [
+        [
+          "origin",
+          "+main:refs/remotes/origin/main",
+          "+clack/fix/b4:refs/remotes/origin/clack/fix/b4",
+        ],
+      ],
+    ]);
+    assert.ok(
+      gitCalls.raw.mock.calls.some(
+        ([args]) =>
+          JSON.stringify(args) ===
+          JSON.stringify(["checkout", "-B", "clack/fix/b4", "origin/clack/fix/b4"]),
+      ),
+    );
+    gitState.remoteBranches = [];
+  });
+
+  it("a queued acquire without resumeRemoteBranch checks out from the default branch", async () => {
+    const { pool, w1 } = await saturate();
+    const queued = pool.acquire(makeRepo(), "clack/fix/b4", "session-4");
+    gitCalls.raw.mockClear();
+
+    await pool.release(w1, "pr_merged");
+    await queued;
+
+    assert.ok(
+      gitCalls.raw.mock.calls.some(
+        ([args]) =>
+          JSON.stringify(args) ===
+          JSON.stringify(["checkout", "-B", "clack/fix/b4", "origin/main"]),
+      ),
+    );
   });
 });
 

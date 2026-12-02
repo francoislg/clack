@@ -218,7 +218,7 @@ export class ReusablePool implements WorkerPool {
     // Notify the caller of the queue position (1-based) so it can post an ack.
     // Position is current depth + 1 — the entry we're about to push.
     options?.onQueued?.(queueDepth + 1);
-    return this.queue.enqueueAndWait(repo.name, branch, sessionId);
+    return this.queue.enqueueAndWait(repo.name, branch, sessionId, options?.resumeRemoteBranch);
   }
 
   async release(worker: Worker, reason: ReleaseReason): Promise<void> {
@@ -333,11 +333,9 @@ export class ReusablePool implements WorkerPool {
         entry.reject(new Error(`Repository ${entry.repo} no longer configured`));
         return;
       }
-      // Queued entries never carry `resumeRemoteBranch` (only propose_change's
-      // continue_existing_pr sets it, and that path isn't queued), so branch from
-      // origin/<default> as usual.
+      // A resumed entry checks out its own remote head; any other branches from origin/<default>.
       if (worker.currentBranch !== entry.branch) {
-        await switchBranch(worker, repo, entry.branch);
+        await switchBranch(worker, repo, entry.branch, entry.resumeRemoteBranch);
       }
       await this.maybeRerunSetup(worker, repo);
       await this.runInstallStep(worker, repo);

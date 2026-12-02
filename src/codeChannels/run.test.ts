@@ -5,7 +5,11 @@ import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackC
 import { stub } from "../testStubs.js";
 import { deferred } from "../testDeferred.js";
 import type { ChangePlan, ChangeRequest } from "../changes/types.js";
-import { getActiveChange, type ActiveChangeState } from "../changes/activeState.js";
+import {
+  clearActiveChange,
+  getActiveChange,
+  type ActiveChangeState,
+} from "../changes/activeState.js";
 import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 import { getSession, type SessionContext } from "../sessions.js";
 import { getChangeRecoveryBlocks } from "../slack/blocks.js";
@@ -24,6 +28,8 @@ import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { archiveCodeChannel } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
+import { resolveChannelChange } from "./channelChange.js";
+import { findOpenPrForBranch } from "./existingPr.js";
 import {
   getPlanCanvas,
   setContextBar,
@@ -39,8 +45,10 @@ import {
   takePendingRecording,
 } from "./recordingState.js";
 import {
+  claimChannelLaunch,
   forwardToCodeChannelWorker,
   isWorkerBusy,
+  releaseChannelLaunch,
   runCodeChannelFollowUp,
   runCodeChannelRecording,
   runCodeChannelStart,
@@ -51,7 +59,12 @@ vi.mock("./ports.js", () => {
   const ports = { startChangeWorkflow: vi.fn(), handleFollowUp: vi.fn() };
   return { codeChannelPorts: () => ports };
 });
-vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
+vi.mock("../changes/activeState.js", () => ({
+  getActiveChange: vi.fn(),
+  clearActiveChange: vi.fn(),
+}));
+vi.mock("./channelChange.js", () => ({ resolveChannelChange: vi.fn() }));
+vi.mock("./existingPr.js", () => ({ findOpenPrForBranch: vi.fn() }));
 vi.mock("../changeOutcomeListeners.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../changeOutcomeListeners.js")>()),
   notifyChangeOutcome: vi.fn(),
@@ -177,6 +190,19 @@ function postedArgs(): Parameters<MockSlackClient["chat"]["postMessage"]>[0][] {
 }
 
 describe("runCodeChannelStart", () => {
+  it("runs on a given start message without posting one", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Fixed it" });
+
+    await runCodeChannelStart(client, entry, request, plan, "7.7");
+
+    expect(postedArgs()).toEqual([
+      { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Fixed it" }) },
+    ]);
+    expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
+      threadTs: "7.7",
+    });
+  });
+
   it("posts run_succeeded top-level, holds the status and releases it active", async () => {
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Fixed it" });
 
@@ -839,19 +865,21 @@ describe("forwardToCodeChannelWorker", () => {
 
   it("pushes the request into a live run", async () => {
     const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
-    vi.mocked(getActiveChange).mockReturnValue(
-      stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
-    );
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+    });
 
     const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
 
     expect(outcome).toBe("joined_live_run");
-    expect(getActiveChange).toHaveBeenCalledWith("s1");
+    expect(resolveChannelChange).toHaveBeenCalledWith(entry);
     expect(sendUpdate).toHaveBeenCalledWith(forwarded());
   });
 
   it("reports busy while the change runs without a handle", async () => {
-    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "merging" }));
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "merging" }),
+    });
 
     const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
 
@@ -859,14 +887,20 @@ describe("forwardToCodeChannelWorker", () => {
     expect(handleFollowUp).not.toHaveBeenCalled();
   });
 
-  it("reports no_change without an active change", async () => {
-    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+  it("reports no_change to a plugin without an active change", async () => {
+    vi.mocked(resolveChannelChange).mockResolvedValue(null);
+
+    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "plugin:idler");
 
     expect(outcome).toBe("no_change");
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).not.toHaveBeenCalled();
   });
 
   it("reports no_change when the front session is missing", async () => {
-    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "pr_created" }),
+    });
     vi.mocked(getSession).mockResolvedValue(null);
 
     const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
@@ -875,7 +909,9 @@ describe("forwardToCodeChannelWorker", () => {
   });
 
   it("starts an update run on an idle change", async () => {
-    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "pr_created" }),
+    });
     const session = stub<SessionContext>({
       userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
@@ -902,7 +938,9 @@ describe("forwardToCodeChannelWorker", () => {
   });
 
   it("hands a given start message to the update run it starts", async () => {
-    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "pr_created" }),
+    });
     const session = stub<SessionContext>({
       userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
@@ -919,11 +957,56 @@ describe("forwardToCodeChannelWorker", () => {
     });
   });
 
+  it("reports busy to a second forward while an update run is pending, and starts again once it settles", async () => {
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "pr_created" }),
+    });
+    vi.mocked(getSession).mockResolvedValue(
+      stub<SessionContext>({
+        userId: "U1",
+        codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+      }),
+    );
+    const run = deferred<{ success: boolean }>();
+    vi.mocked(handleFollowUp).mockReturnValueOnce(run.promise);
+
+    const first = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+    const second = await forwardToCodeChannelWorker(client, entry, "and another", "U2");
+
+    expect(first).toBe("started_update");
+    expect(second).toBe("busy");
+    expect(trackShutdownWork).toHaveBeenCalledOnce();
+
+    run.resolve({ success: true });
+    await vi.mocked(trackShutdownWork).mock.calls[0][1];
+    await drainMicrotasks();
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+    const third = await forwardToCodeChannelWorker(client, entry, "one more", "U2");
+
+    expect(third).toBe("started_update");
+    await vi.mocked(trackShutdownWork).mock.calls[1][1];
+    await drainMicrotasks();
+  });
+
+  it("reports no_change for an update with no session, releasing the launch mark", async () => {
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "pr_created" }),
+    });
+    vi.mocked(getSession).mockResolvedValue(null);
+
+    const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+    expect(outcome).toBe("no_change");
+    expect(claimChannelLaunch("C_CODE")).toBe(true);
+    releaseChannelLaunch("C_CODE");
+  });
+
   it("reports busy to a plugin while the change has a live run, without joining it", async () => {
     const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
-    vi.mocked(getActiveChange).mockReturnValue(
-      stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
-    );
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+    });
 
     const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "plugin:idler");
 
@@ -933,9 +1016,9 @@ describe("forwardToCodeChannelWorker", () => {
 
   it("still lets a human join a live run", async () => {
     const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
-    vi.mocked(getActiveChange).mockReturnValue(
-      stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
-    );
+    vi.mocked(resolveChannelChange).mockResolvedValue({
+      change: stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+    });
 
     const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
 
@@ -947,7 +1030,9 @@ describe("forwardToCodeChannelWorker", () => {
     const codeChannel = { channelId: "C_CODE", repo: "app", branch: "fix-login" };
 
     beforeEach(() => {
-      vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "pr_created" }),
+      });
     });
 
     async function forwardAndSettle(requesterId: string): Promise<void> {
@@ -1024,6 +1109,302 @@ describe("forwardToCodeChannelWorker", () => {
       expect(handleFollowUp).toHaveBeenCalledOnce();
       expect(notifyChangeOutcome).not.toHaveBeenCalled();
     });
+  });
+
+  describe("a failed, cancelled or missing change", () => {
+    const codeChannel = { channelId: "C_CODE", repo: "app", branch: "fix-login" };
+
+    async function settleLaunch(): Promise<void> {
+      await vi.mocked(trackShutdownWork).mock.calls[0][1];
+      await drainMicrotasks();
+    }
+
+    it("reports busy when another session holds the branch, starting nothing", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({ heldElsewhere: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+      expect(outcome).toBe("busy");
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+      expect(handleFollowUp).not.toHaveBeenCalled();
+      expect(startChangeWorkflow).not.toHaveBeenCalled();
+    });
+
+    it("continues a failed change on the given start message", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "failed" }),
+      });
+      const session = stub<SessionContext>({ userId: "U1", codeChannel });
+      vi.mocked(getSession).mockResolvedValue(session);
+      vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", "7.7");
+      await settleLaunch();
+
+      expect(outcome).toBe("started_run");
+      expect(getSession).toHaveBeenCalledWith("s1");
+      expect(vi.mocked(trackShutdownWork).mock.calls[0][0]).toBe("code-channel:fix-login");
+      expect(handleFollowUp).toHaveBeenCalledWith(
+        session,
+        "continue",
+        forwarded(),
+        expect.any(Function),
+        undefined,
+        undefined,
+      );
+      expect(postedArgs()).toEqual([
+        { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "" }) },
+      ]);
+      expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
+        threadTs: "7.7",
+      });
+    });
+
+    it("clears a cancelled change and starts a fresh run with the request", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "cancelled" }),
+      });
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+      await settleLaunch();
+
+      expect(outcome).toBe("started_run");
+      expect(clearActiveChange).toHaveBeenCalledWith("s1");
+      expect(startChangeWorkflow).toHaveBeenCalledWith(
+        {
+          userId: "U2",
+          message: "add a test",
+          triggerType: "mentions",
+          channel: "C_CODE",
+          messageTs: "1.1",
+        },
+        {
+          branchName: "fix-login",
+          targetRepo: "app",
+          description: "add a test",
+          resumeRemoteBranch: true,
+        },
+        "s1",
+        expect.any(Function),
+        undefined,
+        expect.any(Function),
+      );
+    });
+
+    it("starts a fresh run carrying the plan canvas and the branch's open PR", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      const withPlan = { ...entry, planCanvasId: "F_PLAN" };
+      vi.mocked(getPlanCanvas).mockResolvedValue({ ok: true, content: "the plan", comments: [] });
+      vi.mocked(findOpenPrForBranch).mockResolvedValue({ url: PR_URL, title: "Fix login" });
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, withPlan, "add a test", "U2");
+      await settleLaunch();
+
+      expect(outcome).toBe("started_run");
+      expect(clearActiveChange).not.toHaveBeenCalled();
+      expect(getPlanCanvas).toHaveBeenCalledWith(client, "C_CODE", "F_PLAN");
+      expect(findRepoByName).toHaveBeenCalledWith("app", config);
+      expect(findOpenPrForBranch).toHaveBeenCalledWith(
+        vi.mocked(findRepoByName).mock.results[0].value,
+        "fix-login",
+      );
+      expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual({
+        branchName: "fix-login",
+        targetRepo: "app",
+        description: "add a test",
+        plan: "the plan",
+        resumeRemoteBranch: true,
+        existingPrUrl: PR_URL,
+      });
+    });
+
+    it.each([
+      ["a failed change", { change: stub<ActiveChangeState>({ status: "failed" }) }],
+      ["no change", null],
+    ] as const)("reports no_change to a plugin with %s, starting nothing", async (_, resolved) => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(resolved);
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "plugin:idler");
+
+      expect(outcome).toBe("no_change");
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+      expect(clearActiveChange).not.toHaveBeenCalled();
+    });
+
+    it("reports no_change for a completed change, starting nothing", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "completed" }),
+      });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+      expect(outcome).toBe("no_change");
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+      expect(startChangeWorkflow).not.toHaveBeenCalled();
+    });
+
+    it("reports busy to a second forward while the first run is launching", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      const run = deferred<{ success: boolean }>();
+      vi.mocked(startChangeWorkflow).mockReturnValue(run.promise);
+
+      const first = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+      const second = await forwardToCodeChannelWorker(client, entry, "and another", "U2");
+
+      expect(first).toBe("started_run");
+      expect(second).toBe("busy");
+      expect(trackShutdownWork).toHaveBeenCalledOnce();
+
+      run.resolve({ success: true });
+      await settleLaunch();
+    });
+
+    it("reports no_change for a failed change without a session, releasing the launch mark", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "failed" }),
+      });
+      vi.mocked(getSession).mockResolvedValueOnce(null);
+
+      const first = await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+      expect(first).toBe("no_change");
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+
+      vi.mocked(getSession).mockResolvedValue(stub<SessionContext>({ userId: "U1", codeChannel }));
+      const run = deferred<{ success: boolean }>();
+      vi.mocked(handleFollowUp).mockReturnValue(run.promise);
+
+      const second = await forwardToCodeChannelWorker(client, entry, "and another", "U2");
+
+      expect(second).toBe("started_run");
+      run.resolve({ success: true });
+      await settleLaunch();
+    });
+
+    it("rejects and releases the launch claim when the failed change's session read rejects", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "failed" }),
+      });
+      vi.mocked(getSession).mockRejectedValueOnce(new Error("disk gone"));
+
+      await expect(forwardToCodeChannelWorker(client, entry, "add a test", "U2")).rejects.toThrow(
+        "disk gone",
+      );
+
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+      expect(claimChannelLaunch("C_CODE")).toBe(true);
+      releaseChannelLaunch("C_CODE");
+    });
+
+    it("starts a fresh run without a plan when the plan canvas read rejects", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      const withPlan = { ...entry, planCanvasId: "F_PLAN" };
+      vi.mocked(getPlanCanvas).mockRejectedValue(new Error("slack down"));
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, withPlan, "add a test", "U2");
+      await settleLaunch();
+
+      expect(outcome).toBe("started_run");
+      expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).not.toHaveProperty("plan");
+    });
+
+    it.each([
+      ["rejects", () => vi.mocked(findOpenPrForBranch).mockRejectedValue(new Error("gh down"))],
+      ["finds none", () => vi.mocked(findOpenPrForBranch).mockResolvedValue(undefined)],
+    ])("falls back to the channel's PR when the open PR lookup %s", async (_, program) => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      program();
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+      const withPr = { ...entry, prUrl: PR_URL };
+
+      await forwardToCodeChannelWorker(client, withPr, "add a test", "U2");
+      await settleLaunch();
+
+      expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual({
+        branchName: "fix-login",
+        targetRepo: "app",
+        description: "add a test",
+        resumeRemoteBranch: true,
+        existingPrUrl: PR_URL,
+      });
+    });
+
+    it("resumes the remote branch with no PR when none is found or recorded", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      vi.mocked(findOpenPrForBranch).mockResolvedValue(undefined);
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+      await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+      await settleLaunch();
+
+      const sentPlan = vi.mocked(startChangeWorkflow).mock.calls[0][1];
+      expect(sentPlan.resumeRemoteBranch).toBe(true);
+      expect(sentPlan).not.toHaveProperty("existingPrUrl");
+    });
+
+    it("uses the channel's PR without a lookup when the repo is not configured", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue(null);
+      vi.mocked(findRepoByName).mockReturnValue(undefined);
+      vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+      const withPr = { ...entry, prUrl: PR_URL };
+
+      await forwardToCodeChannelWorker(client, withPr, "add a test", "U2");
+      await settleLaunch();
+
+      expect(findOpenPrForBranch).not.toHaveBeenCalled();
+      expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toMatchObject({
+        existingPrUrl: PR_URL,
+        resumeRemoteBranch: true,
+      });
+    });
+  });
+});
+
+describe("claimChannelLaunch", () => {
+  it("fails while a launched run is pending and succeeds after it settles", async () => {
+    vi.mocked(resolveChannelChange).mockResolvedValue(null);
+    const run = deferred<{ success: boolean }>();
+    vi.mocked(startChangeWorkflow).mockReturnValue(run.promise);
+
+    await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+
+    expect(claimChannelLaunch("C_CODE")).toBe(false);
+
+    run.resolve({ success: true });
+    await vi.mocked(trackShutdownWork).mock.calls[0][1];
+    await drainMicrotasks();
+
+    expect(claimChannelLaunch("C_CODE")).toBe(true);
+    releaseChannelLaunch("C_CODE");
+  });
+
+  it("succeeds after a launched run that rejects settles", async () => {
+    vi.mocked(resolveChannelChange).mockResolvedValue(null);
+    const run = deferred<{ success: boolean }>();
+    vi.mocked(startChangeWorkflow).mockReturnValue(run.promise);
+
+    await forwardToCodeChannelWorker(client, entry, "add a test", "U2");
+    expect(claimChannelLaunch("C_CODE")).toBe(false);
+
+    run.reject(new Error("worker crashed"));
+    await vi.mocked(trackShutdownWork).mock.calls[0][1];
+    await drainMicrotasks();
+
+    expect(claimChannelLaunch("C_CODE")).toBe(true);
+    releaseChannelLaunch("C_CODE");
+  });
+
+  it("fails while claimed and succeeds once released", () => {
+    expect(claimChannelLaunch("C_OTHER")).toBe(true);
+    expect(claimChannelLaunch("C_OTHER")).toBe(false);
+
+    releaseChannelLaunch("C_OTHER");
+
+    expect(claimChannelLaunch("C_OTHER")).toBe(true);
+    releaseChannelLaunch("C_OTHER");
   });
 });
 

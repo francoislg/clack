@@ -1068,7 +1068,7 @@ async function runAcquiredChangeWorkflow(
 
   // Acquire a worker via the pool. This handles fresh-create vs. existing-resume
   // (disposable mode) and slot-allocation (reusable mode) transparently.
-  let worker: Worker;
+  let worker: Worker | undefined;
   let worktree: WorktreeInfo;
   let resumeContext: string | undefined;
 
@@ -1150,6 +1150,39 @@ async function runAcquiredChangeWorkflow(
       );
     }
   } catch (err) {
+    try {
+      deps.appendExecutionLog(
+        plan.branchName,
+        `Workspace acquire failed: ${errorMessage(err)}`,
+        deps.executionLogRunId(sessionId),
+      );
+    } catch (logErr) {
+      logger.warn(
+        `Logging the acquire failure for ${plan.branchName} failed: ${errorMessage(logErr)}`,
+      );
+    }
+    // The acquire succeeded and setup threw: hand the worker back unless it was
+    // borrowed through claimAs (its owner releases it).
+    if (worker !== undefined && !borrowed) {
+      try {
+        await deps.pool.release(worker, "discarded");
+      } catch (releaseErr) {
+        logger.warn(
+          `Worker release after failed setup failed for ${plan.branchName}: ${errorMessage(releaseErr)}`,
+        );
+      }
+    }
+    try {
+      deps.updateActiveChangeStatus(
+        sessionId,
+        "failed",
+        `Workspace acquire failed: ${errorMessage(err)}`,
+      );
+    } catch (statusErr) {
+      logger.warn(
+        `Marking the change failed after the acquire failure for ${plan.branchName} failed: ${errorMessage(statusErr)}`,
+      );
+    }
     deps.clearActiveChange(sessionId);
     return {
       success: false,

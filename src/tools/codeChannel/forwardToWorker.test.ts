@@ -62,6 +62,7 @@ describe("forward_to_worker", () => {
   it.each([
     ["joined_live_run", "Forwarded to the running worker; it will pick it up without restarting."],
     ["started_update", "The worker was idle; an update run started."],
+    ["started_run", "No run was active; a new worker run started with the request."],
     [
       "busy",
       "The worker is busy and not accepting input right now; ask the user to retry shortly.",

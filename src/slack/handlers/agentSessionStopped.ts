@@ -12,6 +12,7 @@
  */
 import type { App } from "@slack/bolt";
 import { logger } from "../../logger.js";
+import { t } from "../../i18n/t.js";
 import { getByThread } from "../activeRuns.js";
 import { requestStop } from "../agentSessionStatus.js";
 import { stopSessionWorker } from "../stopPipeline.js";
@@ -43,9 +44,9 @@ async function stopCodeChannelWorker(
   deps: AgentSessionStoppedDeps,
   channelId: string,
   userId: string,
-): Promise<void> {
+): Promise<boolean> {
   const entry = await deps.findCodeChannelByChannel(channelId);
-  if (!entry) return;
+  if (!entry) return false;
   const stops = [
     { sessionId: entry.frontSessionId, label: "Worker run" },
     { sessionId: recordingSessionId(entry.frontSessionId), label: "Recording" },
@@ -64,6 +65,7 @@ async function stopCodeChannelWorker(
       logger.info(`${label} cancelled by ${userId} in code channel ${channelId}`);
     }
   });
+  return results.some((result) => result.status === "fulfilled" && Boolean(result.value));
 }
 
 async function stopThreadWorker(
@@ -89,7 +91,14 @@ export function registerAgentSessionStoppedHandler(
     );
     if (!event.thread_ts && deps.isCodeChannel(event.channel)) {
       try {
-        await stopCodeChannelWorker(deps, event.channel, event.user);
+        const stopped = await stopCodeChannelWorker(deps, event.channel, event.user);
+        if (!stopped) {
+          await client.chat.postEphemeral({
+            channel: event.channel,
+            user: event.user,
+            text: t("stop.nothing_running"),
+          });
+        }
       } catch (err) {
         logger.warn(`Agent session Stop failed to stop the worker in ${event.channel}`, err);
       }

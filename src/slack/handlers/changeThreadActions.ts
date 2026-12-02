@@ -31,8 +31,14 @@ import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamerLike } from "./delivery/types.js";
 import type { UserRole } from "../../roles.js";
 import { trackShutdownWork } from "../../shutdown.js";
-import { runCodeChannelFollowUp } from "../../codeChannels/run.js";
+import {
+  claimChannelLaunch,
+  releaseChannelLaunch,
+  runCodeChannelFollowUp,
+} from "../../codeChannels/run.js";
 import { DONE_CONFIRM_ACTION_ID } from "../../codeChannels/confirm.js";
+import { findCodeChannelByChannel } from "../../codeChannels/registry.js";
+import { resolveChannelChange } from "../../codeChannels/channelChange.js";
 
 export interface ChangeThreadActionsDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -56,6 +62,10 @@ export interface ChangeThreadActionsDeps {
   getActiveChange: (sessionId: string) => ActiveChangeState | undefined;
   getAdoptedAwayRef: (sessionId: string) => SessionRef | undefined;
   runCodeChannelFollowUp: typeof runCodeChannelFollowUp;
+  findCodeChannelByChannel: typeof findCodeChannelByChannel;
+  resolveChannelChange: typeof resolveChannelChange;
+  claimChannelLaunch: typeof claimChannelLaunch;
+  releaseChannelLaunch: typeof releaseChannelLaunch;
 }
 
 export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
@@ -74,6 +84,10 @@ export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
   createStreamer: createConfiguredStreamer,
   finalizeStreamedWorkflow,
   runCodeChannelFollowUp,
+  findCodeChannelByChannel,
+  resolveChannelChange,
+  claimChannelLaunch,
+  releaseChannelLaunch,
 };
 
 /**
@@ -311,6 +325,27 @@ function registerFollowUpActionHandler(
 }
 
 /**
+ * For a code-channel session without an active change, restores the channel's
+ * change from its registry entry. Returns `"held_elsewhere"` when another
+ * session holds that change.
+ */
+async function restoreCodeChannelChange(
+  session: SessionContext,
+  deps: Pick<ChangeThreadActionsDeps, "findCodeChannelByChannel" | "resolveChannelChange">,
+): Promise<"held_elsewhere" | undefined> {
+  if (!session.codeChannel || session.activeChange) return undefined;
+  const entry = await deps.findCodeChannelByChannel(session.codeChannel.channelId);
+  if (!entry) return undefined;
+  const resolved = await deps.resolveChannelChange(entry);
+  if (!resolved) return undefined;
+  if ("change" in resolved) {
+    session.activeChange = resolved.change;
+    return undefined;
+  }
+  return "held_elsewhere";
+}
+
+/**
  * Recovery buttons (Continue / Start over / Discard) are not backed by a staged
  * intent — the command is implied by the action_id and the value carries only the
  * session ID, so this handler skips the intent-resolution step of the follow-up
@@ -347,34 +382,63 @@ function registerRecoveryActionHandler(
         return;
       }
 
-      const session = await deps.findSessionByThread(sessionInfo.channelId, sessionInfo.threadTs);
-      if (!session?.activeChange) {
+      const session = await findFollowUpSession(sessionId, sessionInfo, deps);
+      const proceed = async () => {
+        const postMissingChange = async () => {
+          await client.chat.postEphemeral({
+            channel: sessionInfo.channelId,
+            user: userId,
+            thread_ts: sessionInfo.threadTs,
+            text: missingChangeText(sessionId, deps.getAdoptedAwayRef),
+          });
+        };
+        if (session && (await restoreCodeChannelChange(session, deps)) === "held_elsewhere") {
+          await postMissingChange();
+          return;
+        }
+        const doneOnCodeChannel = command === "done" && Boolean(session?.codeChannel);
+        if (!session || (!session.activeChange && !doneOnCodeChannel)) {
+          await postMissingChange();
+          return;
+        }
+
+        const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
+        if (stripped) {
+          await respond({ replace_original: true, ...stripped });
+        }
+
+        await triggerFollowUp(
+          session,
+          command,
+          undefined,
+          {
+            channelId: sessionInfo.channelId,
+            threadTs: sessionInfo.threadTs,
+            userId,
+            client,
+          },
+          deps,
+        );
+      };
+      const codeChannelId = session?.codeChannel?.channelId;
+      if (codeChannelId === undefined) {
+        await proceed();
+        return;
+      }
+      if (!deps.claimChannelLaunch(codeChannelId)) {
         await client.chat.postEphemeral({
           channel: sessionInfo.channelId,
           user: userId,
           thread_ts: sessionInfo.threadTs,
-          text: missingChangeText(sessionId, deps.getAdoptedAwayRef),
+          text: t("codeChannels.worker_busy"),
         });
         return;
       }
-
-      const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
-      if (stripped) {
-        await respond({ replace_original: true, ...stripped });
+      try {
+        await proceed();
+      } finally {
+        deps.releaseChannelLaunch(codeChannelId);
       }
-
-      await triggerFollowUp(
-        session,
-        command,
-        undefined,
-        {
-          channelId: sessionInfo.channelId,
-          threadTs: sessionInfo.threadTs,
-          userId,
-          client,
-        },
-        deps,
-      );
     },
   );
 }

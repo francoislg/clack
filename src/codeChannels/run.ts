@@ -7,7 +7,7 @@ import {
   type PluginChangeOutcome,
 } from "../changeOutcomeListeners.js";
 import type { ChangeRequest, ChangePlan, ChangeResult, FollowUpCommand } from "../changes/types.js";
-import { getActiveChange } from "../changes/activeState.js";
+import { clearActiveChange, getActiveChange } from "../changes/activeState.js";
 import { getSession, type SessionContext } from "../sessions.js";
 import { getChangeRecoveryBlocks } from "../slack/blocks.js";
 import { holdChannelStatus, setChannelReleaseStatus } from "../slack/agentSessionStatus.js";
@@ -25,6 +25,8 @@ import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
 import { archiveCodeChannel, type CodeChannelOutcome } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
+import { resolveChannelChange } from "./channelChange.js";
+import { findOpenPrForBranch } from "./existingPr.js";
 import { getPlanCanvas, setContextBar, setSummaryMessage } from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
 import {
@@ -295,16 +297,19 @@ export async function runCodeChannelStart(
   entry: CodeChannelEntry,
   request: ChangeRequest,
   plan: ChangePlan,
+  startTs?: string,
 ): Promise<ChangeResult> {
   const onAck = channelAck(client, entry.channelId);
-  const startTs = await postStartMessage(
-    client,
-    entry.channelId,
-    t("codeChannels.forwarded_request", {
-      who: requesterLabel(request.userId),
-      request: plan.description,
-    }),
-  );
+  const runStartTs =
+    startTs ??
+    (await postStartMessage(
+      client,
+      entry.channelId,
+      t("codeChannels.forwarded_request", {
+        who: requesterLabel(request.userId),
+        request: plan.description,
+      }),
+    ));
   const result = await runInChannel(
     client,
     entry,
@@ -319,7 +324,7 @@ export async function runCodeChannelStart(
       ),
     {
       requesterId: request.userId,
-      startTs,
+      startTs: runStartTs,
       thinkingTitle: t("streamer.working_on", { branch: entry.branch }),
     },
   );
@@ -497,6 +502,7 @@ const ARCHIVE_OUTCOMES: Partial<Record<FollowUpCommand, CodeChannelOutcome>> = {
 export type ForwardOutcome =
   | "joined_live_run"
   | "started_update"
+  | "started_run"
   | "busy"
   | "no_change"
   | "recording";
@@ -518,31 +524,106 @@ function forwardedRunOutcome(
 }
 
 /**
- * Hands a request to the channel's worker: joins its live run, or starts an update run. A
- * plugin requester never joins a live run: it gets `busy`. A
- * started run uses `startTs`, a message the caller already posted, as its start message, and
- * posts one naming the request when absent.
+ * Channels whose forwarded update, Continue or fresh run is launching or running, so a second
+ * forward reads as busy until it settles.
  */
-export async function forwardToCodeChannelWorker(
+const launchingChannels = new Set<string>();
+
+/**
+ * Claims the channel for a forwarded update, Continue or fresh run: false when a launch already
+ * holds it, else marks it launching and returns true. Release it with `releaseChannelLaunch`.
+ */
+export function claimChannelLaunch(channelId: string): boolean {
+  if (launchingChannels.has(channelId)) return false;
+  launchingChannels.add(channelId);
+  return true;
+}
+
+/** Releases a claim taken with `claimChannelLaunch`. */
+export function releaseChannelLaunch(channelId: string): void {
+  launchingChannels.delete(channelId);
+}
+
+/** Reads the channel's session, releasing its launch claim when the read rejects. */
+async function getSessionReleasingClaim(entry: CodeChannelEntry): Promise<SessionContext | null> {
+  try {
+    return await getSession(entry.frontSessionId);
+  } catch (err) {
+    releaseChannelLaunch(entry.channelId);
+    throw err;
+  }
+}
+
+function launchChannelRun(entry: CodeChannelEntry, run: Promise<unknown>): void {
+  trackShutdownWork(`code-channel:${entry.branch}`, run)
+    .catch((err: unknown) => {
+      logger.warn(`Code channel ${entry.channelId} forwarded run failed: ${errorMessage(err)}`);
+    })
+    .finally(() => {
+      releaseChannelLaunch(entry.channelId);
+    });
+}
+
+/**
+ * Starts a fresh change run on the channel's branch, carrying the plan canvas's content. The run
+ * resumes the branch's remote head (a branch with no remote head starts from the default branch),
+ * and attaches to the branch's open PR, or to the channel's recorded PR when none is found.
+ */
+export async function startFreshInCodeChannel(
   client: WebClient,
   entry: CodeChannelEntry,
   request: string,
   requesterId: string,
   startTs?: string,
-): Promise<ForwardOutcome> {
-  if (isRecording(entry.channelId)) return "recording";
-  const active = getActiveChange(entry.frontSessionId);
-  if (!active) return "no_change";
-  const fromPlugin = isPluginRequester(requesterId);
-  const text = t("codeChannels.forwarded_request", { who: requesterLabel(requesterId), request });
-  if (active.handle) {
-    if (fromPlugin) return "busy";
-    await active.handle.sendUpdate(text);
-    return "joined_live_run";
+): Promise<ChangeResult> {
+  const changeRequest: ChangeRequest = {
+    userId: requesterId,
+    message: request,
+    triggerType: "mentions",
+    channel: entry.channelId,
+    messageTs: entry.kickoffTs,
+  };
+  const plan: ChangePlan = {
+    branchName: entry.branch,
+    targetRepo: entry.repo,
+    description: request,
+    resumeRemoteBranch: true,
+  };
+  if (entry.planCanvasId) {
+    try {
+      const canvas = await getPlanCanvas(client, entry.channelId, entry.planCanvasId);
+      if (canvas.ok && canvas.content) plan.plan = canvas.content;
+    } catch (err) {
+      logger.warn(`Code channel ${entry.channelId} plan canvas read failed: ${errorMessage(err)}`);
+    }
   }
-  if (BUSY_STATUSES.has(active.status)) return "busy";
-  const session = await getSession(entry.frontSessionId);
-  if (!session) return "no_change";
+  let prUrl: string | undefined;
+  try {
+    const repo = findRepoByName(entry.repo, getConfig());
+    const pr = repo ? await findOpenPrForBranch(repo, entry.branch) : undefined;
+    prUrl = pr?.url;
+  } catch (err) {
+    logger.warn(`Code channel ${entry.channelId} open PR lookup failed: ${errorMessage(err)}`);
+  }
+  prUrl ??= entry.prUrl;
+  if (prUrl) plan.existingPrUrl = prUrl;
+  return runCodeChannelStart(client, entry, changeRequest, plan, startTs);
+}
+
+/** Starts an update run on the channel's idle change; `no_change` when its session is gone. */
+async function startUpdateRun(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  text: string,
+  requesterId: string,
+  fromPlugin: boolean,
+  startTs: string | undefined,
+): Promise<ForwardOutcome> {
+  const session = await getSessionReleasingClaim(entry);
+  if (!session) {
+    releaseChannelLaunch(entry.channelId);
+    return "no_change";
+  }
   trackShutdownWork(
     `code-channel:${entry.branch}`,
     runCodeChannelFollowUp(client, session, "update", text, undefined, {
@@ -571,8 +652,68 @@ export async function forwardToCodeChannelWorker(
         throw err;
       },
     ),
-  ).catch((err: unknown) => {
-    logger.warn(`Code channel ${entry.channelId} forwarded update failed: ${errorMessage(err)}`);
-  });
+  )
+    .catch((err: unknown) => {
+      logger.warn(`Code channel ${entry.channelId} forwarded update failed: ${errorMessage(err)}`);
+    })
+    .finally(() => {
+      releaseChannelLaunch(entry.channelId);
+    });
   return "started_update";
+}
+
+/**
+ * Hands a request to the channel's worker: joins its live run, starts an update run on an idle
+ * change, Continues a failed one, or starts a fresh run on the channel's branch when the change
+ * was cancelled or none is left. A plugin requester never joins a live run (it gets `busy`) and
+ * never starts a Continue or fresh run (it gets `no_change`). A completed change, or a branch
+ * another session holds, starts nothing. A started run uses `startTs`, a message the caller
+ * already posted, as its start message, and posts one naming the request when absent.
+ */
+export async function forwardToCodeChannelWorker(
+  client: WebClient,
+  entry: CodeChannelEntry,
+  request: string,
+  requesterId: string,
+  startTs?: string,
+): Promise<ForwardOutcome> {
+  if (isRecording(entry.channelId)) return "recording";
+  const resolved = await resolveChannelChange(entry);
+  if (resolved && "heldElsewhere" in resolved) return "busy";
+  const active = resolved?.change;
+  const fromPlugin = isPluginRequester(requesterId);
+  const text = t("codeChannels.forwarded_request", { who: requesterLabel(requesterId), request });
+  if (active?.handle) {
+    if (fromPlugin) return "busy";
+    await active.handle.sendUpdate(text);
+    return "joined_live_run";
+  }
+  if (launchingChannels.has(entry.channelId)) return "busy";
+  if (active && BUSY_STATUSES.has(active.status)) return "busy";
+  if (active?.status === "completed") return "no_change";
+  if (active && active.status !== "failed" && active.status !== "cancelled") {
+    if (!claimChannelLaunch(entry.channelId)) return "busy";
+    return startUpdateRun(client, entry, text, requesterId, fromPlugin, startTs);
+  }
+  // The change failed, was cancelled, or is gone.
+  if (fromPlugin) return "no_change";
+  if (!claimChannelLaunch(entry.channelId)) return "busy";
+  if (active?.status === "failed") {
+    const session = await getSessionReleasingClaim(entry);
+    if (!session) {
+      releaseChannelLaunch(entry.channelId);
+      return "no_change";
+    }
+    launchChannelRun(
+      entry,
+      runCodeChannelFollowUp(client, session, "continue", text, undefined, {
+        requesterId,
+        ts: startTs,
+      }),
+    );
+    return "started_run";
+  }
+  if (active) clearActiveChange(entry.frontSessionId);
+  launchChannelRun(entry, startFreshInCodeChannel(client, entry, request, requesterId, startTs));
+  return "started_run";
 }
