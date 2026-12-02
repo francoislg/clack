@@ -1159,6 +1159,7 @@ async function runTurn(
       client,
       session,
       sessionInfo,
+      ...(triggerType !== "scheduled" && { turnMessageTs: ctx.messageTs }),
       claudeOptions: {
         ...claudeOptions,
         workMode,

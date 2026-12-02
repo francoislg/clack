@@ -162,6 +162,11 @@ export interface ExecuteAndDeliverParams {
   requesterId?: string;
   /** The turn's connection decisions, when any. Stamped onto the appended `SessionAssistantMessage`. */
   connections?: TurnConnectionRecord;
+  /**
+   * Ts of the Slack message this turn acts on (the requester's message, or the message reacted
+   * to). An auto-executed change uses it as its code channel's origin.
+   */
+  turnMessageTs?: string;
   deps?: HandlerResponseDeps;
 }
 
@@ -184,6 +189,7 @@ interface DeliveryContext {
   preAnalysis?: string;
   requesterId?: string;
   connections?: TurnConnectionRecord;
+  turnMessageTs?: string;
   deps: HandlerResponseDeps;
 }
 
@@ -223,6 +229,7 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
     preAnalysis,
     requesterId,
     connections,
+    turnMessageTs,
     deps = defaultHandlerResponseDeps,
   } = params;
 
@@ -281,6 +288,7 @@ async function deliverTurn(params: ExecuteAndDeliverParams): Promise<ClaudeRespo
     preAnalysis,
     ...(requesterId !== undefined && { requesterId }),
     ...(connections !== undefined && { connections }),
+    ...(turnMessageTs !== undefined && { turnMessageTs }),
     deps,
   };
 
@@ -695,6 +703,7 @@ async function handleSuccess(ctx: DeliveryContext, response: ClaudeResponse): Pr
     dmThreadTs: ctx.sessionInfo.dmThreadTs,
     triggerType: ctx.sessionInfo.triggerType,
     silent: ctx.silent,
+    ...(ctx.turnMessageTs !== undefined && { originMessageTs: ctx.turnMessageTs }),
   });
 
   await maybeEscalateToOwner(ctx, response);

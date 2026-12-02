@@ -544,6 +544,28 @@ describe("handleAutoExecuteActions — permission checks", () => {
     assert.equal(slack.silent, true);
   });
 
+  it("passes the turn's message to triggerChangeWorkflow as the origin message", async () => {
+    const changeIntent: StagedChangeIntent = {
+      type: "change",
+      branch: "feat/x",
+      description: "desc",
+      repo: "org/repo",
+    };
+    const params = makeBaseParams({
+      role: "dev",
+      originMessageTs: "1700000000.000099",
+      response: makeResponseWithActions(
+        { blocks: [], actions: [{ type: "change", ref: "r1", auto: true }] },
+        { r1: changeIntent },
+      ),
+    });
+
+    await handleAutoExecuteActions(params, makeDeps());
+    assert.equal(mockTriggerChangeWorkflow.mock.calls.length, 1);
+    const slack = mockTriggerChangeWorkflow.mock.calls[0]![1];
+    assert.equal(slack.originMessageTs, "1700000000.000099");
+  });
+
   it("does not set silent on triggerChangeWorkflow for a normal run", async () => {
     const changeIntent: StagedChangeIntent = {
       type: "change",

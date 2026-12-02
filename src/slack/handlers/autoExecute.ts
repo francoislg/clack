@@ -141,6 +141,8 @@ export interface AutoExecuteParams {
   triggerType?: TriggerType;
   /** When true, auto-executed changes/follow-ups run silently (no Slack output). */
   silent?: boolean;
+  /** Ts of the message the turn acts on; an auto-executed change's code channel origin. */
+  originMessageTs?: string;
 }
 
 /**
@@ -164,6 +166,7 @@ export async function handleAutoExecuteActions(
     dmThreadTs,
     triggerType,
     silent,
+    originMessageTs,
   } = params;
 
   if (!response.response?.actions) return;
@@ -279,6 +282,7 @@ export async function handleAutoExecuteActions(
               : {}),
             triggerType,
             ...(silent && { silent: true }),
+            ...(originMessageTs && { originMessageTs }),
           });
           break;
         }

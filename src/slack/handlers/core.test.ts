@@ -430,6 +430,17 @@ describe("processMessage — executeAndDeliver delegation", () => {
     assert.equal(mockExecuteAndDeliver.mock.calls.length, 1);
   });
 
+  it("passes the incoming message as the turn's message", async () => {
+    mockCreateSession.mockImplementation(async () => makeSession({ sessionId: "sess-43" }));
+
+    await processMessage(
+      makeParams({ triggerType: "mentions", messageTs: "1700000000.000099" }),
+      makeDeps(),
+    );
+
+    assert.equal(mockExecuteAndDeliver.mock.calls[0]![0].turnMessageTs, "1700000000.000099");
+  });
+
   it("runs silentThinking when the resolved session is deliveryMode 'invisible'", async () => {
     const invisible = makeSession({ sessionId: "inv-1", deliveryMode: "invisible" });
     mockFindSessionByThread.mockImplementation(async () => invisible);

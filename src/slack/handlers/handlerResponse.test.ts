@@ -541,6 +541,25 @@ describe("executeAndDeliver — success handling", () => {
     assert.equal(mockUpdateSession.mock.calls.length, 0);
   });
 
+  it("passes the turn's message to handleAutoExecuteActions as the origin message", async () => {
+    mockAskClaude.mockImplementation(async () => ({ success: true, answer: "done" }));
+
+    await executeAndDeliver({
+      client: makeClient(),
+      session: makeSession(),
+      sessionInfo: makeSessionInfo({ triggerType: "mentions" }),
+      claudeOptions: makeClaudeOptions({ role: "dev" }),
+      turnMessageTs: "1700000000.000099",
+      deps,
+    });
+
+    assert.equal(mockHandleAutoExecuteActions.mock.calls.length, 1);
+    assert.equal(
+      mockHandleAutoExecuteActions.mock.calls[0][0].originMessageTs,
+      "1700000000.000099",
+    );
+  });
+
   it("calls handleAutoExecuteActions on success", async () => {
     mockAskClaude.mockImplementation(async () => ({
       success: true,
