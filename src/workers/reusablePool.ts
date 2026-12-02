@@ -23,6 +23,7 @@ import {
   writeQuarantineRecord,
 } from "./quarantine.js";
 import { computeSetupVersionHash } from "./setupVersion.js";
+import { clearStaleIndexLocks } from "./staleLocks.js";
 
 /**
  * Optional hooks wired in by `src/index.ts` after the pool is constructed.
@@ -62,6 +63,7 @@ export class ReusablePool implements WorkerPool {
   private readonly queue = new WorkerQueue();
   private readonly config: Required<ReusableFoldersConfig>;
   private setupRunner: SetupRunner | null = null;
+  private reconciling: Promise<void> | null = null;
   private reconciled = false;
 
   constructor(config: ReusableFoldersConfig) {
@@ -81,10 +83,26 @@ export class ReusablePool implements WorkerPool {
     this.setupRunner = runner;
   }
 
-  /** Reconcile against disk on first use (or explicitly from index.ts at boot). */
-  async reconcile(): Promise<void> {
-    this.workers = await reconcilePoolState();
-    this.reconciled = true;
+  /**
+   * Reconcile against disk once, on first use (or explicitly from index.ts at boot).
+   * Concurrent first callers share the same load, so a later one can't overwrite
+   * workers an earlier caller already added. A failed load is not cached: the next
+   * call retries it.
+   */
+  reconcile(): Promise<void> {
+    this.reconciling ??= this.loadFromDisk();
+    return this.reconciling;
+  }
+
+  private async loadFromDisk(): Promise<void> {
+    try {
+      this.workers = await reconcilePoolState();
+      clearStaleIndexLocks(this.workers);
+      this.reconciled = true;
+    } catch (err) {
+      this.reconciling = null;
+      throw err;
+    }
   }
 
   list(repo?: string): Worker[] {
@@ -117,10 +135,10 @@ export class ReusablePool implements WorkerPool {
     // repo concurrently.
     for (let i = 0; i < needed; i++) {
       try {
-        const worker = await this.createNewWorker(repo);
+        const worker = this.createNewWorker(repo);
         if (worker.readyPromise) {
-          await worker.readyPromise.catch(() => {
-            // runInitialSetup already logged + marked status='failed' — continue to next.
+          await worker.readyPromise.catch((err: unknown) => {
+            logger.warn(`Provisioning worker for ${repo.name} failed: ${errorMessage(err)}`);
           });
         }
       } catch (err) {
@@ -144,9 +162,8 @@ export class ReusablePool implements WorkerPool {
         if (this.dropIfFolderMissing(existing)) {
           return this.acquire(repo, branch, sessionId, options);
         }
-        await this.maybeRerunSetup(existing, repo);
-        await this.runInstallStep(existing, repo);
-        return this.claim(existing, sessionId);
+        this.claim(existing, sessionId);
+        return this.prepareClaimed(existing, repo, branch, sessionId, options);
       }
       if (existing.status === "busy") {
         if (existing.claimedBy === sessionId) {
@@ -157,31 +174,20 @@ export class ReusablePool implements WorkerPool {
     }
 
     // 2. Idle worker for this repo?
-    const idle = this.workers.find((w) => w.repo === repo.name && w.status === "idle");
+    const idle = this.workers.find(
+      (w) => w.repo === repo.name && w.status === "idle" && w.claimedBy === null,
+    );
     if (idle) {
       if (this.dropIfFolderMissing(idle)) {
         return this.acquire(repo, branch, sessionId, options);
       }
-      try {
-        await switchBranch(idle, repo, branch, options?.resumeRemoteBranch);
-      } catch (err) {
-        if (err instanceof DirtyWorkerQuarantined) {
-          this.persist();
-          this.notifyQuarantine(idle, err.dirtyFiles, "branch_switch");
-          return this.acquire(repo, branch, sessionId, options);
-        }
-        throw err;
-      }
-      await this.maybeRerunSetup(idle, repo);
-      // After switchBranch the worktree is on the new branch's tip; run the
-      // idempotent install step so deps match this branch's lockfile.
-      await this.runInstallStep(idle, repo);
-      return this.claim(idle, sessionId);
+      this.claim(idle, sessionId);
+      return this.prepareClaimed(idle, repo, branch, sessionId, options);
     }
 
-    // 3. Initializing worker we can wait for?
+    // 3. Unclaimed initializing worker we can wait for?
     const initializing = this.workers.find(
-      (w) => w.repo === repo.name && w.status === "initializing",
+      (w) => w.repo === repo.name && w.status === "initializing" && w.claimedBy === null,
     );
     if (initializing && initializing.readyPromise) {
       try {
@@ -189,14 +195,19 @@ export class ReusablePool implements WorkerPool {
       } catch {
         // Setup failed — worker is now `failed`. Recurse to try alternatives.
       }
+      if (initializing.status === "idle" && initializing.claimedBy === null) {
+        this.claim(initializing, sessionId);
+        return this.prepareClaimed(initializing, repo, branch, sessionId, options);
+      }
       return this.acquire(repo, branch, sessionId, options);
     }
 
-    // 4. Pool size < maxConcurrent → create.
+    // 4. Pool size < maxConcurrent → create, reserved for this session.
     const repoCount = this.workers.filter((w) => w.repo === repo.name).length;
     if (repoCount < this.config.maxConcurrent) {
-      await this.createNewWorker(repo);
-      return this.acquire(repo, branch, sessionId, options);
+      const worker = this.createNewWorker(repo, sessionId);
+      await worker.readyPromise;
+      return this.prepareClaimed(worker, repo, branch, sessionId, options);
     }
 
     // 5. Queue with bound.
@@ -245,7 +256,9 @@ export class ReusablePool implements WorkerPool {
    */
   private pumpQueue(repo: string): void {
     if (this.queue.depth(repo) === 0) return;
-    const idle = this.workers.find((w) => w.repo === repo && w.status === "idle");
+    const idle = this.workers.find(
+      (w) => w.repo === repo && w.status === "idle" && w.claimedBy === null,
+    );
     if (!idle) return;
     if (this.dropIfFolderMissing(idle)) {
       this.pumpQueue(repo);
@@ -351,6 +364,41 @@ export class ReusablePool implements WorkerPool {
     this.persist();
   }
 
+  /**
+   * Switch a worker already claimed by `sessionId` to `branch`, then heal its setup and
+   * run the install step. A dirty worker is quarantined and the acquire tries again;
+   * any other failure clears the reservation and rejects.
+   */
+  private async prepareClaimed(
+    worker: Worker,
+    repo: RepositoryConfig,
+    branch: string,
+    sessionId: string,
+    options?: AcquireOptions,
+  ): Promise<Worker> {
+    try {
+      await switchBranch(worker, repo, branch, options?.resumeRemoteBranch);
+    } catch (err) {
+      if (err instanceof DirtyWorkerQuarantined) {
+        this.releaseReservation(worker);
+        this.notifyQuarantine(worker, err.dirtyFiles, "branch_switch");
+        return this.acquire(repo, branch, sessionId, options);
+      }
+      this.releaseReservation(worker);
+      throw err;
+    }
+    try {
+      await this.maybeRerunSetup(worker, repo);
+    } catch (err) {
+      this.releaseReservation(worker);
+      throw err;
+    }
+    // After switchBranch the worktree is on the new branch's tip; run the
+    // idempotent install step so deps match this branch's lockfile.
+    await this.runInstallStep(worker, repo);
+    return worker;
+  }
+
   async refreshSetup(worker: Worker, repo: RepositoryConfig): Promise<void> {
     await this.maybeRerunSetup(worker, repo);
     await this.runInstallStep(worker, repo);
@@ -387,8 +435,8 @@ export class ReusablePool implements WorkerPool {
       worker.setupVersionHash = currentHash;
       return;
     }
-    // Restore the entry status afterwards: acquire paths arrive here with an idle
-    // worker, but refreshSetup() runs on a busy (claimed) worker mid-recovery.
+    // Restore the entry status afterwards: every caller (acquire, the queue's
+    // fulfillReserved, refreshSetup) runs this on a worker already claimed `busy`.
     const priorStatus = worker.status;
     worker.status = "initializing";
     this.persist();
@@ -423,7 +471,15 @@ export class ReusablePool implements WorkerPool {
     }
   }
 
-  private async createNewWorker(repo: RepositoryConfig): Promise<Worker> {
+  /**
+   * Register a new `initializing` worker synchronously (so concurrent acquires count it
+   * and can't reserve the same slot), claimed by `sessionId` when given, and start its
+   * provisioning. Callers must await `readyPromise`.
+   */
+  private createNewWorker(
+    repo: RepositoryConfig,
+    sessionId?: string,
+  ): Worker & { readyPromise: Promise<void> } {
     const reposDir = getRepositoriesDir();
     const worktreesDir = getWorktreesDir();
     const mainRepoPath = resolve(reposDir, repo.name);
@@ -439,16 +495,6 @@ export class ReusablePool implements WorkerPool {
     const worktreePath = resolve(repoWorktreesDir, id);
     const defaultBranch = repo.branch || "main";
 
-    const git = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
-    try {
-      await git.fetch(["--all"]);
-    } catch (err) {
-      logger.warn(`fetch failed before worktree create: ${errorMessage(err)}`);
-    }
-
-    await git.raw(["worktree", "add", "--detach", worktreePath, `origin/${defaultBranch}`]);
-    await setTokenFreeRemote(worktreePath, repo.url);
-
     const now = new Date();
     const worker: Worker = {
       id,
@@ -458,27 +504,59 @@ export class ReusablePool implements WorkerPool {
       status: "initializing",
       setupComplete: false,
       setupVersionHash: null,
-      claimedBy: null,
+      claimedBy: sessionId ?? null,
       lastUsedAt: now,
       createdAt: now,
     };
     this.workers.push(worker);
     this.persist();
 
-    worker.readyPromise = this.runInitialSetup(worker, repo);
-    return worker;
+    return Object.assign(worker, {
+      readyPromise: this.provisionWorker(worker, repo, mainRepoPath, defaultBranch),
+    });
   }
 
-  // A newly-provisioned worker transitions to `idle` here but deliberately does NOT
-  // pumpQueue: entries only queue when the pool is at `maxConcurrent` (no room to
-  // grow), and an in-flight `initializing` worker is awaited directly by `acquire`
-  // (step 3), never via the queue — so a fresh worker going idle cannot coincide with
-  // a queued waiter. The monitor backstop covers any unforeseen residual.
+  /** Create the worker's git worktree, then run its initial setup. Drops the worker if git fails. */
+  private async provisionWorker(
+    worker: Worker,
+    repo: RepositoryConfig,
+    mainRepoPath: string,
+    defaultBranch: string,
+  ): Promise<void> {
+    try {
+      const git = await getAuthenticatedGit(mainRepoPath, repo.url, { scoped: true });
+      try {
+        await git.fetch(["--all"]);
+      } catch (err) {
+        logger.warn(`fetch failed before worktree create: ${errorMessage(err)}`);
+      }
+      await git.raw([
+        "worktree",
+        "add",
+        "--detach",
+        worker.worktreePath,
+        `origin/${defaultBranch}`,
+      ]);
+      await setTokenFreeRemote(worker.worktreePath, repo.url);
+    } catch (err) {
+      this.workers = this.workers.filter((w) => w !== worker);
+      this.persist();
+      throw err;
+    }
+    await this.runInitialSetup(worker, repo);
+  }
+
+  // A worker reserved for a session goes straight to `busy`; an unclaimed
+  // (boot-provisioned) worker becomes `idle`. Neither does pumpQueue: entries only
+  // queue when the pool is at `maxConcurrent` (no room to grow), and an in-flight
+  // unclaimed `initializing` worker is awaited directly by `acquire` (step 3), never
+  // via the queue — so a fresh worker going idle cannot coincide with a queued
+  // waiter. The monitor backstop covers any unforeseen residual.
   private async runInitialSetup(worker: Worker, repo: RepositoryConfig): Promise<void> {
     if (!this.setupRunner) {
       worker.setupComplete = true;
       worker.setupVersionHash = computeSetupVersionHash(repo.name);
-      worker.status = "idle";
+      worker.status = worker.claimedBy === null ? "idle" : "busy";
       this.persist();
       return;
     }
@@ -486,10 +564,11 @@ export class ReusablePool implements WorkerPool {
       await this.setupRunner.runSetup(repo.name, worker.worktreePath, "");
       worker.setupComplete = true;
       worker.setupVersionHash = computeSetupVersionHash(repo.name);
-      worker.status = "idle";
+      worker.status = worker.claimedBy === null ? "idle" : "busy";
       this.persist();
     } catch (err) {
       worker.status = "failed";
+      worker.claimedBy = null;
       logger.warn(`Initial setup failed for worker ${worker.id}: ${errorMessage(err)}`);
       this.persist();
       throw err;

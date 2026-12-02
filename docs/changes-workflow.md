@@ -37,6 +37,8 @@ Reusable pool config block (under `changesWorkflow.reusableFolders`):
 
 The pool implementation lives in `src/workers/`. `DisposablePool` and `ReusablePool` both implement `WorkerPool` from `src/workers/types.ts`; the factory in `src/workers/index.ts` picks based on the config flag. `src/changes/workflow.ts`, `src/changes/monitor.ts`, and `src/changes/restore.ts` depend on the abstract interface.
 
+Acquire claims a worker for its session before running any git or setup command in it: an idle worker is claimed before its branch switch, setup re-run and install step, and a new worker joins the pool as `initializing`, claimed by the session that needs it, before its `worktree add`. Concurrent requests therefore never share a worker folder or a worker id. A failed switch or setup undoes the claim (the worker returns to `idle`, or stays `quarantined` / `failed`). Requests that wait on an initializing worker wait only on unclaimed, boot-provisioned ones, and only the first to resume takes it. When the pool loads at boot, it removes `index.lock` files a killed git command left in its workers' git directories.
+
 A worker's idle clock runs from the latest of its claim, the end of its session's last run, and the session's latest change activity (`activeChange.lastActivityAt`), so a long run is not reclaimable the moment it ends. The idle-release sweep and the reclaim share one session-aware detach in `src/changes/idleReclaim.ts`; the pool itself stays unaware of sessions.
 
 ## Cold-PR resume acquire mode
