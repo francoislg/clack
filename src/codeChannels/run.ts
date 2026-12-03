@@ -321,6 +321,7 @@ export async function runCodeChannelStart(
         onEvent,
         undefined,
         onAck,
+        { queueNotice: { client, channel: entry.channelId } },
       ),
     {
       requesterId: request.userId,
@@ -393,7 +394,15 @@ export async function runCodeChannelRecording(
           onEvent,
           undefined,
           onAck,
-          { claimAs: entry.frontSessionId, bypassUserCap: true },
+          {
+            claimAs: entry.frontSessionId,
+            bypassUserCap: true,
+            queueNotice: {
+              client,
+              channel: entry.channelId,
+              ...(inThread && { threadTs: startTs }),
+            },
+          },
         ),
       {
         recording: true,

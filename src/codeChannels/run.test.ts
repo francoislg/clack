@@ -217,6 +217,7 @@ describe("runCodeChannelStart", () => {
       expect.any(Function),
       undefined,
       expect.any(Function),
+      { queueNotice: { client, channel: "C_CODE" } },
     );
     expect(postedArgs()).toEqual([
       startPost(),
@@ -1189,6 +1190,7 @@ describe("forwardToCodeChannelWorker", () => {
         expect.any(Function),
         undefined,
         expect.any(Function),
+        { queueNotice: { client, channel: "C_CODE" } },
       );
     });
 
@@ -1476,7 +1478,7 @@ describe("runCodeChannelRecording", () => {
       expect.any(Function),
       undefined,
       expect.any(Function),
-      { claimAs: "s1", bypassUserCap: true },
+      { claimAs: "s1", bypassUserCap: true, queueNotice: { client, channel: "C_CODE" } },
     );
     expect(createConfiguredStreamer).toHaveBeenCalledWith(
       {
@@ -1527,6 +1529,11 @@ describe("runCodeChannelRecording", () => {
     expect(req.threadTs).toBe("5.5");
     expect(req.messageTs).toBe("5.5");
     expect(req.topLevelDelivery).toBeUndefined();
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][6]?.queueNotice).toEqual({
+      client,
+      channel: "C_CODE",
+      threadTs: "5.5",
+    });
     expect(postedArgs()).toEqual([
       recordStartedPost(),
       { channel: "C_CODE", text: "queued", thread_ts: "5.5" },
@@ -1609,6 +1616,31 @@ describe("runCodeChannelRecording", () => {
     await runCodeChannelRecording(client, entry, "U2", "the login");
 
     expect(postedArgs()[1]).toEqual({ channel: "C_CODE", text: "queued" });
+  });
+
+  it("keeps the channel marked recording while the test run waits in the queue", async () => {
+    const actual =
+      await vi.importActual<typeof import("./recordingState.js")>("./recordingState.js");
+    vi.mocked(markRecording).mockImplementation(actual.markRecording);
+    vi.mocked(clearRecording).mockImplementation(actual.clearRecording);
+    vi.mocked(isRecording).mockImplementation(actual.isRecording);
+    const run = deferred<{ success: boolean }>();
+    vi.mocked(startChangeWorkflow).mockReturnValue(run.promise);
+
+    const pending = runCodeChannelRecording(client, entry, "U2", "the login");
+    await drainMicrotasks();
+
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][6]?.queueNotice).toEqual({
+      client,
+      channel: entry.channelId,
+    });
+    expect(isRecording(entry.channelId)).toBe(true);
+
+    run.resolve({ success: true });
+    await pending;
+
+    expect(isRecording(entry.channelId)).toBe(false);
   });
 
   it("clears the recording mark when the run throws", async () => {

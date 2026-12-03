@@ -11,10 +11,17 @@ import {
 import { logger } from "../logger.js";
 import { errorMessage } from "../errors.js";
 import { getAuthenticatedGit, getGitInstance, setTokenFreeRemote } from "../repositories.js";
-import type { AcquireOptions, ReleaseReason, Worker, WorkerPool, QueueEntry } from "./types.js";
+import type {
+  AcquireOptions,
+  ReleaseReason,
+  Worker,
+  WorkerPool,
+  QueueEntry,
+  WorkerQueueMeta,
+} from "./types.js";
 import { AlreadyInFlight, Cancelled, DirtyWorkerQuarantined, PoolExhausted } from "./errors.js";
 import { reconcilePoolState, savePoolState, writeWorkerSidecar } from "./persistence.js";
-import { WorkerQueue } from "./queue.js";
+import { WaitQueue } from "../queue/waitQueue.js";
 import { switchBranch, switchToDefault } from "./branchSwitch.js";
 import {
   clearQuarantineRecord,
@@ -60,7 +67,7 @@ export interface QuarantineEvent {
  */
 export class ReusablePool implements WorkerPool {
   private workers: Worker[] = [];
-  private readonly queue = new WorkerQueue();
+  private readonly queue = new WaitQueue<WorkerQueueMeta, Worker>((m) => m.repo);
   private readonly config: Required<ReusableFoldersConfig>;
   private setupRunner: SetupRunner | null = null;
   private reconciling: Promise<void> | null = null;
@@ -218,7 +225,13 @@ export class ReusablePool implements WorkerPool {
     // Notify the caller of the queue position (1-based) so it can post an ack.
     // Position is current depth + 1 — the entry we're about to push.
     options?.onQueued?.(queueDepth + 1);
-    return this.queue.enqueueAndWait(repo.name, branch, sessionId, options?.resumeRemoteBranch);
+    return this.queue.enqueue({
+      repo: repo.name,
+      branch,
+      sessionId,
+      resumeRemoteBranch: options?.resumeRemoteBranch,
+      requesterId: options?.requesterId,
+    });
   }
 
   async release(worker: Worker, reason: ReleaseReason): Promise<void> {
@@ -264,7 +277,7 @@ export class ReusablePool implements WorkerPool {
       this.pumpQueue(repo);
       return;
     }
-    const next = this.queue.dequeue(repo);
+    const next = this.queue.takeFirst(repo);
     if (!next) return;
     this.claim(idle, next.sessionId);
     // fulfillReserved settles `next` internally; the catch is a last-resort settle so an

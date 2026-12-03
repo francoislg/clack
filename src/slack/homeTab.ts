@@ -6,7 +6,11 @@ import { loadRoles, getRole, hasOwner, type UserRole } from "../roles.js";
 import { canEditConfig, canManageRoles, canRequestChanges } from "../permissions.js";
 import { getActiveWorkers } from "../changes/activeState.js";
 import { getWorkerPoolSnapshot, type WorkerPoolSnapshot } from "../workers/index.js";
-import { getActiveTesterRuns, type ActiveTesterRun } from "../tester/concurrency.js";
+import {
+  getActiveTesterRuns,
+  getQueuedTesterRuns,
+  type ActiveTesterRun,
+} from "../tester/concurrency.js";
 import { listInstructionFiles } from "../configurationFiles.js";
 import {
   getReactionDelivery,
@@ -81,6 +85,7 @@ export interface HomeTabDeps {
   getActiveWorkers: () => ActiveWorker[];
   getWorkerPoolSnapshot: () => WorkerPoolSnapshot;
   getActiveTesterRuns: () => ActiveTesterRun[];
+  getQueuedTesterRuns: typeof getQueuedTesterRuns;
   listInstructionFiles: () => InstructionFileListing;
   getReactionDelivery: (userId: string) => Promise<string>;
   getUserPreference: <K extends keyof UserPreferences>(
@@ -120,6 +125,7 @@ export const defaultHomeTabDeps: HomeTabDeps = {
   getActiveWorkers,
   getWorkerPoolSnapshot,
   getActiveTesterRuns,
+  getQueuedTesterRuns,
   listInstructionFiles,
   getReactionDelivery,
   getUserPreference,

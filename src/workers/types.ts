@@ -1,5 +1,6 @@
 import type { RepositoryConfig } from "../config.js";
 import type { WorktreeInfo } from "../worktrees.js";
+import type { WaitEntry } from "../queue/waitQueue.js";
 
 export type WorkerStatus = "idle" | "busy" | "initializing" | "quarantined" | "failed";
 
@@ -40,18 +41,17 @@ export function workerToWorktreeInfo(worker: Worker): WorktreeInfo {
   };
 }
 
-export interface QueueEntry {
+export interface WorkerQueueMeta {
   repo: string;
   branch: string;
   sessionId: string;
-  enqueuedAt: Date;
   /** Check the branch out from its own remote head instead of the default branch. */
   resumeRemoteBranch?: boolean;
-  resolve: (worker: Worker) => void;
-  reject: (err: Error) => void;
-  /** Drop the entry from the queue and reject the awaiter. */
-  cancel: (reason?: string) => void;
+  /** Slack user who asked; carried on a queued entry for the Cancel permission check. */
+  requesterId?: string;
 }
+
+export type QueueEntry = WaitEntry<WorkerQueueMeta, Worker>;
 
 export interface AcquireOptions {
   /**
@@ -67,6 +67,8 @@ export interface AcquireOptions {
    * `RemoteBranchNotFound` if the remote branch is gone (never clobbers). Default `false`.
    */
   resumeRemoteBranch?: boolean;
+  /** Slack user who asked; carried on a queued entry for the Cancel permission check. */
+  requesterId?: string;
 }
 
 export interface WorkerPool {

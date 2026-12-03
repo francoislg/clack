@@ -63,10 +63,13 @@ export class RemoteBranchUnreachable extends Error {
 
 export class Cancelled extends Error {
   readonly reason: string | undefined;
+  /** Slack user who cancelled, when a person did. */
+  readonly by: string | undefined;
 
-  constructor(reason?: string) {
+  constructor(reason?: string, by?: string) {
     super(reason ? `Cancelled: ${reason}` : "Cancelled");
     this.name = "Cancelled";
     this.reason = reason;
+    this.by = by;
   }
 }

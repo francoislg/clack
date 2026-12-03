@@ -15,6 +15,7 @@ import { poolWorkerForChange } from "./poolWorker.js";
 import type { ReleaseReason, WorkerPool } from "../workers/types.js";
 import { getSlackClient } from "../slack/slackClient.js";
 import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
+import { drainTesterQueue } from "../tester/concurrency.js";
 import {
   defaultGetReusablePool,
   reclaimIdleWorker,
@@ -43,6 +44,7 @@ export interface MonitorDeps {
   clearActiveChange: typeof clearActiveChange;
   detachActiveChangeWorktree: typeof detachActiveChangeWorktree;
   getSlackClient: typeof getSlackClient;
+  drainTesterQueue: typeof drainTesterQueue;
 }
 
 export const defaultMonitorDeps: MonitorDeps = {
@@ -56,6 +58,7 @@ export const defaultMonitorDeps: MonitorDeps = {
   clearActiveChange,
   detachActiveChangeWorktree,
   getSlackClient,
+  drainTesterQueue,
 };
 
 let deps: MonitorDeps = defaultMonitorDeps;
@@ -277,11 +280,13 @@ export async function runQueuedReclaims(): Promise<void> {
 }
 
 /**
- * Backstop the reusable pool's queue drain. Every idle-transition already drains its
+ * Backstop the queue drains. Every slot release and idle-transition already drains its
  * own queue, so this is a no-op unless one failed to — in which case the periodic tick
- * recovers the stranded waiter by handing it an idle worker. Reusable-mode only.
+ * recovers the stranded waiter. The tester-slot queue drains in every mode; the reusable
+ * pool's worker queue only in reusable mode.
  */
 export function runQueueDrainBackstop(): void {
+  deps.drainTesterQueue();
   const pool = deps.getReusablePool();
   if (!pool) return;
   pool.pumpQueuedRepos();

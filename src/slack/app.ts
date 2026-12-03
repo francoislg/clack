@@ -25,6 +25,7 @@ import { registerConnectionActionButtonHandlers } from "./handlers/connectionAct
 import { registerSkillActionHandler } from "./handlers/skillAction.js";
 import { registerUserSkillsHomeActions } from "./handlers/userSkillsHomeActions.js";
 import { registerWorkersHomeActions } from "./handlers/workersHomeActions.js";
+import { registerQueueCancelAction } from "./handlers/queueCancel.js";
 import { registerChangeThreadActionHandlers } from "./handlers/changeThreadActions.js";
 import { registerDmActionHandlers } from "./handlers/dmActions.js";
 import { registerMessageChangedHandler } from "./handlers/messageChanged.js";
@@ -63,6 +64,7 @@ export interface AppDeps {
   registerSkillActionHandler: typeof registerSkillActionHandler;
   registerUserSkillsHomeActions: typeof registerUserSkillsHomeActions;
   registerWorkersHomeActions: typeof registerWorkersHomeActions;
+  registerQueueCancelAction: typeof registerQueueCancelAction;
   registerChangeThreadActionHandlers: typeof registerChangeThreadActionHandlers;
   registerDmActionHandlers: typeof registerDmActionHandlers;
   registerMessageChangedHandler: typeof registerMessageChangedHandler;
@@ -97,6 +99,7 @@ export const defaultAppDeps: AppDeps = {
   registerSkillActionHandler,
   registerUserSkillsHomeActions,
   registerWorkersHomeActions,
+  registerQueueCancelAction,
   registerChangeThreadActionHandlers,
   registerDmActionHandlers,
   registerMessageChangedHandler,
@@ -150,6 +153,7 @@ export function createSlackApp(deps: AppDeps = defaultAppDeps): App {
   deps.registerSkillActionHandler(app);
   deps.registerUserSkillsHomeActions(app);
   deps.registerWorkersHomeActions(app);
+  deps.registerQueueCancelAction(app);
   registerConnectionHandlers(app);
   registerConnectionPermissionHandlers(app);
   deps.registerChangeThreadActionHandlers(app);

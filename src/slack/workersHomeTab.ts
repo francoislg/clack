@@ -8,7 +8,7 @@ import { slackDate, slackTime } from "./slackDate.js";
 
 export type WorkersSectionDeps = Pick<
   HomeTabDeps,
-  "getWorkerPoolSnapshot" | "getActiveWorkers" | "getActiveTesterRuns"
+  "getWorkerPoolSnapshot" | "getActiveWorkers" | "getActiveTesterRuns" | "getQueuedTesterRuns"
 >;
 
 const WORKER_STATUS_EMOJI: Record<string, string> = {
@@ -290,24 +290,35 @@ export function buildWorkersSection(deps: WorkersSectionDeps): KnownBlock[] {
     text: { type: "plain_text", text: t("home.workers.header"), emoji: true },
   });
 
-  // Active tester runs get a context line (e.g. "1 testing — my-repo `feature/x`") in
-  // both pool modes, so an in-flight QA session is visible at a glance.
+  // Active and queued tester runs get a context line (e.g. "1 testing — my-repo `feature/x`,
+  // 1 waiting — my-repo `feature/y` (#1)") in both pool modes, so an in-flight or waiting
+  // QA session is visible at a glance.
   const testerRuns = deps.getActiveTesterRuns();
-  if (testerRuns.length > 0) {
-    const details = testerRuns
-      .map(
-        (run) =>
-          `${run.repo} \`${run.branch}\` · ${t("homeTab.workers.tester_slot", { slot: run.slot })}`,
-      )
-      .join(", ");
+  const queuedTesterRuns = deps.getQueuedTesterRuns();
+  if (testerRuns.length > 0 || queuedTesterRuns.length > 0) {
+    const parts: string[] = [];
+    if (testerRuns.length > 0) {
+      const details = testerRuns
+        .map(
+          (run) =>
+            `${run.repo} \`${run.branch}\` · ${t("homeTab.workers.tester_slot", { slot: run.slot })}`,
+        )
+        .join(", ");
+      parts.push(
+        `${t("homeTab.workers.testing_count", { count: testerRuns.length })} — ${details}`,
+      );
+    }
+    if (queuedTesterRuns.length > 0) {
+      const details = queuedTesterRuns
+        .map(({ repo, branch, position }) =>
+          t("homeTab.workers.tester_queued_entry", { repo, branch, position }),
+        )
+        .join(", ");
+      parts.push(t("homeTab.workers.tester_queued", { count: queuedTesterRuns.length, details }));
+    }
     blocks.push({
       type: "context",
-      elements: [
-        {
-          type: "mrkdwn",
-          text: `🎬 ${t("homeTab.workers.testing_count", { count: testerRuns.length })} — ${details}`,
-        },
-      ],
+      elements: [{ type: "mrkdwn", text: `🎬 ${parts.join("; ")}` }],
     });
   }
 

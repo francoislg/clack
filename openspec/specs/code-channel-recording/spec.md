@@ -84,7 +84,7 @@ In a code channel turn, Clack SHALL have a tool that makes a test request for th
 
 ### Requirement: Recording delivery in the code channel
 
-A recording's clips and screenshots, with their titles and descriptions, its wrap-up and its final result SHALL post where `codeChannels.recordingDelivery` says: top-level in the code channel for `"channel"`, the default, or in the recording's start-message thread for `"thread"`. A recording SHALL NOT post into any other message's thread. While the recording runs, the channel status SHALL show that Clack is working.
+A recording's clips and screenshots, with their titles and descriptions, its wrap-up and its final result SHALL post where `codeChannels.recordingDelivery` says: top-level in the code channel for `"channel"`, the default, or in the recording's start-message thread for `"thread"`. A recording SHALL NOT post into any other message's thread. While the recording runs or waits for a tester slot, the channel status SHALL show that Clack is working.
 
 #### Scenario: Videos delivered
 
@@ -114,7 +114,7 @@ A recording's clips and screenshots, with their titles and descriptions, its wra
 #### Scenario: No tester slot
 
 - **WHEN** a recording's start message has posted and no tester slot is free
-- **THEN** the refusal posts as the recording's result, where its result posts, and nothing else follows
+- **THEN** the queued notice with its Cancel button posts where its result posts, and the recording runs when a slot frees
 
 #### Scenario: Invalid delivery value
 
@@ -142,7 +142,7 @@ While a test run runs, the system SHALL treat the channel's worker as busy. A fo
 
 ### Requirement: Record is gated
 
-A test request SHALL require a requester who can forward work in the channel (a dev+ user with write access or a helper of the channel), an enabled tester and an existing PR. A refused request SHALL get a private notice and SHALL store nothing. A test run that cannot start because every tester slot is taken SHALL NOT start, and the channel SHALL get a notice saying so.
+A test request SHALL require a requester who can forward work in the channel (a dev+ user with write access or a helper of the channel), an enabled tester and an existing PR. A refused request SHALL get a private notice and SHALL store nothing. A test run that finds every tester slot taken SHALL wait for one, and the channel SHALL stay busy while it waits, exactly as while the run executes, until the run starts or is cancelled.
 
 #### Scenario: Member runs /record
 
@@ -167,7 +167,7 @@ A test request SHALL require a requester who can forward work in the channel (a 
 #### Scenario: No tester slot
 
 - **WHEN** a test run is due to start and every tester slot is taken
-- **THEN** no test run starts and the channel gets a notice that the tester is busy
+- **THEN** the test run waits in the tester queue, the channel gets the queued notice, and a forwarded request gets the busy answer until the run starts or is cancelled
 
 ### Requirement: Progress shows a running recording
 

@@ -14,6 +14,9 @@ import {
   type TesterBaseline,
 } from "../tester/servicesConfig.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
+import { Cancelled } from "../workers/errors.js";
+import { createSlackClientMock } from "../slack/testSlackClient.js";
+import { t } from "../i18n/t.js";
 import type { BaselineState } from "../tester/baseline/types.js";
 
 const READY_BASELINE: BaselineState = {
@@ -29,18 +32,36 @@ vi.mock("../tester/sidecar.js", async (importOriginal) => {
   return { ...original, checkSidecarReachable: checkSidecarReachableMock };
 });
 
-const tryAcquireTesterSlotMock = vi.hoisted(() =>
-  vi.fn<(typeof import("../tester/concurrency.js"))["tryAcquireTesterSlot"]>(() => 1),
+const acquireTesterSlotMock = vi.hoisted(() =>
+  vi.fn<(typeof import("../tester/concurrency.js"))["acquireTesterSlot"]>(async () => 1),
 );
 const releaseTesterSlotMock = vi.hoisted(() => vi.fn());
 vi.mock("../tester/concurrency.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../tester/concurrency.js")>();
   return {
     ...original,
-    tryAcquireTesterSlot: tryAcquireTesterSlotMock,
     releaseTesterSlot: releaseTesterSlotMock,
   };
 });
+
+const postQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["postQueuedNotice"]>(async () => {}),
+);
+const settleQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["settleQueuedNotice"]>(async () => {}),
+);
+const settleCancelledQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["settleCancelledQueuedNotice"]>(async () => {}),
+);
+vi.mock("./queueNotice.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./queueNotice.js")>()),
+  postQueuedNotice: postQueuedNoticeMock,
+  settleQueuedNotice: settleQueuedNoticeMock,
+  settleCancelledQueuedNotice: settleCancelledQueuedNoticeMock,
+  wasDroppedByRestart: (
+    await vi.importActual<typeof import("./queueNotice.js")>("./queueNotice.js")
+  ).wasDroppedByRestart,
+}));
 
 const isBaselineBuildInFlightMock = vi.hoisted(() => vi.fn(() => false));
 vi.mock("../tester/baseline/runtime.js", async (importOriginal) => {
@@ -192,6 +213,7 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
     stopTesterServices: vi.fn(async () => {}),
     notifyChangeOutcome: vi.fn<WorkflowDeps["notifyChangeOutcome"]>(async () => {}),
     findOpenCodeChannel: vi.fn<WorkflowDeps["findOpenCodeChannel"]>(async () => null),
+    acquireTesterSlot: acquireTesterSlotMock,
     getOwnerUserId: vi.fn(async () => "UOWNER"),
     sendOwnerDm: vi.fn(async () => true),
     ...overrides,
@@ -237,7 +259,7 @@ describe("startChangeWorkflow — tester runs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(1);
+    acquireTesterSlotMock.mockResolvedValue(1);
   });
 
   it("aborts before acquiring anything when the sidecar is unreachable", async () => {
@@ -262,15 +284,78 @@ describe("startChangeWorkflow — tester runs", () => {
     assert.equal(deps.poolCalls.acquired, 0);
   });
 
-  it("rejects when the tester slot cap is reached", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(null);
+  it("posts the tester queued notice while queued, settles it started, and proceeds", async () => {
+    const client = createSlackClientMock();
+    const target = { client, channel: "C1", threadTs: "1.0" };
+    acquireTesterSlotMock.mockImplementation(async (_run, options) => {
+      options?.onQueued?.(1);
+      return 1;
+    });
+    const deps = makeDeps();
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makeTestPlan(),
+      "s1",
+      undefined,
+      deps,
+      undefined,
+      { queueNotice: target },
+    );
+
+    assert.equal(result.success, true);
+    expect(postQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith(target, {
+      sessionId: "s1",
+      requesterId: "U001",
+      kind: "tester",
+      position: 1,
+    });
+    expect(settleQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith("s1", "started");
+    assert.equal(deps.poolCalls.acquired, 1);
+  });
+
+  it("returns cancelled without a worker or slot release when cancelled while queued", async () => {
+    const client = createSlackClientMock();
+    acquireTesterSlotMock.mockImplementation(async (_run, options) => {
+      options?.onQueued?.(1);
+      throw new Cancelled("x", "U1");
+    });
+    const deps = makeDeps();
+    const acquire = vi.spyOn(deps.pool, "acquire");
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makeTestPlan(),
+      "s1",
+      undefined,
+      deps,
+      undefined,
+      { queueNotice: { client, channel: "C1" } },
+    );
+
+    assert.equal(result.success, false);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.cancelledBy?.userId, "U1");
+    expect(acquire).not.toHaveBeenCalled();
+    expect(postQueuedNoticeMock).toHaveBeenCalledOnce();
+    expect(settleCancelledQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith(
+      "s1",
+      expect.objectContaining({ reason: "x", by: "U1" }),
+    );
+    expect(settleQueuedNoticeMock).not.toHaveBeenCalled();
+    expect(releaseTesterSlotMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the dropped error when a restart drops the queued tester wait", async () => {
+    acquireTesterSlotMock.mockRejectedValue(new Cancelled("dropped by restart"));
     const deps = makeDeps();
 
     const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
 
     assert.equal(result.success, false);
-    assert.ok(result.error?.includes("already in progress"));
-    assert.equal(deps.poolCalls.acquired, 0);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.error, t("queue.dropped"));
+    assert.equal(result.cancelledBy, undefined);
   });
 
   it("settles a successful test terminally: worker released, slot freed, status completed", async () => {
@@ -383,7 +468,7 @@ describe("startChangeWorkflow — tester runs", () => {
 
     assert.equal(result.success, true);
     assert.equal(checkSidecarReachableMock.mock.calls.length, 0);
-    assert.equal(tryAcquireTesterSlotMock.mock.calls.length, 0);
+    assert.equal(acquireTesterSlotMock.mock.calls.length, 0);
   });
 });
 
@@ -391,7 +476,7 @@ describe("startChangeWorkflow — tester runs on a borrowed worker", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(1);
+    acquireTesterSlotMock.mockResolvedValue(1);
   });
 
   it("claims under claimAs, keeps the worker after success, and sets the change under its own session", async () => {
@@ -512,7 +597,7 @@ describe("startChangeWorkflow — tester runs interrupted by a restart", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(1);
+    acquireTesterSlotMock.mockResolvedValue(1);
   });
 
   /** An executeChange whose run ends `stopped` after the drain begins, optionally user-cancelled first. */
@@ -602,12 +687,12 @@ describe("startChangeWorkflow — tester services", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(1);
+    acquireTesterSlotMock.mockResolvedValue(1);
   });
 
   it("provisions after the slot claim, before acquisition, and stops after the run", async () => {
     const order: string[] = [];
-    tryAcquireTesterSlotMock.mockImplementation(() => {
+    acquireTesterSlotMock.mockImplementation(async () => {
       order.push("slot");
       return 1;
     });
@@ -673,7 +758,7 @@ describe("startChangeWorkflow — tester services", () => {
     assert.ok(result.error?.includes("tester_services.json` is invalid"));
     assert.ok(result.error?.includes("port' too big"));
     assert.equal(deps.poolCalls.acquired, 0);
-    assert.equal(tryAcquireTesterSlotMock.mock.calls.length, 0);
+    assert.equal(acquireTesterSlotMock.mock.calls.length, 0);
     assert.equal(releaseTesterSlotMock.mock.calls.length, 0);
     assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
     // Owner is alerted even for a config-class failure.
@@ -834,7 +919,7 @@ describe("startChangeWorkflow — shared tester services", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSidecarReachableMock.mockResolvedValue(true);
-    tryAcquireTesterSlotMock.mockReturnValue(1);
+    acquireTesterSlotMock.mockResolvedValue(1);
   });
 
   it("claims an exclusive slot when the repo declares a run service", async () => {
@@ -845,11 +930,12 @@ describe("startChangeWorkflow — shared tester services", () => {
 
     await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
 
-    assert.deepEqual(tryAcquireTesterSlotMock.mock.calls[0][0], {
+    assert.deepEqual(acquireTesterSlotMock.mock.calls[0][0], {
       sessionId: "s1",
       repo: "my-repo",
       branch: "feature/login",
       exclusiveRepo: true,
+      requesterId: "U001",
     });
   });
 
@@ -863,25 +949,11 @@ describe("startChangeWorkflow — shared tester services", () => {
 
     await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
 
-    assert.equal(tryAcquireTesterSlotMock.mock.calls[0][0].exclusiveRepo, false);
-  });
-
-  it("returns busy when no slot is available", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(null);
-    const deps = makeDeps({
-      loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
-    });
-
-    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
-
-    assert.equal(result.success, false);
-    assert.ok(result.error?.includes("already in progress"));
-    assert.equal(vi.mocked(deps.ensureSharedTesterServices).mock.calls.length, 0);
-    assert.equal(deps.poolCalls.acquired, 0);
+    assert.equal(acquireTesterSlotMock.mock.calls[0][0].exclusiveRepo, false);
   });
 
   it("resets the slot's mysql database and hands its credentials to the run", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(3);
+    acquireTesterSlotMock.mockResolvedValue(3);
     const credentials = { database: "tester_s3", user: "tester_s3", password: "pw-3" };
     const deps = makeDeps({
       loadResolvedTesterServices: loadResolved([], [{ entryName: "db", spec: SHARED_MYSQL }]),
@@ -936,7 +1008,7 @@ describe("startChangeWorkflow — shared tester services", () => {
   });
 
   it("resets the slot's redis and tears down run services once in a mixed run", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(2);
+    acquireTesterSlotMock.mockResolvedValue(2);
     const deps = makeDeps({
       loadResolvedTesterServices: loadResolved(
         [RUN_SPEC],
@@ -1035,7 +1107,7 @@ describe("startChangeWorkflow — shared tester services", () => {
   });
 
   it("resets the slot's typesense collections with the spec's API key", async () => {
-    tryAcquireTesterSlotMock.mockReturnValue(2);
+    acquireTesterSlotMock.mockResolvedValue(2);
     const deps = makeDeps({
       loadResolvedTesterServices: loadResolved(
         [],

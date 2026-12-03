@@ -18,7 +18,11 @@ import { decodeActionValue } from "../blocks.js";
 import { activeSessions, type SessionInfo } from "../activeSessions.js";
 import type { StagedChangeIntent } from "../../tools/types.js";
 import type { ChangeRequest, ChangePlan, ChangeResult, TriggerType } from "../../changes/types.js";
-import { startChangeWorkflow, type WorkflowDeps } from "../../changes/workflow.js";
+import {
+  startChangeWorkflow,
+  type StartChangeOptions,
+  type WorkflowDeps,
+} from "../../changes/workflow.js";
 import { maybeOfferRecovery } from "./changeThreadActions.js";
 import { provisionSpinoffSiblings } from "./spinoffSiblings.js";
 import { finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
@@ -46,6 +50,7 @@ export interface ChangeActionDeps {
     onEvent: (event: StreamEvent) => void,
     deps?: WorkflowDeps,
     onAck?: (text: string) => Promise<void>,
+    options?: StartChangeOptions,
   ) => Promise<ChangeResult>;
   errorMessage: (err: unknown) => string;
   setAttentionLevel: (sessionId: string, level: AttentionLevel) => Promise<void>;
@@ -243,6 +248,9 @@ async function runChangeWorkflow(
       streamer.handleEvent,
       undefined,
       onAck,
+      silent
+        ? undefined
+        : { queueNotice: { client, channel: streamChannel, threadTs: streamThreadTs } },
     );
 
     if (silent && !result.success) {

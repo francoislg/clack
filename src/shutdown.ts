@@ -1,4 +1,5 @@
 import type { ClaudeRunHandle } from "./claude/runHandle.js";
+import { errorMessage } from "./errors.js";
 import { logger } from "./logger.js";
 
 /**
@@ -79,6 +80,8 @@ export interface DrainDeps {
   trackedWork: () => TrackedWork[];
   /** Stop schedulers, close the status server, stop the Slack app. Must not throw. */
   teardown: () => Promise<void>;
+  /** Cancel every queued worker and tester request and tell each requester. Called once, right after quiescing. Must not throw; awaited. */
+  dropQueued?: () => Promise<void>;
   /** Terminate the process. Injected so tests observe the code without exiting. */
   exit: (code: number) => void;
   /** Grace budget override (ms). Defaults to `resolveGraceMs()`. */
@@ -90,6 +93,8 @@ export interface DrainDeps {
 }
 
 const RECHECK_MS = 250;
+/** Longest the shutdown waits for the queued notices to be edited. */
+const DROP_QUEUED_MAX_MS = 10_000;
 /** Part of the grace budget kept for the cleanup phase (at most half the budget). */
 const CLEANUP_RESERVE_MS = 30_000;
 
@@ -114,6 +119,13 @@ export async function drainAndExit(deps: DrainDeps): Promise<void> {
 
   const now = deps.now ?? (() => Date.now());
   const delay = deps.delay ?? realDelay;
+  if (deps.dropQueued) {
+    try {
+      await Promise.race([deps.dropQueued(), delay(DROP_QUEUED_MAX_MS)]);
+    } catch (err) {
+      logger.warn(`Dropping queued requests failed: ${errorMessage(err)}`);
+    }
+  }
   const graceMs = deps.graceMs ?? resolveGraceMs();
   const reserveMs = Math.min(CLEANUP_RESERVE_MS, graceMs / 2);
 

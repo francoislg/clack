@@ -112,6 +112,7 @@ function makeDeps(overrides: Partial<MonitorDeps> = {}): MonitorDeps {
     detachActiveChangeWorktree: () => {},
     getReusablePool: () => null,
     getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => null),
+    drainTesterQueue: vi.fn<MonitorDeps["drainTesterQueue"]>(),
     ...overrides,
   };
 }
@@ -823,26 +824,30 @@ describe("runIdleSweep", () => {
 });
 
 describe("runQueueDrainBackstop", () => {
-  it("is a no-op when reusable mode is off (getReusablePool returns null)", () => {
-    setMonitorDeps(makeDeps({ getReusablePool: () => null }));
-    assert.doesNotThrow(() => runQueueDrainBackstop());
-  });
-
-  it("delegates to the pool's queue drain when reusable mode is on", () => {
-    let pumped = 0;
-    setMonitorDeps(
-      makeDeps({
-        getReusablePool: () =>
-          makeSweepPool({
-            pumpQueuedRepos: () => {
-              pumped++;
-            },
-          }),
-      }),
-    );
+  it("drains only the tester queue when reusable mode is off (getReusablePool returns null)", () => {
+    const deps = makeDeps({ getReusablePool: () => null });
+    setMonitorDeps(deps);
 
     runQueueDrainBackstop();
 
+    expect(deps.drainTesterQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("drains the tester queue and the pool's queue when reusable mode is on", () => {
+    let pumped = 0;
+    const deps = makeDeps({
+      getReusablePool: () =>
+        makeSweepPool({
+          pumpQueuedRepos: () => {
+            pumped++;
+          },
+        }),
+    });
+    setMonitorDeps(deps);
+
+    runQueueDrainBackstop();
+
+    expect(deps.drainTesterQueue).toHaveBeenCalledTimes(1);
     assert.equal(pumped, 1);
   });
 });

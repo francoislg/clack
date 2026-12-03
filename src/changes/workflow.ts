@@ -23,7 +23,7 @@ import {
   reassignWorkerClaim,
   detachStaleClaimedWorker,
 } from "../workers/index.js";
-import { AlreadyInFlight } from "../workers/errors.js";
+import { AlreadyInFlight, Cancelled } from "../workers/errors.js";
 import { reclaimIdleWorker } from "./idleReclaim.js";
 import { forceResetBranch } from "../workers/branchSwitch.js";
 import { poolWorkerForChange } from "./poolWorker.js";
@@ -49,7 +49,7 @@ import { executeChange, runClaudeInWorktree, runWorktreeSetup } from "./executio
 import { buildWorkerContext } from "../tools/context.js";
 import { checkSidecarReachable } from "../tester/sidecar.js";
 import {
-  tryAcquireTesterSlot,
+  acquireTesterSlot,
   releaseTesterSlot,
   getActiveTesterRuns,
 } from "../tester/concurrency.js";
@@ -109,6 +109,13 @@ import {
   type PluginChangeOutcome,
 } from "../changeOutcomeListeners.js";
 import { findOpenCodeChannel, isCodeChannel } from "../codeChannels/registry.js";
+import {
+  postQueuedNotice,
+  settleCancelledQueuedNotice,
+  settleQueuedNotice,
+  wasDroppedByRestart,
+  type QueueNoticeTarget,
+} from "./queueNotice.js";
 import type { StreamEvent } from "../streaming/types.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -204,6 +211,7 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   stopTesterServices: typeof stopServices;
   notifyChangeOutcome: typeof notifyChangeOutcome;
   findOpenCodeChannel: typeof findOpenCodeChannel;
+  acquireTesterSlot: typeof acquireTesterSlot;
 }
 
 export const defaultWorkflowDeps: WorkflowDeps = {
@@ -251,6 +259,7 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   stopTesterServices: stopServices,
   notifyChangeOutcome,
   findOpenCodeChannel,
+  acquireTesterSlot,
   getOwnerUserId,
   sendOwnerDm,
 };
@@ -421,7 +430,7 @@ function testRunOutcome(
 // Main Workflow Orchestration
 // ============================================================================
 
-interface StartChangeOptions {
+export interface StartChangeOptions {
   /**
    * Skip the per-user active-change cap. Set for orchestrator-initiated spinoff siblings:
    * a sibling is a continuation of already-approved work, not a new user request, so it
@@ -430,6 +439,8 @@ interface StartChangeOptions {
   bypassUserCap?: boolean;
   /** Session id the worker pool claim is made under, when it differs from the run's own session (a recording borrows its code channel change's worker). */
   claimAs?: string;
+  /** Where a queued notice (with its Cancel button) posts; without it nothing posts while the run waits. */
+  queueNotice?: QueueNoticeTarget;
 }
 
 function changeOutcomeOf(plan: ChangePlan, result: ChangeResult): PluginChangeOutcome {
@@ -572,14 +583,44 @@ async function runChangeWorkflowStart(
       await notifyOwnerTesterServicesFailed(plan, request.userId, error, deps);
       return { success: false, error };
     }
-    const slot = tryAcquireTesterSlot({
-      sessionId,
-      repo: plan.targetRepo,
-      branch: plan.branchName,
-      exclusiveRepo: loaded.services.run.length > 0,
-    });
-    if (slot === null) {
-      return { success: false, error: t("tester.busy") };
+    let notice: Promise<void> | undefined;
+    let slot: number;
+    try {
+      slot = await deps.acquireTesterSlot(
+        {
+          sessionId,
+          repo: plan.targetRepo,
+          branch: plan.branchName,
+          exclusiveRepo: loaded.services.run.length > 0,
+          requesterId: request.userId,
+        },
+        {
+          onQueued: (position) => {
+            if (!options?.queueNotice) return;
+            notice = postQueuedNotice(options.queueNotice, {
+              sessionId,
+              requesterId: request.userId,
+              kind: "tester",
+              position,
+            });
+          },
+        },
+      );
+    } catch (err) {
+      if (!(err instanceof Cancelled)) throw err;
+      // Cancelled while queued: no slot was granted, so there is nothing to release.
+      if (notice) await notice;
+      await settleCancelledQueuedNotice(sessionId, err);
+      return {
+        success: false,
+        cancelled: true,
+        ...(err.by && { cancelledBy: { userId: err.by, reason: err.reason } }),
+        error: t(wasDroppedByRestart(err) ? "queue.dropped" : "queue.cancelled"),
+      };
+    }
+    if (notice) {
+      await notice;
+      await settleQueuedNotice(sessionId, "started");
     }
     testerSlot = slot;
     resolvedServices = loaded.services;
@@ -632,7 +673,12 @@ async function runChangeWorkflowStart(
       deps,
       onEvent,
       onAck,
-      { services: testerServices, data: testerData, claimAs: options?.claimAs },
+      {
+        services: testerServices,
+        data: testerData,
+        claimAs: options?.claimAs,
+        queueNotice: options?.queueNotice,
+      },
     );
   } finally {
     if (isTest) {
@@ -1040,9 +1086,14 @@ async function runAcquiredChangeWorkflow(
   deps: WorkflowDeps,
   onEvent?: (event: StreamEvent) => void | Promise<void>,
   onAck?: (text: string) => Promise<void>,
-  tester: { services?: StartedService[]; data?: TesterDataContext; claimAs?: string } = {},
+  tester: {
+    services?: StartedService[];
+    data?: TesterDataContext;
+    claimAs?: string;
+    queueNotice?: QueueNoticeTarget;
+  } = {},
 ): Promise<ChangeResult> {
-  const { services: testerServices, data: testerData, claimAs } = tester;
+  const { services: testerServices, data: testerData, claimAs, queueNotice } = tester;
   const borrowed = claimAs !== undefined;
   // Reserve the active change slot early to prevent concurrent triggers
   // (e.g., auto-execute + button click racing). The worktree field is set
@@ -1094,6 +1145,7 @@ async function runAcquiredChangeWorkflow(
     }
   }
 
+  let queuedNotice: Promise<void> | undefined;
   try {
     const acquireStartedAt = Date.now();
     worker = await acquireWithStaleClaimFallback(
@@ -1103,6 +1155,7 @@ async function runAcquiredChangeWorkflow(
       deps,
       {
         resumeRemoteBranch: plan.resumeRemoteBranch,
+        requesterId: request.userId,
         onQueued: (position) => {
           activeChange.waiting = { since: new Date() };
           deps.appendExecutionLog(
@@ -1111,7 +1164,15 @@ async function runAcquiredChangeWorkflow(
             deps.executionLogRunId(sessionId),
           );
           // Surface to the user too — they'd otherwise see no feedback while parked.
-          if (onAck) {
+          if (queueNotice) {
+            queuedNotice = postQueuedNotice(queueNotice, {
+              sessionId,
+              requesterId: request.userId,
+              kind: "worker",
+              position,
+              repo: plan.targetRepo,
+            });
+          } else if (onAck) {
             const text =
               position === 1
                 ? t("changes.queue.next_in_line", { repo: plan.targetRepo })
@@ -1130,6 +1191,10 @@ async function runAcquiredChangeWorkflow(
       deps.executionLogRunId(sessionId),
     );
     activeChange.waiting = undefined;
+    if (queuedNotice) {
+      await queuedNotice;
+      await settleQueuedNotice(sessionId, "started");
+    }
     deps.appendExecutionLog(
       plan.branchName,
       `Workspace acquired in ${((Date.now() - acquireStartedAt) / 1000).toFixed(1)}s`,
@@ -1150,6 +1215,21 @@ async function runAcquiredChangeWorkflow(
       );
     }
   } catch (err) {
+    if (err instanceof Cancelled) {
+      if (queuedNotice) await queuedNotice;
+      await settleCancelledQueuedNotice(sessionId, err);
+      if (err.by) activeChange.cancelledBy ??= { userId: err.by, reason: err.reason };
+      const error = t(wasDroppedByRestart(err) ? "queue.dropped" : "queue.cancelled");
+      const cancelled = buildCancelledResult(activeChange, deps, sessionId, undefined, error);
+      if (!cancelled) deps.updateActiveChangeStatus(sessionId, "cancelled");
+      deps.clearActiveChange(sessionId);
+      return cancelled ?? { success: false, cancelled: true, error };
+    }
+    if (queuedNotice) {
+      // The entry left the queue before the acquire failed.
+      await queuedNotice;
+      await settleQueuedNotice(sessionId, "started");
+    }
     try {
       deps.appendExecutionLog(
         plan.branchName,

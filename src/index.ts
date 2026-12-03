@@ -47,6 +47,7 @@ import {
 } from "./changes/activeState.js";
 import { snapshot as activeRunsSnapshot, snapshotHandles } from "./slack/activeRuns.js";
 import { drainAndExit, trackedWork } from "./shutdown.js";
+import { dropQueuedRequests } from "./queue/dropQueued.js";
 import { computeBusy } from "./statusServer.js";
 import { validateInstructionFiles } from "./instructions.js";
 import { runBlockingMigrations, runEnhancementMigrations } from "./migrations/boot.js";
@@ -468,6 +469,7 @@ async function main(): Promise<void> {
       workerHandles: snapshotExecutingHandles,
       isBusy: () => computeBusy(activeRunsSnapshot().count, snapshotRunningChanges().active),
       trackedWork,
+      dropQueued: dropQueuedRequests,
       teardown: async () => {
         stopAll();
         statusServer?.close();

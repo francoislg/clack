@@ -5,7 +5,11 @@ import { getConfig, findRepoByName, type Config, type RepositoryConfig } from ".
 import { getExistingWorktree } from "../../worktrees.js";
 import { createSession } from "../../sessions.js";
 import { resolveNonCollidingBranch } from "../../changes/branchNaming.js";
-import { startChangeWorkflow, type WorkflowDeps } from "../../changes/workflow.js";
+import {
+  startChangeWorkflow,
+  type StartChangeOptions,
+  type WorkflowDeps,
+} from "../../changes/workflow.js";
 import { type SlackStreamer, finalizeStreamedWorkflow } from "../../streaming/slackStreamer.js";
 import { createConfiguredStreamer } from "../../streaming/createStreamer.js";
 import type { StreamEvent } from "../../streaming/types.js";
@@ -25,7 +29,7 @@ export interface ProvisionSpinoffDeps {
     onEvent: (event: StreamEvent) => void,
     deps?: WorkflowDeps,
     onAck?: (text: string) => Promise<void>,
-    options?: { bypassUserCap?: boolean },
+    options?: StartChangeOptions,
   ) => Promise<ChangeResult>;
   createStreamer: (opts: {
     client: App["client"];
@@ -189,7 +193,7 @@ async function provisionOne(
       streamer.handleEvent,
       undefined,
       onAck,
-      { bypassUserCap: true },
+      { bypassUserCap: true, queueNotice: { client, channel, threadTs: siblingTs } },
     );
     await deps.finalizeStreamedWorkflow(
       streamer,

@@ -389,7 +389,7 @@ export interface TesterConfig {
    * network name the sidecar's browser uses to reach the app under test). Default "clack".
    */
   appHost?: string;
-  /** Max simultaneous tester runs (each adds a browser + the app dev server). Default 1. */
+  /** Max simultaneous tester runs (each adds a browser + the app dev server); further runs queue. Default 1. */
   maxConcurrent?: number;
   /**
    * URL of the service launcher the service lifecycle talks to, e.g.

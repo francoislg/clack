@@ -902,6 +902,10 @@ describe("triggerChangeWorkflow", () => {
     const threadTs = finalizeCall[3];
     assert.equal(channel, "D_DM");
     assert.equal(threadTs, "1700000099.000001");
+    // The queued notice targets the same stream thread.
+    expect(mockStartChangeWorkflow.mock.calls[0][6]).toEqual({
+      queueNotice: { client, channel: "D_DM", threadTs: "1700000099.000001" },
+    });
   });
 
   it("uses default triggerType of reactions when not specified", async () => {
@@ -1003,6 +1007,8 @@ describe("triggerChangeWorkflow", () => {
     assert.equal(mockCreateStreamer.mock.calls.length, 0);
     assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 0);
     assert.equal(mockPostMessageFn.mock.calls.length, 0);
+    // No queued notice either.
+    expect(mockStartChangeWorkflow.mock.calls[0][6]).toBeUndefined();
   });
 
   it("silent run: workflow failure stays silent (no error post)", async () => {

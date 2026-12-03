@@ -66,12 +66,14 @@ src/
 │   ├── disposablePool.ts # Per-branch disposable model (default)
 │   ├── reusablePool.ts   # Long-lived worker-N folders with queueing
 │   ├── persistence.ts    # workers.json + sidecar I/O + disk reconciliation
-│   ├── queue.ts          # Per-repo FIFO with cancellable entries
 │   ├── branchSwitch.ts   # git checkout + dirty-quarantine on switch
 │   ├── quarantine.ts     # Dirty-file detection, sidecar I/O, ignore globs
 │   ├── setupVersion.ts   # Hash of worktree_setup_instructions.md
 │   ├── errors.ts         # PoolExhausted, DirtyWorkerQuarantined, etc.
 │   └── quarantineNotifier.ts # Owner DM on quarantine
+├── queue/                # Shared wait queue (worker and tester-slot waits)
+│   ├── waitQueue.ts      # Keyed FIFO with cancellable entries
+│   └── dropQueued.ts     # Shutdown: cancel every queued entry and edit its notice
 └── migrations/           # Data migration system
     ├── boot.ts           # Blocking migration runner
     ├── engine.ts         # Claude-powered migration engine

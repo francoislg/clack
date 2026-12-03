@@ -1,10 +1,25 @@
-import { describe, it, beforeEach } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
-import { createPool, getPool, lazyDefaultPool, resetPool, setPool } from "./index.js";
+import {
+  cancelQueuedSession,
+  createPool,
+  findQueuedSessionForRequester,
+  getPool,
+  lazyDefaultPool,
+  resetPool,
+  setPool,
+} from "./index.js";
 import { DisposablePool } from "./disposablePool.js";
 import { ReusablePool } from "./reusablePool.js";
 import type { Config } from "../config.js";
-import type { WorkerPool } from "./types.js";
+import type { QueueEntry, WorkerPool } from "./types.js";
+import { cancelQueuedTesterRun, getQueuedTesterRuns } from "../tester/concurrency.js";
+import { stub } from "../testStubs.js";
+
+vi.mock("../tester/concurrency.js", () => ({
+  cancelQueuedTesterRun: vi.fn<typeof cancelQueuedTesterRun>(),
+  getQueuedTesterRuns: vi.fn<typeof getQueuedTesterRuns>(),
+}));
 
 /**
  * A full Config skeleton — the factory only inspects `changesWorkflow.reusableFolders`,
@@ -98,5 +113,87 @@ describe("lazyDefaultPool proxy", () => {
     assert.equal(typeof proxy.findByBranch, "function");
     assert.equal(typeof proxy.list, "function");
     assert.equal(typeof proxy.ensureMinimum, "function");
+  });
+});
+
+/** A real reusable pool installed as the cached pool; tests spy on its queue accessors. */
+function reusablePool(): ReusablePool {
+  const pool = createPool(makeConfig({ enabled: true }));
+  assert.ok(pool instanceof ReusablePool);
+  setPool(pool);
+  return pool;
+}
+
+describe("cancelQueuedSession", () => {
+  it("cancels the worker-pool entry first and leaves the tester queue alone", () => {
+    const pool = reusablePool();
+    const cancel = vi.fn<QueueEntry["cancel"]>();
+    const find = vi
+      .spyOn(pool, "findQueuedBySession")
+      .mockReturnValue(stub<QueueEntry>({ sessionId: "s1", cancel }));
+
+    expect(cancelQueuedSession("s1", "not needed", "U9")).toBe(true);
+
+    expect(find).toHaveBeenCalledWith("s1");
+    expect(cancel).toHaveBeenCalledWith("not needed", "U9");
+    expect(cancelQueuedTesterRun).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the tester queue when the pool has no entry", () => {
+    const pool = reusablePool();
+    vi.spyOn(pool, "findQueuedBySession").mockReturnValue(null);
+    vi.mocked(cancelQueuedTesterRun).mockReturnValue(true);
+
+    expect(cancelQueuedSession("s1", "reason", "U9")).toBe(true);
+
+    expect(cancelQueuedTesterRun).toHaveBeenCalledWith("s1", "reason", "U9");
+  });
+
+  it("goes straight to the tester queue in disposable mode", () => {
+    setPool(createPool(makeConfig()));
+    vi.mocked(cancelQueuedTesterRun).mockReturnValue(false);
+
+    expect(cancelQueuedSession("s1")).toBe(false);
+
+    expect(cancelQueuedTesterRun).toHaveBeenCalledWith("s1", undefined, undefined);
+  });
+});
+
+describe("findQueuedSessionForRequester", () => {
+  const testerRun = {
+    sessionId: "tester-s",
+    repo: "acme",
+    branch: "feat/x",
+    requesterId: "U1",
+    position: 1,
+    enqueuedAt: new Date("2026-01-01T00:00:00Z"),
+  };
+
+  it("returns the requester's worker-pool entry", () => {
+    const pool = reusablePool();
+    vi.spyOn(pool, "listQueued").mockReturnValue([
+      stub<QueueEntry>({ sessionId: "other-s", requesterId: "U2" }),
+      stub<QueueEntry>({ sessionId: "pool-s", requesterId: "U1" }),
+    ]);
+    vi.mocked(getQueuedTesterRuns).mockReturnValue([testerRun]);
+
+    expect(findQueuedSessionForRequester("U1")).toBe("pool-s");
+  });
+
+  it("returns the requester's tester run when the pool has none", () => {
+    const pool = reusablePool();
+    vi.spyOn(pool, "listQueued").mockReturnValue([
+      stub<QueueEntry>({ sessionId: "other-s", requesterId: "U2" }),
+    ]);
+    vi.mocked(getQueuedTesterRuns).mockReturnValue([testerRun]);
+
+    expect(findQueuedSessionForRequester("U1")).toBe("tester-s");
+  });
+
+  it("returns null when neither queue holds the requester", () => {
+    reusablePool();
+    vi.mocked(getQueuedTesterRuns).mockReturnValue([{ ...testerRun, requesterId: "U2" }]);
+
+    expect(findQueuedSessionForRequester("U1")).toBeNull();
   });
 });

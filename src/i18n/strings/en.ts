@@ -665,6 +665,17 @@ export const en = {
     ":hourglass_flowing_sand: Waiting for a worker on `{repo}` — next in line.",
   "changes.queue.queued_at":
     ":hourglass_flowing_sand: Queued at position {position} for a worker on `{repo}`.",
+  "queue.waiting_worker":
+    ":hourglass_flowing_sand: Queued at position {position} for a worker on `{repo}`. It starts when one frees up.",
+  "queue.waiting_tester":
+    ":hourglass_flowing_sand: Queued at position {position} for the tester. It starts when the current test run finishes.",
+  "queue.cancel_button": "Cancel",
+  "queue.started": ":arrow_forward: Out of the queue: it has started.",
+  "queue.cancelled_by": ":no_entry_sign: Removed from the queue by <@{user}>.",
+  "queue.cancelled": ":no_entry_sign: Removed from the queue.",
+  "queue.dropped": ":warning: Dropped from the queue by a restart. Ask again to run it.",
+  "queue.cancel_refused": "Only the requester or an admin can cancel this.",
+  "queue.not_queued": "This request is no longer queued.",
   "changes.create_workspace_failed": "Failed to create workspace: {error}",
   "changes.adopt.live_in_channel":
     ":no_entry: This change is actively being worked on in <#{channel}>. Continue it from that conversation, or wait for the current run to finish.",
@@ -683,8 +694,6 @@ export const en = {
     "The tester feature is not enabled or not fully configured (see `config.tester`).",
   "tester.sidecar_unreachable":
     ":warning: The Playwright sidecar is unreachable at `{url}` — the test was not started. Is the `clack-playwright` container running?",
-  "tester.busy":
-    ":hourglass_flowing_sand: A test run is already in progress. Try again when it finishes.",
   "tester.gate_failed":
     "The test run ended without delivering a recording or a status report, and a corrective wrap-up attempt did not deliver either. Check the execution log for what the run was doing when it stopped.",
   "tester.services_invalid":
@@ -712,6 +721,8 @@ export const en = {
   "tester.baseline_command_invalid":
     ":test_tube: The tester baseline's `{command}` command for `{repo}` rejected its invocation (exit 2). Check `baseline` in `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} testing",
+  "homeTab.workers.tester_queued": "{count} waiting — {details}",
+  "homeTab.workers.tester_queued_entry": "{repo} `{branch}` (#{position})",
   "homeTab.workers.tester_slot": "slot {slot}",
   "homeTab.code_channels_header": "Open code channels",
   "homeTab.code_channels_pr": "PR",

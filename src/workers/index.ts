@@ -4,8 +4,9 @@ import { errorMessage } from "../errors.js";
 import type { Worker, WorkerPool } from "./types.js";
 import { DisposablePool } from "./disposablePool.js";
 import { ReusablePool, type SetupRunner } from "./reusablePool.js";
+import { cancelQueuedTesterRun, getQueuedTesterRuns } from "../tester/concurrency.js";
 
-export type { Worker, WorkerStatus, WorkerPool, QueueEntry, ReleaseReason } from "./types.js";
+export type { Worker, WorkerStatus, WorkerPool, ReleaseReason } from "./types.js";
 export { workerToWorktreeInfo } from "./types.js";
 export { PoolExhausted, DirtyWorkerQuarantined, AlreadyInFlight, Cancelled } from "./errors.js";
 
@@ -95,19 +96,34 @@ export function provisionMinimumWorkers(config: Config, repos: RepositoryConfig[
 }
 
 /**
- * Find a queued acquire entry by sessionId and cancel it. Used by stop-reaction,
- * inline-stop, and `cancel_worker_run` paths to abort a request that hasn't yet
- * been given a worker (i.e., there's no `ClaudeRunHandle` to `.stop()`).
+ * Find a queued entry by sessionId and cancel it: the reusable pool's worker queue first,
+ * then the tester-slot queue. Used by stop-reaction, inline-stop, and `cancel_worker_run`
+ * paths to abort a request that hasn't yet been given a worker or tester slot (i.e., there's
+ * no `ClaudeRunHandle` to `.stop()`). `by` names who cancelled it.
  *
- * Returns true when a queued entry was found and cancelled; false otherwise
- * (no queue entry, or disposable mode where there is no queue).
+ * Returns true when a queued entry was found and cancelled; false otherwise.
  */
-export function cancelQueuedSession(sessionId: string, reason?: string): boolean {
-  if (!cachedPool || !(cachedPool instanceof ReusablePool)) return false;
-  const entry = cachedPool.findQueuedBySession(sessionId);
-  if (!entry) return false;
-  entry.cancel(reason);
-  return true;
+export function cancelQueuedSession(sessionId: string, reason?: string, by?: string): boolean {
+  if (cachedPool instanceof ReusablePool) {
+    const entry = cachedPool.findQueuedBySession(sessionId);
+    if (entry) {
+      entry.cancel(reason, by);
+      return true;
+    }
+  }
+  return cancelQueuedTesterRun(sessionId, reason, by);
+}
+
+/**
+ * The first queued session (worker queue, then tester queue) requested by `userId`, or null.
+ */
+export function findQueuedSessionForRequester(userId: string): string | null {
+  if (cachedPool instanceof ReusablePool) {
+    const entry = cachedPool.listQueued().find((q) => q.requesterId === userId);
+    if (entry) return entry.sessionId;
+  }
+  const tester = getQueuedTesterRuns().find((run) => run.requesterId === userId);
+  return tester?.sessionId ?? null;
 }
 
 /**

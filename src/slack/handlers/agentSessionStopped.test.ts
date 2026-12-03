@@ -14,6 +14,7 @@ import { makeFakeRunHandle } from "../../claude/runHandle.testFixtures.js";
 import { logger } from "../../logger.js";
 import type { SessionContext } from "../../sessions.js";
 import type { CodeChannelEntry } from "../../codeChannels/registry.js";
+import { recordingSessionId } from "../../codeChannels/recordingState.js";
 import { stub } from "../../testStubs.js";
 import { t } from "../../i18n/t.js";
 
@@ -239,6 +240,21 @@ describe("registerAgentSessionStoppedHandler at a channel's top level", () => {
     await getListener()(createChannelLevelArgs());
 
     expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("counts a queued test run as stopped", async () => {
+    deps.isCodeChannel.mockReturnValue(true);
+    deps.findCodeChannelByChannel.mockResolvedValue(ENTRY);
+    const recordId = recordingSessionId(ENTRY.frontSessionId);
+    deps.stopSessionWorker.mockImplementation(async (sessionId) =>
+      sessionId === recordId ? "dequeued" : null,
+    );
+
+    await getListener()(createChannelLevelArgs());
+
+    expect(deps.stopSessionWorker).toHaveBeenCalledWith(recordId, "U_TEST", REASON);
+    expect(client.chat.postEphemeral).not.toHaveBeenCalled();
+    expect(deps.requestStop).not.toHaveBeenCalled();
   });
 
   it("stops nothing and says so when the channel isn't registered", async () => {

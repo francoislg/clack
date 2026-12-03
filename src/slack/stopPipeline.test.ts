@@ -23,8 +23,8 @@ interface FakeSetup {
   disengagedSessionIds: string[];
   /** When set, simulates the session being in the reusable-pool queue. */
   queuedSessionId?: string;
-  /** Records every (sessionId, reason) cancelQueuedSession was called with. */
-  cancelQueuedCalls?: Array<{ sessionId: string; reason?: string }>;
+  /** Records every (sessionId, reason, by) cancelQueuedSession was called with. */
+  cancelQueuedCalls?: Array<{ sessionId: string; reason?: string; by?: string }>;
   /** Ephemeral channel-conversation rule returned for the channel under test. */
   ephemeralRule?: EphemeralRule;
   /** Channels whose ephemeral rule was deleted. */
@@ -47,8 +47,8 @@ function makeDeps(setup: FakeSetup): StopPipelineDeps {
     setAttentionLevel: async (sessionId, _level) => {
       setup.disengagedSessionIds.push(sessionId);
     },
-    cancelQueuedSession: (sessionId, reason) => {
-      setup.cancelQueuedCalls!.push({ sessionId, reason });
+    cancelQueuedSession: (sessionId, reason, by) => {
+      setup.cancelQueuedCalls!.push({ sessionId, reason, by });
       return setup.queuedSessionId === sessionId;
     },
     getEphemeralRuleForChannel: async () => setup.ephemeralRule ?? null,
@@ -218,11 +218,29 @@ describe("stopThread", () => {
     assert.equal(result.queuedCancelled, true);
     assert.equal(result.workerAborted, false);
     assert.equal(result.sessionDisengaged, true);
-    assert.deepEqual(setup.cancelQueuedCalls, [{ sessionId: "s-queued", reason: "user stopped" }]);
+    assert.deepEqual(setup.cancelQueuedCalls, [
+      { sessionId: "s-queued", reason: "user stopped", by: "U-reactor" },
+    ]);
     assert.deepEqual((setup.activeChange as ActiveChangeState).cancelledBy, {
       userId: "U-reactor",
       reason: "user stopped",
     });
+  });
+
+  it("dequeues a queued tester run for a session with no active change", async () => {
+    const setup: FakeSetup = {
+      queryHandle: null,
+      session: { sessionId: "s-tester", attentionLevel: "medium" },
+      activeChange: null,
+      disengagedSessionIds: [],
+      queuedSessionId: "s-tester",
+    };
+    const result = await stopThread("C1", "t-1", "U-reactor", "user stopped", makeDeps(setup));
+    assert.equal(result.queuedCancelled, true);
+    assert.equal(result.workerAborted, false);
+    assert.deepEqual(setup.cancelQueuedCalls, [
+      { sessionId: "s-tester", reason: "user stopped", by: "U-reactor" },
+    ]);
   });
 
   it("does not flag queuedCancelled when the queue lookup misses", async () => {
@@ -450,7 +468,7 @@ describe("stopSessionWorker", () => {
     const setup = setupWith({ status: "executing" }, "S1");
     const result = await stopSessionWorker("S1", "U1", "why", makeDeps(setup));
     assert.equal(result, "dequeued");
-    assert.deepEqual(setup.cancelQueuedCalls, [{ sessionId: "S1", reason: "why" }]);
+    assert.deepEqual(setup.cancelQueuedCalls, [{ sessionId: "S1", reason: "why", by: "U1" }]);
   });
 
   it("does nothing for a finished change or no change", async () => {

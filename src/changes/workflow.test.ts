@@ -13,7 +13,9 @@ import type { UserRecord } from "../userRegistry.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { startChangeWorkflow, handleFollowUp, type WorkflowDeps } from "./workflow.js";
 import { PR_FEEDBACK_REQUEST } from "./prFeedbackRequest.js";
-import { AlreadyInFlight } from "../workers/errors.js";
+import { AlreadyInFlight, Cancelled } from "../workers/errors.js";
+import { createSlackClientMock } from "../slack/testSlackClient.js";
+import { t } from "../i18n/t.js";
 import { createRunHandle, type ClaudeRunHandle } from "../claude/runHandle.js";
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import { createBaselineRegistry } from "../tester/baseline/state.js";
@@ -23,6 +25,25 @@ import { logger } from "../logger.js";
 vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
   isCodeChannel: vi.fn(() => false),
+}));
+
+const postQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["postQueuedNotice"]>(),
+);
+const settleQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["settleQueuedNotice"]>(),
+);
+const settleCancelledQueuedNoticeMock = vi.hoisted(() =>
+  vi.fn<(typeof import("./queueNotice.js"))["settleCancelledQueuedNotice"]>(),
+);
+vi.mock("./queueNotice.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./queueNotice.js")>()),
+  postQueuedNotice: postQueuedNoticeMock,
+  settleQueuedNotice: settleQueuedNoticeMock,
+  settleCancelledQueuedNotice: settleCancelledQueuedNoticeMock,
+  wasDroppedByRestart: (
+    await vi.importActual<typeof import("./queueNotice.js")>("./queueNotice.js")
+  ).wasDroppedByRestart,
 }));
 
 function buildMockPool(): WorkerPool {
@@ -237,6 +258,7 @@ function makeDeps(): WorkflowDeps {
     stopTesterServices: vi.fn(async () => {}),
     notifyChangeOutcome: mockNotifyChangeOutcome,
     findOpenCodeChannel: mockFindOpenCodeChannel,
+    acquireTesterSlot: vi.fn<WorkflowDeps["acquireTesterSlot"]>(async () => 1),
     getOwnerUserId: vi.fn(async () => null),
     sendOwnerDm: vi.fn(async () => true),
   };
@@ -359,6 +381,9 @@ function resetMocks(): void {
   mockReclaimIdleWorker.mockReset().mockImplementation(async () => false);
   mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
   mockFindOpenCodeChannel.mockReset().mockImplementation(async () => null);
+  postQueuedNoticeMock.mockReset().mockResolvedValue(undefined);
+  settleQueuedNoticeMock.mockReset().mockResolvedValue(undefined);
+  settleCancelledQueuedNoticeMock.mockReset().mockResolvedValue(undefined);
 
   // Reset default implementations
   mockFindActiveChangeByBranch.mockImplementation(() => undefined);
@@ -1328,6 +1353,167 @@ describe("startChangeWorkflow", () => {
 
     assert.equal(result.success, false);
     assert.ok(mockClearActiveChange.mock.calls.some((c) => c[0] === "session-123"));
+  });
+
+  describe("queued notice", () => {
+    function queuedDeps(): WorkflowDeps {
+      const deps = makeDeps();
+      deps.pool = {
+        ...deps.pool,
+        acquire: async (repo, branch, sessionId, options) => {
+          options?.onQueued?.(2);
+          return makeWorkerFor(branch, sessionId, await mockCreateWorktree(repo, branch));
+        },
+      };
+      return deps;
+    }
+
+    it("posts a worker queued notice when a target is given, then settles it started", async () => {
+      const client = createSlackClientMock();
+      const onAck = vi.fn<(text: string) => Promise<void>>(async () => {});
+      const target = { client, channel: "C1", threadTs: "1.0" };
+
+      await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        queuedDeps(),
+        onAck,
+        { queueNotice: target },
+      );
+
+      expect(postQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith(target, {
+        sessionId: "session-123",
+        requesterId: "U001",
+        kind: "worker",
+        position: 2,
+        repo: "my-repo",
+      });
+      expect(settleQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith("session-123", "started");
+      expect(onAck).not.toHaveBeenCalled();
+    });
+
+    it("keeps the onAck text when no target is given", async () => {
+      const onAck = vi.fn<(text: string) => Promise<void>>(async () => {});
+
+      await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        queuedDeps(),
+        onAck,
+      );
+
+      expect(postQueuedNoticeMock).not.toHaveBeenCalled();
+      expect(onAck).toHaveBeenCalledExactlyOnceWith(
+        t("changes.queue.queued_at", { position: 2, repo: "my-repo" }),
+      );
+    });
+
+    it("passes the requester to the pool acquire", async () => {
+      const deps = makeDeps();
+      const acquire = vi.spyOn(deps.pool, "acquire");
+
+      await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, deps);
+
+      expect(acquire.mock.calls[0][3]?.requesterId).toBe("U001");
+    });
+
+    it("returns a cancelled result when the queued acquire is cancelled by a user", async () => {
+      const client = createSlackClientMock();
+      const deps = makeDeps();
+      deps.pool = {
+        ...deps.pool,
+        acquire: async (_repo, _branch, _sessionId, options) => {
+          options?.onQueued?.(1);
+          throw new Cancelled("not needed", "U9");
+        },
+      };
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+        undefined,
+        { queueNotice: { client, channel: "C1" } },
+      );
+
+      assert.equal(result.success, false);
+      assert.equal(result.cancelled, true);
+      assert.deepEqual(result.cancelledBy, { userId: "U9", reason: "not needed" });
+      expect(settleCancelledQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith(
+        "session-123",
+        expect.objectContaining({ reason: "not needed", by: "U9" }),
+      );
+      assert.equal(mockExecuteChange.mock.calls.length, 0);
+      assert.ok(mockClearActiveChange.mock.calls.some((c) => c[0] === "session-123"));
+    });
+
+    it("returns the dropped result, cancels and clears the change when a restart drops the queued acquire", async () => {
+      const client = createSlackClientMock();
+      const deps = makeDeps();
+      const dropped = new Cancelled("dropped by restart");
+      deps.pool = {
+        ...deps.pool,
+        acquire: async (_repo, _branch, _sessionId, options) => {
+          options?.onQueued?.(1);
+          throw dropped;
+        },
+      };
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+        undefined,
+        { queueNotice: { client, channel: "C1" } },
+      );
+
+      expect(result).toEqual({ success: false, cancelled: true, error: t("queue.dropped") });
+      expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith("session-123", "cancelled");
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+      expect(settleCancelledQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith(
+        "session-123",
+        dropped,
+      );
+      expect(mockExecuteChange).not.toHaveBeenCalled();
+    });
+
+    it("settles the notice started and returns the workspace failure when a queued acquire fails", async () => {
+      const client = createSlackClientMock();
+      const deps = makeDeps();
+      deps.pool = {
+        ...deps.pool,
+        acquire: async (_repo, _branch, _sessionId, options) => {
+          options?.onQueued?.(1);
+          throw new Error("disk full");
+        },
+      };
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        deps,
+        undefined,
+        { queueNotice: { client, channel: "C1" } },
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: t("changes.create_workspace_failed", { error: "disk full" }),
+      });
+      expect(settleQueuedNoticeMock).toHaveBeenCalledExactlyOnceWith("session-123", "started");
+      expect(settleCancelledQueuedNoticeMock).not.toHaveBeenCalled();
+      expect(mockClearActiveChange).toHaveBeenCalledWith("session-123");
+    });
   });
 });
 

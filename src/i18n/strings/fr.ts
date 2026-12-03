@@ -692,6 +692,17 @@ export const fr: Partial<Record<StringKey, string>> = {
     ":hourglass_flowing_sand: En attente d'un worker sur `{repo}` — prochain dans la file.",
   "changes.queue.queued_at":
     ":hourglass_flowing_sand: En file (position {position}) pour un worker sur `{repo}`.",
+  "queue.waiting_worker":
+    ":hourglass_flowing_sand: En file à la position {position} pour un worker sur `{repo}`. Démarre dès qu'un worker se libère.",
+  "queue.waiting_tester":
+    ":hourglass_flowing_sand: En file à la position {position} pour le testeur. Démarre quand le test en cours sera terminé.",
+  "queue.cancel_button": "Annuler",
+  "queue.started": ":arrow_forward: Sorti de la file : il a démarré.",
+  "queue.cancelled_by": ":no_entry_sign: Retiré de la file par <@{user}>.",
+  "queue.cancelled": ":no_entry_sign: Retiré de la file.",
+  "queue.dropped": ":warning: Retiré de la file par un redémarrage. Redemandez-le pour le lancer.",
+  "queue.cancel_refused": "Seul le demandeur ou un admin peut annuler ceci.",
+  "queue.not_queued": "Cette demande n'est plus en file.",
   "changes.create_workspace_failed": "Échec de création du workspace : {error}",
   "changes.adopt.live_in_channel":
     ":no_entry: Ce changement est activement en cours dans <#{channel}>. Continuez-le depuis cette conversation, ou attendez la fin de l'exécution en cours.",
@@ -711,8 +722,6 @@ export const fr: Partial<Record<StringKey, string>> = {
     "La fonctionnalité de test n'est pas activée ou est mal configurée (voir `config.tester`).",
   "tester.sidecar_unreachable":
     ":warning: Le sidecar Playwright est injoignable à `{url}` — le test n'a pas démarré. Le conteneur `clack-playwright` est-il en marche ?",
-  "tester.busy":
-    ":hourglass_flowing_sand: Un test est déjà en cours. Réessayez quand il sera terminé.",
   "tester.gate_failed":
     "Le test s'est terminé sans livrer d'enregistrement ni de rapport d'état, et une tentative de reprise corrective n'a rien livré non plus. Consultez le journal d'exécution pour voir ce que le test faisait au moment de l'arrêt.",
   "tester.services_invalid":
@@ -740,6 +749,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "tester.baseline_command_invalid":
     ":test_tube: La commande `{command}` de la base de test de référence de `{repo}` a refusé son invocation (code 2). Vérifiez `baseline` dans `tester_services.json`.",
   "homeTab.workers.testing_count": "{count} en test",
+  "homeTab.workers.tester_queued": "{count} en attente — {details}",
+  "homeTab.workers.tester_queued_entry": "{repo} `{branch}` (n°{position})",
   "homeTab.workers.tester_slot": "emplacement {slot}",
   "homeTab.code_channels_header": "Canaux de code ouverts",
   "homeTab.code_channels_pr": "PR",

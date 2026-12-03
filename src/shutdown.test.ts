@@ -326,6 +326,49 @@ describe("drainAndExit", () => {
     expect(deps.exit).toHaveBeenCalledWith(0);
   });
 
+  it("drops queued requests once, before waiting on in-flight runs", async () => {
+    const { handle } = makeHandle();
+    let clock = 0;
+    const dropQueued = vi.fn<NonNullable<DrainDeps["dropQueued"]>>(async () => {});
+    const isBusy = vi.fn(() => true);
+    const deps = baseDeps({
+      graceMs: 250,
+      isBusy,
+      workerHandles: () => [handle],
+      dropQueued,
+      now: () => clock,
+      delay: async () => {
+        clock += 1000;
+      },
+    });
+
+    await drainAndExit(deps);
+
+    expect(dropQueued).toHaveBeenCalledTimes(1);
+    expect(dropQueued.mock.invocationCallOrder[0]).toBeLessThan(isBusy.mock.invocationCallOrder[0]);
+    expect(deps.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("drops queued requests on the idle fast path", async () => {
+    const dropQueued = vi.fn<NonNullable<DrainDeps["dropQueued"]>>(async () => {});
+    const deps = baseDeps({ isBusy: () => false, dropQueued });
+    await drainAndExit(deps);
+    expect(dropQueued).toHaveBeenCalledTimes(1);
+    expect(deps.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("still drains and exits when dropping queued requests rejects", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const dropQueued = vi.fn<NonNullable<DrainDeps["dropQueued"]>>(async () => {
+      throw new Error("queue broke");
+    });
+    const deps = baseDeps({ isBusy: () => false, dropQueued });
+    await drainAndExit(deps);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("queue broke"));
+    expect(deps.teardown).toHaveBeenCalledTimes(1);
+    expect(deps.exit).toHaveBeenCalledWith(0);
+  });
+
   it("exits immediately when idle with no tracked work", async () => {
     const delay = vi.fn(async () => {});
     const deps = baseDeps({ isBusy: () => false, trackedWork, delay });

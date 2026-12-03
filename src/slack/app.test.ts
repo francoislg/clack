@@ -78,6 +78,7 @@ const mockRegisterConnectionActionButtonHandlers = vi.fn(() => {});
 const mockRegisterSkillActionHandler = vi.fn(() => {});
 const mockRegisterUserSkillsHomeActions = vi.fn(() => {});
 const mockRegisterWorkersHomeActions = vi.fn(() => {});
+const mockRegisterQueueCancelAction = vi.fn(() => {});
 const mockRegisterChangeThreadActionHandlers = vi.fn(() => {});
 const mockRegisterDmActionHandlers = vi.fn(() => {});
 const mockRegisterMessageChangedHandler = vi.fn(() => {});
@@ -110,6 +111,7 @@ function makeDeps(): AppDeps {
     registerSkillActionHandler: mockRegisterSkillActionHandler,
     registerUserSkillsHomeActions: mockRegisterUserSkillsHomeActions,
     registerWorkersHomeActions: mockRegisterWorkersHomeActions,
+    registerQueueCancelAction: mockRegisterQueueCancelAction,
     registerChangeThreadActionHandlers: mockRegisterChangeThreadActionHandlers,
     registerDmActionHandlers: mockRegisterDmActionHandlers,
     registerMessageChangedHandler: mockRegisterMessageChangedHandler,
@@ -145,6 +147,7 @@ function resetAllMocks() {
   mockRegisterChangeThreadActionHandlers.mockClear();
   mockRegisterDmActionHandlers.mockClear();
   mockRegisterWorkersHomeActions.mockClear();
+  mockRegisterQueueCancelAction.mockClear();
   mockRegisterMessageChangedHandler.mockClear();
   mockRegisterAutoRespondHandler.mockClear();
   mockRegisterAgentSessionStoppedHandler.mockClear();
@@ -207,6 +210,7 @@ describe("createSlackApp", () => {
     assert.equal(mockRegisterChangeThreadActionHandlers.mock.calls.length, 1);
     assert.equal(mockRegisterDmActionHandlers.mock.calls.length, 1);
     assert.equal(mockRegisterWorkersHomeActions.mock.calls.length, 1);
+    assert.equal(mockRegisterQueueCancelAction.mock.calls.length, 1);
   });
 
   it("registers assistant handler when dmType is assistant", () => {

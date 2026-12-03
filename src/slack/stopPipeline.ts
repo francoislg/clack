@@ -55,13 +55,16 @@ export async function stopSessionWorker(
   deps: Pick<StopPipelineDeps, "getActiveChange" | "cancelQueuedSession"> = defaultStopPipelineDeps,
 ): Promise<"stopped" | "dequeued" | null> {
   const activeChange = deps.getActiveChange(sessionId);
-  if (!activeChange || TERMINAL_STATUSES.includes(activeChange.status)) return null;
+  if (!activeChange || TERMINAL_STATUSES.includes(activeChange.status)) {
+    // No live change: the session may still hold a queued entry (e.g. a tester run).
+    return deps.cancelQueuedSession(sessionId, reason, userId) ? "dequeued" : null;
+  }
   if (activeChange.handle && activeChange.handle.status === "running") {
     activeChange.cancelledBy ??= { userId, reason };
     await activeChange.handle.stop(reason);
     return "stopped";
   }
-  if (!deps.cancelQueuedSession(sessionId, reason)) return null;
+  if (!deps.cancelQueuedSession(sessionId, reason, userId)) return null;
   activeChange.cancelledBy ??= { userId, reason };
   return "dequeued";
 }

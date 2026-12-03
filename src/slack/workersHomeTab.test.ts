@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import type { ContainerBlock, KnownBlock } from "@slack/types";
 import type { ActiveWorker } from "../changes/activeState.js";
-import type { ActiveTesterRun } from "../tester/concurrency.js";
+import type {
+  ActiveTesterRun,
+  getQueuedTesterRuns as GetQueuedTesterRuns,
+} from "../tester/concurrency.js";
 import type {
   WorkerPoolRepoSnapshot,
   WorkerPoolSnapshot,
@@ -19,6 +22,7 @@ import {
 let getWorkerPoolSnapshot: Mock<() => WorkerPoolSnapshot>;
 let getActiveWorkers: Mock<() => ActiveWorker[]>;
 let getActiveTesterRuns: Mock<() => ActiveTesterRun[]>;
+let getQueuedTesterRuns: Mock<typeof GetQueuedTesterRuns>;
 let deps: WorkersSectionDeps;
 
 beforeEach(() => {
@@ -26,7 +30,8 @@ beforeEach(() => {
   getWorkerPoolSnapshot = vi.fn<() => WorkerPoolSnapshot>(() => ({ reusable: false, byRepo: [] }));
   getActiveWorkers = vi.fn<() => ActiveWorker[]>(() => []);
   getActiveTesterRuns = vi.fn<() => ActiveTesterRun[]>(() => []);
-  deps = { getWorkerPoolSnapshot, getActiveWorkers, getActiveTesterRuns };
+  getQueuedTesterRuns = vi.fn<typeof GetQueuedTesterRuns>(() => []);
+  deps = { getWorkerPoolSnapshot, getActiveWorkers, getActiveTesterRuns, getQueuedTesterRuns };
 });
 
 afterEach(() => {
@@ -106,6 +111,12 @@ function childText(block: ContainerBlock["child_blocks"][number]): string {
 
 function sectionTexts(blocks: KnownBlock[]): string[] {
   return blocks.flatMap((b) => (b.type === "section" && b.text ? [b.text.text] : []));
+}
+
+function contextTexts(blocks: KnownBlock[]): string[] {
+  return blocks.flatMap((b) =>
+    b.type === "context" ? b.elements.flatMap((e) => (e.type === "mrkdwn" ? [e.text] : [])) : [],
+  );
 }
 
 describe("buildWorkersSection (disposable mode)", () => {
@@ -191,9 +202,54 @@ describe("buildWorkersSection (reusable mode)", () => {
     expect(rendered).toContain("slot 2");
   });
 
-  it("shows no testing line when no tester run is active", () => {
+  it("shows active and queued tester runs on one line", () => {
     reusable();
-    expect(JSON.stringify(buildWorkersSection(deps))).not.toContain("testing");
+    getActiveTesterRuns.mockReturnValue([
+      {
+        sessionId: "s1",
+        repo: "my-repo",
+        branch: "feature/login",
+        slot: 1,
+        exclusiveRepo: false,
+        startedAt: new Date(),
+      },
+    ]);
+    getQueuedTesterRuns.mockReturnValue([
+      {
+        sessionId: "s2",
+        repo: "my-repo",
+        branch: "feature/a",
+        position: 1,
+        enqueuedAt: new Date(),
+      },
+      { sessionId: "s3", repo: "other", branch: "feature/b", position: 2, enqueuedAt: new Date() },
+    ]);
+    const lines = contextTexts(buildWorkersSection(deps)).filter((text) => text.startsWith("🎬"));
+    expect(lines).toEqual([
+      "🎬 1 testing — my-repo `feature/login` · slot 1; 2 waiting — my-repo `feature/a` (#1), other `feature/b` (#2)",
+    ]);
+  });
+
+  it("shows the queued part alone when no tester run is active", () => {
+    reusable();
+    getQueuedTesterRuns.mockReturnValue([
+      {
+        sessionId: "s2",
+        repo: "my-repo",
+        branch: "feature/a",
+        position: 1,
+        enqueuedAt: new Date(),
+      },
+    ]);
+    const lines = contextTexts(buildWorkersSection(deps)).filter((text) => text.startsWith("🎬"));
+    expect(lines).toEqual(["🎬 1 waiting — my-repo `feature/a` (#1)"]);
+  });
+
+  it("shows no tester line when no tester run is active or queued", () => {
+    reusable();
+    const rendered = JSON.stringify(buildWorkersSection(deps));
+    expect(rendered).not.toContain("testing");
+    expect(rendered).not.toContain("🎬");
   });
 
   it("renders one container per repo with titles and children", () => {

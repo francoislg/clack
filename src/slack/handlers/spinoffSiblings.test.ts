@@ -176,7 +176,10 @@ describe("provisionSpinoffSiblings", () => {
     expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
     const call = startChangeWorkflow.mock.calls[0]!;
     expect(call[1].applySpinoffPatch).toBe("/data/spinoff-patches/p.0.patch");
-    expect(call[6]?.bypassUserCap).toBe(true);
+    expect(call[6]).toEqual({
+      bypassUserCap: true,
+      queueNotice: { client, channel: "C100", threadTs: "9999.0001" },
+    });
   });
 
   it("provisions multiple siblings sequentially", async () => {

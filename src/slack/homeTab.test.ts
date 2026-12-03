@@ -138,6 +138,7 @@ function makeDeps(): HomeTabDeps {
     humanReadableSchedule: mockHumanReadableSchedule,
     getWorkerPoolSnapshot: () => ({ reusable: false, byRepo: [] }),
     getActiveTesterRuns: () => [],
+    getQueuedTesterRuns: () => [],
     getUsageLimits: mockGetUsageLimits,
     getInvestigationsChannel: () => null,
     listOpenInvestigations: () => [],

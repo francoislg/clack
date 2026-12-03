@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from "vitest";
+import { describe, it, beforeEach, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import { createCancelWorkerRunTool, type CancelWorkerRunDeps } from "./cancelWorkerRun.js";
 import type { QueryToolContext } from "../types.js";
@@ -32,6 +32,7 @@ function makeDeps(overrides?: Partial<CancelWorkerRunDeps>): CancelWorkerRunDeps
     getActiveChangeForUser: vi.fn(() => undefined),
     canEditConfig: (role) => role === "admin" || role === "owner",
     cancelQueuedSession: () => false,
+    findQueuedSessionForRequester: vi.fn(() => null),
     ...overrides,
   };
 }
@@ -131,7 +132,7 @@ describe("createCancelWorkerRunTool", () => {
   });
 
   it("cancels a queued session when there's no live handle (reusable mode)", async () => {
-    const cancelCalls: Array<{ sessionId: string; reason?: string }> = [];
+    const cancelQueuedSession = vi.fn<CancelWorkerRunDeps["cancelQueuedSession"]>(() => true);
     deps = makeDeps({
       getActiveChangeForUser: vi.fn(() => ({
         sessionId: "sess-queued",
@@ -142,10 +143,7 @@ describe("createCancelWorkerRunTool", () => {
           handle: undefined,
         }),
       })),
-      cancelQueuedSession: (sessionId, reason) => {
-        cancelCalls.push({ sessionId, reason });
-        return true; // queued entry found and cancelled
-      },
+      cancelQueuedSession,
     });
 
     const tool = createCancelWorkerRunTool(makeContext(), deps);
@@ -160,7 +158,59 @@ describe("createCancelWorkerRunTool", () => {
     assert.equal(parsed.queuedAtCancel, true);
     assert.equal(parsed.sessionId, "sess-queued");
     assert.match(parsed.message, /Queued request cancelled/);
-    assert.deepEqual(cancelCalls, [{ sessionId: "sess-queued", reason: "user changed mind" }]);
+    expect(cancelQueuedSession).toHaveBeenCalledWith(
+      "sess-queued",
+      "user changed mind",
+      "U_CALLER",
+    );
+  });
+
+  it("cancels the requester's queued session when no active change exists", async () => {
+    const findQueuedSessionForRequester = vi.fn<
+      CancelWorkerRunDeps["findQueuedSessionForRequester"]
+    >(() => "sess-tester");
+    const cancelQueuedSession = vi.fn<CancelWorkerRunDeps["cancelQueuedSession"]>(() => true);
+    deps = makeDeps({ findQueuedSessionForRequester, cancelQueuedSession });
+
+    const tool = createCancelWorkerRunTool(makeContext(), deps);
+    const result = await tool.handler({ target_user_id: undefined, reason: "not needed" }, {});
+    const parsed = parseToolResult(result);
+
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.cancelled, true);
+    assert.equal(parsed.queuedAtCancel, true);
+    assert.equal(parsed.sessionId, "sess-tester");
+    expect(findQueuedSessionForRequester).toHaveBeenCalledWith("U_CALLER");
+    expect(cancelQueuedSession).toHaveBeenCalledWith("sess-tester", "not needed", "U_CALLER");
+  });
+
+  it("returns the no-run error when no active change and no queued session exist", async () => {
+    const cancelQueuedSession = vi.fn<CancelWorkerRunDeps["cancelQueuedSession"]>(() => true);
+    deps = makeDeps({ cancelQueuedSession });
+
+    const tool = createCancelWorkerRunTool(makeContext(), deps);
+    const result = await tool.handler({ target_user_id: undefined, reason: undefined }, {});
+    const parsed = parseToolResult(result);
+
+    assert.ok(parsed.error.includes("No active worker run found"));
+    assert.equal(result.isError, true);
+    expect(cancelQueuedSession).not.toHaveBeenCalled();
+  });
+
+  it("returns the no-run error when the requester's queued session can no longer be cancelled", async () => {
+    const findQueuedSessionForRequester = vi.fn<
+      CancelWorkerRunDeps["findQueuedSessionForRequester"]
+    >(() => "sess-gone");
+    const cancelQueuedSession = vi.fn<CancelWorkerRunDeps["cancelQueuedSession"]>(() => false);
+    deps = makeDeps({ findQueuedSessionForRequester, cancelQueuedSession });
+
+    const tool = createCancelWorkerRunTool(makeContext(), deps);
+    const result = await tool.handler({ target_user_id: undefined, reason: undefined }, {});
+    const parsed = parseToolResult(result);
+
+    assert.equal(result.isError, true);
+    assert.ok(parsed.error.includes("No active worker run found"));
+    expect(cancelQueuedSession).toHaveBeenCalledWith("sess-gone", undefined, "U_CALLER");
   });
 
   it("falls through to stale-session error when neither handle nor queue entry exists", async () => {

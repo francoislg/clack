@@ -204,12 +204,30 @@ A tester run SHALL post progress to the originating thread via `report_status` (
 
 ### Requirement: Tester concurrency is capped
 
-Tester runs SHALL be capped at a configurable concurrency, `tester.maxConcurrent` (default 1), because each run adds a browser plus the application dev server on top of the worker and Claude. Each accepted run SHALL hold the lowest free slot number in `1..maxConcurrent` until it ends; a request while every slot is held SHALL be rejected with the tester-busy message, and running tests SHALL be unaffected.
+Tester runs SHALL be capped at `tester.maxConcurrent` (default 1). Each run SHALL hold the lowest free slot in `1..maxConcurrent` until it ends. A repository with run services SHALL have at most one active run. A run that cannot start, because no slot is free or its repository's single run is active, SHALL wait in a FIFO tester queue with no depth limit, holding no worker, service or browser, and SHALL start when it can.
 
 #### Scenario: Concurrent test requests exceed the cap
 
 - **WHEN** a tester run is requested while `maxConcurrent` runs are active
-- **THEN** the request is rejected with the tester-busy message before any service or workspace is touched, and running tests are unaffected
+- **THEN** the request joins the tester queue, its requester is told it is queued with its position, no service or workspace is touched, and running tests are unaffected
+
+#### Scenario: Queued run starts when a slot frees
+
+- **GIVEN** a tester run is queued
+- **WHEN** an active tester run ends, whatever its outcome
+- **THEN** the first queued run that can use the freed slot takes it and starts, and only then takes or borrows its worker
+
+#### Scenario: Exclusive repository does not block other repositories
+
+- **GIVEN** a repository with run services has an active tester run, the head of the queue is another run for that repository, and a later queued run targets a different repository
+- **WHEN** a slot frees
+- **THEN** the run for the different repository starts, and the head of the queue keeps its place until its repository's run ends
+
+#### Scenario: Backstop starts a missed hand-off
+
+- **GIVEN** a tester run is queued and a slot it can use is free
+- **WHEN** the change-monitor tick runs
+- **THEN** the queued run takes the slot and starts
 
 #### Scenario: Slot numbers are reused
 
@@ -219,7 +237,7 @@ Tester runs SHALL be capped at a configurable concurrency, `tester.maxConcurrent
 #### Scenario: Slot released on every exit path
 
 - **WHEN** a tester run completes, fails, times out, or is cancelled
-- **THEN** its slot is free for the next run
+- **THEN** its slot is free for the next run, and the tester queue is drained
 
 ### Requirement: Tester prompt forbids ending the turn to wait
 
