@@ -556,14 +556,22 @@ gce_ssh --command="
     # Reclaim any file not owned by the container user — a manual sudo
     # edit on the VM leaves root-owned files the app then EACCESes on.
     # repositories/ and worktrees/ are skipped: they're huge trees and only
-    # ever written by the app itself. Listed with sudo: the data dir is closed to
-    # the SSH user.
+    # ever written by the app itself. tester/recordings/ is skipped too: the
+    # Playwright sidecar owns it and writes into its subfolders (screenshots/), so
+    # handing it to the container user would lock the sidecar out (EACCES).
+    # Listed with sudo: the data dir is closed to the SSH user.
     # The running app creates and removes transient files (locks) under data/, so a
     # first pass can fail on a file that vanished mid-walk; a second failure is real.
     reclaim_data() {
         sudo find '$REMOTE_DATA_DIR' -mindepth 1 -maxdepth 1 \
-            ! -name repositories ! -name worktrees \
+            ! -name repositories ! -name worktrees ! -name tester \
             -exec chown -R $CONTAINER_UID_GID {} +
+        if sudo test -d '$REMOTE_DATA_DIR/tester'; then
+            sudo chown $CONTAINER_UID_GID '$REMOTE_DATA_DIR/tester'
+            sudo find '$REMOTE_DATA_DIR/tester' -mindepth 1 -maxdepth 1 \
+                ! -name recordings \
+                -exec chown -R $CONTAINER_UID_GID {} +
+        fi
     }
     reclaim_data 2>/dev/null || reclaim_data
 
