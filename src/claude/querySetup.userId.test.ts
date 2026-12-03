@@ -319,6 +319,38 @@ describe("buildQuerySetup channel reply", () => {
   });
 });
 
+describe("buildQuerySetup model", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(resolveTurnConnections).mockReset().mockResolvedValue(DM_ACCESS);
+    stubBuildQueryContext();
+  });
+
+  it("uses options.model when the run carries one", async () => {
+    const setup = await buildQuerySetup(
+      makeSession(),
+      { model: "claude-haiku-4-5" },
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    assert.equal(setup.model, "claude-haiku-4-5");
+  });
+
+  it("falls back to claudeCode.model when the run carries none", async () => {
+    const setup = await buildQuerySetup(
+      makeSession(),
+      {},
+      () => false,
+      () => [],
+      () => {},
+    );
+
+    assert.equal(setup.model, "claude-3-5-sonnet-20241022");
+  });
+});
+
 describe("buildQuerySetup pre-attached topics", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -10,7 +10,10 @@ export interface IdlerWindow {
   /** Exclusive end hour [1..24]. */
   end: number;
   tz: string;
-  /** Days [0..6] (0 = Sunday) the schedule runs. It is idle on all other days. */
+  /**
+   * Days [0..6] (0 = Sunday) the window opens on; an overnight window's hours after midnight run on
+   * the next day. It is idle on all other days.
+   */
   days: number[];
 }
 
@@ -76,4 +79,15 @@ export interface IdlerConfig {
   /** Days a unit may sit in each stage without progress before it expires (closed automatically). */
   ttlDays: TtlDays;
   sources: IdlerSources;
+  /** Claude model per fire type; an absent one runs on `claudeCode.model`. */
+  models?: IdlerModels;
+}
+
+/** Claude model ids per idler fire type. */
+export interface IdlerModels {
+  lightSync?: string;
+  deepSync?: string;
+  discovery?: string;
+  work?: string;
+  summary?: string;
 }

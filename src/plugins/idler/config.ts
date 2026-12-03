@@ -82,6 +82,15 @@ const baseConfigSchema = z.object({
     codeChannels: true,
     scanMemory: true,
   }),
+  models: z
+    .object({
+      lightSync: z.string().min(1).optional(),
+      deepSync: z.string().min(1).optional(),
+      discovery: z.string().min(1).optional(),
+      work: z.string().min(1).optional(),
+      summary: z.string().min(1).optional(),
+    })
+    .optional(),
 });
 
 /**

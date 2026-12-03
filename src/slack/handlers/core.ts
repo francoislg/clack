@@ -359,6 +359,8 @@ export interface ProcessMessageParams {
    * the contract. Only meaningful for `triggerType: "scheduled"`.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id overriding `claudeCode.model`, from the originating cron job. */
+  model?: string;
   /**
    * When true, suppress ALL Slack output for this run — the primary `submit_response` delivery,
    * the worker `report_status` posts, and change-lifecycle status posts. Change auto-execution
@@ -465,6 +467,8 @@ interface ProcessingContext {
   readonly skipConditions?: string;
   /** Declarative submit_response mode override from the originating cron job. */
   readonly submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id override from the originating cron job. */
+  readonly model?: string;
   /** When true, suppress all Slack output for this run. See `ProcessMessageParams.silent`. */
   readonly silent?: boolean;
   /** Effective "now" for time-sensitive tools (replay support). Threaded into Claude options. */
@@ -1037,6 +1041,7 @@ async function runTurn(
       requiredTools: params.requiredTools,
       skipConditions: params.skipConditions,
       submitResponseMode: params.submitResponseMode,
+      model: params.model,
       silent: params.silent,
       asOf: params.asOf,
       files: params.files,
@@ -1169,6 +1174,7 @@ async function runTurn(
         ...(requester && { requester }),
         skipConditions: ctx.skipConditions,
         submitResponseMode: ctx.submitResponseMode,
+        model: ctx.model,
         ...(ctx.channelReply && { channelReply: ctx.channelReply }),
         asOf: ctx.asOf,
         pluginManagedJob: ctx.pluginManagedJob,

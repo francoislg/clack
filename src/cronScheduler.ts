@@ -527,6 +527,7 @@ export async function executeDynamicJob(
     requiredTools: job.requiredTools,
     skipConditions: job.skipConditions,
     submitResponseMode: job.submitResponseMode,
+    model: job.model,
     silent: job.silent,
     jobId: job.id,
     pluginManagedJob: job.pluginManaged === true,

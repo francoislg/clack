@@ -5,7 +5,7 @@ import {
   buildDiscoverySyncCron,
   buildLightSyncCron,
   buildSummaryCron,
-  buildWindowCron,
+  buildWindowCrons,
   complementHours,
   compressToCronField,
   discoveryHour,
@@ -79,18 +79,29 @@ describe("compressToCronField", () => {
   });
 });
 
-describe("buildWindowCron", () => {
-  it("fires inside an overnight work window, every 15 min, on work days only", () => {
-    assert.equal(buildWindowCron(overnight, "*/15"), "*/15 0-8,18-23 * * 1,2,3,4,5");
+describe("buildWindowCrons", () => {
+  it("runs an overnight window's after-midnight hours on the day after each opening day", () => {
+    assert.deepEqual(buildWindowCrons(overnight, "*/15"), [
+      "*/15 18-23 * * 1,2,3,4,5",
+      "*/15 0-8 * * 2,3,4,5,6",
+    ]);
   });
 
-  it("expresses a single interior hour like 7–8 PM", () => {
-    assert.equal(buildWindowCron(evening, "*/15"), "*/15 19 * * 1,2,3,4,5");
+  it("wraps Saturday's after-midnight hours to Sunday", () => {
+    assert.deepEqual(buildWindowCrons({ ...overnight, days: [5, 6] }, "*/15"), [
+      "*/15 18-23 * * 5,6",
+      "*/15 0-8 * * 0,6",
+    ]);
   });
 
-  it("never schedules on days outside the window (weekends stay idle)", () => {
-    const dayField = buildWindowCron(evening, "*/15").split(" ").slice(4).join(" ");
-    assert.equal(dayField, "1,2,3,4,5");
+  it("emits one cron for an overnight window that opens at midnight", () => {
+    assert.deepEqual(buildWindowCrons({ ...overnight, start: 0, end: 6 }, "*/15"), [
+      "*/15 0-5 * * 1,2,3,4,5",
+    ]);
+  });
+
+  it("expresses a single interior hour like 7–8 PM on the opening days only", () => {
+    assert.deepEqual(buildWindowCrons(evening, "*/15"), ["*/15 19 * * 1,2,3,4,5"]);
   });
 });
 

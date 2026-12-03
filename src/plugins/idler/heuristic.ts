@@ -51,11 +51,24 @@ export function thinHours(hours: number[], step: number, anchorHour: number): nu
 }
 
 /**
- * Cron firing at `minuteField` during the hours INSIDE the window, on its days. Used for the work
- * window (fire every 15 min while working).
+ * Crons firing at `minuteField` during the hours INSIDE the window. `days` are the days the window
+ * opens on, so an overnight window's hours after midnight belong to the next calendar day: Friday
+ * 18→6 runs Friday 18–23 and Saturday 0–5. The first cron covers the opening day's hours; an
+ * overnight window adds a second cron for the after-midnight hours, on each opening day + 1.
  */
-export function buildWindowCron(w: IdlerWindow, minuteField: string): string {
-  return `${minuteField} ${compressToCronField(windowHours(w))} * * ${w.days.join(",")}`;
+export function buildWindowCrons(w: IdlerWindow, minuteField: string): string[] {
+  if (w.start < w.end) {
+    return [`${minuteField} ${compressToCronField(windowHours(w))} * * ${w.days.join(",")}`];
+  }
+  const hours = windowHours(w);
+  const evening = hours.filter((h) => h >= w.start);
+  const morning = hours.filter((h) => h < w.start);
+  const nextDays = [...new Set(w.days.map((d) => (d + 1) % 7))].sort((a, b) => a - b);
+  const crons = [`${minuteField} ${compressToCronField(evening)} * * ${w.days.join(",")}`];
+  if (morning.length > 0) {
+    crons.push(`${minuteField} ${compressToCronField(morning)} * * ${nextDays.join(",")}`);
+  }
+  return crons;
 }
 
 /**

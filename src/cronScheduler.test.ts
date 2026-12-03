@@ -505,6 +505,16 @@ describe("cronScheduler", () => {
       assert.equal(deps.processMessage.mock.calls[0][0].triggerType, "scheduled");
     });
 
+    it("passes job.model to processMessage", async () => {
+      const { deps } = makeDeps({ skipped: false });
+      const client = fakeClient();
+
+      await executeJob(baseJob({ model: "claude-haiku-4-5" }), client, deps);
+
+      assert.equal(deps.processMessage.mock.calls.length, 1);
+      assert.equal(deps.processMessage.mock.calls[0][0].model, "claude-haiku-4-5");
+    });
+
     it("forwards job.attachedTopics to processMessage as preAttachedTopics", async () => {
       const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();

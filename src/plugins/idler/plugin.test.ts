@@ -98,7 +98,7 @@ describe("idler plugin reconcile", () => {
     registerChangeOutcomeListener = vi.fn();
   });
 
-  it("registers the work-fire gate and the change-outcome listener once at init", async () => {
+  it("registers the fire gates and the change-outcome listener once at init", async () => {
     const store = makeFakeStore();
     const { sdk } = buildSdk(store);
     await saveConfig(
@@ -107,8 +107,10 @@ describe("idler plugin reconcile", () => {
     );
     await idlerPlugin(sdk);
 
-    expect(registerCronFireGate).toHaveBeenCalledTimes(1);
+    expect(registerCronFireGate).toHaveBeenCalledTimes(3);
     expect(registerCronFireGate).toHaveBeenCalledWith("idler", "work", expect.any(Function));
+    expect(registerCronFireGate).toHaveBeenCalledWith("idler", "work-late", expect.any(Function));
+    expect(registerCronFireGate).toHaveBeenCalledWith("idler", "sync-light", expect.any(Function));
     expect(registerChangeOutcomeListener).toHaveBeenCalledTimes(1);
     expect(registerChangeOutcomeListener).toHaveBeenCalledWith("idler", expect.any(Function));
   });
@@ -189,7 +191,7 @@ describe("idler plugin reconcile", () => {
     );
   });
 
-  it("reconciles five specs: deep sync (anchor, maintenance), discovery sync, light sync, work, summary", async () => {
+  it("reconciles six specs: deep sync (anchor, maintenance), discovery sync, light sync, work, late work, summary", async () => {
     const store = makeFakeStore();
     const { sdk } = buildSdk(store);
     await saveConfig(
@@ -241,7 +243,18 @@ describe("idler plugin reconcile", () => {
 
     const work = byKey(store, "work");
     assert.ok(work, "work spec present");
+    assert.equal(work.cronExpression, "*/30 18-23 * * 1,2,3,4,5");
     assert.deepEqual(work.attachedTopics, ["idler:ledger"]);
+    const workLate = byKey(store, "work-late");
+    assert.ok(workLate, "the overnight window's after-midnight hours get their own spec");
+    assert.equal(workLate.cronExpression, "*/30 0-8 * * 2,3,4,5,6");
+    assert.deepEqual(
+      { ...workLate, specKey: "work", cronExpression: "" },
+      {
+        ...work,
+        cronExpression: "",
+      },
+    );
     assert.deepEqual(byKey(store, "summary")?.attachedTopics, [
       "response-rendering",
       "idler:ledger",
@@ -253,7 +266,7 @@ describe("idler plugin reconcile", () => {
       assert.equal(byKey(store, key)?.role, undefined, `${key} spec leaves role unset`);
     }
     assert.ok(byKey(store, "summary"), "summary spec present");
-    assert.equal(store.createCalls.length, 5);
+    assert.equal(store.createCalls.length, 6);
   });
 
   it("registers the ledger cron group, the management group and the behavior plugin instruction", async () => {
@@ -319,7 +332,7 @@ describe("idler plugin reconcile", () => {
 
     expect(reconcileSpy).toHaveBeenCalledTimes(1);
     const specs = reconcileSpy.mock.calls[0][1];
-    assert.equal(specs.length, 5);
+    assert.equal(specs.length, 6);
     for (const spec of specs) {
       assert.equal(spec.toolGroups?.length, 1, `${spec.specKey} names one tool group`);
       assert.equal(spec.toolGroups[0].fullName, "idler:ledger");
@@ -369,7 +382,7 @@ describe("idler plugin reconcile", () => {
       undefined,
       "no discovery for a single-hour window",
     );
-    assert.equal(store.createCalls.length, 3);
+    assert.equal(store.createCalls.length, 4);
   });
 
   it("all sync specs inherit the explicit sync window's timezone", async () => {

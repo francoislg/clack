@@ -10,6 +10,7 @@ import {
 } from "../activity.js";
 import { recordProductive } from "../breaker.js";
 import { idlerSlotSchema } from "../slice.js";
+import { canonicalUnitId } from "../unitId.js";
 import { countOpenByStage, loadLedger } from "../ledger.js";
 
 const ACTIVITY_KINDS = [
@@ -45,9 +46,11 @@ export function createRecordActivityTool(sdk: ClackSdk) {
       // Real progress on an open unit restarts its expiry clock; parking and failures do not.
       if (args.unitKey && args.kind !== "parked" && args.kind !== "failure") {
         const slot = sdk.memory.data(idlerSlotSchema);
-        const existing = await slot.get(args.unitKey);
+        const canonical = canonicalUnitId(args.unitKey);
+        const key = (await slot.get(canonical)) ? canonical : args.unitKey;
+        const existing = await slot.get(key);
         if (existing?.open) {
-          await slot.merge(args.unitKey, { progressAt: entry.at }, { touch: false });
+          await slot.merge(key, { progressAt: entry.at }, { touch: false });
         }
       }
       // Any productive activity except parking resets the empty-fire counter. Parking records

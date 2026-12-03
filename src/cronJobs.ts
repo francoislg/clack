@@ -133,6 +133,8 @@ export interface CronJob {
    * capability for the full resolution table.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id for this job's fires. Unset uses `claudeCode.model`. */
+  model?: string;
   /**
    * When true, the fire suppresses ALL Slack output — the primary `submit_response` delivery, the
    * worker `report_status` posts, and change-lifecycle status posts. The job still runs against
@@ -321,6 +323,7 @@ const cronJobObjectZod = z.object({
     .enum(["always", "optional", "optional-post-to", "skipped"])
     .optional()
     .catch(undefined),
+  model: z.string().min(1).optional().catch(undefined),
   silent: z.boolean().optional().catch(undefined),
   skipDates: z.array(skipDateZod).optional(),
   pluginManaged: z.boolean().optional(),
@@ -555,6 +558,8 @@ export interface CreateCronJobParams {
   plugin?: string;
   skipConditions?: string;
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id for this job's fires. See `CronJob.model`. */
+  model?: string;
   /** When true, the fire suppresses all Slack output. See `CronJob.silent`. */
   silent?: boolean;
   skipDates?: SkipDate[];
@@ -631,6 +636,7 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
     ...(params.plugin ? { plugin: params.plugin } : {}),
     ...(params.skipConditions ? { skipConditions: params.skipConditions } : {}),
     ...(params.submitResponseMode ? { submitResponseMode: params.submitResponseMode } : {}),
+    ...(params.model ? { model: params.model } : {}),
     ...(params.silent ? { silent: true } : {}),
     ...(params.skipDates && params.skipDates.length > 0 ? { skipDates: params.skipDates } : {}),
     ...(params.pluginManaged ? { pluginManaged: true } : {}),
@@ -701,6 +707,8 @@ export interface UpdateCronJobParams {
    * to clear; leaving undefined keeps the existing value.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped" | null;
+  /** Pass a model id to set; `null` to clear; undefined leaves the field unchanged. */
+  model?: string | null;
   /** Pass a boolean to set; `null` to clear; undefined leaves the field unchanged. */
   silent?: boolean | null;
   /** Pass an empty array to clear; undefined leaves the field unchanged. */
@@ -764,6 +772,9 @@ export async function updateJob(
   if (params.submitResponseMode !== undefined) {
     job.submitResponseMode =
       params.submitResponseMode === null ? undefined : params.submitResponseMode;
+  }
+  if (params.model !== undefined) {
+    job.model = params.model === null ? undefined : params.model;
   }
   if (params.silent !== undefined) {
     job.silent = params.silent ? true : undefined;

@@ -38,6 +38,20 @@ export const idlerSlotSchema = z.object({
   origin: z.enum(UNIT_ORIGINS).optional().catch(undefined),
   /** Why the unit was closed by expiry. */
   closedReason: z.string().optional().catch(undefined),
+  /** Clack repository name of a pull-request unit, so code can read the PR. */
+  repo: z.string().optional().catch(undefined),
+  /** The pull request as it was when a work fire last picked this unit. */
+  lookedAt: z
+    .object({
+      at: z.string(),
+      headSha: z.string(),
+      updatedAt: z.string(),
+      checks: z.string(),
+    })
+    .optional()
+    .catch(undefined),
+  /** Parked by code (nothing changed on its PR), so code revives it when the PR changes. */
+  autoParked: z.boolean().optional().catch(undefined),
 });
 
 export type IdlerSlot = z.infer<typeof idlerSlotSchema>;

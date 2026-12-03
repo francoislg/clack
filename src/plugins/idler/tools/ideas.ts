@@ -15,6 +15,7 @@ import {
 } from "../activity.js";
 import { DAY_MS, findExpired, stageFor, stageOf } from "../lifecycle.js";
 import { isWorkable, loadLedger } from "../ledger.js";
+import { canonicalUnitId, legacyUnitIds } from "../unitId.js";
 
 const referenceArg = z.object({
   kind: z.string().describe("Surface kind, e.g. 'github-pr', 'asana', 'sentry-issue', 'slack'"),
@@ -128,12 +129,34 @@ export function createListTopIdeasTool(sdk: ClackSdk) {
   );
 }
 
+/** Units stored under a non-canonical id of `rawId`, which `upsert_idea` folds into its canonical one. */
+async function loadLegacyUnits(sdk: ClackSdk, rawId: string) {
+  const units = await Promise.all(
+    legacyUnitIds(rawId).map(async (id) => ({
+      id,
+      entry: await sdk.memory.get(id),
+      slot: await sdk.memory.data(idlerSlotSchema).get(id),
+    })),
+  );
+  const found = units.filter((u) => u.entry || u.slot);
+  return {
+    open: found.filter((u) => u.slot?.open),
+    /** The open legacy unit, else any legacy unit with work-state. */
+    slot: (found.find((u) => u.slot?.open) ?? found.find((u) => u.slot))?.slot ?? null,
+    entry: found.find((u) => u.entry)?.entry ?? null,
+  };
+}
+
 export function createUpsertIdeaTool(sdk: ClackSdk) {
   return tool(
     "upsert_idea",
     "Create or update an idler work unit, keyed by its stable source-entity `id` (e.g. 'sentry:1234', 'asana:567'). Writes durable knowledge (`what`/`why`/`references`/`staleAfter`) to core memory and the idler work-state (priority from `kind`/`freshInput`/`blocked`, `open`, `whereWeAre`, cursors) to its namespace. Set `open:false` to close (done/merged); `open:true` re-opens. The unit's stage is derived from `kind`/`blocked`: blocked → human; triage or none → candidate; otherwise idler. Rewriting a unit without a stage change or `freshInput` does not restart its expiry clock.",
     {
-      id: z.string().describe("Stable source-entity id — the dedup identity"),
+      id: z
+        .string()
+        .describe(
+          "Stable source-entity id — the dedup identity. A pull request is always `pr:<number>`; any other spelling is stored under that id.",
+        ),
       what: z.string().optional().describe("One-line statement of the work"),
       why: z.string().optional().describe("Why this matters / why it is tracked"),
       nextSteps: z.string().optional().describe("Free-text next action"),
@@ -169,6 +192,12 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         .boolean()
         .optional()
         .describe("Waiting on a human with no new activity — sinks priority"),
+      repo: z
+        .string()
+        .optional()
+        .describe(
+          "Allowlisted repository a `pr:<number>` unit's pull request belongs to; lets the work gate skip it while its PR is unchanged",
+        ),
       references: z
         .array(referenceArg)
         .optional()
@@ -194,6 +223,12 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         if (!entry) {
           return errorResult(`No memory entry with id "${args.id}" to ignore`);
         }
+        const unit = await slot.get(args.id);
+        if (unit?.open && unit.kind) {
+          return errorResult(
+            `"${args.id}" is an open work unit, not a stray memory entry; close it with open:false instead`,
+          );
+        }
         await slot.merge(
           args.id,
           { ignoredAt: entry.updatedAt, open: false, priority: 0 },
@@ -206,16 +241,21 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         return errorResult("kind is required unless `ignore` is set");
       }
 
-      const prior = await sdk.memory.get(args.id);
-      const existing = await slot.get(args.id);
+      const id = canonicalUnitId(args.id);
+      const legacy = await loadLegacyUnits(sdk, args.id);
+      const prior = await sdk.memory.get(id);
+      const current = await slot.get(id);
+      const existing = current ?? legacy.slot;
+      // A new canonical entry inherits the legacy entry's durable knowledge the call leaves out.
+      const inherited = prior ? undefined : legacy.entry;
 
       await sdk.memory.remember({
-        id: args.id,
-        what: args.what,
-        why: args.why,
-        nextSteps: args.nextSteps,
+        id,
+        what: args.what ?? inherited?.what,
+        why: args.why ?? inherited?.why,
+        nextSteps: args.nextSteps ?? inherited?.nextSteps,
         staleAfter: args.staleAfter,
-        references: args.references,
+        references: args.references ?? inherited?.references,
       });
 
       const wasIgnored = existing?.ignoredAt != null;
@@ -232,7 +272,7 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         !existing || stage !== previousStage || args.freshInput === true || reopening
           ? nowIso
           : (existing.progressAt ?? prior?.updatedAt ?? nowIso);
-      const origin = !existing ? (prior ? "adopted" : "idler") : existing.origin;
+      const origin = current ? current.origin : prior ? "adopted" : (existing?.origin ?? "idler");
       const next: IdlerSlot = {
         priority,
         open,
@@ -247,13 +287,18 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
         progressAt,
         origin,
         closedReason: open ? undefined : existing?.closedReason,
+        repo: args.repo ?? existing?.repo,
+        autoParked: undefined,
       };
-      await slot.merge(args.id, next);
+      await slot.merge(id, next);
+      for (const unit of legacy.open) {
+        await slot.merge(unit.id, { open: false, closedReason: `merged into ${id}` });
+      }
       if (existing?.open === true && !next.open) {
         await appendActivity(sdk, {
           at: nowIso,
           kind: "closed",
-          unitKey: args.id,
+          unitKey: id,
           detail: args.what ?? prior?.what ?? args.id,
         });
       }
@@ -262,7 +307,7 @@ export function createUpsertIdeaTool(sdk: ClackSdk) {
       if ((!existing && next.open) || args.freshInput === true) {
         await recordLift(sdk);
       }
-      return textResult({ ok: true, id: args.id, priority, stage });
+      return textResult({ ok: true, id, priority, stage });
     },
   );
 }

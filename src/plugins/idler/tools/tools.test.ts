@@ -237,6 +237,7 @@ function ideaArgs(o: Partial<UpsertArgs> & { id: string; kind: UpsertArgs["kind"
     open: o.open,
     freshInput: o.freshInput,
     blocked: o.blocked,
+    repo: o.repo,
     references: o.references,
     cursors: o.cursors,
   };
@@ -258,6 +259,7 @@ function cfgArgs(o: Partial<CfgArgs>): CfgArgs {
     ownPrsSource: o.ownPrsSource,
     codeChannelsSource: o.codeChannelsSource,
     ttlDays: o.ttlDays,
+    models: o.models,
   };
 }
 
@@ -381,6 +383,95 @@ describe("idler memory tools", () => {
     const top = await invoke(createListTopIdeasTool(sdk), topArgs());
     assert.equal(top.ideas?.length, 1);
     assert.equal(top.ideas?.[0].id, "note:z");
+  });
+
+  it("upsert_idea stores any spelling of a PR id under pr:<number>", async () => {
+    const payload = await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "own-pr-5888", kind: "continue", what: "Finish the PR" }),
+    );
+    assert.equal(payload.id, "pr:5888");
+    assert.equal((await sdk.memory.get("pr:5888"))?.what, "Finish the PR");
+    assert.equal(await sdk.memory.get("own-pr-5888"), null);
+  });
+
+  it("upsert_idea stores the repo, keeps it on rewrites, and clears a code park", async () => {
+    await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "pr:5888", kind: "continue", repo: "web" }),
+    );
+    await sdk.memory.data(idlerSlotSchema).merge("pr:5888", { autoParked: true });
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "pr:5888", kind: "review" }));
+
+    const slot = await sdk.memory.data(idlerSlotSchema).get("pr:5888");
+    assert.equal(slot?.repo, "web");
+    assert.equal(slot?.autoParked, undefined);
+  });
+
+  it("upsert_idea adopts another session's pr:<number> entry instead of duplicating it", async () => {
+    await sdk.memory.remember({ id: "pr:5888", what: "Reviewer asked for a test" });
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "own-pr-5888", kind: "continue" }));
+
+    const slot = await sdk.memory.data(idlerSlotSchema).get("pr:5888");
+    assert.equal(slot?.origin, "adopted");
+    assert.equal(slot?.open, true);
+    assert.equal((await sdk.memory.get("pr:5888"))?.what, "Reviewer asked for a test");
+  });
+
+  it("upsert_idea folds a unit stored under a legacy PR id into pr:<number>", async () => {
+    await sdk.memory.remember({ id: "own-pr-5888", what: "Legacy unit", why: "Our PR" });
+    await sdk.memory.data(idlerSlotSchema).merge("own-pr-5888", {
+      priority: 50,
+      open: true,
+      whereWeAre: "CI fixed",
+      cursorsByRefId: { "github-pr:5888": "c1" },
+      kind: "continue",
+      origin: "idler",
+    });
+
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "pr-5888", kind: "continue" }));
+
+    const unit = await sdk.memory.data(idlerSlotSchema).get("pr:5888");
+    assert.equal(unit?.whereWeAre, "CI fixed");
+    assert.deepEqual(unit?.cursorsByRefId, { "github-pr:5888": "c1" });
+    assert.equal(unit?.origin, "idler");
+    assert.equal((await sdk.memory.get("pr:5888"))?.why, "Our PR");
+
+    const legacy = await sdk.memory.data(idlerSlotSchema).get("own-pr-5888");
+    assert.equal(legacy?.open, false);
+    assert.equal(legacy?.closedReason, "merged into pr:5888");
+
+    const top = await invoke(createListTopIdeasTool(sdk), topArgs());
+    assert.deepEqual(
+      top.ideas?.map((i) => i.id),
+      ["pr:5888"],
+    );
+  });
+
+  it("upsert_idea ignore refuses an open work unit", async () => {
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "pr:5888", kind: "continue" }));
+    const payload = await invoke(
+      createUpsertIdeaTool(sdk),
+      ideaArgs({ id: "pr:5888", kind: undefined, ignore: true }),
+    );
+    assert.ok(payload.error);
+    assert.equal((await sdk.memory.data(idlerSlotSchema).get("pr:5888"))?.open, true);
+  });
+
+  it("record_activity restarts the expiry clock of the canonical PR unit", async () => {
+    vi.useFakeTimers({ now: new Date("2026-03-01T00:00:00.000Z") });
+    await invoke(createUpsertIdeaTool(sdk), ideaArgs({ id: "pr:5888", kind: "continue" }));
+    vi.setSystemTime(new Date("2026-03-02T00:00:00.000Z"));
+
+    await invoke(createRecordActivityTool(sdk), {
+      kind: "pr_opened",
+      detail: "PR #5888",
+      unitKey: "own-pr-5888",
+    });
+
+    const unit = await sdk.memory.data(idlerSlotSchema).get("pr:5888");
+    assert.equal(unit?.progressAt, "2026-03-02T00:00:00.000Z");
+    vi.useRealTimers();
   });
 
   it("clear_idler_idea closes the unit and errors on unknown id", async () => {
@@ -717,6 +808,14 @@ describe("idler stopAfterEmptyRounds patch", () => {
     const res = await invoke(createSetConfigTool(sdk), cfgArgs({ stopAfterEmptyRounds: 4 }));
     assert.equal(res.ok, true);
     assert.equal((await loadConfig(sdk)).stopAfterEmptyRounds, 4);
+  });
+
+  it("set_idler_config sets a fire's model, keeps the others, and clears one with an empty id", async () => {
+    const sdk = buildSdk(tempDir);
+    const set = createSetConfigTool(sdk);
+    await invoke(set, cfgArgs({ models: { lightSync: "model-a", work: "model-b" } }));
+    await invoke(set, cfgArgs({ models: { work: "" } }));
+    assert.deepEqual((await loadConfig(sdk)).models, { lightSync: "model-a" });
   });
 });
 

@@ -171,6 +171,8 @@ export interface AskClaudeOptions {
    * job through `processMessage` to the tool-server build context. See `CronJob.submitResponseMode`.
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id overriding `claudeCode.model`, threaded from the cron job. */
+  model?: string;
   /** Present on `channelReply` turns; reaches the prompt builder and the tool server. */
   channelReply?: ChannelReplyTurn;
   /**
@@ -445,7 +447,7 @@ export async function buildQuerySetup(
     reposDir,
     systemPrompt,
     userPrompt,
-    model: config.claudeCode.model,
+    model: options?.model ?? config.claudeCode.model,
     clackTools,
     mcpServers,
     mcpManager: mcpSetup.manager,

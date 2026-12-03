@@ -6,7 +6,7 @@ import { idlerConfigSchema, loadConfig, saveConfig, WORK_EVERY_MINUTES_VALUES } 
 import { idlerSlotSchema, UNIT_STAGES } from "../slice.js";
 import { loadLedger } from "../ledger.js";
 import type { TtlDays } from "../lifecycle.js";
-import type { IdlerConfig } from "../types.js";
+import type { IdlerConfig, IdlerModels } from "../types.js";
 
 const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]+$/;
 
@@ -74,6 +74,18 @@ export function createSetConfigTool(sdk: ClackSdk) {
         .describe(
           "Days a unit may sit in each stage (candidate / idler / human) without progress before it closes automatically (1–90; defaults 7 / 7 / 14). Only the stages you pass change.",
         ),
+      models: z
+        .object({
+          lightSync: z.string().optional(),
+          deepSync: z.string().optional(),
+          discovery: z.string().optional(),
+          work: z.string().optional(),
+          summary: z.string().optional(),
+        })
+        .optional()
+        .describe(
+          'Claude model id per fire type (e.g. a cheaper model for lightSync). Only the fire types you pass change; pass "" to go back to the deployment default.',
+        ),
     },
     async (args) => {
       const config = await loadConfig(sdk);
@@ -98,6 +110,7 @@ export function createSetConfigTool(sdk: ClackSdk) {
         syncEveryHours: args.syncEveryHours ?? config.syncEveryHours,
         workEveryMinutes: args.workEveryMinutes ?? config.workEveryMinutes,
         ttlDays: { ...config.ttlDays, ...ttlPatch },
+        models: mergeModels(config.models, args.models),
         sources: {
           ...config.sources,
           tracker: args.trackerSource ?? config.sources.tracker,
@@ -320,4 +333,18 @@ export function createClearIdeaTool(sdk: ClackSdk) {
       return textResult({ ok: true, message: sdk.t("idea_cleared", { key: args.key }) });
     },
   );
+}
+
+const MODEL_FIRES = ["lightSync", "deepSync", "discovery", "work", "summary"] as const;
+
+/** Apply a `set_idler_config` models patch: a passed id replaces, "" clears, an omitted one stays. */
+function mergeModels(current: IdlerModels | undefined, patch: IdlerModels | undefined) {
+  const merged: IdlerModels = { ...current };
+  for (const fire of MODEL_FIRES) {
+    const model = patch?.[fire];
+    if (model === undefined) continue;
+    if (model) merged[fire] = model;
+    else delete merged[fire];
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }

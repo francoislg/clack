@@ -17,6 +17,7 @@ import {
 import { loadRoles, type UserRole } from "../../roles.js";
 import { createUsersSurface } from "./users.js";
 import { createCodeChannelsSurface, defaultCodeChannelsSurfaceDeps } from "./codeChannels.js";
+import { createPullRequestsSurface, defaultPullRequestsSurfaceDeps } from "./pullRequests.js";
 import { createMemorySurface } from "./memory.js";
 import { createCronSurface } from "./cron.js";
 import { createMessagingSurface } from "./messaging.js";
@@ -505,6 +506,10 @@ export function createClackSdk(
       pluginName,
       (message) => logger.warn(message),
     ),
+    pullRequests: createPullRequestsSurface({
+      ...defaultPullRequestsSurfaceDeps,
+      ...deps.pullRequests,
+    }),
 
     memory: createMemorySurface({}, pluginName, (message) => logger.warn(message)),
 

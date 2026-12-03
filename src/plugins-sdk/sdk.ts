@@ -35,6 +35,7 @@ export type {
 } from "../memoryRegistry.js";
 import type { RoleDir } from "../cascadingConfigResolver.js";
 import type { CodeChannelsSurfaceDeps } from "./internal/codeChannels.js";
+import type { PullRequestsSurfaceDeps } from "./internal/pullRequests.js";
 import type {
   ConnectionToolMappingInput,
   ToolEntryObject,
@@ -333,6 +334,8 @@ export interface CronJobSpec {
    * `CronJob.submitResponseMode` unset (today's auto-derivation rules apply).
    */
   submitResponseMode?: "always" | "optional" | "optional-post-to" | "skipped";
+  /** Claude model id for this spec's fires. Omit to use `claudeCode.model`. */
+  model?: string;
   /**
    * When true, the fire produces NO Slack output: the primary `submit_response` delivery, the
    * worker `report_status` posts, and change-lifecycle status posts are all suppressed. The job
@@ -482,6 +485,25 @@ export interface ClackSdkCodeChannels {
   get(channelId: string): Promise<ClackCodeChannel | null>;
   access(userId: string, channelId: string): Promise<ClackCodeChannelAccess>;
   data<T>(schema: z.ZodType<T>): ClackSdkCodeChannelData<T>;
+}
+
+/**
+ * A pull request's current state. `updatedAt` moves on commits, comments and reviews; `checks`
+ * is the head commit's check-run verdict, "unknown" when the runs could not be read.
+ */
+export interface ClackPullRequestActivity {
+  state: "open" | "closed" | "merged";
+  headSha: string;
+  updatedAt: string;
+  checks: "success" | "failure" | "pending" | "none" | "unknown";
+}
+
+/** `activity` reads as "unknown" for an unknown repository or an unreadable pull request. */
+export type ClackPullRequestActivityResult = ClackPullRequestActivity | "unknown";
+
+/** Read-only pull request lookups. `repo` is a Clack repository name (`config.repositories[].name`). */
+export interface ClackSdkPullRequests {
+  activity(repo: string, number: number): Promise<ClackPullRequestActivityResult>;
 }
 
 /**
@@ -909,6 +931,11 @@ export interface ClackSdk {
   /** The open code channels, user access to them, and this plugin's own per-channel data. See {@link ClackSdkCodeChannels}. */
   codeChannels: ClackSdkCodeChannels;
   /**
+   * A pull request's current state (open/closed/merged, head commit, last update, checks), so a
+   * plugin can tell whether anything changed since it last looked. See {@link ClackSdkPullRequests}.
+   */
+  pullRequests: ClackSdkPullRequests;
+  /**
    * Core memory faculty — Clack's notebook for any worth-remembering information. `get`/`list`/
    * `recall` read whole entries; `data(schema)` reaches the plugin's own namespace slice;
    * `onBeforeExpire` registers a pre-expire veto hook. See {@link ClackSdkMemory}.
@@ -1146,6 +1173,8 @@ export interface ClackSdkDeps {
   findOpenCodeChannel?: (repo: string, branch: string) => Promise<{ channelId: string } | null>;
   /** Backs `sdk.codeChannels` — optional; each member defaults to the real code-channel modules. */
   codeChannels?: Partial<CodeChannelsSurfaceDeps>;
+  /** Backs `sdk.pullRequests` — optional; each member defaults to the real modules. */
+  pullRequests?: Partial<PullRequestsSurfaceDeps>;
   /** Backs `sdk.missedRuns` — optional in tests that don't exercise catch-up. */
   computeMissedRuns?: typeof computeMissedRuns;
   /**

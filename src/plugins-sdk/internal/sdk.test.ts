@@ -1681,6 +1681,47 @@ describe("ClackSdk", () => {
       });
     });
 
+    describe("model propagation", () => {
+      it("passes model to createJob when the spec sets it", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+
+        await sdk.reconcileCronJobs("trivia", [{ ...validSpec, model: "claude-haiku-4-5" }]);
+
+        expect(createJob).toHaveBeenCalledWith(
+          expect.objectContaining({ model: "claude-haiku-4-5" }),
+        );
+      });
+
+      it("omits model from createJob when the spec does not set it", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+
+        await sdk.reconcileCronJobs("trivia", [validSpec]);
+
+        expect(createJob.mock.calls[0][0]).not.toHaveProperty("model");
+      });
+
+      it("updates model in place when the spec sets it", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+        findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-2", specKey: "ops:question" })]);
+
+        await sdk.reconcileCronJobs("trivia", [{ ...validSpec, model: "claude-haiku-4-5" }]);
+
+        expect(updateJob).toHaveBeenCalledWith(
+          "job-2",
+          expect.objectContaining({ model: "claude-haiku-4-5" }),
+        );
+      });
+
+      it("clears model when a subsequent spec omits it", async () => {
+        const { sdk } = makeReconcileSdk("trivia");
+        findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-2", specKey: "ops:question" })]);
+
+        await sdk.reconcileCronJobs("trivia", [validSpec]);
+
+        expect(updateJob).toHaveBeenCalledWith("job-2", expect.objectContaining({ model: null }));
+      });
+    });
+
     describe("name field", () => {
       it("passes name to createJob when the spec carries one (new entry)", async () => {
         const { sdk } = makeReconcileSdk("trivia");

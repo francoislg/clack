@@ -5,12 +5,13 @@ import {
   buildDiscoverySyncCron,
   buildLightSyncCron,
   buildSummaryCron,
-  buildWindowCron,
+  buildWindowCrons,
   syncSchedule,
 } from "./heuristic.js";
 import { loadFetchInstructions } from "./fetchInstructions.js";
 import { BEHAVIOR_INSTRUCTION } from "./instructions.js";
 import { recordChangeOutcome, workFireDecision } from "./changeOutcomes.js";
+import { lightSyncFireDecision } from "./lightSyncGate.js";
 import {
   buildSyncDeepPrompt,
   buildSyncDiscoveryPrompt,
@@ -55,6 +56,9 @@ import {
 
 const PLUGIN = "idler";
 
+/** An overnight work window needs a second cron for its after-midnight hours (`buildWindowCrons`). */
+const WORK_SPEC_KEYS = ["work", "work-late"] as const;
+
 /** Core group holding `get_archived`, which the sync prompts call. */
 const HISTORY_GROUP = "clack:history";
 
@@ -80,7 +84,11 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   });
 
   // The night breaker skips the work fire before Claude runs.
-  sdk.onBeforeCronFire("work", () => workFireDecision(sdk));
+  for (const specKey of WORK_SPEC_KEYS) {
+    sdk.onBeforeCronFire(specKey, () => workFireDecision(sdk));
+  }
+  // The light sync is skipped before Claude runs when no recent memory entry needs triage.
+  sdk.onBeforeCronFire("sync-light", () => lightSyncFireDecision(sdk));
   // Changes the work fire stages run after its turn ends; their outcomes land in the activity log.
   sdk.onChangeOutcome((outcome) => recordChangeOutcome(sdk, outcome));
 
@@ -172,6 +180,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
           : buildSyncDeepPrompt(config, fetchInstructions),
         timezone: syncTz,
         name: "Idler deep sync",
+        model: config.models?.deepSync,
         submitResponseMode: "skipped",
         // Memory triage and discovery check prior outcomes with get_archived.
         attachedTopics: [HISTORY_GROUP],
@@ -188,6 +197,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         prompt: buildSyncDiscoveryPrompt(config, fetchInstructions),
         timezone: syncTz,
         name: "Idler discovery sync",
+        model: config.models?.discovery,
         submitResponseMode: "skipped",
         attachedTopics: [HISTORY_GROUP],
         toolGroups: [ledger],
@@ -204,24 +214,29 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         prompt: buildSyncLightPrompt(config),
         timezone: syncTz,
         name: "Idler light sync",
+        model: config.models?.lightSync,
         submitResponseMode: "skipped",
         attachedTopics: [HISTORY_GROUP],
         toolGroups: [ledger],
       });
     }
 
-    specs.push({
-      specKey: "work",
-      cronExpression: buildWindowCron(config.workHours, `*/${config.workEveryMinutes}`),
-      channel,
-      prompt: buildWorkPrompt(config, fetchInstructions),
-      timezone: tz,
-      name: "Idler work",
-      submitResponseMode: "optional",
-      silent: config.reporting.tickUpdates === "none",
-      toolGroups: [ledger],
-      // The work fire implements units via propose_change, a dev-tier tool.
-      role: "dev",
+    const workCrons = buildWindowCrons(config.workHours, `*/${config.workEveryMinutes}`);
+    workCrons.forEach((cronExpression, i) => {
+      specs.push({
+        specKey: WORK_SPEC_KEYS[i],
+        cronExpression,
+        channel,
+        prompt: buildWorkPrompt(config, fetchInstructions),
+        timezone: tz,
+        name: "Idler work",
+        model: config.models?.work,
+        submitResponseMode: "optional",
+        silent: config.reporting.tickUpdates === "none",
+        toolGroups: [ledger],
+        // The work fire implements units via propose_change, a dev-tier tool.
+        role: "dev",
+      });
     });
 
     if (config.reporting.summary) {
@@ -232,6 +247,7 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
         prompt: buildSummaryPrompt(),
         timezone: tz,
         name: "Idler summary",
+        model: config.models?.summary,
         // `response-rendering` because the summary posts a rich digest; sync/work
         // fires stay lean (their deliverables are tool calls, not rich messages).
         attachedTopics: ["response-rendering"],

@@ -12,6 +12,7 @@ import type {
   ClackSdkMemory,
   ClackSdkFiles,
   ClackSdkPreferences,
+  ClackSdkPullRequests,
   ClackSdkSecrets,
   ClackUser,
   PluginLogger,
@@ -128,6 +129,11 @@ export type FakeSdkCodeChannels = {
   access: Mock<ClackSdkCodeChannels["access"]>;
 } & ClackSdkCodeChannels;
 
+/** `ClackSdkPullRequests` with `activity` observable; it reads every pull request as "unknown". */
+export type FakeSdkPullRequests = {
+  activity: Mock<ClackSdkPullRequests["activity"]>;
+};
+
 /** `ClackSdkMemory` with the query members observable (`data` stays a plain generic, like production). */
 export type FakeSdkMemory = {
   get: Mock<ClackSdkMemory["get"]>;
@@ -178,6 +184,7 @@ export type FakeSdk = {
   logger: MockedLogger;
   users: FakeSdkUsers;
   codeChannels: FakeSdkCodeChannels;
+  pullRequests: FakeSdkPullRequests;
   memory: FakeSdkMemory;
   files: FakeSdkFiles;
   connections: FakeSdkConnections;
@@ -462,6 +469,9 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     toRichTextWithEmoji,
     users: createFakeSdkUsers(identities, userStore),
     codeChannels: createFakeSdkCodeChannels(codeChannelStore),
+    pullRequests: {
+      activity: vi.fn<ClackSdkPullRequests["activity"]>(async () => "unknown"),
+    },
     memory: createFakeSdkMemory(memoryStore),
     files: {
       create: vi.fn<ClackSdkFiles["create"]>(async (name) => `/test-downloads/plugin:test/${name}`),

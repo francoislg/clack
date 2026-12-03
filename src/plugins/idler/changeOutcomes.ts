@@ -2,10 +2,11 @@ import type { ClackSdk, CronFireDecision, PluginChangeOutcome } from "../../plug
 import { appendActivity, type IdlerActivityEntry } from "./activity.js";
 import { evaluateBreaker, loadBreakerState, recordProductive } from "./breaker.js";
 import { loadConfig } from "./config.js";
+import { groomBeforeWork } from "./autoPark.js";
 
 /**
- * The work fire's gate: skips the fire before Claude runs when the night breaker is tripped.
- * A config load error never blocks the fire.
+ * The work fire's gate: skips the fire before Claude runs when the night breaker is tripped, then
+ * grooms the ledger in code (`groomBeforeWork`). A config load error never blocks the fire.
  */
 export async function workFireDecision(sdk: ClackSdk): Promise<CronFireDecision> {
   let config;
@@ -22,7 +23,7 @@ export async function workFireDecision(sdk: ClackSdk): Promise<CronFireDecision>
       reason: `night breaker tripped (${breaker.consecutiveEmpty} consecutive empty fires)`,
     };
   }
-  return { skip: false };
+  return groomBeforeWork(sdk, config);
 }
 
 const OUTCOME_KINDS: Record<PluginChangeOutcome["status"], IdlerActivityEntry["kind"]> = {

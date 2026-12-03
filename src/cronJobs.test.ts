@@ -614,6 +614,86 @@ describe("cronJobs", () => {
     });
   });
 
+  describe("model", () => {
+    const base = {
+      name: "Test schedule",
+      cronExpression: "0 9 * * *",
+      channel: "C123",
+      prompt: "ping",
+      createdBy: "U456",
+      timezone: "UTC",
+    };
+
+    function writeOnDiskJob(model: unknown): Promise<void> {
+      return writeFile(
+        join(tempDir, "data", "state", "cron-jobs.json"),
+        JSON.stringify({
+          jobs: [
+            {
+              id: "modeljob01",
+              cronExpression: "0 9 * * *",
+              channel: "C1",
+              prompt: "p",
+              createdBy: "U1",
+              createdAt: new Date().toISOString(),
+              enabled: true,
+              timezone: "UTC",
+              model,
+            },
+          ],
+        }),
+      );
+    }
+
+    it("persists model when supplied to createJob", async () => {
+      const job = await createJob({ ...base, model: "claude-haiku-4-5" });
+
+      clearCronJobsCache();
+      const loaded = await getJob(job.id);
+      assert.equal(loaded?.model, "claude-haiku-4-5");
+    });
+
+    it("omits model when not supplied", async () => {
+      const job = await createJob(base);
+      assert.equal(job.model, undefined);
+    });
+
+    it("sets, keeps and clears model via updateJob", async () => {
+      const job = await createJob(base);
+
+      assert.equal(
+        (await updateJob(job.id, { model: "claude-haiku-4-5" }))?.model,
+        "claude-haiku-4-5",
+      );
+      assert.equal((await updateJob(job.id, { prompt: "x" }))?.model, "claude-haiku-4-5");
+      assert.equal((await updateJob(job.id, { model: null }))?.model, undefined);
+    });
+
+    it("loads a valid on-disk model", async () => {
+      await writeOnDiskJob("claude-haiku-4-5");
+      clearCronJobsCache();
+      const loaded = await getJob("modeljob01");
+      assert.equal(loaded?.model, "claude-haiku-4-5");
+    });
+
+    it("drops an invalid on-disk model without rejecting the job", async () => {
+      await writeOnDiskJob(42);
+      clearCronJobsCache();
+      const loaded = await getJob("modeljob01");
+      assert.ok(loaded);
+      assert.equal(loaded.model, undefined);
+      assert.equal(loaded.prompt, "p");
+    });
+
+    it("drops an empty on-disk model without rejecting the job", async () => {
+      await writeOnDiskJob("");
+      clearCronJobsCache();
+      const loaded = await getJob("modeljob01");
+      assert.ok(loaded);
+      assert.equal(loaded.model, undefined);
+    });
+  });
+
   describe("getJobs", () => {
     it("returns all jobs", async () => {
       await createJob({

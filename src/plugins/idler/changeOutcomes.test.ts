@@ -5,8 +5,10 @@ import { recordChangeOutcome, workFireDecision } from "./changeOutcomes.js";
 import { appendActivity } from "./activity.js";
 import { evaluateBreaker, loadBreakerState, recordProductive } from "./breaker.js";
 import { DEFAULT_CONFIG, loadConfig } from "./config.js";
+import { groomBeforeWork } from "./autoPark.js";
 
 vi.mock("./activity.js", () => ({ appendActivity: vi.fn() }));
+vi.mock("./autoPark.js", () => ({ groomBeforeWork: vi.fn() }));
 vi.mock("./breaker.js", () => ({
   evaluateBreaker: vi.fn(),
   loadBreakerState: vi.fn(),
@@ -29,6 +31,7 @@ describe("workFireDecision", () => {
     sdk = createTestClackSdk("idler", "/unused").sdk;
     vi.mocked(loadConfig).mockResolvedValue(DEFAULT_CONFIG);
     vi.mocked(loadBreakerState).mockResolvedValue(STATE);
+    vi.mocked(groomBeforeWork).mockResolvedValue({ skip: false });
   });
 
   it("skips the fire when the breaker is tripped, naming the empty-fire count", async () => {
@@ -42,6 +45,7 @@ describe("workFireDecision", () => {
       reason: "night breaker tripped (3 consecutive empty fires)",
     });
     expect(evaluateBreaker).toHaveBeenCalledWith(DEFAULT_CONFIG, STATE, expect.any(Date));
+    expect(groomBeforeWork).not.toHaveBeenCalled();
   });
 
   it("lets the fire run when the breaker is not tripped", async () => {
@@ -51,6 +55,14 @@ describe("workFireDecision", () => {
       threshold: 2,
     });
     expect(await workFireDecision(sdk)).toEqual({ skip: false });
+  });
+
+  it("returns the grooming decision when the breaker is not tripped", async () => {
+    vi.mocked(evaluateBreaker).mockReturnValue(undefined);
+    const decision = { skip: true, reason: "no workable unit with new activity" };
+    vi.mocked(groomBeforeWork).mockResolvedValue(decision);
+    expect(await workFireDecision(sdk)).toEqual(decision);
+    expect(groomBeforeWork).toHaveBeenCalledWith(sdk, DEFAULT_CONFIG);
   });
 
   it("lets the fire run when the breaker is disabled", async () => {

@@ -188,6 +188,9 @@ export function createCronSurface(
             // updateJob treats `null` as "clear" — dropping submitResponseMode from a spec
             // clears it from the persisted job.
             submitResponseMode: spec.submitResponseMode ?? null,
+            // updateJob treats `null` as "clear" — a spec dropping model reverts the job to
+            // `claudeCode.model`.
+            model: spec.model ?? null,
             // updateJob treats `null` as "clear" — a spec dropping silent reverts the job to
             // posting normally.
             silent: spec.silent ?? null,
@@ -228,6 +231,7 @@ export function createCronSurface(
               : {}),
             ...(spec.skipConditions ? { skipConditions: spec.skipConditions } : {}),
             ...(spec.submitResponseMode ? { submitResponseMode: spec.submitResponseMode } : {}),
+            ...(spec.model ? { model: spec.model } : {}),
             ...(spec.silent ? { silent: spec.silent } : {}),
             ...(spec.skipDates && spec.skipDates.length > 0 ? { skipDates: spec.skipDates } : {}),
             ...(attachedTopics.length > 0 ? { attachedTopics } : {}),
