@@ -3,6 +3,8 @@ import { EventEmitter } from "node:events";
 import type { z } from "zod";
 import type {
   ClackSdk,
+  ClackSdkCodeChannelData,
+  ClackSdkCodeChannels,
   ClackSdkConnections,
   ClackSdkMemoryData,
   ClackSdkUserData,
@@ -119,6 +121,13 @@ export type FakeSdkUsers = {
   list: Mock<ClackSdkUsers["list"]>;
 } & ClackSdkUsers;
 
+/** `ClackSdkCodeChannels` with the queries observable (`data` stays a plain generic, like production). */
+export type FakeSdkCodeChannels = {
+  list: Mock<ClackSdkCodeChannels["list"]>;
+  get: Mock<ClackSdkCodeChannels["get"]>;
+  access: Mock<ClackSdkCodeChannels["access"]>;
+} & ClackSdkCodeChannels;
+
 /** `ClackSdkMemory` with the query members observable (`data` stays a plain generic, like production). */
 export type FakeSdkMemory = {
   get: Mock<ClackSdkMemory["get"]>;
@@ -168,6 +177,7 @@ export type FakeSdk = {
   registerCronToolGroup: Mock<(name: string) => FakeToolGroup>;
   logger: MockedLogger;
   users: FakeSdkUsers;
+  codeChannels: FakeSdkCodeChannels;
   memory: FakeSdkMemory;
   files: FakeSdkFiles;
   connections: FakeSdkConnections;
@@ -233,6 +243,26 @@ function createFakeSdkUsers(
       },
       merge: async (userId, partial) => {
         store.set(userId, { ...store.get(userId), ...partial });
+      },
+    }),
+  };
+}
+
+function createFakeSdkCodeChannels(store: Map<string, object>): FakeSdkCodeChannels {
+  return {
+    list: vi.fn<ClackSdkCodeChannels["list"]>(async () => []),
+    get: vi.fn<ClackSdkCodeChannels["get"]>(async () => null),
+    access: vi.fn<ClackSdkCodeChannels["access"]>(async () => "none"),
+    // Plain generic like production (`createCodeChannelsSurface`); every accessor shares the
+    // one backing store, keyed by channel id.
+    data: <T>(schema: z.ZodType<T>): ClackSdkCodeChannelData<T> => ({
+      get: async (channelId) => {
+        const raw = store.get(channelId);
+        return raw === undefined ? null : schema.parse(raw);
+      },
+      merge: async (channelId, partial) => {
+        store.set(channelId, { ...store.get(channelId), ...partial });
+        return true;
       },
     }),
   };
@@ -305,6 +335,7 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
   const identities = new Map<string, ClackUser>();
   const userStore = new Map<string, object>();
   const memoryStore = new Map<string, object>();
+  const codeChannelStore = new Map<string, object>();
   const preferencesStore = new Map<string, object>();
   const groups = new Map<string, FakeToolGroup>();
   const toolGroup = (name: string, kind: ToolGroupHandle["kind"]): FakeToolGroup => {
@@ -430,6 +461,7 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     notificationText,
     toRichTextWithEmoji,
     users: createFakeSdkUsers(identities, userStore),
+    codeChannels: createFakeSdkCodeChannels(codeChannelStore),
     memory: createFakeSdkMemory(memoryStore),
     files: {
       create: vi.fn<ClackSdkFiles["create"]>(async (name) => `/test-downloads/plugin:test/${name}`),

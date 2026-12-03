@@ -5,7 +5,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestClackSdk, parseToolResult } from "../../../plugins-sdk/testHelpers.js";
-import type { ClackSdk, ClackSdkMemory, MemoryEntry } from "../../../plugins-sdk/sdk.js";
+import type {
+  ClackSdk,
+  ClackSdkDeps,
+  ClackSdkMemory,
+  MemoryEntry,
+  TurnContext,
+} from "../../../plugins-sdk/sdk.js";
 import { createMemorySurface } from "../../../plugins-sdk/testHelpers.js";
 import { en as idlerEn, fr as idlerFr } from "../i18n/strings.js";
 import { createListTopIdeasTool, createReprioritizeTool, createUpsertIdeaTool } from "./ideas.js";
@@ -16,7 +22,8 @@ import {
   createRecordActivityTool,
 } from "./activity.js";
 import { createRecordFireOutcomeTool } from "./fireOutcome.js";
-import { createFindCodeChannelTool } from "./codeChannel.js";
+import { createFindCodeChannelTool, createListFollowedCodeChannelsTool } from "./codeChannel.js";
+import { createNightShiftTool } from "./nightShift.js";
 import { loadBreakerState, saveBreakerState, windowKeyFor } from "../breaker.js";
 import {
   createAddRepoTool,
@@ -24,7 +31,7 @@ import {
   createSetConfigTool,
   createViewIdeasTool,
 } from "./management.js";
-import { DEFAULT_CONFIG, loadConfig } from "../config.js";
+import { DEFAULT_CONFIG, loadConfig, saveConfig } from "../config.js";
 import {
   createReadFetchInstructionsTool,
   createUpdateFetchInstructionsTool,
@@ -249,6 +256,7 @@ function cfgArgs(o: Partial<CfgArgs>): CfgArgs {
     workEveryMinutes: o.workEveryMinutes,
     trackerSource: o.trackerSource,
     ownPrsSource: o.ownPrsSource,
+    codeChannelsSource: o.codeChannelsSource,
     ttlDays: o.ttlDays,
   };
 }
@@ -802,6 +810,294 @@ describe("idler find_code_channel tool", () => {
   });
 });
 
+/** Every registry dep mocked; the pure view builder stays real. */
+type CodeChannelDeps = Omit<Required<NonNullable<ClackSdkDeps["codeChannels"]>>, "codeChannelView">;
+type CodeChannelEntry = NonNullable<
+  Awaited<ReturnType<CodeChannelDeps["findCodeChannelByChannel"]>>
+>;
+
+const PUBLIC_ENTRY: CodeChannelEntry = {
+  repo: "web",
+  branch: "feat/x",
+  channelId: "C_PUB",
+  frontSessionId: "sess-1",
+  kickoffTs: "100.0",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  requesterId: "U_OWNER",
+  isPrivate: false,
+};
+
+const PRIVATE_ENTRY: CodeChannelEntry = {
+  ...PUBLIC_ENTRY,
+  branch: "feat/y",
+  channelId: "C_PRIV",
+  isPrivate: true,
+};
+
+const NOW = new Date("2026-03-01T12:00:00.000Z");
+
+function codeChannelDeps(): CodeChannelDeps {
+  return {
+    enabled: vi.fn<CodeChannelDeps["enabled"]>(() => true),
+    getConfig: vi.fn<CodeChannelDeps["getConfig"]>(),
+    listOpenCodeChannels: vi.fn<CodeChannelDeps["listOpenCodeChannels"]>(async () => []),
+    findCodeChannelByChannel: vi.fn<CodeChannelDeps["findCodeChannelByChannel"]>(
+      async (channelId) =>
+        [PUBLIC_ENTRY, PRIVATE_ENTRY].find((e) => e.channelId === channelId) ?? null,
+    ),
+    mergeCodeChannelPluginData: vi.fn<CodeChannelDeps["mergeCodeChannelPluginData"]>(
+      async () => true,
+    ),
+    resolveCodeChannelAccess: vi.fn<CodeChannelDeps["resolveCodeChannelAccess"]>(
+      async () => "none",
+    ),
+    getRole: vi.fn<CodeChannelDeps["getRole"]>(async () => "member"),
+    readBranchFreshness: vi.fn<CodeChannelDeps["readBranchFreshness"]>(),
+    readEntryFreshness: vi.fn<CodeChannelDeps["readEntryFreshness"]>(),
+    workerState: vi.fn<CodeChannelDeps["workerState"]>(() => "idle"),
+  };
+}
+
+async function callWithCtx<Args>(
+  tool: { handler: (args: Args, extra: unknown) => Promise<object> },
+  args: Args,
+  ctx: TurnContext | undefined,
+): Promise<ToolCallResult> {
+  const result = await tool.handler(args, ctx);
+  if (!isToolCallResult(result)) {
+    throw new Error(`non-ToolCallResult: ${JSON.stringify(result)}`);
+  }
+  return result;
+}
+
+function turn(requesterId: string | null): TurnContext {
+  return { requesterId, conversation: "channel", callId: "c1" };
+}
+
+describe("idler night_shift tool", () => {
+  let tempDir: string;
+  let deps: CodeChannelDeps;
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "idler-night-shift-"));
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    deps = codeChannelDeps();
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  function nightShift() {
+    const { sdk } = createTestClackSdk("idler", tempDir, { codeChannels: deps });
+    return createNightShiftTool(sdk);
+  }
+
+  it("lets a dev turn Night Shift off", async () => {
+    vi.mocked(deps.getRole).mockResolvedValue("dev");
+    vi.mocked(deps.resolveCodeChannelAccess).mockResolvedValue("dev");
+
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PUB", enabled: false },
+      turn("U_DEV"),
+    );
+
+    const stored = { enabled: false, by: "U_DEV", at: NOW.toISOString() };
+    expect(res.isError).toBeUndefined();
+    expect(deps.resolveCodeChannelAccess).toHaveBeenCalledWith(
+      { userId: "U_DEV", role: "dev" },
+      PUBLIC_ENTRY,
+    );
+    expect(deps.mergeCodeChannelPluginData).toHaveBeenCalledWith("C_PUB", "idler", {
+      nightShift: stored,
+    });
+    expect(parseToolResult(res)).toEqual({
+      channelId: "C_PUB",
+      branch: "feat/x",
+      nightShift: stored,
+      followed: false,
+    });
+  });
+
+  it("lets a helper turn Night Shift on", async () => {
+    vi.mocked(deps.resolveCodeChannelAccess).mockResolvedValue("helper");
+
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PRIV", enabled: true },
+      turn("U_HELPER"),
+    );
+
+    expect(res.isError).toBeUndefined();
+    expect(deps.mergeCodeChannelPluginData).toHaveBeenCalledWith("C_PRIV", "idler", {
+      nightShift: { enabled: true, by: "U_HELPER", at: NOW.toISOString() },
+    });
+    expect(parseToolResult(res)).toMatchObject({ nightShift: { enabled: true, by: "U_HELPER" } });
+  });
+
+  it("refuses a member with no access to the channel", async () => {
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PUB", enabled: false },
+      turn("U_MEMBER"),
+    );
+
+    expect(res.isError).toBe(true);
+    expect(parseToolResult(res)).toEqual({
+      error: "Only this channel's developers and helpers can turn Night Shift on or off.",
+    });
+    expect(deps.mergeCodeChannelPluginData).not.toHaveBeenCalled();
+  });
+
+  it("refuses a plugin requester and a missing context", async () => {
+    const tool = nightShift();
+    const fromPlugin = await callWithCtx(
+      tool,
+      { channelId: "C_PUB", enabled: true },
+      turn("plugin:idler"),
+    );
+    const noCtx = await callWithCtx(tool, { channelId: "C_PUB", enabled: true }, undefined);
+
+    for (const res of [fromPlugin, noCtx]) {
+      expect(res.isError).toBe(true);
+      expect(parseToolResult(res)).toEqual({
+        error: "Only a Slack user can change Night Shift for a code channel.",
+      });
+    }
+    expect(deps.resolveCodeChannelAccess).not.toHaveBeenCalled();
+    expect(deps.mergeCodeChannelPluginData).not.toHaveBeenCalled();
+  });
+
+  it("reads a public channel's setting for someone with no access", async () => {
+    const setting = { enabled: true, by: "U_DEV", at: "2026-02-01T00:00:00.000Z" };
+    vi.mocked(deps.findCodeChannelByChannel).mockResolvedValue({
+      ...PUBLIC_ENTRY,
+      pluginData: { idler: { nightShift: setting } },
+    });
+
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PUB", enabled: undefined },
+      turn("U_MEMBER"),
+    );
+
+    expect(parseToolResult(res)).toEqual({
+      channelId: "C_PUB",
+      branch: "feat/x",
+      followed: false,
+      setting,
+      default: "on (public channel)",
+    });
+  });
+
+  it("lets a helper read a private channel's setting", async () => {
+    vi.mocked(deps.resolveCodeChannelAccess).mockResolvedValue("helper");
+
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PRIV", enabled: undefined },
+      turn("U_HELPER"),
+    );
+
+    expect(res.isError).toBeUndefined();
+    expect(parseToolResult(res)).toMatchObject({
+      channelId: "C_PRIV",
+      followed: false,
+      setting: null,
+      default: "off (private channel)",
+    });
+  });
+
+  it("refuses to read a private channel's setting for someone with no access", async () => {
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_PRIV", enabled: undefined },
+      turn("U_MEMBER"),
+    );
+
+    expect(res.isError).toBe(true);
+    expect(parseToolResult(res)).toEqual({
+      error: "Only this channel's developers and helpers can see its Night Shift setting.",
+    });
+  });
+
+  it("returns an error for an unknown channel", async () => {
+    const res = await callWithCtx(
+      nightShift(),
+      { channelId: "C_NOPE", enabled: true },
+      turn("U_DEV"),
+    );
+
+    expect(res.isError).toBe(true);
+    expect(parseToolResult(res)).toEqual({ error: "Not an open code channel." });
+    expect(deps.mergeCodeChannelPluginData).not.toHaveBeenCalled();
+  });
+});
+
+describe("idler list_followed_code_channels tool", () => {
+  let tempDir: string;
+  let deps: CodeChannelDeps;
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "idler-followed-"));
+    deps = codeChannelDeps();
+  });
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("lists only the followed channels, with their freshness", async () => {
+    const turnedOff: CodeChannelEntry = {
+      ...PUBLIC_ENTRY,
+      branch: "feat/off",
+      channelId: "C_OFF",
+      pluginData: {
+        idler: {
+          nightShift: { enabled: false, by: "U_DEV", at: "2026-02-01T00:00:00.000Z" },
+        },
+      },
+    };
+    const followed: CodeChannelEntry = { ...PUBLIC_ENTRY, prUrl: "https://example.test/pr/1" };
+    vi.mocked(deps.listOpenCodeChannels).mockResolvedValue([followed, turnedOff]);
+    vi.mocked(deps.findCodeChannelByChannel).mockImplementation(
+      async (channelId) => [followed, turnedOff].find((e) => e.channelId === channelId) ?? null,
+    );
+    const freshness = { behindBy: 3, aheadBy: 1, hasConflicts: false };
+    vi.mocked(deps.readEntryFreshness).mockResolvedValue(freshness);
+    const { sdk } = createTestClackSdk("idler", tempDir, { codeChannels: deps });
+    await saveConfig(sdk, { ...DEFAULT_CONFIG, repoAllowlist: ["web"] });
+
+    const res = await callTool(createListFollowedCodeChannelsTool(sdk), {});
+
+    expect(parseToolResult(res)).toEqual({
+      channels: [
+        {
+          repo: "web",
+          branch: "feat/x",
+          channelId: "C_PUB",
+          prUrl: "https://example.test/pr/1",
+          state: "idle",
+          owner: "U_OWNER",
+          freshness,
+        },
+      ],
+    });
+  });
+
+  it("returns no channels without listing when the codeChannels source is off", async () => {
+    const { sdk } = createTestClackSdk("idler", tempDir, { codeChannels: deps });
+    await saveConfig(sdk, {
+      ...DEFAULT_CONFIG,
+      repoAllowlist: ["web"],
+      sources: { ...DEFAULT_CONFIG.sources, codeChannels: false },
+    });
+
+    const res = await callTool(createListFollowedCodeChannelsTool(sdk), {});
+
+    expect(parseToolResult(res)).toEqual({ channels: [] });
+    expect(deps.listOpenCodeChannels).not.toHaveBeenCalled();
+  });
+});
+
 describe("idler management tools", () => {
   let tempDir: string;
   beforeEach(async () => {
@@ -847,6 +1143,15 @@ describe("idler management tools", () => {
     assert.equal(result.ok, true);
     const config = await loadConfig(sdk);
     assert.equal(config.workEveryMinutes, 15);
+  });
+
+  it("set_idler_config codeChannelsSource:false disables codeChannels and keeps other sources", async () => {
+    const sdk = buildSdk(tempDir);
+    const before = await loadConfig(sdk);
+    const result = await invoke(createSetConfigTool(sdk), cfgArgs({ codeChannelsSource: false }));
+    assert.equal(result.ok, true);
+    const config = await loadConfig(sdk);
+    assert.deepEqual(config.sources, { ...before.sources, codeChannels: false });
   });
 
   it("set_idler_config rejects a non-divisor workEveryMinutes and does not save", async () => {

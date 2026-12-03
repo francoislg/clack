@@ -60,6 +60,10 @@ export function createSetConfigTool(sdk: ClackSdk) {
         .describe("Consecutive empty work fires before the night breaker trips; 0 disables it."),
       trackerSource: z.boolean().optional().describe("Enable/disable the external-tracker source"),
       ownPrsSource: z.boolean().optional().describe("Enable/disable the own-PRs source"),
+      codeChannelsSource: z
+        .boolean()
+        .optional()
+        .describe("Enable/disable following code channels (Night Shift)"),
       ttlDays: z
         .object({
           candidate: z.number().int().min(1).max(90).optional(),
@@ -98,6 +102,7 @@ export function createSetConfigTool(sdk: ClackSdk) {
           ...config.sources,
           tracker: args.trackerSource ?? config.sources.tracker,
           ownPrs: args.ownPrsSource ?? config.sources.ownPrs,
+          codeChannels: args.codeChannelsSource ?? config.sources.codeChannels,
         },
       };
       const parsed = idlerConfigSchema.safeParse(next);

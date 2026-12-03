@@ -41,6 +41,8 @@ export interface IdlerSources {
   tracker: boolean;
   /** Inspect Clack's own open PRs for continue/self-review work. */
   ownPrs: boolean;
+  /** Follow every open code channel on an allowlisted repo (Night Shift), unless the channel opted out. */
+  codeChannels: boolean;
   /** Scan recently-updated core memory entries for untriaged work during sync. */
   scanMemory: boolean;
 }

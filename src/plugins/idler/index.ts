@@ -32,7 +32,11 @@ import {
   createRecordActivityTool,
 } from "./tools/activity.js";
 import { createRecordFireOutcomeTool } from "./tools/fireOutcome.js";
-import { createFindCodeChannelTool } from "./tools/codeChannel.js";
+import {
+  createFindCodeChannelTool,
+  createListFollowedCodeChannelsTool,
+} from "./tools/codeChannel.js";
+import { createNightShiftTool } from "./tools/nightShift.js";
 import {
   createAddChannelTool,
   createAddRepoTool,
@@ -56,6 +60,9 @@ const HISTORY_GROUP = "clack:history";
 
 const MANAGEMENT_DESCRIPTION =
   "Manage the idler plugin: enable/disable, work hours, sync hours, reporting channel, repo allowlist, action caps, discovery channels, the work-unit ledger, and the admin-editable sourcing guidance (fetch-instructions.md). Edits hot-reload on the next fire.";
+
+const CODE_CHANNELS_DESCRIPTION =
+  "Night Shift for code channels: turn the idler's overnight follow-up (rebases, review handling) on or off for one code channel, or check it, with night_shift. Only the channel's developers and helpers can change it.";
 
 export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   if (!sdk.capabilities.crons) {
@@ -91,6 +98,11 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
   ledger.registerTool("admin", createReadActivityTool(sdk), "Reading idler activity");
   ledger.registerTool("admin", createClearActivityTool(sdk), "Clearing idler activity");
   ledger.registerTool("admin", createFindCodeChannelTool(sdk), "Finding code channel — {branch}");
+  ledger.registerTool(
+    "admin",
+    createListFollowedCodeChannelsTool(sdk),
+    "Listing Night Shift code channels",
+  );
 
   // Admin management surface — on demand via attach_integration("idler:management").
   const management = sdk.registerToolGroup("management", { description: MANAGEMENT_DESCRIPTION });
@@ -113,6 +125,15 @@ export const idlerPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     "admin",
     createUpdateFetchInstructionsTool(sdk),
     "Updating idler fetch instructions",
+  );
+
+  const codeChannelsGroup = sdk.registerToolGroup("code-channels", {
+    description: CODE_CHANNELS_DESCRIPTION,
+  });
+  codeChannelsGroup.registerTool(
+    "member",
+    createNightShiftTool(sdk),
+    "Night Shift setting — {channelId}",
   );
 
   const reconcile = async (): Promise<void> => {

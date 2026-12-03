@@ -29,6 +29,8 @@ export const codeChannelEntryZod = z.object({
   requesterId: z.string().optional(),
   isPrivate: z.boolean().optional(),
   helpers: z.array(codeChannelHelperZod).optional(),
+  /** Each plugin's own data on this channel, keyed by plugin name. */
+  pluginData: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type CodeChannelEntry = z.infer<typeof codeChannelEntryZod>;
@@ -153,6 +155,36 @@ export async function removeCodeChannelHelper(channelId: string, userId: string)
     channelId,
     (entry) => entry.helpers?.some((h) => h.userId === userId) ?? false,
     (entry) => ({ helpers: (entry.helpers ?? []).filter((h) => h.userId !== userId) }),
+  );
+}
+
+/** A string-keyed bag of fields, the shape of `pluginData` and of each plugin's entry in it. */
+type PluginFields = NonNullable<CodeChannelEntry["pluginData"]>;
+
+function asObject(value: PluginFields[string]): PluginFields {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as PluginFields)
+    : {};
+}
+
+/**
+ * Merges `partial` shallowly into `plugin`'s data on an open code channel, under the registry's
+ * write chain. Returns false, changing nothing, when the channel is unknown or archived.
+ */
+export async function mergeCodeChannelPluginData(
+  channelId: string,
+  plugin: string,
+  partial: PluginFields,
+): Promise<boolean> {
+  return patchOpenEntry(
+    channelId,
+    () => true,
+    (entry) => ({
+      pluginData: {
+        ...entry.pluginData,
+        [plugin]: { ...asObject(entry.pluginData?.[plugin]), ...partial },
+      },
+    }),
   );
 }
 

@@ -76,6 +76,8 @@ One code channel serves a PR whoever asks for its work, including a plugin such 
 
 The origin thread gets nothing at creation (Slack itself marks the origin message with the session and a channel card) and gets the final outcome when the channel is archived.
 
+Plugins read code channels through `sdk.codeChannels` (`src/plugins-sdk/internal/codeChannels.ts`): the same view `list_code_channels` returns (`codeChannelView`, `src/codeChannels/view.ts`), a user's dev/helper access, and per-plugin data stored on the channel's registry record under `pluginData[<plugin>]` (`mergeCodeChannelPluginData`, serialized with the registry's other writes). The idler uses that data for Night Shift: it follows every public code channel on an allowlisted repository, and a private one only once someone turns it on there; a channel's devs and helpers turn it off or on by asking Clack (`night_shift`). See [`idler-plugin.md`](idler-plugin.md).
+
 ## Privacy and membership
 
 `codeChannels.privacy` (fail-fast): `"origin"` (default) lets the channel follow the origin conversation's privacy; `"private"` makes every code channel private. Clack never invites anyone. The origin message's author is added by Slack, and others join from the card on the origin.

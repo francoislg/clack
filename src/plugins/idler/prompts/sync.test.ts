@@ -173,6 +173,30 @@ describe("buildSyncDiscoveryPrompt — split-layout discovery pass", () => {
   });
 });
 
+describe("code-channel discovery (Night Shift)", () => {
+  function withCodeChannels(codeChannels: boolean): IdlerConfig {
+    return { ...DEFAULT_CONFIG, sources: { ...DEFAULT_CONFIG.sources, codeChannels } };
+  }
+
+  const builders: Array<[string, (c: IdlerConfig) => string]> = [
+    ["discovery", (c) => buildSyncDiscoveryPrompt(c, FETCH)],
+    ["combined", (c) => buildSyncDeepPrompt(c, FETCH)],
+  ];
+
+  it.each(builders)("%s prompt follows code channels when the source is on", (_name, build) => {
+    const prompt = build(withCodeChannels(true));
+    expect(prompt).toContain("Code-channels source enabled: true");
+    expect(prompt).toContain("list_followed_code_channels");
+    expect(prompt).toContain("code-channel:<repo>:<branch>");
+  });
+
+  it.each(builders)("%s prompt omits the step when the source is off", (_name, build) => {
+    const prompt = build(withCodeChannels(false));
+    expect(prompt).toContain("Code-channels source enabled: false");
+    expect(prompt).not.toContain("list_followed_code_channels");
+  });
+});
+
 describe("deep-tier session discipline (warm-up + result budget)", () => {
   const deepTier: Array<[string, string]> = [
     ["maintenance", buildSyncMaintenancePrompt(config(true))],

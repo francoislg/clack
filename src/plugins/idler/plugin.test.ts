@@ -277,6 +277,7 @@ describe("idler plugin reconcile", () => {
     assert.deepEqual(ledgerTools, [
       "clear_activity",
       "find_code_channel",
+      "list_followed_code_channels",
       "list_top_ideas",
       "read_activity",
       "record_activity",
@@ -284,6 +285,15 @@ describe("idler plugin reconcile", () => {
       "reprioritize_idea",
       "upsert_idea",
     ]);
+
+    const codeChannels = result.mcpServers.find((s) => s.key === "code-channels");
+    assert.ok(codeChannels, "code-channels group must be registered");
+    assert.equal(codeChannels.fullName, "idler:code-channels");
+    assert.equal(codeChannels.kind, "onDemand");
+    const codeChannelsTools = result.tools
+      .filter((t) => t.serverKey === "code-channels")
+      .map((t) => t.name);
+    assert.deepEqual(codeChannelsTools, ["night_shift"]);
 
     const behavior = result.instructions.find(
       (i) => i.filename === "topics/idler/idler__behavior.md",

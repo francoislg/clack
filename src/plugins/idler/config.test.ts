@@ -39,6 +39,24 @@ describe("idlerConfigSchema", () => {
     assert.equal(parsed.sources.scanMemory, true);
   });
 
+  it("reads codeChannels as true for a persisted sources object lacking it", () => {
+    const parsed = idlerConfigSchema.parse({
+      enabled: true,
+      workHours: { start: 18, end: 9, tz: "UTC", days: [1] },
+      sources: { channels: [], tracker: false, ownPrs: true, scanMemory: true },
+    });
+    assert.equal(parsed.sources.codeChannels, true);
+  });
+
+  it("keeps an explicit codeChannels: false", () => {
+    const parsed = idlerConfigSchema.parse({
+      enabled: true,
+      workHours: { start: 18, end: 9, tz: "UTC", days: [1] },
+      sources: { channels: [], tracker: false, ownPrs: true, codeChannels: false },
+    });
+    assert.equal(parsed.sources.codeChannels, false);
+  });
+
   it("accepts an overnight (wrapping) work window", () => {
     const ok = idlerConfigSchema.safeParse({
       enabled: true,

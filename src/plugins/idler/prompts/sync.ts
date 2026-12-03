@@ -84,6 +84,18 @@ const COLDEST_STEP = `RE-VERIFY THE COLDEST UNITS AND RECOMPUTE PRIORITY (every 
 
 const DISCOVERY_BODY = `Scan every enabled discovery channel, poll the tracker, AND inspect own PRs — per the sourcing instructions below. (Memory is NOT a discovery source here; it is maintained by the deep-tier maintenance pass.) Skip noise at intake: an error-tracker issue with a single event and no affected users, or a transient failure that has not recurred, is not a unit — do not create one; a recurrence makes it work later. For each other NEW item (no live memory entry), FIRST call get_archived with its stable id to check whether it was already handled and resolved before. On a hit, still create the unit but ENRICH its what/whereWeAre with the prior outcome (e.g. "fixed before in PR #123 — this re-appearance may be a regression") — do NOT skip it; a recurrence is real work. Then create the unit via upsert_idea, keyed by its STABLE source-entity id (an issue/ticket id or PR number — NOT a message ts). Populate each reference's howToRead AND howToComment recipe now, and set what/why plus a best-guess staleAfter (date + reason) so the daily memory review can later prune it.`;
 
+/** The code-channel discovery step, present only when the codeChannels source is enabled. */
+export function codeChannelDiscoveryStep(config: IdlerConfig): string {
+  if (!config.sources.codeChannels) return "";
+  return `
+
+## Code channels (Night Shift)
+Call list_followed_code_channels. It returns only the channels Night Shift follows: open, on an allowlisted repo, and not turned off by the channel's people. For each channel:
+- If an open unit already references the channel's branch or its PR (its own-PR, gate-removal, Sentry or feedback unit), add the channel as a reference on that unit via upsert_idea (kind "slack-channel", id = the channelId, with howToRead and howToComment recipes that name the branch) and create nothing else.
+- Otherwise create one unit keyed "code-channel:<repo>:<branch>" with kind "continue", what = the branch and its PR, and references to the channel and the PR.
+Then close (upsert_idea open: false, whereWeAre "code channel no longer followed") every open unit keyed "code-channel:…" whose branch is not in the list — the channel was archived or turned off. Never create a second unit for the same branch.`;
+}
+
 const SHARED_RULES = `- If a source's MCP tools are not available, skip that source silently — no error.
 - Dedup by stable key: a re-emitted entity (e.g. a re-alerting Sentry issue) updates the existing unit, never a duplicate.
 - End the fire when done (skip_response). You post nothing to any channel.`;
@@ -140,11 +152,12 @@ Allowlisted repos: ${repos}
 Discovery channels: ${channels}
 Tracker source enabled: ${config.sources.tracker}
 Own-PRs source enabled: ${config.sources.ownPrs}
+Code-channels source enabled: ${config.sources.codeChannels}
 
 ${SESSION_DISCIPLINE}
 
 ## External discovery (scan ALL enabled sources this fire — this is the only fire that scans)
-${DISCOVERY_BODY}
+${DISCOVERY_BODY}${codeChannelDiscoveryStep(config)}
 
 ## Rules
 - Do NOT run memory triage, the coldest-unit rotation, or quick-fetch/close-resolved — the deep maintenance fire owns those.
@@ -170,6 +183,7 @@ Allowlisted repos: ${repos}
 Discovery channels: ${channels}
 Tracker source enabled: ${config.sources.tracker}
 Own-PRs source enabled: ${config.sources.ownPrs}
+Code-channels source enabled: ${config.sources.codeChannels}
 Memory triage enabled: ${config.sources.scanMemory}
 
 ${SESSION_DISCIPLINE}
@@ -178,7 +192,7 @@ ${SESSION_DISCIPLINE}
 ${maintenanceSteps(config)}
 
 ## External discovery (scan ALL enabled sources this fire — the deep fire is the only fire that scans)
-${DISCOVERY_BODY}
+${DISCOVERY_BODY}${codeChannelDiscoveryStep(config)}
 
 ## Rules
 ${SHARED_RULES}

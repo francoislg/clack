@@ -105,6 +105,7 @@ describe("list_code_channels", () => {
           branch: "clack/fix/x",
           channelId: "C_CODE",
           prUrl: "https://github.com/acme/my-repo/pull/7",
+          isPrivate: true,
           state: "running",
           owner: "U_OWNER",
           helpers: [{ userId: "U_HELPER", addedBy: "U_OWNER" }],

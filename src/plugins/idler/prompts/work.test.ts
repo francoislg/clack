@@ -97,12 +97,25 @@ describe("buildWorkPrompt", () => {
     expect(prompt).toContain("stage it again on a later fire");
   });
 
-  it("works a PR whose code channel a developer opened like the idler's own PR", () => {
+  it("stages on a code channel's branch only when Night Shift follows the channel", () => {
+    const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
+    expect(prompt).toContain("list_followed_code_channels");
+    expect(prompt).toContain("Night Shift is off for this code channel");
+    expect(prompt).toContain(
+      "A followed channel's PR is worked like your own PR, through its channel's worker",
+    );
+  });
+
+  it("asks a code-channel unit's worker for one rebase or review step", () => {
     const prompt = buildWorkPrompt(DEFAULT_CONFIG, "fetch");
     expect(prompt).toContain(
-      "A PR whose code channel a developer opened is worked like your own PR: address new reviews, rebase and push by staging a change on its branch",
+      '"Rebase this branch on the latest default branch, resolve conflicts, and push."',
     );
-    expect(prompt).toContain("which runs in that channel");
+    expect(prompt).toContain(
+      '"Read the new review comments on this PR, address them, push, and resolve the threads you addressed."',
+    );
+    expect(prompt).toContain("Unknown freshness never causes a rebase");
+    expect(prompt).toContain("Never stage a merge or a close");
   });
 
   it("posts a short mention-free line in the unit's code channel when it acts without staging a change", () => {

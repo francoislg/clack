@@ -17,7 +17,12 @@ vi.mock("../config.js", () => ({
   getCodeChannelsPath: vi.fn(() => "/data/state/code-channels.json"),
 }));
 
-import { addCodeChannelHelper, codeChannelEntryZod, removeCodeChannelHelper } from "./registry.js";
+import {
+  addCodeChannelHelper,
+  codeChannelEntryZod,
+  mergeCodeChannelPluginData,
+  removeCodeChannelHelper,
+} from "./registry.js";
 
 const base = {
   repo: "acme/web",
@@ -52,6 +57,19 @@ describe("codeChannelEntryZod", () => {
 
     expect(parsed.success).toBe(true);
     expect(parsed.data?.helpers).toBeUndefined();
+  });
+
+  it("parses an entry without pluginData", () => {
+    const parsed = codeChannelEntryZod.safeParse(base);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.pluginData).toBeUndefined();
+  });
+
+  it("keeps pluginData when present", () => {
+    const parsed = codeChannelEntryZod.safeParse({ ...base, pluginData: { idler: { x: 1 } } });
+
+    expect(parsed.data?.pluginData).toEqual({ idler: { x: 1 } });
   });
 });
 
@@ -108,5 +126,69 @@ describe("code channel helpers", () => {
 
     await expect(removeCodeChannelHelper("C1", "U9")).resolves.toBe(false);
     expect(store.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("mergeCodeChannelPluginData", () => {
+  let persisted: CodeChannelEntry[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    persisted = [{ ...base }];
+    store.load.mockImplementation(async () => persisted);
+    store.save.mockImplementation(async (items) => {
+      persisted = items;
+      return true;
+    });
+  });
+
+  it("merges into a plugin's data, keeping earlier keys and overriding given ones", async () => {
+    await expect(mergeCodeChannelPluginData("C1", "idler", { a: 1, b: 2 })).resolves.toBe(true);
+    expect(persisted[0]?.pluginData).toEqual({ idler: { a: 1, b: 2 } });
+
+    await expect(mergeCodeChannelPluginData("C1", "idler", { b: 3, c: 4 })).resolves.toBe(true);
+    expect(persisted[0]?.pluginData).toEqual({ idler: { a: 1, b: 3, c: 4 } });
+  });
+
+  it("keeps each plugin's data separate", async () => {
+    await mergeCodeChannelPluginData("C1", "idler", { a: 1 });
+    await mergeCodeChannelPluginData("C1", "other", { z: true });
+
+    expect(persisted[0]?.pluginData).toEqual({ idler: { a: 1 }, other: { z: true } });
+  });
+
+  it("replaces a prior slice that is not an object instead of spreading it", async () => {
+    persisted = [{ ...base, pluginData: { idler: "corrupt" } }];
+
+    await expect(mergeCodeChannelPluginData("C1", "idler", { a: 1 })).resolves.toBe(true);
+    expect(persisted[0]?.pluginData).toEqual({ idler: { a: 1 } });
+  });
+
+  it("returns false and does not save for an archived channel", async () => {
+    persisted = [{ ...base, archivedAt: "2026-01-03T00:00:00.000Z" }];
+
+    await expect(mergeCodeChannelPluginData("C1", "idler", { a: 1 })).resolves.toBe(false);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it("returns false and does not save for an unknown channel", async () => {
+    await expect(mergeCodeChannelPluginData("C9", "idler", { a: 1 })).resolves.toBe(false);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps both a plugin-data merge and a helper add issued together", async () => {
+    const helper: CodeChannelHelper = {
+      userId: "U2",
+      grantedBy: "U1",
+      grantedAt: "2026-01-02T00:00:00.000Z",
+    };
+
+    await expect(
+      Promise.all([
+        mergeCodeChannelPluginData("C1", "idler", { a: 1 }),
+        addCodeChannelHelper("C1", helper),
+      ]),
+    ).resolves.toEqual([true, true]);
+    expect(persisted[0]).toMatchObject({ pluginData: { idler: { a: 1 } }, helpers: [helper] });
   });
 });

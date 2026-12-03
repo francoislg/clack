@@ -34,6 +34,7 @@ export type {
   BeforeExpireHook,
 } from "../memoryRegistry.js";
 import type { RoleDir } from "../cascadingConfigResolver.js";
+import type { CodeChannelsSurfaceDeps } from "./internal/codeChannels.js";
 import type {
   ConnectionToolMappingInput,
   ToolEntryObject,
@@ -432,6 +433,55 @@ export interface ClackSdkUsers {
   get(userId: string): Promise<ClackUser | null>;
   list(): Promise<ClackUser[]>;
   data<T>(schema: z.ZodType<T>): ClackSdkUserData<T>;
+}
+
+/** A code channel's worker state: recording, waiting for capacity, running, or idle. */
+export type ClackCodeChannelState = "recording" | "waiting" | "running" | "idle";
+
+/** A branch's freshness against its repository's default branch, or "unknown" when it can't be read. */
+export type ClackCodeChannelFreshness =
+  | { behindBy: number; aheadBy: number; hasConflicts?: boolean | "unknown" }
+  | "unknown";
+
+/** An open code channel as plugins see it. Never the registry record itself. */
+export interface ClackCodeChannel {
+  repo: string;
+  branch: string;
+  channelId: string;
+  prUrl?: string;
+  /** True unless Slack confirmed the channel is public. */
+  isPrivate: boolean;
+  state: ClackCodeChannelState;
+  /** The Slack user id who requested the change, or "unknown". */
+  owner: string;
+  helpers: { userId: string; addedBy: string }[];
+  /** Present only when `list({ freshness: true })` asked for it. */
+  freshness?: ClackCodeChannelFreshness;
+}
+
+/** What a user can do in one code channel: steer it as a dev, as a helper, or neither. */
+export type ClackCodeChannelAccess = "dev" | "helper" | "none";
+
+/**
+ * Read/merge access to the calling plugin's own data on one open code channel, validated by the
+ * plugin's zod schema. `T` MUST be JSON-serializable. `merge` returns false, storing nothing,
+ * when the channel is unknown, archived, or code channels are disabled.
+ */
+export interface ClackSdkCodeChannelData<T> {
+  get(channelId: string): Promise<T | null>;
+  merge(channelId: string, partial: Partial<T>): Promise<boolean>;
+}
+
+/**
+ * The open code channels. `list`/`get` return views (none for an archived or unknown id, and
+ * nothing while code channels are disabled); `access` resolves a user's dev/helper access with
+ * the same rule code channels apply; `data(schema)` reaches the plugin's own per-channel data.
+ */
+export interface ClackSdkCodeChannels {
+  list(options?: { freshness?: boolean }): Promise<ClackCodeChannel[]>;
+  get(channelId: string): Promise<ClackCodeChannel | null>;
+  access(userId: string, channelId: string): Promise<ClackCodeChannelAccess>;
+  data<T>(schema: z.ZodType<T>): ClackSdkCodeChannelData<T>;
 }
 
 /**
@@ -856,6 +906,8 @@ export interface ClackSdk {
    * and merges the plugin's own per-user namespace. See {@link ClackSdkUsers}.
    */
   users: ClackSdkUsers;
+  /** The open code channels, user access to them, and this plugin's own per-channel data. See {@link ClackSdkCodeChannels}. */
+  codeChannels: ClackSdkCodeChannels;
   /**
    * Core memory faculty — Clack's notebook for any worth-remembering information. `get`/`list`/
    * `recall` read whole entries; `data(schema)` reaches the plugin's own namespace slice;
@@ -1092,6 +1144,8 @@ export interface ClackSdkDeps {
    * null while code channels are disabled.
    */
   findOpenCodeChannel?: (repo: string, branch: string) => Promise<{ channelId: string } | null>;
+  /** Backs `sdk.codeChannels` — optional; each member defaults to the real code-channel modules. */
+  codeChannels?: Partial<CodeChannelsSurfaceDeps>;
   /** Backs `sdk.missedRuns` — optional in tests that don't exercise catch-up. */
   computeMissedRuns?: typeof computeMissedRuns;
   /**

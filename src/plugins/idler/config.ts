@@ -35,6 +35,7 @@ const sourcesSchema = z.object({
   channels: z.array(z.string().regex(SLACK_CHANNEL_ID, "channel ID must be C…/G…/D…")).default([]),
   tracker: z.boolean().default(false),
   ownPrs: z.boolean().default(true),
+  codeChannels: z.boolean().default(true),
   scanMemory: z.boolean().default(true),
 });
 
@@ -78,6 +79,7 @@ const baseConfigSchema = z.object({
     channels: [],
     tracker: false,
     ownPrs: true,
+    codeChannels: true,
     scanMemory: true,
   }),
 });
@@ -109,7 +111,7 @@ export const DEFAULT_CONFIG: IdlerConfig = {
   maxActionsPerNight: 5,
   stopAfterEmptyRounds: 2,
   ttlDays: { ...DEFAULT_TTL_DAYS },
-  sources: { channels: [], tracker: false, ownPrs: true, scanMemory: true },
+  sources: { channels: [], tracker: false, ownPrs: true, codeChannels: true, scanMemory: true },
 };
 
 /**

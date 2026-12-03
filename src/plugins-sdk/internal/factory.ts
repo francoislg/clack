@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { loadRoles, type UserRole } from "../../roles.js";
 import { createUsersSurface } from "./users.js";
+import { createCodeChannelsSurface, defaultCodeChannelsSurfaceDeps } from "./codeChannels.js";
 import { createMemorySurface } from "./memory.js";
 import { createCronSurface } from "./cron.js";
 import { createMessagingSurface } from "./messaging.js";
@@ -499,6 +500,11 @@ export function createClackSdk(
     },
 
     users: createUsersSurface(deps, pluginName, (message) => logger.warn(message)),
+    codeChannels: createCodeChannelsSurface(
+      { ...defaultCodeChannelsSurfaceDeps, ...deps.codeChannels },
+      pluginName,
+      (message) => logger.warn(message),
+    ),
 
     memory: createMemorySurface({}, pluginName, (message) => logger.warn(message)),
 
