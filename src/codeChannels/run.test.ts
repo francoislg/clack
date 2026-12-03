@@ -46,6 +46,7 @@ import {
 } from "./recordingState.js";
 import {
   claimChannelLaunch,
+  codeChannelWorkerState,
   forwardToCodeChannelWorker,
   isWorkerBusy,
   releaseChannelLaunch,
@@ -949,7 +950,9 @@ describe("forwardToCodeChannelWorker", () => {
     vi.mocked(getSession).mockResolvedValue(session);
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await forwardToCodeChannelWorker(client, entry, "add a test", "U2", "7.7");
+    await forwardToCodeChannelWorker(client, entry, "add a test", "U2", {
+      startTs: "7.7",
+    });
     await vi.mocked(trackShutdownWork).mock.calls[0][1];
 
     expect(postedArgs()).not.toContainEqual(expect.objectContaining({ text: forwarded() }));
@@ -1025,6 +1028,65 @@ describe("forwardToCodeChannelWorker", () => {
 
     expect(outcome).toBe("joined_live_run");
     expect(sendUpdate).toHaveBeenCalledOnce();
+  });
+
+  describe("with joinLiveRun false", () => {
+    it("reports busy without joining a live run", async () => {
+      const sendUpdate = vi.fn<ClaudeRunHandle["sendUpdate"]>().mockResolvedValue();
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "executing", handle: { sendUpdate } }),
+      });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", {
+        joinLiveRun: false,
+      });
+
+      expect(outcome).toBe("busy");
+      expect(sendUpdate).not.toHaveBeenCalled();
+      expect(postedArgs()).toEqual([]);
+    });
+
+    it("reports busy while the change waits for capacity", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "pr_created", waiting: { since: new Date() } }),
+      });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", {
+        joinLiveRun: false,
+      });
+
+      expect(outcome).toBe("busy");
+      expect(trackShutdownWork).not.toHaveBeenCalled();
+      expect(postedArgs()).toEqual([]);
+    });
+
+    it("starts an update run on an idle change", async () => {
+      vi.mocked(resolveChannelChange).mockResolvedValue({
+        change: stub<ActiveChangeState>({ status: "pr_created" }),
+      });
+      const session = stub<SessionContext>({
+        userId: "U1",
+        codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+      });
+      vi.mocked(getSession).mockResolvedValue(session);
+      vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", {
+        joinLiveRun: false,
+      });
+      await vi.mocked(trackShutdownWork).mock.calls[0][1];
+
+      expect(outcome).toBe("started_update");
+      expect(handleFollowUp).toHaveBeenCalledWith(
+        session,
+        "update",
+        forwarded(),
+        expect.any(Function),
+        undefined,
+        undefined,
+      );
+      expect(archiveCodeChannel).not.toHaveBeenCalled();
+    });
   });
 
   describe("a plugin's update run", () => {
@@ -1139,7 +1201,9 @@ describe("forwardToCodeChannelWorker", () => {
       vi.mocked(getSession).mockResolvedValue(session);
       vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", "7.7");
+      const outcome = await forwardToCodeChannelWorker(client, entry, "add a test", "U2", {
+        startTs: "7.7",
+      });
       await settleLaunch();
 
       expect(outcome).toBe("started_run");
@@ -1434,6 +1498,43 @@ describe("isWorkerBusy", () => {
     vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
 
     expect(isWorkerBusy(entry)).toBe(false);
+  });
+});
+
+describe("codeChannelWorkerState", () => {
+  it("is recording while a test run records", () => {
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    expect(codeChannelWorkerState(entry)).toBe("recording");
+    expect(isRecording).toHaveBeenCalledWith("C_CODE");
+  });
+
+  it("is waiting while the change waits for capacity", () => {
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "executing", waiting: { since: new Date() } }),
+    );
+
+    expect(codeChannelWorkerState(entry)).toBe("waiting");
+    expect(getActiveChange).toHaveBeenCalledWith("s1");
+  });
+
+  it("is running while the change has a live run", () => {
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "pr_created", handle: stub<ClaudeRunHandle>({}) }),
+    );
+
+    expect(codeChannelWorkerState(entry)).toBe("running");
+  });
+
+  it("is running while a launch holds the channel", () => {
+    expect(claimChannelLaunch("C_CODE")).toBe(true);
+
+    expect(codeChannelWorkerState(entry)).toBe("running");
+    releaseChannelLaunch("C_CODE");
+  });
+
+  it("is idle without an active change", () => {
+    expect(codeChannelWorkerState(entry)).toBe("idle");
   });
 });
 

@@ -6,6 +6,7 @@ import type { processMessage } from "../slack/handlers/core.js";
 import type { provisionSpinoffSiblings } from "../slack/handlers/spinoffSiblings.js";
 import type { requestRecording } from "./record.js";
 import type {
+  codeChannelWorkerState,
   forwardToCodeChannelWorker,
   runCodeChannelRecording,
   runCodeChannelStart,
@@ -21,6 +22,7 @@ export interface CodeChannelPorts {
   runCodeChannelStart: typeof runCodeChannelStart;
   runCodeChannelRecording: typeof runCodeChannelRecording;
   requestRecording: typeof requestRecording;
+  codeChannelWorkerState: typeof codeChannelWorkerState;
 }
 
 let ports: CodeChannelPorts | undefined;

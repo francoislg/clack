@@ -111,12 +111,14 @@ export const CORE_TOOL_GROUPS: readonly CoreToolGroup[] = [
   {
     key: "history",
     description:
-      "Past Clack sessions and changes, conversation stats, PR review threads, and the memory archive (find, read transcripts, resolve threads, archive, prune): find_sessions, find_session_transcript, get_conversation_stats, find_changes, resolve_review_thread, archive, get_archived, prune_archive.",
+      "Past Clack sessions and changes, open code channels, conversation stats, PR review threads, and the memory archive (find, read transcripts, list and forward to code channels, resolve threads, archive, prune): find_sessions, find_session_transcript, get_conversation_stats, find_changes, list_code_channels, forward_to_code_channel, resolve_review_thread, archive, get_archived, prune_archive.",
     tools: [
       "find_sessions",
       "find_session_transcript",
       "get_conversation_stats",
       "find_changes",
+      "list_code_channels",
+      "forward_to_code_channel",
       "resolve_review_thread",
       "archive",
       "get_archived",

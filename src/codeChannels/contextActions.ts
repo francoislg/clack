@@ -57,7 +57,7 @@ export async function forwardContextAction(
       request: known.label(),
     }),
   });
-  const outcome = await forward(client, entry, known.request, userId, note.ts);
+  const outcome = await forward(client, entry, known.request, userId, { startTs: note.ts });
   await settleForwardNote(client, entry.channelId, userId, note.ts, outcome);
   return true;
 }

@@ -177,6 +177,7 @@ beforeEach(async () => {
       .mockResolvedValue({ success: true }),
     runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
     requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
+    codeChannelWorkerState: vi.fn<CodeChannelPorts["codeChannelWorkerState"]>(),
   };
   setCodeChannelPorts(ports);
 
@@ -369,7 +370,7 @@ describe("code channel flow", () => {
       { ...entry, prUrl: PR_URL },
       REBASE_REQUEST,
       DEV,
-      expect.any(String),
+      { startTs: expect.any(String) },
     );
   });
 
@@ -775,7 +776,7 @@ describe("helpers", () => {
       entry,
       REBASE_REQUEST,
       MEMBER,
-      expect.any(String),
+      { startTs: expect.any(String) },
     );
     ports.forwardToCodeChannelWorker.mockClear();
     client.chat.postMessage.mockClear();

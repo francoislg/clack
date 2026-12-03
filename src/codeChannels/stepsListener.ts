@@ -142,7 +142,9 @@ async function handleStepAction(
     }),
   });
   const request = next ? `Do this plan step next: ${step}` : `Skip this plan step: ${step}`;
-  const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId, note.ts);
+  const outcome = await deps.forwardToCodeChannelWorker(client, entry, request, userId, {
+    startTs: note.ts,
+  });
   await settleForwardNote(client, channelId, userId, note.ts, outcome);
 }
 

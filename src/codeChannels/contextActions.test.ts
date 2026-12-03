@@ -46,7 +46,7 @@ describe("forwardContextAction", () => {
         request: t("codeChannels.bar_rebase"),
       }),
     });
-    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER, "9.9");
+    expect(forward).toHaveBeenCalledWith(client, ENTRY, REBASE_REQUEST, USER, { startTs: "9.9" });
   });
 
   it("posts the reviews note and forwards the PR feedback request with it as the start message", async () => {
@@ -60,7 +60,9 @@ describe("forwardContextAction", () => {
         request: t("codeChannels.bar_reviews"),
       }),
     });
-    expect(forward).toHaveBeenCalledWith(client, ENTRY, PR_FEEDBACK_REQUEST, USER, "9.9");
+    expect(forward).toHaveBeenCalledWith(client, ENTRY, PR_FEEDBACK_REQUEST, USER, {
+      startTs: "9.9",
+    });
   });
 
   it("tells the clicker a recording is running and forwards nothing", async () => {

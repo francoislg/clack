@@ -32,6 +32,11 @@ Code-channel tools (inline, loaded only in a code channel's front turns while `c
 - `request_recording` — dev+, only while `tester.enabled` is on. Makes a test request through `requestRecording` (`src/codeChannels/record.ts`), under the same rules as `/test`: starts a test run when the worker is idle, queues it when the worker runs
 - `confirm_pr_action` — dev+. Stages a `merge` or `close` intent and posts its confirm button (`clack_merge_0` / `clack_close_0`) in the turn's reply thread; the action runs only on the click
 
+Code-channel overview tools (`clack:history` group, registered while `codeChannels.enabled` is on and a Slack client is present, every role; each refuses a plugin or system requester):
+
+- `list_code_channels` — the open code channels the requester can see, with worker state, owner, helpers and freshness against the base branch (see "Overview and cross-channel requests" in [`code-channels.md`](code-channels.md))
+- `forward_to_code_channel` — one request to several code channels' workers, each target checked with `resolveCodeChannelAccess` (its devs and its own helpers only); busy and recording workers are skipped, never joined
+
 Worker tools (in worktree context):
 
 - `git_fetch`, `git_push`, `ensure_pr`, `merge_pr`, `close_pr`, `resolve_review_thread`, `report_status`

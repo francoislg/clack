@@ -116,6 +116,11 @@ import { createCodeChannelProgressTool } from "./codeChannel/codeChannelProgress
 import { createForwardToWorkerTool } from "./codeChannel/forwardToWorker.js";
 import { createRequestRecordingTool } from "./codeChannel/requestRecording.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "../codeChannels/ports.js";
+import { visibleCodeChannels } from "../codeChannels/visible.js";
+import { readBranchFreshness } from "../codeChannels/freshness.js";
+import { resolveCodeChannelAccess } from "../codeChannels/access.js";
+import { createListCodeChannelsTool } from "./query/listCodeChannels.js";
+import { createForwardToCodeChannelTool } from "./actions/forwardToCodeChannel.js";
 import { createScheduleReminderTool } from "./actions/scheduleReminder.js";
 import { createCancelReminderTool } from "./actions/cancelReminder.js";
 import { createCreateScheduledMessageTool } from "./actions/createScheduledMessage.js";
@@ -746,6 +751,24 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   tools.push(createFindChangesTool(ctx));
   tools.push(createFindPullRequestsTool(ctx));
   tools.push(createResolveReviewThreadTool(ctx));
+  // Code-channel overview: any role; each tool checks the requester's access per channel.
+  if (ctx.config.codeChannels?.enabled && ctx.slackClient && hasCodeChannelPorts()) {
+    const ports = codeChannelPorts();
+    tools.push(
+      createListCodeChannelsTool(ctx, {
+        visibleCodeChannels,
+        codeChannelWorkerState: ports.codeChannelWorkerState,
+        readBranchFreshness,
+      }),
+    );
+    tools.push(
+      createForwardToCodeChannelTool(ctx, {
+        visibleCodeChannels,
+        resolveCodeChannelAccess,
+        forward: ports.forwardToCodeChannelWorker,
+      }),
+    );
+  }
 
   // update_user — available to all roles; per-field permission gating is enforced inside the
   // tool (display_name self/admin-only; github.username open to anyone).

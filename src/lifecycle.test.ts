@@ -10,6 +10,7 @@ import {
 } from "./lifecycle.js";
 import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
 import {
+  codeChannelWorkerState,
   forwardToCodeChannelWorker,
   runCodeChannelRecording,
   runCodeChannelStart,
@@ -25,10 +26,16 @@ import { setLoadedPlugins } from "./plugins-core/state.js";
 import type { PluginLoadResult } from "./plugins-sdk/sdk.js";
 import { createSlackClientMock } from "./slack/testSlackClient.js";
 import { stub } from "./testStubs.js";
+import { registerArgEnricher } from "./streaming/toolMappingLoader.js";
+import { forwardTargetCountEnricher } from "./tools/actions/forwardToCodeChannel.js";
 
 vi.mock("./codeChannels/ports.js", () => ({
   hasCodeChannelPorts: vi.fn(),
   setCodeChannelPorts: vi.fn(),
+}));
+vi.mock("./streaming/toolMappingLoader.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./streaming/toolMappingLoader.js")>()),
+  registerArgEnricher: vi.fn(),
 }));
 
 // ============================================================================
@@ -269,7 +276,12 @@ describe("installCodeChannelPorts", () => {
       runCodeChannelStart,
       runCodeChannelRecording,
       requestRecording,
+      codeChannelWorkerState,
     });
+    expect(registerArgEnricher).toHaveBeenCalledWith(
+      "mcp__clack_history__forward_to_code_channel",
+      forwardTargetCountEnricher,
+    );
   });
 
   it("keeps the registered ports when they are already set", () => {

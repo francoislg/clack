@@ -111,7 +111,7 @@ describe("registerCodeChannelStepsListener", () => {
       ENTRY,
       "Do this plan step next: Fix",
       "U_DEV",
-      "9.9",
+      { startTs: "9.9" },
     );
   });
 
@@ -130,7 +130,7 @@ describe("registerCodeChannelStepsListener", () => {
       ENTRY,
       "Skip this plan step: Read",
       "U_DEV",
-      "9.9",
+      { startTs: "9.9" },
     );
   });
 
@@ -146,7 +146,7 @@ describe("registerCodeChannelStepsListener", () => {
       entry,
       "Do this plan step next: step 5",
       "U_DEV",
-      "9.9",
+      { startTs: "9.9" },
     );
   });
 
@@ -180,7 +180,7 @@ describe("registerCodeChannelStepsListener", () => {
       entry,
       "Do this plan step next: Fix it",
       "U_DEV",
-      "9.9",
+      { startTs: "9.9" },
     );
   });
 
@@ -222,7 +222,7 @@ describe("registerCodeChannelStepsListener", () => {
       ENTRY,
       "Do this plan step next: Fix",
       "U_DEV",
-      "9.9",
+      { startTs: "9.9" },
     );
   });
 

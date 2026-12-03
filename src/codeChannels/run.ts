@@ -553,6 +553,16 @@ export function releaseChannelLaunch(channelId: string): void {
   launchingChannels.delete(channelId);
 }
 
+export type CodeChannelWorkerState = "recording" | "waiting" | "running" | "idle";
+
+/** What a code channel's worker is doing now, for overviews. */
+export function codeChannelWorkerState(entry: CodeChannelEntry): CodeChannelWorkerState {
+  if (isRecording(entry.channelId)) return "recording";
+  if (getActiveChange(entry.frontSessionId)?.waiting !== undefined) return "waiting";
+  if (isWorkerBusy(entry) || launchingChannels.has(entry.channelId)) return "running";
+  return "idle";
+}
+
 /** Reads the channel's session, releasing its launch claim when the read rejects. */
 async function getSessionReleasingClaim(entry: CodeChannelEntry): Promise<SessionContext | null> {
   try {
@@ -671,25 +681,36 @@ async function startUpdateRun(
   return "started_update";
 }
 
+export interface ForwardOptions {
+  /** A message the caller already posted, used as a started run's start message. */
+  startTs?: string;
+  /** False: a live or waiting run is reported `busy` and gets nothing. Defaults to true. */
+  joinLiveRun?: boolean;
+}
+
 /**
  * Hands a request to the channel's worker: joins its live run, starts an update run on an idle
  * change, Continues a failed one, or starts a fresh run on the channel's branch when the change
  * was cancelled or none is left. A plugin requester never joins a live run (it gets `busy`) and
  * never starts a Continue or fresh run (it gets `no_change`). A completed change, or a branch
- * another session holds, starts nothing. A started run uses `startTs`, a message the caller
- * already posted, as its start message, and posts one naming the request when absent.
+ * another session holds, starts nothing. A started run uses `options.startTs`, a message the
+ * caller already posted, as its start message, and posts one naming the request when absent.
+ * With `options.joinLiveRun` false, a live or waiting run is reported `busy` and gets nothing.
  */
 export async function forwardToCodeChannelWorker(
   client: WebClient,
   entry: CodeChannelEntry,
   request: string,
   requesterId: string,
-  startTs?: string,
+  options: ForwardOptions = {},
 ): Promise<ForwardOutcome> {
   if (isRecording(entry.channelId)) return "recording";
   const resolved = await resolveChannelChange(entry);
   if (resolved && "heldElsewhere" in resolved) return "busy";
   const active = resolved?.change;
+  if (options.joinLiveRun === false && (active?.handle || active?.waiting !== undefined)) {
+    return "busy";
+  }
   const fromPlugin = isPluginRequester(requesterId);
   const text = t("codeChannels.forwarded_request", { who: requesterLabel(requesterId), request });
   if (active?.handle) {
@@ -702,7 +723,7 @@ export async function forwardToCodeChannelWorker(
   if (active?.status === "completed") return "no_change";
   if (active && active.status !== "failed" && active.status !== "cancelled") {
     if (!claimChannelLaunch(entry.channelId)) return "busy";
-    return startUpdateRun(client, entry, text, requesterId, fromPlugin, startTs);
+    return startUpdateRun(client, entry, text, requesterId, fromPlugin, options.startTs);
   }
   // The change failed, was cancelled, or is gone.
   if (fromPlugin) return "no_change";
@@ -717,12 +738,15 @@ export async function forwardToCodeChannelWorker(
       entry,
       runCodeChannelFollowUp(client, session, "continue", text, undefined, {
         requesterId,
-        ts: startTs,
+        ts: options.startTs,
       }),
     );
     return "started_run";
   }
   if (active) clearActiveChange(entry.frontSessionId);
-  launchChannelRun(entry, startFreshInCodeChannel(client, entry, request, requesterId, startTs));
+  launchChannelRun(
+    entry,
+    startFreshInCodeChannel(client, entry, request, requesterId, options.startTs),
+  );
   return "started_run";
 }

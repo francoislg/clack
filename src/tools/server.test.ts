@@ -2073,6 +2073,21 @@ describe("buildClackTools — search_messages gating", () => {
 // Core tool groups (inline `clack` server + `clack_<key>` group servers)
 // ---------------------------------------------------------------------------
 
+function setPorts(): void {
+  vi.mocked(hasCodeChannelPorts).mockReturnValue(true);
+  vi.mocked(codeChannelPorts).mockReturnValue({
+    startChangeWorkflow: vi.fn<CodeChannelPorts["startChangeWorkflow"]>(),
+    handleFollowUp: vi.fn<CodeChannelPorts["handleFollowUp"]>(),
+    provisionSpinoffSiblings: vi.fn<CodeChannelPorts["provisionSpinoffSiblings"]>(),
+    processMessage: vi.fn<CodeChannelPorts["processMessage"]>(),
+    forwardToCodeChannelWorker: vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>(),
+    runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
+    runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
+    requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
+    codeChannelWorkerState: vi.fn<CodeChannelPorts["codeChannelWorkerState"]>(),
+  });
+}
+
 describe("buildClackTools — core tool groups", () => {
   const INLINE = [
     "submit_response",
@@ -2176,6 +2191,8 @@ describe("buildClackTools — core tool groups", () => {
       "find_session_transcript",
       "get_conversation_stats",
       "find_changes",
+      "list_code_channels",
+      "forward_to_code_channel",
       "resolve_review_thread",
       "archive",
       "get_archived",
@@ -2205,6 +2222,7 @@ describe("buildClackTools — core tool groups", () => {
         investigations: { enabled: true, emoji: "mag" },
         userSkills: { enabled: true },
         tester: { enabled: true },
+        codeChannels: { enabled: true },
       }),
       changesWorkflowEnabled: true,
       cronUserSchedules: true,
@@ -2242,6 +2260,7 @@ describe("buildClackTools — core tool groups", () => {
 
   beforeEach(() => {
     setLoadedPlugins({ results: [] });
+    setPorts();
   });
   afterEach(() => {
     setLoadedPlugins({ results: [] });
@@ -2379,19 +2398,37 @@ describe("buildClackTools — code-channel tools", () => {
     for (const name of DEV_TOOLS) expect(names).not.toContain(name);
   });
 
-  function setPorts(): void {
-    vi.mocked(hasCodeChannelPorts).mockReturnValue(true);
-    vi.mocked(codeChannelPorts).mockReturnValue({
-      startChangeWorkflow: vi.fn<CodeChannelPorts["startChangeWorkflow"]>(),
-      handleFollowUp: vi.fn<CodeChannelPorts["handleFollowUp"]>(),
-      provisionSpinoffSiblings: vi.fn<CodeChannelPorts["provisionSpinoffSiblings"]>(),
-      processMessage: vi.fn<CodeChannelPorts["processMessage"]>(),
-      forwardToCodeChannelWorker: vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>(),
-      runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
-      runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
-      requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
-    });
-  }
+  const OVERVIEW_TOOLS = ["list_code_channels", "forward_to_code_channel"];
+
+  it.each(["member", "dev"] as const)(
+    "registers the code-channel overview tools for a %s outside a code channel",
+    (role) => {
+      setPorts();
+      const names = buildClackTools(
+        ctxFor({ role, codeChannelAccess: "none", inCodeChannel: false }),
+      ).toolNames;
+      for (const name of OVERVIEW_TOOLS) expect(names).toContain(name);
+    },
+  );
+
+  it.each([
+    ["with the feature off", { enabled: false }],
+    ["without a Slack client", { slackClient: false }],
+  ] as const)("registers none of the code-channel overview tools %s", (_label, opts) => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "none", inCodeChannel: false, ...opts }),
+    ).toolNames;
+    for (const name of OVERVIEW_TOOLS) expect(names).not.toContain(name);
+  });
+
+  it("registers none of the code-channel overview tools when the ports are not set", () => {
+    vi.mocked(hasCodeChannelPorts).mockReturnValue(false);
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "none", inCodeChannel: false }),
+    ).toolNames;
+    for (const name of OVERVIEW_TOOLS) expect(names).not.toContain(name);
+  });
 
   it("registers forward_to_worker for a dev in a code channel when the ports are set", () => {
     setPorts();

@@ -61,11 +61,15 @@ import { initCodeChannelIndex } from "./codeChannels/registry.js";
 import { reregisterOpenCodeChannelCommands } from "./codeChannels/commands.js";
 import { hasCodeChannelPorts, setCodeChannelPorts } from "./codeChannels/ports.js";
 import {
+  codeChannelWorkerState,
   forwardToCodeChannelWorker,
   runCodeChannelRecording,
   runCodeChannelStart,
 } from "./codeChannels/run.js";
 import { requestRecording } from "./codeChannels/record.js";
+import { registerArgEnricher } from "./streaming/toolMappingLoader.js";
+import { coreToolFullName } from "./tools/coreToolGroups.js";
+import { forwardTargetCountEnricher } from "./tools/actions/forwardToCodeChannel.js";
 import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
 import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
 
@@ -81,7 +85,9 @@ export function installCodeChannelPorts(): void {
     runCodeChannelStart,
     runCodeChannelRecording,
     requestRecording,
+    codeChannelWorkerState,
   });
+  registerArgEnricher(coreToolFullName("forward_to_code_channel"), forwardTargetCountEnricher);
 }
 
 // ---------------------------------------------------------------------------

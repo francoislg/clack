@@ -118,6 +118,15 @@
     "find_changes": {
       "label": { "en": "Finding changes {repo}", "fr": "Recherche de modifications {repo}" }
     },
+    "list_code_channels": {
+      "label": { "en": "Listing code channels {repo}", "fr": "Liste des canaux de code {repo}" }
+    },
+    "forward_to_code_channel": {
+      "label": {
+        "en": "Forwarding to {count} code channels",
+        "fr": "Transmission à {count} canaux de code"
+      }
+    },
     "find_pull_requests": {
       "label": {
         "en": "Finding pull requests {repo} {branch}",
