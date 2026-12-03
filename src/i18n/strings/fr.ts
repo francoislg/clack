@@ -808,7 +808,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.bar_pr": "Demande de tirage",
   "codeChannels.bar_rebase": "Rebaser",
   "codeChannels.bar_reviews": "Lire les revues",
-  "codeChannels.bar_record": "Enregistrer",
+  "codeChannels.bar_record": "Tester",
   "codeChannels.step_next": "Faire ensuite",
   "codeChannels.step_skip": "Passer",
   "codeChannels.cmd_progress_desc": "Afficher l'état du worker, ses derniers jalons et la PR",
@@ -817,30 +817,28 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_merge_desc": "Fusionner la PR (demande une confirmation)",
   "codeChannels.cmd_close_desc": "Fermer la PR sans la fusionner (demande une confirmation)",
   "codeChannels.cmd_record_desc":
-    "Enregistrer le changement en action, en clips ou en captures d'écran (précisez au besoin ce qu'il faut montrer)",
-  "codeChannels.record_started": "{who} a demandé un enregistrement : {focus}",
+    "Tester le changement dans l'application ; le testeur envoie des clips ou des captures d'écran (précisez au besoin quoi vérifier)",
+  "codeChannels.record_started": "{who} a demandé un test : {focus}",
   "codeChannels.run_started_command": "{who} a lancé *{command}*",
   "codeChannels.record_queued":
-    "<@{user}> a demandé un enregistrement. Il commencera quand le travail en cours sera terminé.",
+    "<@{user}> a demandé un test. Il commencera quand le travail en cours sera terminé.",
   "codeChannels.record_dropped":
-    "L'exécution ne s'est pas terminée, donc l'enregistrement demandé par <@{user}> a été annulé. Utilisez Enregistrer de nouveau quand le travail sera terminé.",
-  "codeChannels.recording_running":
-    "Un enregistrement est en cours. Réessayez quand il sera terminé.",
+    "L'exécution ne s'est pas terminée, donc le test demandé par <@{user}> a été annulé. Utilisez Tester de nouveau quand le travail sera terminé.",
+  "codeChannels.recording_running": "Un test est en cours. Réessayez quand il sera terminé.",
   "codeChannels.worker_busy":
     "Le worker est occupé par une autre opération. Réessayez quand elle sera terminée.",
   "codeChannels.no_active_change": "Ce canal n'a aucun changement actif auquel envoyer cela.",
-  "codeChannels.record_disabled":
-    "L'enregistrement n'est pas disponible : le testeur est désactivé.",
+  "codeChannels.record_disabled": "Les tests ne sont pas disponibles : le testeur est désactivé.",
   "codeChannels.record_no_pr":
-    "L'enregistrement nécessite une PR. Réessayez quand le worker en aura ouvert une.",
+    "Les tests nécessitent une PR. Réessayez quand le worker en aura ouvert une.",
   "codeChannels.progress_worker_running": "Le worker est en cours d'exécution.",
   "codeChannels.progress_worker_waiting": "Le worker attend de la capacité.",
   "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",
   "codeChannels.progress_worker_idle": "Le worker est inactif.",
   "codeChannels.progress_worker_none": "Aucun worker n'est suivi pour ce canal.",
-  "codeChannels.progress_recording": "Un enregistrement est en cours ({minutes} min) : {focus}",
+  "codeChannels.progress_recording": "Un test est en cours ({minutes} min) : {focus}",
   "codeChannels.progress_recording_steps": "Étapes récentes :",
-  "codeChannels.progress_recording_starting": "Un enregistrement démarre.",
+  "codeChannels.progress_recording_starting": "Un test démarre.",
   "codeChannels.progress_milestones": "Derniers jalons :",
   "codeChannels.progress_no_milestones": "Aucun jalon pour l'instant.",
   "codeChannels.progress_pr": "PR : {prUrl}",
@@ -860,7 +858,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.helpers_already": "<@{user}> est déjà aide de ce canal.",
   "codeChannels.helpers_not_helper": "<@{user}> n'est pas aide de ce canal.",
   "codeChannels.helpers_added":
-    "<@{dev}> a fait de <@{user}> un aide de ce canal : il peut demander des changements, faire un rebase, lire les revues, enregistrer, exécuter les étapes du plan et demander une fusion ou une fermeture.",
+    "<@{dev}> a fait de <@{user}> un aide de ce canal : il peut demander des changements, faire un rebase, lire les revues, tester, exécuter les étapes du plan et demander une fusion ou une fermeture.",
   "codeChannels.helpers_removed": "<@{dev}> a retiré <@{user}> des aides de ce canal.",
 
   // ─── Migration-failure admin DM ────────────────────────────────────

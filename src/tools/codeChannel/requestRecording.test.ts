@@ -61,12 +61,12 @@ describe("request_recording", () => {
   });
 
   it.each([
-    ["started", "The recording started; its clips or screenshots post in this channel."],
-    ["queued", "The worker is running; the recording starts when it finishes."],
-    ["recording", "A recording is already running."],
-    ["refused_role", "Only dev+ can request a recording."],
-    ["tester_disabled", "The tester is turned off, so recording isn't available."],
-    ["no_pr", "Recording needs a PR; the worker hasn't opened one yet."],
+    ["started", "The test run started; its clips or screenshots post in this channel."],
+    ["queued", "The worker is running; the test run starts when it finishes."],
+    ["recording", "A test run is already going."],
+    ["refused_role", "Only dev+ can request a test run."],
+    ["tester_disabled", "The tester is turned off, so test runs aren't available."],
+    ["no_pr", "A test run needs a PR; the worker hasn't opened one yet."],
   ] as const)("reports the %s outcome", async (outcome, message) => {
     request.mockResolvedValue(outcome);
     const result = await createRequestRecordingTool(
@@ -98,7 +98,7 @@ describe("request_recording", () => {
 
     expect(result.isError).toBe(true);
     expect(parseToolResult(result)).toEqual({
-      error: "Could not request the recording: record boom",
+      error: "Could not request the test run: record boom",
     });
   });
 

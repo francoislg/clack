@@ -8,12 +8,12 @@ import { findCodeChannelByChannel } from "../../codeChannels/registry.js";
 import type { RecordRequestOutcome, requestRecording } from "../../codeChannels/record.js";
 
 const OUTCOME_MESSAGES: Record<RecordRequestOutcome, string> = {
-  started: "The recording started; its clips or screenshots post in this channel.",
-  queued: "The worker is running; the recording starts when it finishes.",
-  recording: "A recording is already running.",
-  refused_role: "Only dev+ can request a recording.",
-  tester_disabled: "The tester is turned off, so recording isn't available.",
-  no_pr: "Recording needs a PR; the worker hasn't opened one yet.",
+  started: "The test run started; its clips or screenshots post in this channel.",
+  queued: "The worker is running; the test run starts when it finishes.",
+  recording: "A test run is already going.",
+  refused_role: "Only dev+ can request a test run.",
+  tester_disabled: "The tester is turned off, so test runs aren't available.",
+  no_pr: "A test run needs a PR; the worker hasn't opened one yet.",
 };
 
 export function createRequestRecordingTool(
@@ -22,13 +22,13 @@ export function createRequestRecordingTool(
 ) {
   return tool(
     "request_recording",
-    "Ask for a recording of this code channel's change: a tester run that shows the change and posts its clips and/or screenshots here. If the worker is running, the recording starts when it finishes.",
+    "Ask for a test run of this code channel's change: a tester boots the app on the channel's branch, checks the change, and posts each flow here as a clip, screenshots or both, choosing per flow. If the worker is running, the test run starts when it finishes.",
     {
       text: z
         .string()
         .optional()
         .describe(
-          "What the recording should exercise, including a screenshot or a recording when the requester asks for one; omit to use the change's description",
+          "What the test run should check; add 'as a screenshot' or 'as a clip' only when the requester asked for one, otherwise the tester chooses. Omit to use the change's description",
         ),
     },
     async (args) => {
@@ -41,7 +41,7 @@ export function createRequestRecordingTool(
         const outcome = await request(ctx.slackClient, entry, ctx.userId, args.text);
         return textResult({ outcome, message: OUTCOME_MESSAGES[outcome] });
       } catch (err) {
-        return errorResult(`Could not request the recording: ${errorMessage(err)}`);
+        return errorResult(`Could not request the test run: ${errorMessage(err)}`);
       }
     },
   );

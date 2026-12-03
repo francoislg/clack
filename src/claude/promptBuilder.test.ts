@@ -507,7 +507,7 @@ describe("buildPrompt", () => {
     assert.ok(prompt.includes("the channel's helpers"));
     assert.ok(
       prompt.includes(
-        "When someone asks to record or film the change, call request_recording (with what to exercise, if they said); without that tool, recording is turned off.",
+        "When someone asks to test, try, check, see, screenshot or record the change, call request_recording with what to check, adding 'as a screenshot' or 'as a clip' only when they asked for one; without that tool, test runs are turned off.",
       ),
     );
     assert.ok(prompt.includes("confirm_pr_action"));

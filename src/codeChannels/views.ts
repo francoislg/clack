@@ -15,7 +15,7 @@ import {
 export const CONTEXT_BAR_ACTION_KEYS = {
   rebase: "rebase",
   reviews: "reviews",
-  record: "record",
+  test: "test",
 } as const;
 
 /** Slack caps a context bar item's label at this many characters. */
@@ -60,7 +60,7 @@ export function idleBar(repo: string, branch: string, prUrl?: string): ContextBa
       item_type: "action",
     },
     {
-      key: CONTEXT_BAR_ACTION_KEYS.record,
+      key: CONTEXT_BAR_ACTION_KEYS.test,
       label: t("codeChannels.bar_record"),
       icon: "globe",
       item_type: "action",

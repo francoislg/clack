@@ -29,7 +29,7 @@ type CodeChannelCommandName =
   | "progress"
   | "rebase"
   | "reviews"
-  | "record"
+  | "test"
   | "merge"
   | "close-pr"
   | "done"
@@ -45,7 +45,7 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   { name: "progress", description: () => t("codeChannels.cmd_progress_desc") },
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
   { name: "reviews", description: () => t("codeChannels.cmd_reviews_desc") },
-  { name: "record", description: () => t("codeChannels.cmd_record_desc") },
+  { name: "test", description: () => t("codeChannels.cmd_record_desc") },
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
   { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
   { name: "done", description: () => t("codeChannels.cmd_done_desc") },
@@ -57,7 +57,7 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   },
 ];
 
-const COMMAND_PATTERN = /^\/(progress|rebase|reviews|record|merge|close-pr|done|helpers)$/;
+const COMMAND_PATTERN = /^\/(progress|rebase|reviews|test|record|merge|close-pr|done|helpers)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
@@ -125,7 +125,7 @@ export async function reregisterOpenCodeChannelCommands(
   }
 }
 
-/** The ephemeral notice for each `/record` outcome; started and queued post in the channel. */
+/** The ephemeral notice for each `/test` outcome; started and queued post in the channel. */
 const RECORD_NOTICES = {
   started: undefined,
   queued: undefined,
@@ -180,9 +180,9 @@ function progressRecording(
 }
 
 /**
- * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/record`, `/merge`, `/close-pr`,
+ * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/test`, `/merge`, `/close-pr`,
  * `/done` and `/helpers`. Every command but `/progress` needs a dev with write access or one of the channel's helpers; `/done` needs a dev. `/rebase`, `/reviews`, `/merge`,
- * `/close-pr` and `/done` are refused while a recording runs. `/record` answers ephemerally only when no recording starts or queues; a
+ * `/close-pr` and `/done` are refused while a recording runs. `/test` answers ephemerally only when no recording starts or queues; a
  * started or queued recording posts in the channel. `/helpers` checks its own access (listing is
  * for anyone).
  */
@@ -196,7 +196,9 @@ export function registerCodeChannelCommandListener(
       `Code channel command ${body.command} from ${body.user_id} in ${body.channel_id} (text: ${JSON.stringify(body.text)})`,
     );
     try {
-      const name = COMMAND_PATTERN.exec(body.command)?.[1];
+      const matched = COMMAND_PATTERN.exec(body.command)?.[1];
+      // An older context bar can still send `/record`; treat it as `/test`.
+      const name = matched === "record" ? "test" : matched;
       if (!name || !deps.isCodeChannel(body.channel_id)) return;
       const entry = await deps.findCodeChannelByChannel(body.channel_id);
       if (!entry || entry.archivedAt !== undefined) return;
@@ -234,7 +236,7 @@ export function registerCodeChannelCommandListener(
         return;
       }
 
-      if (name === "record") {
+      if (name === "test") {
         const outcome = await deps.requestRecording(
           client,
           entry,

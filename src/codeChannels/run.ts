@@ -445,7 +445,7 @@ export async function runCodeChannelFollowUp(
         `Code channel ${entry.channelId} recording_running post failed: ${errorMessage(err)}`,
       );
     }
-    return { success: false, error: "A recording is running" };
+    return { success: false, error: "A test run is going" };
   }
   const comments = await planCommentsBlock(client, entry);
   const fullInstructions = comments

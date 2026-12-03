@@ -597,10 +597,10 @@ describe("recording", () => {
     vi.useRealTimers();
   });
 
-  it("queues /record behind the front run and starts it when the run succeeds", async () => {
+  it("queues /test behind the front run and starts it when the run succeeds", async () => {
     const { entry, finish } = await startHeldFrontRun();
 
-    const args = await runCommand("/record the signup flow", DEV);
+    const args = await runCommand("/test the signup flow", DEV);
 
     expect(args.ack).toHaveBeenCalled();
     expect(client.chat.postMessage).toHaveBeenCalledWith({
@@ -642,7 +642,7 @@ describe("recording", () => {
     const { finish } = await startHeldFrontRun();
 
     expect(actionKeys(lastContextBar())).toEqual([]);
-    await runCommand("/record the signup flow", DEV);
+    await runCommand("/test the signup flow", DEV);
     expect(actionKeys(lastContextBar())).toEqual([]);
 
     await finish({ success: true, summary: "done" });
@@ -652,13 +652,13 @@ describe("recording", () => {
     expect(actionKeys(lastContextBar())).toEqual([
       CONTEXT_BAR_ACTION_KEYS.rebase,
       CONTEXT_BAR_ACTION_KEYS.reviews,
-      CONTEXT_BAR_ACTION_KEYS.record,
+      CONTEXT_BAR_ACTION_KEYS.test,
     ]);
   });
 
-  it("drops a pending /record when the front run fails", async () => {
+  it("drops a pending /test when the front run fails", async () => {
     const { finish } = await startHeldFrontRun();
-    await runCommand("/record the signup flow", DEV);
+    await runCommand("/test the signup flow", DEV);
 
     await finish({ success: false, error: "boom" });
 
@@ -697,7 +697,7 @@ describe("recording", () => {
     const { finish } = await startHeldFrontRun();
     programRecordStartTs();
 
-    await runCommand("/record the signup flow", DEV);
+    await runCommand("/test the signup flow", DEV);
     await finish({ success: true, summary: "done" });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
@@ -729,7 +729,7 @@ describe("recording", () => {
     const { finish } = await startHeldFrontRun();
     programRecordStartTs();
 
-    await runCommand("/record the signup flow", DEV);
+    await runCommand("/test the signup flow", DEV);
     await finish({ success: true, summary: "done" });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);

@@ -298,7 +298,7 @@ The system SHALL set the code channel's agent session status at channel level: `
 
 ### Requirement: Code channel context bar
 
-The system SHALL keep the code channel's context bar showing the change as one `repo · branch` item, its label capped at 128 characters. Once the PR exists, it SHALL also show a link to the PR and the **Rebase**, **Read reviews** and **Record** actions, except while the worker or a recording runs: the bar then SHALL show no action. When the channel is archived, the actions SHALL be removed.
+The system SHALL keep the code channel's context bar showing the change as one `repo · branch` item, its label capped at 128 characters. Once the PR exists, it SHALL also show a link to the PR and the **Rebase**, **Read reviews** and **Test** actions, except while the worker or a test run runs: the bar then SHALL show no action. When the channel is archived, the actions SHALL be removed.
 
 #### Scenario: Before the PR exists
 
@@ -308,12 +308,18 @@ The system SHALL keep the code channel's context bar showing the change as one `
 #### Scenario: PR opened
 
 - **WHEN** the worker opens the PR and its run ends
-- **THEN** the context bar shows the `repo · branch` item, a link to the PR URL, and the Rebase, Read reviews and Record actions
+- **THEN** the context bar shows the `repo · branch` item, a link to the PR URL, and the Rebase, Read reviews and Test actions
 
 #### Scenario: Worker running
 
-- **WHEN** a worker run or a recording starts in a channel with a PR
+- **WHEN** a worker run or a test run starts in a channel with a PR
 - **THEN** the context bar shows the `repo · branch` item and the PR link without actions, and the actions return when the run ends, whatever its outcome
+
+#### Scenario: Bar set before the rename
+
+- **GIVEN** a code channel whose bar was set before the action was renamed to Test
+- **WHEN** nothing has set the bar again
+- **THEN** it still shows the Record label, and clicking it is handled like Test, until the channel's next run sets the bar
 
 #### Scenario: Long branch name
 
@@ -447,7 +453,7 @@ The code channel SHALL point its summary message at the latest run result. Once 
 
 - **WHEN** a code channel opens for a change that continues an existing branch with an open PR
 - **THEN** the PR becomes the channel's resource and the change's PR before the first worker run ends
-- **AND** `/record` and the PR link work at once
+- **AND** `/test` and the PR link work at once
 
 #### Scenario: Existing branch with no open PR
 
@@ -456,7 +462,7 @@ The code channel SHALL point its summary message at the latest run result. Once 
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `record`, `merge`, `close-pr` (Slack reserves `close`), `done` and `helpers`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `record` SHALL make a record request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` a helper. Boot SHALL register them again for every open channel.
+Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `test`, `merge`, `close-pr` (Slack reserves `close`), `done` and `helpers`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `test` SHALL make a test request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` a helper. Boot SHALL register them again for every open channel.
 
 #### Scenario: Progress command
 
@@ -480,8 +486,8 @@ Each code channel SHALL register the agent commands `progress`, `rebase`, `revie
 
 #### Scenario: Channel opened before the command existed
 
-- **WHEN** the process boots with an open code channel whose commands lack `helpers`
-- **THEN** the channel's commands are registered again and include `helpers`
+- **WHEN** the process boots with an open code channel whose commands lack `helpers` or `test`
+- **THEN** the channel's commands are registered again, include `helpers` and `test`, and no longer include `record`
 
 #### Scenario: Registration fails for one channel
 

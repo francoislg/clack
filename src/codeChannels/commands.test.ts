@@ -77,7 +77,7 @@ describe("registerCodeChannelCommands", () => {
       { name: "progress", description: t("codeChannels.cmd_progress_desc") },
       { name: "rebase", description: t("codeChannels.cmd_rebase_desc") },
       { name: "reviews", description: t("codeChannels.cmd_reviews_desc") },
-      { name: "record", description: t("codeChannels.cmd_record_desc") },
+      { name: "test", description: t("codeChannels.cmd_record_desc") },
       { name: "merge", description: t("codeChannels.cmd_merge_desc") },
       { name: "close-pr", description: t("codeChannels.cmd_close_desc") },
       { name: "done", description: t("codeChannels.cmd_done_desc") },
@@ -92,7 +92,7 @@ describe("registerCodeChannelCommands", () => {
       "progress",
       "rebase",
       "reviews",
-      "record",
+      "test",
       "merge",
       "close-pr",
       "done",
@@ -263,7 +263,7 @@ describe("registerCodeChannelCommandListener", () => {
       "progress",
       "rebase",
       "reviews",
-      "record",
+      "test",
       "merge",
       "close-pr",
       "done",
@@ -271,6 +271,7 @@ describe("registerCodeChannelCommandListener", () => {
     ]) {
       expect(pattern.test(`/${name}`)).toBe(true);
     }
+    expect(pattern.test("/record")).toBe(true);
     expect(pattern.test("/remind")).toBe(false);
     expect(pattern.test("/close")).toBe(false);
   });
@@ -395,15 +396,22 @@ describe("registerCodeChannelCommandListener", () => {
 
   it("requests a recording with the command's trimmed text", async () => {
     requestRecording.mockResolvedValue("started");
-    const args = await invoke("/record", "U_DEV", "C_CODE", "  the login page  ");
+    const args = await invoke("/test", "U_DEV", "C_CODE", "  the login page  ");
     expect(requestRecording).toHaveBeenCalledWith(client, ENTRY, "U_DEV", "the login page");
     expect(args.respond).not.toHaveBeenCalled();
   });
 
   it("requests a recording with no text when the command has none", async () => {
     requestRecording.mockResolvedValue("queued");
-    const args = await invoke("/record", "U_DEV", "C_CODE", "   ");
+    const args = await invoke("/test", "U_DEV", "C_CODE", "   ");
     expect(requestRecording).toHaveBeenCalledWith(client, ENTRY, "U_DEV", undefined);
+    expect(args.respond).not.toHaveBeenCalled();
+  });
+
+  it("requests a recording on /record too", async () => {
+    requestRecording.mockResolvedValue("started");
+    const args = await invoke("/record", "U_DEV", "C_CODE", "the login page");
+    expect(requestRecording).toHaveBeenCalledWith(client, ENTRY, "U_DEV", "the login page");
     expect(args.respond).not.toHaveBeenCalled();
   });
 
@@ -416,7 +424,7 @@ describe("registerCodeChannelCommandListener", () => {
     "answers a %s recording outcome ephemerally",
     async (outcome, key) => {
       requestRecording.mockResolvedValue(outcome);
-      const args = await invoke("/record");
+      const args = await invoke("/test");
       expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: t(key) });
     },
   );
@@ -430,7 +438,7 @@ describe("registerCodeChannelCommandListener", () => {
     expect(forwardContextAction).not.toHaveBeenCalled();
   });
 
-  it.each(["/rebase", "/reviews", "/record", "/merge", "/close-pr", "/done"])(
+  it.each(["/rebase", "/reviews", "/test", "/merge", "/close-pr", "/done"])(
     "refuses %s to a user with no access to the channel",
     async (command) => {
       vi.mocked(getRole).mockResolvedValue("member");

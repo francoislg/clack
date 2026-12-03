@@ -706,7 +706,7 @@ describe("runCodeChannelFollowUp", () => {
       requesterId: "U3",
     });
 
-    expect(result).toEqual({ success: false, error: "A recording is running" });
+    expect(result).toEqual({ success: false, error: "A test run is going" });
     expect(isRecording).toHaveBeenCalledWith("C_CODE");
     expect(handleFollowUp).not.toHaveBeenCalled();
     expect(postedArgs()).toEqual([]);

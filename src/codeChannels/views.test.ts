@@ -87,7 +87,7 @@ describe("context bars", () => {
 
   it("idleBar with a PR adds the PR link and the rebase, reviews and record actions", () => {
     const bar = idleBar("app", "fix-login", PR_URL);
-    expect(bar.map((item) => item.key)).toEqual(["change", "pr", "rebase", "reviews", "record"]);
+    expect(bar.map((item) => item.key)).toEqual(["change", "pr", "rebase", "reviews", "test"]);
     expect(bar).toEqual([
       changeItem,
       prItem,
@@ -104,7 +104,7 @@ describe("context bars", () => {
         item_type: "action",
       },
       {
-        key: CONTEXT_BAR_ACTION_KEYS.record,
+        key: CONTEXT_BAR_ACTION_KEYS.test,
         label: t("codeChannels.bar_record"),
         icon: "globe",
         item_type: "action",
