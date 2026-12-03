@@ -137,7 +137,7 @@ export const triviaPlugin: ClackPlugin = async (sdk: ClackSdk) => {
     similaritySearch: true,
   });
   const getIdeas = createGetIdeasTool(data);
-  const saveQuestion = createSaveQuestionTool(data);
+  const saveQuestion = createSaveQuestionTool(data, sdk);
   const postQuestions = createPostQuestionsTool(data, sdk);
   const unlockQuestions = createUnlockQuestionsTool(data, sdk);
   const computeAnswers = createComputeAnswersTool(data, sdk);

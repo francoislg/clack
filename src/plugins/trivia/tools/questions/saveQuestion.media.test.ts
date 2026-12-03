@@ -60,7 +60,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("image + choice saves with media", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -80,7 +80,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("image + boolean saves with media", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -98,7 +98,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("image + freeform saves with media", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -117,7 +117,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("text medium stamps promptMedium and omits media", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE, answersFormat: "boolean", promptMedium: "text", isTrue: true },
@@ -130,7 +130,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("absent promptMedium defaults to text on the record", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE, answersFormat: "boolean", promptMedium: undefined, isTrue: true },
@@ -141,7 +141,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("rejects image medium without media", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE, answersFormat: "boolean", promptMedium: "image", isTrue: true },
@@ -152,7 +152,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("rejects media on text medium", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -169,7 +169,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("rejects non-HTTPS media url", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -186,7 +186,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("rejects empty required media subfield", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -203,7 +203,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("rejects altText over 2000 chars", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {
@@ -220,7 +220,7 @@ describe("save_question — promptMedium / media", () => {
   });
 
   it("strips Slack control sequences from altText", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         {

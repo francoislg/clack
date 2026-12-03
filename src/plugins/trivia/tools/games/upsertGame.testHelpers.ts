@@ -38,6 +38,7 @@ export function upsertGameArgs(
     allTimeRow: undefined,
     tagPlayers: undefined,
     scrollToTop: undefined,
+    subjectSpacing: undefined,
     disableAfterRound: undefined,
     includeRevealInQuestions: undefined,
     finalRevealSummary: undefined,

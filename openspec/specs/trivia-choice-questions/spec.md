@@ -296,7 +296,7 @@ When `suggestedAnswersFormat` is `"choice"`, the prompt SHALL (regardless of `su
 
 ### Requirement: Choice-path distractor plausibility gate
 
-The choice-path prompt SHALL include a REQUIRED distractor plausibility gate: Claude rates each option (correct + every distractor) 1–10 on "how plausible does this sound as the correct answer to someone who doesn't know the topic" (NOT "how true is it"). If any gate condition fails, the prompt SHALL instruct Claude to rewrite **only the failing distractor(s)**, never the correct answer.
+The choice-path prompt SHALL include a REQUIRED distractor plausibility gate: Claude rates every option 1–10 on "how plausible does this sound as the correct answer to someone who doesn't know the topic" (NOT "how true is it"), reading the statement and every option together: an annotation or contrast pointing at one option counts against the set. If any gate condition fails, the prompt SHALL instruct Claude to rewrite **only the failing distractor(s)**, never the correct answer.
 
 #### Scenario: Gate conditions
 
@@ -307,6 +307,12 @@ The choice-path prompt SHALL include a REQUIRED distractor plausibility gate: Cl
 
 - **WHEN** the gate still fails after 3 distractor-rewrite passes (the retry budget)
 - **THEN** the prompt instructs Claude to abandon the question and re-roll from `get_ideas`
+
+#### Scenario: Options are rated as a set
+
+- **WHEN** the choice-path prompt describes how to rate the options
+- **THEN** it tells Claude to rate them with the statement and every option in view, as a player who doesn't know the topic
+- **AND** it names annotations that encode the tested property (a parenthetical, a clarifier) as a reason the correct option rates higher than the rest
 
 ### Requirement: Choice-path prompt checks, saves, formats, and submits
 

@@ -28,7 +28,7 @@ describe("save_question — boolean shape", () => {
   });
 
   it("saves a valid boolean question with explicit answersFormat", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -67,7 +67,7 @@ describe("save_question — boolean shape", () => {
   });
 
   it("saves boolean when answersFormat is omitted (default)", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -105,7 +105,7 @@ describe("save_question — boolean shape", () => {
   });
 
   it("rejects boolean question with choices", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -154,6 +154,7 @@ describe("save_question — choice shape", () => {
   it("saves a valid 4-choice question", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => makeConfig({ choices: { min: 2, max: 4 } }),
       fixtureGetGames,
     );
@@ -196,7 +197,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects correctIndex out of range (too high)", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -232,7 +233,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects correctIndex below zero", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -268,7 +269,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects exact duplicate choices", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -304,7 +305,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects whitespace/case-equivalent duplicate choices", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -342,6 +343,7 @@ describe("save_question — choice shape", () => {
   it("rejects choices below configured min", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => makeConfig({ choices: { min: 3, max: 4 } }),
       fixtureGetGames,
     );
@@ -382,6 +384,7 @@ describe("save_question — choice shape", () => {
   it("rejects choices above configured max", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => makeConfig({ choices: { min: 2, max: 3 } }),
       fixtureGetGames,
     );
@@ -420,7 +423,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects choice question with isTrue", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -456,7 +459,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects empty choice string", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -492,7 +495,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects choices longer than 40 chars", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -528,7 +531,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects choice question missing choices", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -564,7 +567,7 @@ describe("save_question — choice shape", () => {
   });
 
   it("rejects choice question missing correctIndex", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,

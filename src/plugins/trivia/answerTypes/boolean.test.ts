@@ -164,6 +164,21 @@ describe("booleanAnswerHandler", () => {
     });
   });
 
+  describe("evaluationInput", () => {
+    it("returns the claim's truth value", () => {
+      assert.deepEqual(booleanAnswerHandler.evaluationInput(makeQuestion({ isTrue: false })), {
+        kind: "claim",
+        isTrue: false,
+      });
+    });
+
+    it("returns none when the question has no isTrue", () => {
+      assert.deepEqual(booleanAnswerHandler.evaluationInput(makeQuestion({ isTrue: undefined })), {
+        kind: "none",
+      });
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("contributes no answer-bearing text (subject lives in the statement)", () => {
       assert.deepEqual(booleanAnswerHandler.keywordHaystack(makeQuestion({ isTrue: true })), []);

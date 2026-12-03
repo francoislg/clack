@@ -50,7 +50,7 @@ describe("save_question — hint persistence", () => {
   });
 
   it("persists a valid button hint without clickedBy", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE_ARGS, hint: { mode: "button", text: "Think about a primary color." } },
@@ -65,7 +65,7 @@ describe("save_question — hint persistence", () => {
   });
 
   it("persists a valid inline hint", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE_ARGS, hint: { mode: "inline", text: "A kind of fruit" } },
@@ -77,7 +77,7 @@ describe("save_question — hint persistence", () => {
   });
 
   it("trims hint text on save", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE_ARGS, hint: { mode: "button", text: "   trimmed   " } },
@@ -88,7 +88,7 @@ describe("save_question — hint persistence", () => {
   });
 
   it("rejects blank-after-trim text", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, hint: { mode: "button", text: "   " } }, SESSION),
     );
@@ -96,7 +96,7 @@ describe("save_question — hint persistence", () => {
   });
 
   it("rejects text over 140 chars", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const longText = "x".repeat(200);
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, hint: { mode: "button", text: longText } }, SESSION),
@@ -105,14 +105,14 @@ describe("save_question — hint persistence", () => {
   });
 
   it("persists no hint field when omitted", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler({ ...BASE_ARGS, hint: undefined }, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.hint, undefined);
   });
 
   it("clickedBy is absent on freshly-saved record", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, hint: { mode: "button", text: "A nudge." } }, SESSION),
     );

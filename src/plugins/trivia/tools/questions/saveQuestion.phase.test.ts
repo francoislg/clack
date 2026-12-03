@@ -69,7 +69,7 @@ describe("save_question — phase stamp", () => {
         },
       ],
     });
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(args(), SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.phase, "ramp");
@@ -80,7 +80,7 @@ describe("save_question — phase stamp", () => {
     await data.forGame(FIXTURE_GAME_NAME).saveSeasonsState({
       seasons: [{ slug: "s1", startedAt: now - DAY, expectedEndAt: now + 20 * DAY }],
     });
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(args(), SESSION));
     assert.equal(parsed.saved, true);
     assert.equal("phase" in parsed.question, false);

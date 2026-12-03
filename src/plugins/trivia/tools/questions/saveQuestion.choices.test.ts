@@ -58,20 +58,30 @@ describe("save_question — choice bounds resolve through the cascade", () => {
   });
 
   it("accepts 4 choices under the built-in default { min: 4, max: 4 }", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(CHOICE_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.deepEqual(parsed.question.choices, ["Mercury", "Venus", "Earth", "Mars"]);
   });
 
   it("rejects 4 choices when the game tier narrows bounds to { min: 2, max: 2 }", async () => {
-    const tool = createSaveQuestionTool(data, () => null, gamesWithChoices({ min: 2, max: 2 }));
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => null,
+      gamesWithChoices({ min: 2, max: 2 }),
+    );
     const parsed = parseToolResult(await tool.handler(CHOICE_ARGS, SESSION));
     assert.ok(parsed.error || parsed.isError, "expected a bounds error");
   });
 
   it("accepts 2 choices when the game tier narrows bounds to { min: 2, max: 2 }", async () => {
-    const tool = createSaveQuestionTool(data, () => null, gamesWithChoices({ min: 2, max: 2 }));
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => null,
+      gamesWithChoices({ min: 2, max: 2 }),
+    );
     const parsed = parseToolResult(
       await tool.handler(
         { ...CHOICE_ARGS, choices: ["Mercury", "Venus"], correctIndex: 0 },
@@ -84,7 +94,7 @@ describe("save_question — choice bounds resolve through the cascade", () => {
 
   it("uses the workspace tier when no game-tier override is set", async () => {
     const config: TriviaConfig = { choices: { min: 2, max: 3 } };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(CHOICE_ARGS, SESSION));
     assert.ok(parsed.error || parsed.isError, "4 choices exceeds workspace max 3");
   });

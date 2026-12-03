@@ -55,7 +55,7 @@ describe("save_question — choiceEmojis stamping", () => {
 
   it("stamps choiceEmojis when the workspace style is themed", async () => {
     const config: TriviaConfig = { choiceEmojiStyle: "themed" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler({ ...CHOICE_ARGS, choiceEmojis: THEMED_EMOJIS }, SESSION),
     );
@@ -65,14 +65,14 @@ describe("save_question — choiceEmojis stamping", () => {
 
   it("saves without the field when themed but choiceEmojis is omitted", async () => {
     const config: TriviaConfig = { choiceEmojiStyle: "themed" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(CHOICE_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.choiceEmojis, undefined);
   });
 
   it("rejects choiceEmojis when no tier configures the axis (default numbers)", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const result = await tool.handler({ ...CHOICE_ARGS, choiceEmojis: THEMED_EMOJIS }, SESSION);
     const text = JSON.stringify(result);
     assert.match(text, /only permitted/);
@@ -80,7 +80,7 @@ describe("save_question — choiceEmojis stamping", () => {
 
   it("rejects choiceEmojis on a non-choice question (cross-format collision)", async () => {
     const config: TriviaConfig = { choiceEmojiStyle: "themed" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const result = await tool.handler(
       {
         ...CHOICE_ARGS,
@@ -98,7 +98,7 @@ describe("save_question — choiceEmojis stamping", () => {
 
   it("rejects a mismatched emoji count via the handler validation", async () => {
     const config: TriviaConfig = { choiceEmojiStyle: "themed" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const result = await tool.handler({ ...CHOICE_ARGS, choiceEmojis: ["🌊", "🧊"] }, SESSION);
     const text = JSON.stringify(result);
     assert.match(text, /one emoji per option/);

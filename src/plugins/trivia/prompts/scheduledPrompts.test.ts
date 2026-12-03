@@ -288,6 +288,47 @@ describe("duplicate check gate", () => {
     it(`${name} image+boolean dual check feeds the claim text as similarTo.statement`, () => {
       assert.ok(text.includes("CLAIM TEXT as `similarTo.statement`"));
     });
+
+    it(`${name} treats notDuplicateOf as an argument to the evaluator, not an override`, () => {
+      const gate = text.slice(text.indexOf(gateHeader));
+      assert.ok(gate.includes("independent evaluator model"));
+      assert.ok(gate.includes("never forces a save"));
+      assert.ok(!text.includes("runs the same comparison"));
+    });
+  }
+});
+
+describe("evaluator refusal rule", () => {
+  const prompts = {
+    SEND: SEND_QUESTIONS_INSTRUCTIONS,
+    PREP: PREP_QUESTIONS_INSTRUCTIONS,
+    POST: POST_QUESTIONS_INSTRUCTIONS,
+  };
+
+  function pathBody(text: string, header: string, nextHeader: string): string {
+    const start = text.indexOf(header);
+    const end = text.indexOf(nextHeader, start + 1);
+    assert.ok(start >= 0 && end > start, `${header} not found`);
+    return text.slice(start, end);
+  }
+
+  for (const [name, text] of Object.entries(prompts)) {
+    it(`${name} renders the rule with recentSubjects and the 2-draft re-roll`, () => {
+      assert.ok(text.includes("EVALUATOR REFUSAL RULE"));
+      assert.ok(text.includes("recentSubjects"));
+      assert.ok(text.includes("After 2 refused drafts"));
+    });
+
+    it(`${name} boolean, choice and freeform path bodies apply the rule`, () => {
+      const bodies = [
+        pathBody(text, "=== BOOLEAN PATH BODY", "=== CHOICE PATH BODY"),
+        pathBody(text, "=== CHOICE PATH BODY", "=== FREEFORM PATH BODY"),
+        pathBody(text, "=== FREEFORM PATH BODY", "=== TOPICAL MODIFIER"),
+      ];
+      for (const body of bodies) {
+        assert.match(body, /apply the EVALUATOR REFUSAL RULE/i);
+      }
+    });
   }
 });
 

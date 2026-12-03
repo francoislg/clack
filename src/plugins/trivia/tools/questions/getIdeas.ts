@@ -11,6 +11,8 @@ import {
   resolveActiveCategoriesWithSource,
 } from "../../domain/categories.js";
 import { resolveTheme } from "../../domain/theme.js";
+import { resolveSubjectSpacingWindow } from "../../domain/subjectSpacing.js";
+import { distinctSubjectNames, recentSubjects } from "../../domain/recentSubjects.js";
 import { resolveCascade } from "../../domain/resolveCascade.js";
 import { buildCascadeContext } from "../../domain/cascadeContext.js";
 import { weightedPick } from "../../domain/weightedPick.js";
@@ -51,6 +53,7 @@ Always returns:
 - \`firstFireOfSeason\` (boolean): \`true\` iff seasons are enabled, a current season exists, AND zero saved questions in this game carry \`season === currentSlug\`. Honor this in the question-posting prompt by prepending a ceremonial opener (\`header\` + \`section\` blocks) ABOVE the question content on the first fire of every new season.
 - \`theme\` (optional string): resolved from the cascade \`season.theme → game.theme\`. Mirrored verbatim when set. Mention it in the opener section ONLY when present; never fabricate one or enumerate categories as a substitute.
 - \`instructions\` (optional string): resolved from the REPLACE cascade \`slot → season → game → workspace\` of the free-form \`instructions\` axis. Highest-precedence non-empty tier wins. Honor this string verbatim as guidance throughout the question-writing run. Absent → ignore (no fabrication).
+- \`recentSubjects\` (optional string[]): the distinct subjects of the game's latest \`subjectSpacing.window\` questions (default 30), newest first. Write about a different subject — save_question refuses a repeat. Omitted when none.
 - \`additionalInstructions\` (optional string): resolved from the CUMULATIVE cascade of the \`additionalInstructions\` axis — every non-empty tier is concatenated in \`workspace → game → season → slot\` order, each segment tier-labeled (\`[Workspace]\` / \`[Game]\` / \`[Season]\` / \`[Slot N]\`). Honor every labeled rule verbatim throughout the run. Absent → ignore.
 - \`contextPriority\` (optional): freshly-rolled weighted-random ordering of every configured lens. Present only when \`trivia.contexts\` is configured at any cascade tier. Claude tries \`contextPriority[0]\` first; descends the list only when the current lens yields no usable question.
 - \`suggestedHintMode\`: \`"none" | "button" | "inline"\` — resolved from the cascade \`slot.hint → season.hint → game.hint → workspace.hint → { mode: "none" }\` (whole-object replace per tier). When the resolved \`hint.minDifficulty\` is set and the rolled \`suggestedDifficulty\` bucket falls below it, the effective mode is forced to \`"none"\`. When \`"button"\` or \`"inline"\`, write a hint and pass it to \`save_question\` (see \`hintGuidance\`); when \`"none"\`, do NOT include the \`hint\` field on \`save_question\`.
@@ -158,6 +161,10 @@ export function createGetIdeasTool(
       const additionalInstructions =
         resolveCascade("additionalInstructions", cascadeCtx).value ?? undefined;
 
+      const subjectNames = distinctSubjectNames(
+        recentSubjects(allQuestions, resolveSubjectSpacingWindow(gameEntry, config)),
+      );
+
       const exclusionWindow = Math.min(10, Math.floor(slotCategories.length / 3));
       const recentCategories = new Set(
         questions.slice(-exclusionWindow).map((q) => q.category.toLowerCase()),
@@ -250,6 +257,7 @@ export function createGetIdeasTool(
         ...(theme !== undefined ? { theme } : {}),
         ...(instructions !== undefined ? { instructions } : {}),
         ...(additionalInstructions !== undefined ? { additionalInstructions } : {}),
+        ...(subjectNames.length > 0 ? { recentSubjects: subjectNames } : {}),
         ...(contextPriority !== null ? { contextPriority } : {}),
         ...(hintGuidance !== undefined ? { hintGuidance } : {}),
         ...(maxPoints !== undefined ? { maxPoints } : {}),

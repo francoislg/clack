@@ -66,7 +66,16 @@ const DUPLICATE_CHECK_GATE = `DUPLICATE CHECK GATE (shared across all paths — 
    - Rows come back ranked, each with a \`similarity\` object (\`score\`, \`sharedTerms\`, \`sameAnswer\`). For each row, read its \`statement\` and decide whether it asks the SAME question or tests the SAME underlying fact in any framing or polarity (a TRUE and a FALSE statement about one fact are duplicates). A row that shares only the answer in a different context is NOT a duplicate: judge by the question and the fact, never by the answer alone.
    - Well-known riddles, puzzles and trivia facts recur easily: a question that feels familiar is the likeliest repeat, so read those rows closely.
    - If any row is a duplicate, go back to the statement-writing step and write a different question. Iterate until unique.
-   - \`save_question\` runs the same comparison. It refuses a near-identical question outright, and refuses a similar one with the earlier questions listed. Treat either refusal as a duplicate hit and write a different question. Re-save with \`notDuplicateOf: [{ id, reason }]\` ONLY when you have read every listed question and can say, for each one, why yours asks something different.`;
+   - \`save_question\` runs its own check. It refuses a near-identical question outright. Every other similar question, and every earlier question with the same answer, goes to an independent evaluator model that judges whether yours asks the same question or tests the same fact; a duplicate verdict refuses the save, naming the earlier question and the reason. Treat any such refusal as a duplicate hit and write a different question. \`notDuplicateOf: [{ id, reason }]\` is only your argument to the evaluator — pass it when you are sure a listed question asks something different; it never forces a save.`;
+
+const EVALUATOR_REFUSAL_RULE = `EVALUATOR REFUSAL RULE (shared across all paths — invoke whenever a path's SAVE step says "apply the EVALUATOR REFUSAL RULE"):
+   - Before writing, read \`recentSubjects\` from get_ideas when present: the subjects of the game's latest questions. Pick a subject that is NOT one of them, nor the same entity under another name (a game and the studio that made it count as one subject).
+   - \`save_question\` runs an independent evaluator before writing. It can refuse with one or more failed checks, each with its numbers and a one-sentence reason:
+     - duplicate — an earlier question asks the same thing: write a different question.
+     - tell — someone who doesn't know the topic could pick the answer from the wording alone (an annotation or parenthetical that encodes the tested property, one option standing out, headline phrasing like "recently announced" that reads as true): rewrite the options or the wording so nothing points at the answer. Choice options are bare, parallel labels.
+     - doubt — too many players would get it right for the difficulty bucket: make it more plausibly either-way (subtler distractors, a less obvious claim), keeping the correct answer's position.
+     - subject — the game covered this subject recently: pick a different subject.
+   - After a refusal, fix the draft and call save_question again (re-run the DUPLICATE CHECK GATE if the question changed). After 2 refused drafts for the same slot, re-roll from get_ideas.`;
 
 const DIFFICULTY_GATE = `DIFFICULTY GATE (REQUIRED — STRICT MEMBERSHIP — shared across all paths — invoke whenever a path step says "apply the DIFFICULTY GATE"):
    Self-rate the question on the 1-10 scale. The ACCEPT RANGE is \`suggestedDifficultyRange\` \`[min, max]\` from get_ideas — the bucket's range IS the strict accept bound, there is no separate threshold. Freeform's bands are softer than boolean/choice's; the range from get_ideas already reflects this.
@@ -192,6 +201,7 @@ const QUESTION_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
      - hint (only when the HINT DRAFTING GATE produced one; omit otherwise — see the gate for shape)
      - points: apply the POINTS GATE (shared definition above) — include only when it produced a value above 1; omit otherwise
      - slot: \`{ index: i }\` — REQUIRED when the active season has a format (the get_ideas response will carry \`format: { slotCount, slots: [...] }\` then). MUST be OMITTED when format is null.
+   - Apply the EVALUATOR REFUSAL RULE (shared definition above).
    - Store the returned questionId AND its slot.index for the post step.`;
 
 const CHOICE_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
@@ -213,7 +223,7 @@ const CHOICE_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
    After writing the choices, apply the STATEMENT–CHOICES NON-OVERLAP GATE (shared definition above).
 
 3. DISTRACTOR PLAUSIBILITY GATE (REQUIRED — DO NOT SKIP):
-   Rate each option (correct + every distractor) 1–10 on "how plausible does this sound as the correct answer to someone who doesn't know the topic" (NOT "how true is it"). Apply ALL FOUR conditions:
+   Rate each option (correct + every distractor) 1–10 on "how plausible does this sound as the correct answer to someone who doesn't know the topic" (NOT "how true is it"), reading the statement and EVERY option together: an annotation or parenthetical that encodes the tested property (e.g. "San Marino (San Marino)" among "Mexico (Mexico City)" options in a same-name-capital question), or one option that stands out in pattern, length or specificity, makes that option score higher than the rest. Keep options bare, parallel labels with no clarifiers. Apply ALL FOUR conditions:
    - (a) correct answer plausibility ≥ 5 — it must be defensible (a correct answer that scores 3/10 plausibility is one no one would even consider).
    - (b) highest distractor plausibility ≥ 4 — at least one real trap (otherwise the question is trivial).
    - (c) correct − highest_distractor ≤ 4 — the gap is small enough that distractors compete (otherwise the correct answer is a giveaway).
@@ -249,6 +259,7 @@ const CHOICE_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
      - hint (only when the HINT DRAFTING GATE produced one; omit otherwise — see the gate for shape)
      - points: apply the POINTS GATE (shared definition above) — include only when it produced a value above 1; omit otherwise
      - slot: \`{ index: i }\` — REQUIRED when the active season has a format. MUST be OMITTED when format is null.
+   - Apply the EVALUATOR REFUSAL RULE (shared definition above).
    - Store the returned questionId AND its slot.index for the post step.`;
 
 /**
@@ -382,6 +393,7 @@ const FREEFORM_FACT_FLOW_STEPS = `1. GET CATEGORY IDEAS AND SUGGESTIONS:
      - hint (only when the HINT DRAFTING GATE produced one; omit otherwise — see the gate for shape)
      - points: apply the POINTS GATE (shared definition above) — include only when it produced a value above 1; omit otherwise
      - slot: \`{ index: i }\` — REQUIRED when the active season has a format. MUST be OMITTED when format is null.
+   - Apply the EVALUATOR REFUSAL RULE (shared definition above).
    - Store the returned questionId AND its slot.index for the post step.`;
 
 /**
@@ -469,7 +481,7 @@ const VISUAL_CHOICE_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared def
 6. Choose 1–4 emojis: apply the EMOJI SELECTION GATE (shared definition above). Compose \`media.altText\` — an accessibility description of the image that does NOT reveal the answer (describe generically, e.g. "a national flag" not "the flag of Ecuador").
 7. HINT (optional): apply the HINT DRAFTING GATE (shared definition above).
 8. PUZZLE QUALITY GATE: apply the PUZZLE QUALITY GATE (shared definition above) — reason through all six checks; revise or re-roll on failure.
-9. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "choice"\`, \`questionType: "fact"\`, category, statement, choices, correctIndex (= suggestedCorrectIndex), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Store the returned questionId AND slot.index for the post step.`;
+9. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "choice"\`, \`questionType: "fact"\`, category, statement, choices, correctIndex (= suggestedCorrectIndex), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Apply the EVALUATOR REFUSAL RULE (shared definition above). Store the returned questionId AND slot.index for the post step.`;
 
 const VISUAL_BOOLEAN_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared definition above). get_ideas also returned \`suggestedAnswer\` — the truth value the claim MUST have.
 2. WRITE A CLAIM-BASED STATEMENT about the image's subject. Branch on suggestedAnswer:
@@ -483,7 +495,7 @@ const VISUAL_BOOLEAN_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared de
 7. Choose 1–4 emojis: apply the EMOJI SELECTION GATE (shared definition above). Compose \`media.altText\` (generic; never reveal the answer).
 8. HINT (optional): apply the HINT DRAFTING GATE (shared definition above).
 9. PUZZLE QUALITY GATE: apply the PUZZLE QUALITY GATE (shared definition above) — reason through all six checks; revise or re-roll on failure.
-10. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "boolean"\`, \`questionType: "fact"\`, category, statement, isTrue (= suggestedAnswer), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Store the returned questionId AND slot.index.`;
+10. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "boolean"\`, \`questionType: "fact"\`, category, statement, isTrue (= suggestedAnswer), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Apply the EVALUATOR REFUSAL RULE (shared definition above). Store the returned questionId AND slot.index.`;
 
 const VISUAL_FREEFORM_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared definition above). get_ideas also returned \`suggestedFreeformAnswerShape\` — pass it through to save unchanged.
 2. WRITE A TYPED-IDENTIFICATION PROMPT that REQUIRES the image ("Who is this?", "What animal is this?", "Which landmark is shown?"). Set \`expectedAnswer\` to the subject's \`title\` from the metadata block (canonical, trimmed form — no articles/qualifiers). Optionally populate \`acceptableAnswers\` with observed variants ("Eiffel Tower" / "La Tour Eiffel" / "Sagarmatha") and \`gradingNotes\` when a category-level acceptance pattern helps the reveal-time judge. No polarity gate, no plausibility gate (no distractors, no polarity to flip).
@@ -493,7 +505,7 @@ const VISUAL_FREEFORM_FLOW_STEPS = `1. Run the VISUAL RESEARCH SUBFLOW (shared d
 5. Choose 1–4 emojis: apply the EMOJI SELECTION GATE (shared definition above). Compose \`media.altText\` (generic; never reveal the answer).
 6. HINT (optional): apply the HINT DRAFTING GATE (shared definition above).
 7. PUZZLE QUALITY GATE: apply the PUZZLE QUALITY GATE (shared definition above) — reason through all six checks; revise or re-roll on failure.
-8. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "freeform"\`, \`questionType: "fact"\`, category, statement, expectedAnswer, acceptableAnswers?, gradingNotes?, freeformAnswerShape (= suggestedFreeformAnswerShape), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Store the returned questionId AND slot.index.`;
+8. SAVE: call save_question with \`promptMedium: "image"\`, \`answersFormat: "freeform"\`, \`questionType: "fact"\`, category, statement, expectedAnswer, acceptableAnswers?, gradingNotes?, freeformAnswerShape (= suggestedFreeformAnswerShape), \`media: { kind: "image", url: <imageUrl>, altText, subjectId, title, license?, attribution? }\`, emojis, suggestedDifficulty, difficulty, context?, hint?, points? (apply the POINTS GATE), slot?. Apply the EVALUATOR REFUSAL RULE (shared definition above). Store the returned questionId AND slot.index.`;
 
 const PER_SLOT_GENERATION_PATHS = `Per-question/per-slot generation DISPATCHES on a 3-axis matrix: \`suggestedPromptMedium\` × \`suggestedAnswersFormat\` × \`suggestedQuestionType\`.
 
@@ -518,6 +530,8 @@ Duplicate detection is intentionally CROSS-GAME and CROSS-SEASON and is not slot
 === SHARED GATES (referenced by every path body below — read once, apply wherever a path step says "apply the X GATE") ===
 
 ${DUPLICATE_CHECK_GATE}
+
+${EVALUATOR_REFUSAL_RULE}
 
 ${DIFFICULTY_GATE}
 

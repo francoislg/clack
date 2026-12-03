@@ -166,6 +166,35 @@ describe("list_games — per-game entries", () => {
     assert.equal("disableAfterRound" in without.games[0], false);
   });
 
+  it("surfaces per-game subjectSpacing when set, omits it when absent", async () => {
+    const games: readonly TriviaGame[] = [
+      {
+        name: "spaced",
+        channel: "C300000000",
+        questionCron: "0 9 * * 1-5",
+        revealCron: "0 17 * * 1-5",
+        timezone: "UTC",
+        enabled: true,
+        subjectSpacing: { window: 12 },
+      },
+    ];
+    const withValue = parseToolResult(
+      await createListGamesTool(() => games, emptyTriviaConfig).handler(
+        { includeDisabled: undefined },
+        SESSION,
+      ),
+    );
+    assert.deepEqual(withValue.games[0].subjectSpacing, { window: 12 });
+
+    const without = parseToolResult(
+      await createListGamesTool(fixtureGetGames, emptyTriviaConfig).handler(
+        { includeDisabled: undefined },
+        SESSION,
+      ),
+    );
+    assert.equal("subjectSpacing" in without.games[0], false);
+  });
+
   it("surfaces per-game includeRevealInQuestions when set, omits it when absent", async () => {
     const games: readonly TriviaGame[] = [
       {
@@ -492,6 +521,23 @@ describe("list_games — workspaceDefaults block", () => {
       ),
     );
     assert.equal("tagPlayers" in without.workspaceDefaults, false);
+  });
+
+  it("surfaces workspaceDefaults.subjectSpacing only when set", async () => {
+    const withValue = parseToolResult(
+      await createListGamesTool(fixtureGetGames, () => ({
+        subjectSpacing: { window: 12 },
+      })).handler({ includeDisabled: undefined }, SESSION),
+    );
+    assert.deepEqual(withValue.workspaceDefaults.subjectSpacing, { window: 12 });
+
+    const without = parseToolResult(
+      await createListGamesTool(fixtureGetGames, emptyTriviaConfig).handler(
+        { includeDisabled: undefined },
+        SESSION,
+      ),
+    );
+    assert.equal("subjectSpacing" in without.workspaceDefaults, false);
   });
 
   it("surfaces workspaceDefaults.questionLayout only when set", async () => {

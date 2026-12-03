@@ -13,6 +13,7 @@ import type {
 // SeasonEntry extends CascadeAxes (the per-season tier of every cascading axis).
 // Type-only circular import with cascadeAxes.ts — no runtime cycle.
 import type { CascadeAxes } from "./cascadeAxes.js";
+import type { QuestionEvaluation } from "../evaluation/types.js";
 
 /**
  * Answer-shape discriminator (renamed from `type`). Absent only on pre-migration legacy rows;
@@ -160,6 +161,10 @@ export interface TriviaQuestion {
    * the new question asks something different. Absent when nothing was flagged.
    */
   notDuplicateOf?: NotDuplicateOfEntry[];
+  /** Main subject named by the save-time evaluator; the game's subject-saturation window compares against it. Absent on legacy rows. */
+  subject?: string;
+  /** Save-time evaluator verdicts, kept for data analysis and threshold tuning; no tool returns it. Absent on legacy rows. */
+  evaluation?: QuestionEvaluation;
   emojis: string[];
   createdAt: number;
   postedAt?: number;

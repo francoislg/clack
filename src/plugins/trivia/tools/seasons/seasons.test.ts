@@ -1775,7 +1775,7 @@ describe("save_question validates against active pool", () => {
 
   it("rejects a category that's in baseline but not the active season", async () => {
     await seedSingleActive(data, { categories: ["Marine Biology"] });
-    const tool = createSaveQuestionTool(data, undefined, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, undefined, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,
@@ -1812,7 +1812,7 @@ describe("save_question validates against active pool", () => {
 
   it("accepts a category in the active season's pool and stamps season", async () => {
     await seedSingleActive(data, { slug: "marine-fall", categories: ["Marine Biology"] });
-    const tool = createSaveQuestionTool(data, undefined, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, undefined, fixtureGetGames);
     const result = await tool.handler(
       {
         game: FIXTURE_GAME_NAME,

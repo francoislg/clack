@@ -154,6 +154,61 @@ describe("upsert_game — create branch", () => {
     assert.equal("tagPlayers" in (loadTriviaConfig()?.games?.[0] ?? {}), false);
   });
 
+  it("persists subjectSpacing, keeps it on omit, and clears it on null", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, { games: [] });
+    const tool = createUpsertGameTool(() => loadTriviaConfig()?.games ?? []);
+    const result = parseToolResult(
+      await tool.handler(
+        upsertGameArgs({
+          name: "engineering",
+          channel: "C1",
+          questionCron: "0 9 * * *",
+          revealCron: "0 17 * * *",
+          timezone: "UTC",
+          subjectSpacing: { window: 12 },
+        }),
+        SESSION,
+      ),
+    );
+    assert.equal(result.hasSubjectSpacing, true);
+    assert.deepEqual(loadTriviaConfig()?.games?.[0]?.subjectSpacing, { window: 12 });
+
+    await tool.handler(upsertGameArgs({ name: "engineering", theme: "space" }), SESSION);
+    assert.deepEqual(
+      loadTriviaConfig()?.games?.[0]?.subjectSpacing,
+      { window: 12 },
+      "omit keeps the spacing",
+    );
+
+    await tool.handler(upsertGameArgs({ name: "engineering", subjectSpacing: null }), SESSION);
+    assert.equal(loadTriviaConfig()?.games?.[0]?.subjectSpacing, undefined);
+    assert.equal("subjectSpacing" in (loadTriviaConfig()?.games?.[0] ?? {}), false);
+  });
+
+  for (const window of [-1, 1.5]) {
+    it(`rejects subjectSpacing { window: ${window} }`, async () => {
+      const { sdk } = createFakeSdk();
+      primeTriviaConfig(sdk, { games: [] });
+      const tool = createUpsertGameTool(() => loadTriviaConfig()?.games ?? []);
+      const result = parseToolResult(
+        await tool.handler(
+          upsertGameArgs({
+            name: "engineering",
+            channel: "C1",
+            questionCron: "0 9 * * *",
+            revealCron: "0 17 * * *",
+            timezone: "UTC",
+            subjectSpacing: { window },
+          }),
+          SESSION,
+        ),
+      );
+      assert.ok(result.error || result.isError);
+      assert.equal(loadTriviaConfig()?.games?.length, 0);
+    });
+  }
+
   it("persists disableAfterRound, keeps it on omit, and clears it on null", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk, { games: [] });

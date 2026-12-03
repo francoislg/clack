@@ -1,14 +1,27 @@
-import { describe, it, beforeEach } from "vitest";
+import { describe, it, beforeEach, expect, vi } from "vitest";
 import assert from "node:assert/strict";
 import { createTriviaDataLayer, type FakeTriviaDataLayer } from "../../testHelpers.js";
 import { createFakeSdk } from "../../testHelpers.fakeSdk.js";
 import type { TriviaQuestion } from "../../core/types.js";
 import {
+  findSimilarQuestions,
+  type SimilarityScore,
+  type SimilarMatch,
+} from "../../domain/questionSimilarity.js";
+import {
+  gatherDuplicateCandidates,
   isSimilaritySubject,
   loadSimilarityCandidates,
+  MAX_EVALUATOR_CANDIDATES,
+  type SimilarityCandidate,
   toSimilarityDraft,
   toSimilaritySummary,
 } from "./similarQuestions.js";
+
+vi.mock("../../domain/questionSimilarity.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../domain/questionSimilarity.js")>()),
+  findSimilarQuestions: vi.fn(),
+}));
 
 const booleanQuestion: TriviaQuestion = {
   id: "b1",
@@ -108,6 +121,109 @@ describe("loadSimilarityCandidates", () => {
     ]);
     assert.equal(data.forGame("main").loadQuestions.mock.calls.length, 1);
     assert.equal(data.forGame("sandbox").loadQuestions.mock.calls.length, 1);
+  });
+});
+
+function freeform(id: string, statement: string, expectedAnswer: string): TriviaQuestion {
+  return {
+    id,
+    category: "Riddles",
+    statement,
+    answersFormat: "freeform",
+    expectedAnswer,
+    emojis: ["🧩"],
+    createdAt: 500,
+  };
+}
+
+function candidate(question: TriviaQuestion): SimilarityCandidate {
+  return { question, game: "main" };
+}
+
+const matchScore: SimilarityScore = {
+  score: 0.5,
+  overlap: 0.5,
+  jaccard: 0.4,
+  textJaccard: 0.3,
+  sharedTerms: ["egg"],
+  sameAnswer: true,
+  draftTermCount: 6,
+  candidateTermCount: 6,
+};
+
+function match(
+  question: TriviaQuestion,
+  cls: SimilarMatch<SimilarityCandidate>["class"],
+): SimilarMatch<SimilarityCandidate> {
+  return { candidate: candidate(question), score: matchScore, class: cls };
+}
+
+describe("gatherDuplicateCandidates", () => {
+  const eggDraft = freeform(
+    "draft",
+    "Which breakfast item has to be cracked open before it is any use?",
+    "Egg",
+  );
+
+  it("asks for listed-or-stronger matches of the draft's similarity draft", () => {
+    const earlier = candidate(
+      freeform("e1", "What must you break before you can use it?", "An egg"),
+    );
+    vi.mocked(findSimilarQuestions).mockReturnValue([]);
+
+    gatherDuplicateCandidates(eggDraft, [earlier]);
+
+    expect(findSimilarQuestions).toHaveBeenCalledWith(
+      toSimilarityDraft(eggDraft),
+      [earlier],
+      expect.any(Function),
+      "listed",
+    );
+    const toDraft = vi.mocked(findSimilarQuestions).mock.calls[0][2];
+    assert.deepEqual(toDraft(earlier), toSimilarityDraft(earlier.question));
+  });
+
+  it("returns a near-identical match as nearIdentical and keeps it out of judged", () => {
+    const twin = match(freeform("t1", eggDraft.statement, "Egg"), "nearIdentical");
+    const similar = match(
+      freeform("s1", "Which breakfast item must be cracked?", "Egg"),
+      "similar",
+    );
+    vi.mocked(findSimilarQuestions).mockReturnValue([twin, similar]);
+
+    const { nearIdentical, judged } = gatherDuplicateCandidates(eggDraft, []);
+
+    assert.equal(nearIdentical, twin);
+    assert.deepEqual(judged, [similar]);
+  });
+
+  it("keeps similar and listed matches in the order returned, with no near-identical", () => {
+    const similar = match(
+      freeform("s1", "Which breakfast item must be cracked?", "Egg"),
+      "similar",
+    );
+    const listed = match(
+      freeform("l1", "What must you break before you can use it?", "Egg"),
+      "listed",
+    );
+    vi.mocked(findSimilarQuestions).mockReturnValue([similar, listed]);
+
+    const { nearIdentical, judged } = gatherDuplicateCandidates(eggDraft, []);
+
+    assert.equal(nearIdentical, undefined);
+    assert.deepEqual(judged, [similar, listed]);
+  });
+
+  it("caps the judged questions at MAX_EVALUATOR_CANDIDATES", () => {
+    const listed = Array.from({ length: 25 }, (_, i) =>
+      match(freeform(`e${i}`, `Riddle number ${i}?`, "Egg"), "listed"),
+    );
+    vi.mocked(findSimilarQuestions).mockReturnValue(listed);
+
+    const { judged } = gatherDuplicateCandidates(eggDraft, []);
+
+    assert.equal(MAX_EVALUATOR_CANDIDATES, 20);
+    assert.deepEqual(judged, listed.slice(0, 20));
   });
 });
 

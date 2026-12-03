@@ -65,6 +65,7 @@ describe("save_question — points", () => {
   it("stamps a valid pick under the resolved cap", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 3, guidance: "hard = 3" }),
     );
@@ -76,6 +77,7 @@ describe("save_question — points", () => {
   it("accepts a pick equal to the cap", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 3, guidance: "hard = 3" }),
     );
@@ -86,6 +88,7 @@ describe("save_question — points", () => {
   it("normalizes a pick of 1 to absence — 1-point rows match legacy rows on disk", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 3, guidance: "hard = 3" }),
     );
@@ -97,6 +100,7 @@ describe("save_question — points", () => {
   it("omitting points saves nothing — the question is worth 1", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 3, guidance: "hard = 3" }),
     );
@@ -108,6 +112,7 @@ describe("save_question — points", () => {
   it("rejects a pick above the resolved cap", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 2, guidance: "g" }),
     );
@@ -119,6 +124,7 @@ describe("save_question — points", () => {
   it("rejects a pick below 1", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => null,
       gamesWithPoints({ max: 3, guidance: "g" }),
     );
@@ -127,14 +133,19 @@ describe("save_question — points", () => {
   });
 
   it("rejects any points when the axis is off (resolved max is 1)", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(args({ points: 2 }), SESSION));
     assert.ok(parsed.error || parsed.isError);
     assert.match(parsed.error ?? "", /not accepted/);
   });
 
   it("validates against the cap only — a bare cap with no guidance still bounds the pick", async () => {
-    const tool = createSaveQuestionTool(data, () => null, gamesWithPoints({ max: 3 }));
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => null,
+      gamesWithPoints({ max: 3 }),
+    );
     const accepted = parseToolResult(await tool.handler(args({ points: 2 }), SESSION));
     assert.equal(accepted.question.points, 2);
 

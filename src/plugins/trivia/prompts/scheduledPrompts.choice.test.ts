@@ -26,6 +26,14 @@ describe("SEND_QUESTIONS_INSTRUCTIONS — choice path", () => {
     assert.match(SEND_QUESTIONS_INSTRUCTIONS, /every distractor plausibility ≥ 2/);
   });
 
+  it("rates plausibility reading the statement and every option together", () => {
+    const gate = SEND_QUESTIONS_INSTRUCTIONS.slice(
+      SEND_QUESTIONS_INSTRUCTIONS.indexOf("DISTRACTOR PLAUSIBILITY GATE (REQUIRED"),
+    );
+    assert.match(gate, /EVERY option together/);
+    assert.match(gate, /bare, parallel labels/);
+  });
+
   it("enforces rewrite-only-distractors and 3-pass retry budget", () => {
     assert.match(SEND_QUESTIONS_INSTRUCTIONS, /REWRITE ONLY THE FAILING DISTRACTOR/i);
     assert.match(SEND_QUESTIONS_INSTRUCTIONS, /never the correct answer/i);

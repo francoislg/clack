@@ -61,7 +61,7 @@ describe("save_question — judgeLeniency stamping", () => {
 
   it("stamps the resolved non-default preset on a freeform question", async () => {
     const config: TriviaConfig = { judgeLeniency: "lenient" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(FREEFORM_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.judgeLeniency, "lenient");
@@ -69,7 +69,7 @@ describe("save_question — judgeLeniency stamping", () => {
 
   it("stamps the evaluate preset on a freeform question", async () => {
     const config: TriviaConfig = { judgeLeniency: "evaluate" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(FREEFORM_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.judgeLeniency, "evaluate");
@@ -77,14 +77,14 @@ describe("save_question — judgeLeniency stamping", () => {
 
   it("omits the stamp when the resolved preset is the default (absence reads as strict-with-typos)", async () => {
     const config: TriviaConfig = { judgeLeniency: "strict-with-typos" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(FREEFORM_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.judgeLeniency, undefined);
   });
 
   it("omits the stamp when no tier configures it", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(FREEFORM_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.judgeLeniency, undefined);
@@ -92,7 +92,7 @@ describe("save_question — judgeLeniency stamping", () => {
 
   it("never stamps a non-freeform question even when a preset is configured", async () => {
     const config: TriviaConfig = { judgeLeniency: "lenient" };
-    const tool = createSaveQuestionTool(data, () => config, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);
     const parsed = parseToolResult(await tool.handler(BOOLEAN_ARGS, SESSION));
     assert.equal(parsed.saved, true);
     assert.equal(parsed.question.judgeLeniency, undefined);

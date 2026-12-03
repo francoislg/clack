@@ -33,6 +33,12 @@ export const DUPLICATE_INQUIRY_GUIDANCE = `A player who quotes (or paraphrases) 
  */
 export const NO_SPOILER_CONFIRMATION = `**Confirming an on-demand question — never spoil it.** Whenever you generate and post (or stage) a question outside a scheduled fire — a replacement for an invalidated question, a top-up to an unrevealed batch, "give me another one", "change the question", or any other follow-up request — your confirmation reply is ONLY "I've generated a new question." (in the conversation's language; you may add where it was posted, e.g. "…it's up in #trivia"). Do NOT include the answer, the answer key, the correct option, the statement or any paraphrase of it, the subject, the theme, the category, the slot label, or any other hint at what the question is about — not even to the admin who asked (admins play too). If the admin asks to see the question, tell them it's in the channel.`;
 
+/**
+ * Reminder for on-demand generation (a replacement, a top-up): steer clear of recent subjects
+ * and recover from a `save_question` evaluator refusal.
+ */
+export const EVALUATOR_REFUSAL_REMINDER = `Avoid the subjects \`get_ideas\` lists in \`recentSubjects\`. \`save_question\`'s evaluator can also refuse the draft (duplicate, tell, doubt or subject): fix it per the refusal's reason and save again; after 2 refused drafts, call \`get_ideas\` again.`;
+
 /** Follow-up rules governing contests, answer privacy and corrections after a reveal. */
 export const FOLLOW_UP_GUIDANCE = `# Trivia follow-ups after a reveal
 
@@ -232,7 +238,7 @@ When an admin asks to **replay / redo / swap out a bad question** (it's ambiguou
 
 1. \`settle_question(game, questionId, invalidate: true, invalidatedReason: "<specific reason>")\` — marks it invalidated (0 points) and clears any votes already cast on it.
 2. \`refresh_question_cards(game, questionIds: [questionId])\` — repaints ONLY that one card into its "❌ Invalidated" state, leaving the still-live sibling questions' vote buttons untouched. (\`settle_question\`'s result hands you this exact call as its \`refreshHint\`.)
-3. Generate a replacement (\`get_ideas\` → \`save_question\`) — before \`save_question\`, check the replacement with \`find_previous_questions({ similarTo: { statement, answer } })\`, and treat a \`save_question\` similarity refusal as a duplicate: write a different replacement — and post it into the SAME batch: \`post_questions(game, items: [...], appendToPreviousBatch: true)\`. Append mode joins the live batch so the replacement reveals alongside its siblings. It refuses if the batch was already revealed — if that happens, you're in case B, not A.
+3. Generate a replacement (\`get_ideas\` → \`save_question\`) — before \`save_question\`, check the replacement with \`find_previous_questions({ similarTo: { statement, answer } })\`, and treat a \`save_question\` similarity refusal as a duplicate: write a different replacement. ${EVALUATOR_REFUSAL_REMINDER} Then post it into the SAME batch: \`post_questions(game, items: [...], appendToPreviousBatch: true)\`. Append mode joins the live batch so the replacement reveals alongside its siblings. It refuses if the batch was already revealed — if that happens, you're in case B, not A.
 4. Nothing else. At reveal, \`compute_answers\` automatically skips the invalidated question (returns it under \`invalidatedQuestions\`, scores 0) and reveals the replacement. Confirm per the no-spoiler rule below — just "I've generated a new question."
 
 **B — After the reveal (the batch is already scored):** the round is closed — there is NO replacement, just a void. Do NOT generate or post a new question.
@@ -492,7 +498,7 @@ NEVER use \`run_scheduled_message_now\` on the reveal job to apply a config chan
 A \`flexible\` game posts a PREFIX of its slots — anywhere from 0 up to the slot count — so a fire can land FEWER questions than the admin wanted. When the admin asks to "add a question to today's batch", "we're one short", "append a question before the reveal", etc., AND that batch has not revealed yet, you can extend it in place rather than waiting for the next fire:
 
 1. Confirm which game, and that its most-recent batch is still pending (not revealed). \`get_question_history\` shows the latest batch and whether any question carries a \`processedAt\`. If the latest batch is already revealed, you CANNOT top it up — say so and offer to post a fresh batch instead.
-2. Generate the question the normal way: \`get_ideas\` → \`save_question\` (it rolls the cascade and saves a pending record, exactly as a fire would).
+2. Generate the question the normal way: \`get_ideas\` → \`save_question\` (it rolls the cascade and saves a pending record, exactly as a fire would). ${EVALUATOR_REFUSAL_REMINDER}
 3. Post it with \`post_questions({ game, items: [{ questionId, blocks }], appendToPreviousBatch: true })\`. The \`appendToPreviousBatch\` flag joins the game's most-recent (unrevealed) batch instead of minting a new one, so the new question reveals TOGETHER with the rest of the batch. \`post_questions\` posts it as its own new message in the game's channel automatically — there is no separate "also post to Slack" step.
 4. Confirm per the no-spoiler rule (see "Admin: confirming a generated question") — just "I've generated a new question."
 

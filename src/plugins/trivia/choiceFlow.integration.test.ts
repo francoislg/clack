@@ -61,7 +61,7 @@ describe("choice-questions end-to-end flow", () => {
     assert.ok(ideasResult.suggestedCorrectIndex >= 0 && ideasResult.suggestedCorrectIndex < 4);
 
     // 2. save_question with that shape
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(data, sdk, () => cfg, fixtureGetGames);
     const saved = parseToolResult(
       await saveQuestion.handler(
         {
@@ -220,7 +220,7 @@ describe("choice-questions end-to-end flow", () => {
     const cfg = makeConfig({ answersFormat: { boolean: 1, choice: 1, freeform: 0 } });
 
     // Save a boolean question
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(data, sdk, () => cfg, fixtureGetGames);
     const boolean = parseToolResult(
       await saveQuestion.handler(
         {

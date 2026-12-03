@@ -193,6 +193,12 @@ describe("freeformAnswerHandler", () => {
     });
   });
 
+  describe("evaluationInput", () => {
+    it("returns none", () => {
+      assert.deepEqual(freeformAnswerHandler.evaluationInput(makeQuestion()), { kind: "none" });
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("returns the expected answer plus acceptable answers and grading notes", () => {
       assert.deepEqual(

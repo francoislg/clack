@@ -140,6 +140,40 @@ describe("parseTriviaGames — per-game format / categories / theme", () => {
     });
   });
 
+  describe("subjectSpacing", () => {
+    it("accepts { window } and stores it on the game", () => {
+      const { games, issues } = parseTriviaGames([
+        { ...validBase, subjectSpacing: { window: 12 } },
+      ]);
+      assert.equal(issues.length, 0);
+      assert.deepEqual(games?.[0].subjectSpacing, { window: 12 });
+    });
+
+    it("leaves the field unset without an issue when the value is null", () => {
+      const { games, issues } = parseTriviaGames([{ ...validBase, subjectSpacing: null }]);
+      assert.equal(issues.length, 0);
+      assert.equal(games?.[0].subjectSpacing, undefined);
+    });
+
+    it("drops the field with an issue when window is negative", () => {
+      const { games, issues } = parseTriviaGames([
+        { ...validBase, subjectSpacing: { window: -1 } },
+      ]);
+      assert.equal(games?.length, 1);
+      assert.equal(games?.[0].subjectSpacing, undefined);
+      assert.equal(issues[0].field, "trivia.games[0].subjectSpacing");
+    });
+
+    it("drops the field with an issue when window is not an integer", () => {
+      const { games, issues } = parseTriviaGames([
+        { ...validBase, subjectSpacing: { window: 1.5 } },
+      ]);
+      assert.equal(games?.length, 1);
+      assert.equal(games?.[0].subjectSpacing, undefined);
+      assert.equal(issues[0].field, "trivia.games[0].subjectSpacing");
+    });
+  });
+
   describe("disableAfterRound", () => {
     it("accepts a boolean and stores it on the game", () => {
       const { games, issues } = parseTriviaGames([{ ...validBase, disableAfterRound: true }]);

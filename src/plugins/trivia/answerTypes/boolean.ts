@@ -6,6 +6,7 @@ import type { JsonValue } from "../core/configTypes.js";
 import { resolveRevealResponses } from "../domain/revealResponses.js";
 import type { SubmittedAnswer, TriviaQuestion, TriviaUser } from "../core/types.js";
 import type { Voter, VoterBuckets } from "../tools/reveal/types.js";
+import type { EvaluationInput } from "../evaluation/types.js";
 import { buildExcludeSet, isScoredAnswer, loadQuestionCheaterIds } from "./cheaterFilter.js";
 import { buildNoAnswerBucket, buildReactionsList, buildReactorIndex } from "./reactorBuckets.js";
 import { fetchQuestionReactions, parseMessageCoordinates } from "./revealMessage.js";
@@ -241,6 +242,11 @@ export const booleanAnswerHandler: ClickableAnswerHandler = {
 
   similarityAnswer(_question: TriviaQuestion): string[] {
     return [];
+  },
+
+  evaluationInput(question: TriviaQuestion): EvaluationInput {
+    if (question.isTrue === undefined) return { kind: "none" };
+    return { kind: "claim", isTrue: question.isTrue };
   },
 
   templatedImagePrompt: false,

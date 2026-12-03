@@ -172,6 +172,26 @@ describe("choiceAnswerHandler", () => {
     });
   });
 
+  describe("evaluationInput", () => {
+    it("returns the options and correct index of a keyed question", () => {
+      const q = makeQuestion({ choices: ["Sydney", "Canberra", "Perth"], correctIndex: 1 });
+      assert.deepEqual(choiceAnswerHandler.evaluationInput(q), {
+        kind: "options",
+        options: ["Sydney", "Canberra", "Perth"],
+        correctIndex: 1,
+      });
+    });
+
+    it("returns none for an unsettled prediction with no correctIndex", () => {
+      const q = makeQuestion({
+        questionType: "prediction",
+        choices: ["Sydney", "Canberra"],
+        correctIndex: undefined,
+      });
+      assert.deepEqual(choiceAnswerHandler.evaluationInput(q), { kind: "none" });
+    });
+  });
+
   describe("keywordHaystack", () => {
     it("returns the choice option strings", () => {
       assert.deepEqual(choiceAnswerHandler.keywordHaystack(makeQuestion()), [

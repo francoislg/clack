@@ -62,6 +62,7 @@ describe("save_question — duplicate gate (integration)", () => {
     await data.saveCategories(["Science"]);
     tool = createSaveQuestionTool(
       data,
+      sdk,
       () => null,
       () => TWO_GAMES,
     );

@@ -11,12 +11,19 @@ import { createFakeSdk, primeTriviaConfig } from "../../testHelpers.fakeSdk.js";
 import { createSaveQuestionTool } from "./saveQuestion.js";
 import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
 import { findSimilarQuestions, type SimilarMatch } from "../../domain/questionSimilarity.js";
+import { evaluateQuestion } from "../../evaluation/evaluate.js";
 import type { SimilarityCandidate } from "./similarQuestions.js";
 import type { TriviaQuestion } from "../../core/types.js";
 
 vi.mock("../../domain/questionSimilarity.js", async (orig) => ({
   ...(await orig<typeof import("../../domain/questionSimilarity.js")>()),
   findSimilarQuestions: vi.fn(),
+}));
+
+// This file covers the evaluator-unavailable word-match path.
+vi.mock("../../evaluation/evaluate.js", async (orig) => ({
+  ...(await orig<typeof import("../../evaluation/evaluate.js")>()),
+  evaluateQuestion: vi.fn(),
 }));
 
 const SESSION = { sessionId: "test" };
@@ -98,8 +105,11 @@ describe("save_question — duplicate gate", () => {
   let data: FakeTriviaDataLayer;
   let tool: ReturnType<typeof createSaveQuestionTool>;
   const findSimilar = vi.mocked(findSimilarQuestions);
+  const evaluate = vi.mocked(evaluateQuestion);
 
   beforeEach(async () => {
+    evaluate.mockReset();
+    evaluate.mockResolvedValue({ status: "unavailable" });
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk);
     const { dataLayer } = createTriviaDataLayer(sdk);
@@ -109,7 +119,7 @@ describe("save_question — duplicate gate", () => {
     data.forGame(OTHER_GAME).loadQuestions.mockResolvedValue([QB]);
     findSimilar.mockReset();
     findSimilar.mockReturnValue([]);
-    tool = createSaveQuestionTool(data, () => null, getTwoGames);
+    tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, getTwoGames);
   });
 
   const saveSpy = () => data.forGame(FIXTURE_GAME_NAME).saveQuestion;
@@ -250,16 +260,19 @@ describe("save_question — duplicate gate", () => {
   it("scores the draft against candidates from every game", async () => {
     const parsed = parseToolResult(await tool.handler(args(), SESSION));
     assert.equal(parsed.saved, true);
-    assert.equal(findSimilar.mock.calls.length, 1);
-    const [draft, candidates, , minClass] = findSimilar.mock.calls[0];
+    // The evaluator gathers its candidates first; the unavailable fallback scores again.
+    assert.equal(findSimilar.mock.calls.length, 2);
+    assert.equal(findSimilar.mock.calls[0][3], "listed");
+    const [draft, candidates, , minClass] = findSimilar.mock.calls[1];
     assert.equal(draft.statement, parsed.question.statement);
     assert.deepEqual(candidates, [
       { question: QA, game: FIXTURE_GAME_NAME },
       { question: QB, game: OTHER_GAME },
     ]);
     assert.equal(minClass, "similar");
-    assert.ok(data.forGame(FIXTURE_GAME_NAME).loadQuestions.mock.calls.length > 0);
-    assert.ok(data.forGame(OTHER_GAME).loadQuestions.mock.calls.length > 0);
+    // Candidates load once for both scorings; the game's own read also feeds recent subjects.
+    assert.equal(data.forGame(FIXTURE_GAME_NAME).loadQuestions.mock.calls.length, 2);
+    assert.equal(data.forGame(OTHER_GAME).loadQuestions.mock.calls.length, 1);
   });
 
   it("skips the gate for an image+freeform draft", async () => {
@@ -295,8 +308,8 @@ describe("save_question — duplicate gate", () => {
   });
 
   it("describes the gate and how to answer a refusal", () => {
-    assert.match(tool.description, /DUPLICATE GATE/);
+    assert.match(tool.description, /EVALUATOR GATE/);
     assert.match(tool.description, /near-identical question is refused outright/);
-    assert.match(tool.description, /naming EVERY listed id with a reason/);
+    assert.match(tool.description, /until `notDuplicateOf` names every listed id/);
   });
 });

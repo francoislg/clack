@@ -27,26 +27,70 @@ import {
 } from "../../core/configBridge.js";
 import { requireWritableGame } from "../../core/gamesRegistry.js";
 import type { NotDuplicateOfEntry, TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
-import { findSimilarQuestions } from "../../domain/questionSimilarity.js";
+import type { ClackSdk } from "../../../../plugins-sdk/sdk.js";
+import { findSimilarQuestions, type SimilarMatch } from "../../domain/questionSimilarity.js";
+import { recentSubjects } from "../../domain/recentSubjects.js";
+import { resolveSubjectSpacingWindow } from "../../domain/subjectSpacing.js";
+import { evaluateQuestion } from "../../evaluation/evaluate.js";
+import type {
+  EvaluationFailure,
+  EvaluationRequest,
+  RecentSubject,
+} from "../../evaluation/types.js";
 import {
+  gatherDuplicateCandidates,
   isSimilaritySubject,
   loadSimilarityCandidates,
   toSimilarityDraft,
   toSimilaritySummary,
+  type SimilarityCandidate,
 } from "./similarQuestions.js";
 
+const EVALUATOR_REFUSED_INSTRUCTION =
+  "save_question's evaluator refused this draft. For each failure: duplicate → write a different question; tell → rewrite the options or wording so someone who doesn't know the topic cannot pick the answer from the wording alone; doubt → make the question more plausibly either-way for its difficulty bucket, keeping the correct answer's position; subject → pick a different subject. Fix the draft and save again; after 2 refused drafts for the same slot, re-roll from get_ideas.";
+
+function nearIdenticalMessage({ question, game }: SimilarityCandidate): string {
+  return `Near-identical to an earlier question (id "${question.id}", game "${game}"): "${question.statement}". Write a different question. notDuplicateOf cannot override a near-identical match.`;
+}
+
+type DescribedFailure =
+  | Exclude<EvaluationFailure, { check: "duplicate" | "subject" }>
+  | (Extract<EvaluationFailure, { check: "duplicate" }> & { game?: string; statement?: string })
+  | (Extract<EvaluationFailure, { check: "subject" }> & { recentQuestions: RecentSubject[] });
+
+/** One evaluator failure, with the earlier or recent questions it names spelled out. */
+function describeFailure(
+  failure: EvaluationFailure,
+  judged: readonly SimilarMatch<SimilarityCandidate>[],
+  recent: readonly RecentSubject[],
+): DescribedFailure {
+  if (failure.check === "duplicate") {
+    const match = judged.find((m) => m.candidate.question.id === failure.id);
+    return match === undefined
+      ? failure
+      : {
+          ...failure,
+          game: match.candidate.game,
+          statement: match.candidate.question.statement,
+        };
+  }
+  if (failure.check === "subject") {
+    const ids = new Set(failure.ids);
+    return { ...failure, recentQuestions: recent.filter((r) => ids.has(r.id)) };
+  }
+  return failure;
+}
+
 /**
- * Compares the record with every earlier question in the named games. Returns the
- * refusal message, or the acknowledgements to stamp (only those naming a listed id).
+ * Compares the record with the already-loaded earlier questions. Returns the refusal
+ * message, or the acknowledgements to stamp (only those naming a listed id).
  */
-async function checkDuplicates(
-  data: TriviaDataLayer,
-  gameNames: readonly string[],
+function checkDuplicates(
+  candidates: readonly SimilarityCandidate[],
   record: TriviaQuestion,
   acknowledgements: readonly NotDuplicateOfEntry[] | undefined,
-): Promise<{ error: string } | { notDuplicateOf: NotDuplicateOfEntry[] }> {
+): { error: string } | { notDuplicateOf: NotDuplicateOfEntry[] } {
   if (!isSimilaritySubject(record)) return { notDuplicateOf: [] };
-  const candidates = await loadSimilarityCandidates(data, gameNames);
   const matches = findSimilarQuestions(
     toSimilarityDraft(record),
     candidates,
@@ -55,10 +99,7 @@ async function checkDuplicates(
   );
   const nearIdentical = matches.find((m) => m.class === "nearIdentical");
   if (nearIdentical !== undefined) {
-    const { question, game } = nearIdentical.candidate;
-    return {
-      error: `Near-identical to an earlier question (id "${question.id}", game "${game}"): "${question.statement}". Write a different question. notDuplicateOf cannot override a near-identical match.`,
-    };
+    return { error: nearIdenticalMessage(nearIdentical.candidate) };
   }
   const listed = matches.slice(0, MAX_NOT_DUPLICATE_OF);
   const acknowledged = new Map((acknowledgements ?? []).map((a) => [a.id, a]));
@@ -86,6 +127,100 @@ async function checkDuplicates(
     notDuplicateOf: (acknowledgements ?? [])
       .filter((a) => listedIds.has(a.id))
       .map((a) => ({ id: a.id, reason: a.reason })),
+  };
+}
+
+/**
+ * The evaluator stage: gathers the earlier questions to judge, runs the evaluator, and
+ * falls back to the word-match duplicate rules when it is unavailable. Returns the
+ * question to save or the refusal message.
+ */
+async function evaluateDraft(ctx: {
+  data: TriviaDataLayer;
+  scoped: ReturnType<TriviaDataLayer["forGame"]>;
+  sdk: Pick<ClackSdk, "askClaude" | "logger">;
+  gameNames: readonly string[];
+  gameEntry: TriviaGame;
+  config: ReturnType<GetTriviaConfigFn>;
+  composedQuestion: TriviaQuestion;
+  category: string;
+  answersFormat: SaveQuestionArgs["answersFormat"];
+  handler: ReturnType<typeof getAnswerTypeHandler>;
+  bucket: SaveQuestionArgs["suggestedDifficulty"];
+  notDuplicateOf: SaveQuestionArgs["notDuplicateOf"];
+}): Promise<{ question: TriviaQuestion } | { error: string }> {
+  const { composedQuestion, sdk } = ctx;
+  const [candidates, allQuestions] = await Promise.all([
+    isSimilaritySubject(composedQuestion)
+      ? loadSimilarityCandidates(ctx.data, ctx.gameNames)
+      : Promise.resolve([]),
+    ctx.scoped.loadQuestions(),
+  ]);
+  let judged: SimilarMatch<SimilarityCandidate>[] = [];
+  if (isSimilaritySubject(composedQuestion)) {
+    const gathered = gatherDuplicateCandidates(composedQuestion, candidates);
+    if (gathered.nearIdentical !== undefined) {
+      return { error: nearIdenticalMessage(gathered.nearIdentical.candidate) };
+    }
+    judged = gathered.judged;
+  }
+
+  const window = resolveSubjectSpacingWindow(ctx.gameEntry, ctx.config);
+  const recent = recentSubjects(allQuestions, window);
+  const acknowledgements = ctx.notDuplicateOf ?? [];
+  const request: EvaluationRequest = {
+    statement: composedQuestion.statement,
+    category: ctx.category,
+    answersFormat: ctx.answersFormat,
+    answers: [...toSimilarityDraft(composedQuestion).answers],
+    input: ctx.handler.evaluationInput(composedQuestion),
+    bucket: ctx.bucket,
+    candidates: judged.map((m) => ({
+      id: m.candidate.question.id,
+      statement: m.candidate.question.statement,
+      answers: [...toSimilarityDraft(m.candidate.question).answers],
+    })),
+    acknowledgements,
+    recentSubjects: recent,
+  };
+  const evaluated = await evaluateQuestion(sdk.askClaude, request, sdk.logger);
+
+  if (evaluated.status === "unavailable") {
+    sdk.logger.warn(
+      `save_question: evaluator unavailable for game "${ctx.gameEntry.name}"; falling back to word-match duplicate rules`,
+    );
+    const duplicates = checkDuplicates(candidates, composedQuestion, ctx.notDuplicateOf);
+    if ("error" in duplicates) return duplicates;
+    return {
+      question: {
+        ...composedQuestion,
+        evaluation: { status: "unavailable" },
+        ...(duplicates.notDuplicateOf.length > 0
+          ? { notDuplicateOf: duplicates.notDuplicateOf }
+          : {}),
+      },
+    };
+  }
+  if (evaluated.failures.length > 0) {
+    return {
+      error: JSON.stringify({
+        error: "evaluator_refused",
+        failures: evaluated.failures.map((f) => describeFailure(f, judged, recent)),
+        instruction: EVALUATOR_REFUSED_INSTRUCTION,
+      }),
+    };
+  }
+  const judgedIds = new Set(judged.map((m) => m.candidate.question.id));
+  const acks = acknowledgements
+    .filter((a) => judgedIds.has(a.id))
+    .map((a) => ({ id: a.id, reason: a.reason }));
+  return {
+    question: {
+      ...composedQuestion,
+      subject: evaluated.subject,
+      evaluation: evaluated.evaluation,
+      ...(acks.length > 0 ? { notDuplicateOf: acks } : {}),
+    },
   };
 }
 
@@ -145,15 +280,17 @@ ADDITIONAL FIELDS (all shapes):
 - \`eventDate\` (OPTIONAL, only when \`questionType: "topical"\`): ISO 8601 calendar date (YYYY-MM-DD).
 - \`context\` (OPTIONAL): the lens name used (from \`contextPriority\`). Empty string omits the field on the record. Non-empty values must appear in the active \`contexts\` list.
 
-DUPLICATE GATE (all shapes):
-- Before writing, the draft is compared with every earlier question, staged or posted, in every game and every season (image questions with templated prompts are skipped; image+boolean claims are compared).
-- A near-identical question is refused outright. A similar one is refused with the earlier questions listed (\`similar_questions\`). Treat either refusal as a duplicate and write a different question.
-- \`notDuplicateOf\` (OPTIONAL): pass only after a similar refusal, naming EVERY listed id with a reason why yours asks something different. The acknowledgements are stored on the record.
+EVALUATOR GATE (all shapes):
+- Before writing, the draft is compared with every earlier question, staged or posted, in every game and every season (image questions with templated prompts are skipped; image+boolean claims are compared). A near-identical question is refused outright.
+- An independent evaluator then judges every similar or same-answer earlier question (up to 20), names the question's subject, and — for choice and boolean questions with an answer key — predicts how players would vote. It refuses (\`evaluator_refused\`, with each failure's numbers and reason) when: an earlier question is a duplicate; someone who doesn't know the topic could pick the answer from the wording alone (tell); too many players would get it right for the \`suggestedDifficulty\` bucket (doubt); or the game used the same subject within its recent window (subject; get_ideas lists \`recentSubjects\`).
+- \`notDuplicateOf\` (OPTIONAL): your argument to the evaluator naming listed questions with why yours differs; it never forces a save. The acknowledgements naming a judged question are stored on the record.
+- When the evaluator is unavailable, a similar question is refused with the earlier questions listed (\`similar_questions\`) until \`notDuplicateOf\` names every listed id.
 
 Validation rejects: out-of-range correctIndex; duplicate or whitespace/case-equivalent choices; choices outside the configured \`trivia.choices.{min, max}\` bounds; choice strings outside 1–40 chars after trim; cross-format field collisions (e.g. \`isTrue\` with \`answersFormat: "choice"\`, \`expectedAnswer\` with \`"boolean"\`, \`choices\` with \`"freeform"\`); freeform without \`expectedAnswer\` or with \`expectedAnswer\` over 200 chars; topical without sourceUrl; sourceUrl on fact; non-HTTPS sourceUrl; eventDate without topical; malformed eventDate; context not in the active contexts list.`;
 
 export function createSaveQuestionTool(
   data: TriviaDataLayer,
+  sdk: Pick<ClackSdk, "askClaude" | "logger">,
   getConfigFn: GetTriviaConfigFn = defaultGetTriviaConfig,
   getGamesFn: GetGamesFn = defaultGetGames,
 ) {
@@ -474,17 +611,22 @@ export function createSaveQuestionTool(
         ...(promptMedium === "image" && args.media !== undefined ? { media: args.media } : {}),
       };
 
-      const duplicates = await checkDuplicates(
+      const result = await evaluateDraft({
         data,
-        getGamesFn().map((g) => g.name),
+        scoped,
+        sdk,
+        gameNames: getGamesFn().map((g) => g.name),
+        gameEntry,
+        config,
         composedQuestion,
-        args.notDuplicateOf,
-      );
-      if ("error" in duplicates) return errorResult(duplicates.error);
-      const finalQuestion =
-        duplicates.notDuplicateOf.length > 0
-          ? { ...composedQuestion, notDuplicateOf: duplicates.notDuplicateOf }
-          : composedQuestion;
+        category: matchingCategory,
+        answersFormat,
+        handler,
+        bucket: args.suggestedDifficulty,
+        notDuplicateOf: args.notDuplicateOf,
+      });
+      if ("error" in result) return errorResult(result.error);
+      const finalQuestion = result.question;
 
       await scoped.saveQuestion(finalQuestion);
 

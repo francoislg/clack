@@ -22,6 +22,7 @@ import type {
   TriviaConfig,
   TriviaGame,
   TriviaHintConfig,
+  TriviaSubjectSpacing,
 } from "../../core/configTypes.js";
 import {
   teamsRosterZod,
@@ -30,6 +31,7 @@ import {
   validateTeamsRoster,
 } from "../../core/configParsers/teams.js";
 import { perfectRoundsAwardZod } from "../../core/configParsers/axes.js";
+import { parseSubjectSpacing, triviaSubjectSpacingZod } from "../../core/configParsers/games.js";
 import {
   REVEAL_RESPONSES_VALUES,
   answersFormatZod,
@@ -207,6 +209,12 @@ const structuralFieldsSchema = {
     .optional()
     .describe(
       "Per-game tier of the `scrollToTop` knob. `true` makes post_questions append one trailing 'scroll to the first question' navigation message after a multi-question batch (a single link to the batch's first question, no unfurl). `false` (the default) posts nothing after the questions. Cascade: `game → workspace → false`. On UPDATE: explicit null clears the field.",
+    ),
+  subjectSpacing: triviaSubjectSpacingZod
+    .nullable()
+    .optional()
+    .describe(
+      "Per-game tier of the `subjectSpacing` knob: `{ window }` = how many of the game's most recent questions a new question's subject must not repeat (save_question refuses a repeat; get_ideas lists them as recentSubjects). 0 turns it off. Cascade: `game → workspace → { window: 30 }`. On UPDATE: explicit null clears the field.",
     ),
   includeRevealInQuestions: triviaIncludeRevealInQuestionsZod
     .nullable()
@@ -555,6 +563,11 @@ export function createUpsertGameTool(
         if (!r.ok) issues.push({ field: "teams", error: r.error });
         else parsedTeams = r.value;
       }
+      const parsedSubjectSpacing = parseSubjectSpacing(
+        args.subjectSpacing,
+        "subjectSpacing",
+        issues,
+      );
 
       if (issues.length > 0) {
         return errorResult(issues.map((i) => `${i.field}: ${i.error}`).join("; "));
@@ -608,6 +621,13 @@ export function createUpsertGameTool(
             ? args.scrollToTop
             : existing?.scrollToTop;
 
+      const nextSubjectSpacing: TriviaSubjectSpacing | undefined =
+        args.subjectSpacing === null
+          ? undefined
+          : args.subjectSpacing !== undefined
+            ? parsedSubjectSpacing
+            : existing?.subjectSpacing;
+
       const nextDisableAfterRound: boolean | undefined =
         args.disableAfterRound === null
           ? undefined
@@ -645,6 +665,7 @@ export function createUpsertGameTool(
         ...(existing?.allTimeRow !== undefined ? { allTimeRow: existing.allTimeRow } : {}),
         ...(nextTagPlayers !== undefined ? { tagPlayers: nextTagPlayers } : {}),
         ...(nextScrollToTop !== undefined ? { scrollToTop: nextScrollToTop } : {}),
+        ...(nextSubjectSpacing !== undefined ? { subjectSpacing: nextSubjectSpacing } : {}),
         ...(nextDisableAfterRound !== undefined
           ? { disableAfterRound: nextDisableAfterRound }
           : {}),
@@ -813,6 +834,7 @@ export function createUpsertGameTool(
         hasAllTimeRow: mergedStructural.allTimeRow !== undefined,
         hasTagPlayers: mergedStructural.tagPlayers !== undefined,
         hasScrollToTop: mergedStructural.scrollToTop !== undefined,
+        hasSubjectSpacing: mergedStructural.subjectSpacing !== undefined,
         hasDisableAfterRound: mergedStructural.disableAfterRound !== undefined,
         hasIncludeRevealInQuestions: mergedStructural.includeRevealInQuestions !== undefined,
         hasFinalRevealSummary: mergedStructural.finalRevealSummary !== undefined,

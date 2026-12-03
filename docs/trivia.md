@@ -63,7 +63,18 @@ All three are settable via `upsert_game` (and `format`/`categories` also via `up
 Duplicate checks score a draft against every earlier question, staged or posted, in every game and every season. The scoring is lexical and lives in `domain/questionSimilarity.ts`: distinctive statement terms (stop words, single letters and terms common across the pool removed, emoji kept) plus a same-answer signal. Each answer handler supplies its answer forms through `similarityAnswer`, and numeric answers carry no same-answer signal. Image questions whose handler has `templatedImagePrompt` (choice, freeform) are skipped and keep `find_previous_subjects`; image+boolean claims are compared. `tools/questions/similarQuestions.ts` loads the pool for both consumers:
 
 - **`find_previous_questions({ similarTo: { statement, answer? } })`**: returns the closest earlier questions ranked, each with a `similarity` object, never the answer key. It ignores and reports `games` / `seasons` / `categories` / `keywords` / `posted`. It is served on `trivia:rounds`, `trivia:play` and `trivia:management`, not on the inline cheating-check instance. The generation prompts' DUPLICATE CHECK GATE calls it on each slot's final draft.
-- **`save_question` gate**: refuses a near-identical question outright. A similar one is refused with up to 10 earlier questions listed (`similar_questions`), until Claude re-saves with `notDuplicateOf: [{ id, reason }]` naming every listed id. Those acknowledgements are stored on the record and surfaced by `find_previous_questions`.
+- **`save_question` gate**: refuses a near-identical question outright. Every similar or same-answer earlier question goes to the save-time evaluator (below), whose duplicate verdict decides the save. `notDuplicateOf: [{ id, reason }]` is Claude's argument to the evaluator; the acknowledgements naming a judged question are stored on the record and surfaced by `find_previous_questions`. When the evaluator is unavailable, a similar question is refused (`similar_questions`, up to 10 listed) until Claude re-saves with `notDuplicateOf` naming every listed id.
+
+## Save-time evaluator
+
+On every generation path, `save_question` calls an independent model before writing. The evaluator never sees the answer key. It runs four checks, and any failed check refuses the save with its numbers and a one-sentence reason:
+
+- **duplicate**: a near-identical question is refused outright, without the evaluator. Every similar or same-answer earlier question, up to the 20 strongest, goes to the evaluator, which judges whether the draft asks the same question or tests the same fact. `notDuplicateOf` is an argument to the evaluator, not an override.
+- **tell**: the evaluator estimates how a player with no knowledge of the topic would vote. A vote share on the correct answer above chance + 0.2 is refused at any difficulty.
+- **doubt**: an audience share on the correct answer above `chance + k × (1 − chance)` is refused, with k = 0.85 for Easy, 0.6 for Medium and 0.3 for Hard (Medium when the question has no bucket).
+- **subject**: the evaluator names the question's subject. A subject already among the game's last `subjectSpacing.window` questions is refused. The window cascades game → workspace → 30, 0 turns the check off, and invalidated questions count. `get_ideas` lists those subjects as `recentSubjects`.
+
+Each saved question stores its `subject` and its `evaluation`. When the evaluator fails 3 times, the save falls back to the word-match duplicate rules and stores `evaluation.status: "unavailable"`.
 
 ## Trivia plugin: optional pre-staging (`prepCron`)
 

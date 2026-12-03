@@ -94,6 +94,15 @@ describe("scoreSimilarity / classifySimilarity", () => {
     const score = scoreSimilarity(q("What comes next?", ["The future"]), q("What comes next?", []));
     expect(score.sameAnswer).toBe(false);
   });
+
+  it("lists a reworded riddle with the same answer", () => {
+    const score = scoreSimilarity(
+      q("Which breakfast item has to be cracked open before it is any use?", ["Egg"]),
+      q("What must you break before you can use it?", ["An egg"]),
+    );
+    expect(score.sameAnswer).toBe(true);
+    expect(classifySimilarity(score)).toBe("listed");
+  });
 });
 
 describe("isNumericAnswer", () => {

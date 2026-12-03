@@ -252,6 +252,12 @@ export const DEFAULT_PERFECT_ROUNDS_AWARD: PerfectRoundsAward = { enabled: false
  */
 export const DEFAULT_SCROLL_TO_TOP = false;
 
+/** Value shape of the `subjectSpacing` knob. */
+export type TriviaSubjectSpacing = { window: number };
+
+/** Built-in fallback for the `subjectSpacing` knob. See `resolveSubjectSpacingWindow`. */
+export const DEFAULT_SUBJECT_SPACING: TriviaSubjectSpacing = { window: 30 };
+
 /**
  * Layout of posted question messages. `"card"` posts the authored card with
  * the answer buttons after it; `"container"` wraps the card's content and the
@@ -507,6 +513,10 @@ export interface TriviaGame extends CascadeAxes {
    */
   scrollToTop?: boolean;
   /**
+   * Cascade: game → workspace → { window: 30 }. The number of the game's most recent questions whose subjects a new question must not repeat; 0 turns the check off.
+   */
+  subjectSpacing?: TriviaSubjectSpacing;
+  /**
    * Per-game tier of the "narrative in cards" axis. Cascade:
    *   `game → workspace → "no"`. NOT a CascadeAxes member.
    *   See `TriviaIncludeRevealInQuestions` and `resolveIncludeRevealInQuestions`.
@@ -639,6 +649,10 @@ export interface TriviaConfig extends CascadeAxes {
    *   after a multi-question batch. See `resolveScrollToTop`.
    */
   scrollToTop?: boolean;
+  /**
+   * Cascade: game → workspace → { window: 30 }. The number of the game's most recent questions whose subjects a new question must not repeat; 0 turns the check off.
+   */
+  subjectSpacing?: TriviaSubjectSpacing;
   /**
    * Workspace-only layout for question messages. `"card"` posts the authored
    * card; `"container"` wraps the card's content and the answer buttons in a

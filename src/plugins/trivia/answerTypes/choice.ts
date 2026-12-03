@@ -6,6 +6,7 @@ import { resolveCascade } from "../domain/resolveCascade.js";
 import { resolveRevealResponses } from "../domain/revealResponses.js";
 import type { SubmittedAnswer, TriviaQuestion, TriviaUser } from "../core/types.js";
 import type { Voter, VoterBuckets } from "../tools/reveal/types.js";
+import type { EvaluationInput } from "../evaluation/types.js";
 import { buildExcludeSet, isScoredAnswer, loadQuestionCheaterIds } from "./cheaterFilter.js";
 import { buildNoAnswerBucket, buildReactionsList, buildReactorIndex } from "./reactorBuckets.js";
 import { fetchQuestionReactions, parseMessageCoordinates } from "./revealMessage.js";
@@ -410,6 +411,13 @@ export const choiceAnswerHandler: ClickableAnswerHandler = {
     return [question.choices[question.correctIndex]].filter(
       (s): s is string => typeof s === "string" && s.length > 0,
     );
+  },
+
+  evaluationInput(question: TriviaQuestion): EvaluationInput {
+    if (question.choices === undefined || question.correctIndex === undefined) {
+      return { kind: "none" };
+    }
+    return { kind: "options", options: question.choices, correctIndex: question.correctIndex };
   },
 
   templatedImagePrompt: true,

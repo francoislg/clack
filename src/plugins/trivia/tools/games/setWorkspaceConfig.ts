@@ -32,7 +32,11 @@ import {
   validateTriviaPoints,
   type ParseIssue,
 } from "../../core/configParsers/axes.js";
-import { parseOffDays } from "../../core/configParsers/games.js";
+import {
+  parseOffDays,
+  parseSubjectSpacing,
+  triviaSubjectSpacingZod,
+} from "../../core/configParsers/games.js";
 import {
   normalizeAdditionalInstructions,
   normalizeInstructions,
@@ -156,6 +160,12 @@ export function createSetWorkspaceConfigTool() {
         .optional()
         .describe(
           "Workspace tier of the `scrollToTop` knob. `true` makes post_questions append one trailing 'scroll to the first question' navigation message after a multi-question batch (a single link to the batch's first question, no unfurl). `false` (the built-in default) posts nothing after the questions. Cascade: `game → workspace → false`. null clears.",
+        ),
+      subjectSpacing: triviaSubjectSpacingZod
+        .nullable()
+        .optional()
+        .describe(
+          "Workspace tier of the `subjectSpacing` knob: `{ window }` = how many of the game's most recent questions a new question's subject must not repeat (save_question refuses a repeat; get_ideas lists them as recentSubjects). 0 turns it off. Cascade: `game → workspace → { window: 30 }`. null clears.",
         ),
       questionLayout: z
         .enum(["card", "container"])
@@ -421,6 +431,18 @@ export function createSetWorkspaceConfigTool() {
       } else if (args.scrollToTop !== undefined) {
         next.scrollToTop = args.scrollToTop;
         updatedFields.push("scrollToTop");
+      }
+
+      // subjectSpacing: apply or clear (clear via `= undefined`; the key drops on JSON save).
+      if (args.subjectSpacing === null) {
+        next.subjectSpacing = undefined;
+        updatedFields.push("subjectSpacing (cleared)");
+      } else if (args.subjectSpacing !== undefined) {
+        const parsed = parseSubjectSpacing(args.subjectSpacing, "subjectSpacing", issues);
+        if (parsed !== undefined) {
+          next.subjectSpacing = parsed;
+          updatedFields.push("subjectSpacing");
+        }
       }
 
       // questionLayout: apply or clear (clear via `= undefined`; the key drops on JSON save).

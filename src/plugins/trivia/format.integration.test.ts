@@ -97,7 +97,7 @@ describe("Trivia question-format end-to-end flow", () => {
     assert.equal(slot0.categories.total, 4);
 
     // 3. save_question for slot 0 with a Science boolean
-    const saveQuestion = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(data, sdk, () => SEASONS_ON, fixtureGetGames);
     const save0 = parseToolResult(
       await saveQuestion.handler(
         {

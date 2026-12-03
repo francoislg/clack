@@ -79,7 +79,12 @@ describe("save_question — slot binding", () => {
 
   it("rejects slot when active season has no format", async () => {
     await seedSeason(data);
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, slot: { index: 0, label: undefined } }, SESSION),
     );
@@ -88,14 +93,24 @@ describe("save_question — slot binding", () => {
 
   it("requires slot when active season has a format", async () => {
     await seedSeason(data, { format: { questions: [{ label: "A" }, { label: "B" }] } });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const parsed = parseToolResult(await tool.handler({ ...BASE_ARGS, slot: undefined }, SESSION));
     assert.match(parsed.error, /requires a slot/);
   });
 
   it("rejects slot index out of range", async () => {
     await seedSeason(data, { format: { questions: [{}] } });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, slot: { index: 5, label: undefined } }, SESSION),
     );
@@ -106,7 +121,12 @@ describe("save_question — slot binding", () => {
     await seedSeason(data, {
       format: { questions: [{ answersFormat: { boolean: 0, choice: 1, freeform: 0 } }] },
     });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     // Boolean question into a choice-only slot
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, slot: { index: 0, label: undefined } }, SESSION),
@@ -118,7 +138,12 @@ describe("save_question — slot binding", () => {
     await seedSeason(data, {
       format: { questions: [{ categories: ["History"] }] }, // narrows to History only
     });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const parsed = parseToolResult(
       await tool.handler(
         { ...BASE_ARGS, category: "Science", slot: { index: 0, label: undefined } },
@@ -135,7 +160,12 @@ describe("save_question — slot binding", () => {
     await seedSeason(data, {
       format: { questions: [{ label: "Real Label" }, { label: "Other" }] },
     });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const result = await tool.handler(
       {
         ...BASE_ARGS,
@@ -157,7 +187,12 @@ describe("save_question — slot binding", () => {
 
   it("saves without slot field when season has no format", async () => {
     await seedSeason(data);
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const result = await tool.handler({ ...BASE_ARGS, slot: undefined }, SESSION);
     const parsed = parseToolResult(result);
     assert.equal(parsed.saved, true);
@@ -168,7 +203,12 @@ describe("save_question — slot binding", () => {
     await seedSeason(data, {
       format: { questions: [{}] }, // empty slot
     });
-    const tool = createSaveQuestionTool(data, () => SEASONS_ON, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_ON,
+      fixtureGetGames,
+    );
     const result = await tool.handler(
       {
         ...BASE_ARGS,
@@ -197,6 +237,7 @@ describe("save_question — slot binding", () => {
     ];
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => SEASONS_ON,
       () => gamesWithFormat,
     );
@@ -229,6 +270,7 @@ describe("save_question — slot binding", () => {
     ];
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => SEASONS_ON,
       () => gamesWithFormat,
     );
@@ -263,6 +305,7 @@ describe("save_question — game-tier categories cascade", () => {
     ];
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => SEASONS_OFF,
       () => gamesWithCategories,
     );
@@ -273,7 +316,12 @@ describe("save_question — game-tier categories cascade", () => {
   });
 
   it("falls through to global categories.json when game has none", async () => {
-    const tool = createSaveQuestionTool(data, () => SEASONS_OFF, fixtureGetGames);
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => SEASONS_OFF,
+      fixtureGetGames,
+    );
     const parsed = parseToolResult(
       await tool.handler({ ...BASE_ARGS, category: "Science", slot: undefined }, SESSION),
     );

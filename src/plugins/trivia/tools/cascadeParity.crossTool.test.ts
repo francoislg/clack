@@ -125,7 +125,7 @@ describe("cascade parity — explain_cascade ≡ get_ideas ≡ save_question (ga
   });
 
   it("8.1b validation: save_question honors the game-slot answersFormat weights", async () => {
-    const save = createSaveQuestionTool(data, getConfig, getGames);
+    const save = createSaveQuestionTool(data, sdk, getConfig, getGames);
 
     const rejected = parseToolResult(
       await save.handler(
@@ -248,7 +248,7 @@ describe("cascade parity — explain_cascade ≡ get_ideas ≡ save_question (ac
   it("all three resolve the phase's answersFormat identically, at tier seasonPhase", async () => {
     const explain = createExplainCascadeTool(data, getPhasedConfig, getPhasedGames);
     const getIdeas = createGetIdeasTool(data, getPhasedConfig, getPhasedGames);
-    const save = createSaveQuestionTool(data, getPhasedConfig, getPhasedGames);
+    const save = createSaveQuestionTool(data, createFakeSdk().sdk, getPhasedConfig, getPhasedGames);
 
     // 1. explain_cascade: the phase is live and answersFormat resolves to the
     //    phase's choice-only weights AT the seasonPhase tier.

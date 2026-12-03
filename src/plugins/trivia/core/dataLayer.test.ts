@@ -108,6 +108,37 @@ describe("dataLayer — graceful JSON reads", () => {
     assert.deepEqual(await data.forGame("g").loadQuestions(), stored);
   });
 
+  it("loads a question row without subject/evaluation unchanged", async () => {
+    const stored = [{ id: "q1", statement: "S", answersFormat: "boolean", isTrue: true }];
+    const { sdk, testHelpers } = createFakeSdk();
+    testHelpers.files.set("games/g/questions.json", JSON.stringify(stored));
+    const data = createSdkDataLayer(sdk);
+    const [loaded] = await data.forGame("g").loadQuestions();
+    assert.deepEqual([loaded], stored);
+    assert.equal(loaded.subject, undefined);
+    assert.equal(loaded.evaluation, undefined);
+  });
+
+  it("round-trips subject and evaluation on a question row", async () => {
+    const stored = [
+      {
+        id: "q1",
+        statement: "S",
+        answersFormat: "boolean",
+        isTrue: true,
+        subject: "Team Cherry",
+        evaluation: { status: "unavailable" },
+      },
+    ];
+    const { sdk, testHelpers } = createFakeSdk();
+    testHelpers.files.set("games/g/questions.json", JSON.stringify(stored));
+    const data = createSdkDataLayer(sdk);
+    const [loaded] = await data.forGame("g").loadQuestions();
+    assert.equal(loaded.subject, "Team Cherry");
+    assert.deepEqual(loaded.evaluation, { status: "unavailable" });
+    assert.deepEqual([loaded], stored);
+  });
+
   it("falls back to empty when categories.json is not an array of strings", async () => {
     const { sdk, testHelpers } = createFakeSdk();
     testHelpers.files.set("categories.json", JSON.stringify({ bad: true }));

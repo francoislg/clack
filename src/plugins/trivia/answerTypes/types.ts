@@ -38,6 +38,7 @@ import type {
 import type { ProcessRevealEntry, SlackReactionLike } from "../tools/reveal/types.js";
 import type { AnsweringStrategy } from "../answering/types.js";
 import type { SaveQuestionArgs } from "./saveSchema.js";
+import type { EvaluationInput } from "../evaluation/types.js";
 
 export type { SaveQuestionArgs } from "./saveSchema.js";
 
@@ -449,6 +450,13 @@ export interface AnswerTypeHandler {
    * never surfaced in tool responses.
    */
   similarityAnswer(question: TriviaQuestion): string[];
+
+  /**
+   * What the save-time evaluator's vote checks see: the options and correct
+   * index, the claim's truth value, or `none` when the question has no answer
+   * key to vote on.
+   */
+  evaluationInput(question: TriviaQuestion): EvaluationInput;
 
   /**
    * True when this format's image-medium questions use a templated prompt

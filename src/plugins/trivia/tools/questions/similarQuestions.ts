@@ -1,6 +1,14 @@
 import { getAnswerTypeHandler } from "../../answerTypes/registry.js";
 import type { TriviaDataLayer, TriviaQuestion } from "../../core/types.js";
-import type { SimilarityDraft, SimilarityScore } from "../../domain/questionSimilarity.js";
+import {
+  findSimilarQuestions,
+  type SimilarityDraft,
+  type SimilarityScore,
+  type SimilarMatch,
+} from "../../domain/questionSimilarity.js";
+
+/** How many similar or listed earlier questions the evaluator judges, strongest first. */
+export const MAX_EVALUATOR_CANDIDATES = 20;
 
 /** An earlier question in the similarity pool, with the game it came from. */
 export interface SimilarityCandidate {
@@ -43,6 +51,31 @@ export async function loadSimilarityCandidates(
     }
   }
   return candidates;
+}
+
+/**
+ * Splits the draft's matches into a near-identical refusal and the similar or listed
+ * questions the evaluator judges.
+ */
+export function gatherDuplicateCandidates(
+  draft: TriviaQuestion,
+  candidates: readonly SimilarityCandidate[],
+): {
+  nearIdentical: SimilarMatch<SimilarityCandidate> | undefined;
+  judged: SimilarMatch<SimilarityCandidate>[];
+} {
+  const matches = findSimilarQuestions(
+    toSimilarityDraft(draft),
+    candidates,
+    (c) => toSimilarityDraft(c.question),
+    "listed",
+  );
+  return {
+    nearIdentical: matches.find((m) => m.class === "nearIdentical"),
+    judged: matches
+      .filter((m) => m.class === "similar" || m.class === "listed")
+      .slice(0, MAX_EVALUATOR_CANDIDATES),
+  };
 }
 
 /** The score fields a tool result shows for one similar question. */

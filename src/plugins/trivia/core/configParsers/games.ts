@@ -6,6 +6,7 @@
  */
 
 import { CronExpressionParser } from "cron-parser";
+import { z } from "zod";
 import type {
   ChoiceEmojiStyle,
   TriviaPointsConfig,
@@ -24,6 +25,7 @@ import type {
   TriviaGame,
   TriviaHintConfig,
   TriviaIncludeRevealInQuestions,
+  TriviaSubjectSpacing,
   TriviaTellMeMoreConfig,
 } from "../configTypes.js";
 import {
@@ -43,6 +45,28 @@ import {
 } from "./axes.js";
 import { parseCumulativeInstructions, validateFormat } from "./format.js";
 import { validateTeamsRoster, validateTeamsScoring, validateAnsweringType } from "./teams.js";
+
+export const triviaSubjectSpacingZod = z.object({ window: z.number().int().min(0) });
+
+/**
+ * Lenient parser for the `subjectSpacing` knob shared by the game and workspace
+ * tiers: a value that is not `{ window: <integer ≥ 0> }` pushes an issue and
+ * returns `undefined`; an absent or null value returns `undefined` with no issue.
+ */
+export function parseSubjectSpacing(
+  value: JsonValue | undefined,
+  field: string,
+  issues: ParseIssue[],
+): TriviaSubjectSpacing | undefined {
+  if (value === undefined || value === null) return undefined;
+  const r = triviaSubjectSpacingZod.safeParse(value);
+  if (r.success) return { window: r.data.window };
+  issues.push({
+    field,
+    error: `must be an object { window: <integer ≥ 0> } (got ${JSON.stringify(value)})`,
+  });
+  return undefined;
+}
 
 /** Game-name format: filesystem-safe kebab-case, 1–32 chars. */
 const TRIVIA_GAME_NAME_RE = /^[a-z0-9-]+$/;
@@ -354,6 +378,12 @@ export function parseTriviaGame(
     }
   }
 
+  const subjectSpacing = parseSubjectSpacing(
+    e.subjectSpacing,
+    `${fieldPrefix}.subjectSpacing`,
+    issues,
+  );
+
   let includeRevealInQuestions: TriviaIncludeRevealInQuestions | undefined;
   if (e.includeRevealInQuestions !== undefined && e.includeRevealInQuestions !== null) {
     const r = validateIncludeRevealInQuestions(
@@ -487,6 +517,7 @@ export function parseTriviaGame(
       ...(tagPlayers !== undefined ? { tagPlayers } : {}),
       ...(disableAfterRound !== undefined ? { disableAfterRound } : {}),
       ...(scrollToTop !== undefined ? { scrollToTop } : {}),
+      ...(subjectSpacing !== undefined ? { subjectSpacing } : {}),
       ...(includeRevealInQuestions !== undefined ? { includeRevealInQuestions } : {}),
       ...(finalRevealSummary !== undefined ? { finalRevealSummary } : {}),
       ...(tellMeMore !== undefined ? { tellMeMore } : {}),

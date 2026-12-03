@@ -39,6 +39,7 @@ import type {
   TriviaQuestionBase,
 } from "./types.js";
 import type { VoterBuckets } from "../tools/reveal/types.js";
+import type { EvaluationInput } from "../evaluation/types.js";
 
 /**
  * Per-format Zod field-fragment for `save_question`. Spread into the tool's
@@ -409,6 +410,10 @@ export const freeformAnswerHandler: AnswerTypeHandler = {
   similarityAnswer(question: TriviaQuestion): string[] {
     if (question.expectedAnswer === undefined) return [];
     return answerForms(question);
+  },
+
+  evaluationInput(): EvaluationInput {
+    return { kind: "none" };
   },
 
   templatedImagePrompt: true,

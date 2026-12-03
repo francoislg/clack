@@ -56,7 +56,7 @@ describe("save_question — prediction (deferred answer)", () => {
   });
 
   it("saves a boolean prediction WITHOUT a key, resolved:false, with sourceUrl", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(baseArgs({ answersFormat: "boolean", emojis: ["⚽"] }), SESSION),
     );
@@ -70,6 +70,7 @@ describe("save_question — prediction (deferred answer)", () => {
   it("saves a choice prediction with choices but no correctIndex", async () => {
     const tool = createSaveQuestionTool(
       data,
+      createFakeSdk().sdk,
       () => ({ choices: { min: 2, max: 4 } }),
       fixtureGetGames,
     );
@@ -91,7 +92,7 @@ describe("save_question — prediction (deferred answer)", () => {
   });
 
   it("rejects a boolean prediction that smuggles in an answer key", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         baseArgs({ answersFormat: "boolean", isTrue: true, emojis: ["⚽"] }),
@@ -102,7 +103,7 @@ describe("save_question — prediction (deferred answer)", () => {
   });
 
   it("rejects a prediction with no sourceUrl", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         baseArgs({ answersFormat: "boolean", sourceUrl: undefined, emojis: ["⚽"] }),
@@ -113,7 +114,7 @@ describe("save_question — prediction (deferred answer)", () => {
   });
 
   it("saves a freeform prediction with static shape but no expectedAnswer", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         baseArgs({
@@ -132,7 +133,7 @@ describe("save_question — prediction (deferred answer)", () => {
   });
 
   it("still requires a key for non-prediction (fact) boolean questions", async () => {
-    const tool = createSaveQuestionTool(data, () => null, fixtureGetGames);
+    const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => null, fixtureGetGames);
     const parsed = parseToolResult(
       await tool.handler(
         baseArgs({

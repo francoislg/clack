@@ -27,7 +27,7 @@ import {
   type ParseIssue,
 } from "./configParsers/axes.js";
 import { parseCumulativeInstructions } from "./configParsers/format.js";
-import { parseOffDays, parseTriviaGames } from "./configParsers/games.js";
+import { parseOffDays, parseSubjectSpacing, parseTriviaGames } from "./configParsers/games.js";
 import {
   validateTeamsRoster,
   validateTeamsScoring,
@@ -199,6 +199,13 @@ function parseTriviaConfigObject(raw: JsonObject, logger: PluginLogger): TriviaC
       out.scrollToTop = raw.scrollToTop;
     }
   }
+
+  const subjectSpacing = parseSubjectSpacing(
+    raw.subjectSpacing,
+    "trivia.subjectSpacing",
+    allIssues,
+  );
+  if (subjectSpacing !== undefined) out.subjectSpacing = subjectSpacing;
 
   if (raw.questionLayout !== undefined && raw.questionLayout !== null) {
     if (raw.questionLayout === "card" || raw.questionLayout === "container") {

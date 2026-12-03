@@ -243,6 +243,23 @@ describe("TRIVIA_GAMES_ADMIN_INSTRUCTION — replaying a bad question", () => {
     assert.ok(replaySection.includes("similarTo"));
     assert.ok(replaySection.includes("similarity refusal"));
   });
+
+  it("avoids recent subjects and re-rolls after 2 refused drafts", () => {
+    assert.ok(replaySection.includes("`recentSubjects`"));
+    assert.ok(replaySection.includes("2 refused drafts"));
+  });
+});
+
+describe("TRIVIA_MANAGEMENT_INSTRUCTION — topping up an unrevealed batch", () => {
+  const start = TRIVIA_MANAGEMENT_INSTRUCTION.indexOf("## Topping up an unrevealed batch");
+  const end = TRIVIA_MANAGEMENT_INSTRUCTION.indexOf("\n## ", start + 1);
+  const topUpSection = TRIVIA_MANAGEMENT_INSTRUCTION.slice(start, end === -1 ? undefined : end);
+
+  it("avoids recent subjects and re-rolls after 2 refused drafts", () => {
+    assert.ok(start >= 0, "top-up section not found");
+    assert.ok(topUpSection.includes("`recentSubjects`"));
+    assert.ok(topUpSection.includes("2 refused drafts"));
+  });
 });
 
 describe("getTriviaManagementDescription", () => {

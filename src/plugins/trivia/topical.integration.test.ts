@@ -69,7 +69,12 @@ describe("topical-question end-to-end flow", () => {
       questionType: { fact: 0, topical: 1, prediction: 0 },
       contexts: [{ name: "Local" }],
     });
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => cfg,
+      fixtureGetGames,
+    );
     const saved = parseToolResult(
       await saveQuestion.handler(
         {
@@ -112,7 +117,12 @@ describe("topical-question end-to-end flow", () => {
 
   it("save_question rejects topical question with no sourceUrl", async () => {
     const cfg = makeConfig({});
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => cfg,
+      fixtureGetGames,
+    );
     const r = parseToolResult(
       await saveQuestion.handler(
         {
@@ -150,7 +160,12 @@ describe("topical-question end-to-end flow", () => {
 
   it("save_question rejects fact question that includes sourceUrl", async () => {
     const cfg = makeConfig({});
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => cfg,
+      fixtureGetGames,
+    );
     const r = parseToolResult(
       await saveQuestion.handler(
         {
@@ -190,7 +205,12 @@ describe("topical-question end-to-end flow", () => {
     const cfg = makeConfig({
       contexts: [{ name: "Local" }],
     });
-    const saveQuestion = createSaveQuestionTool(data, () => cfg, fixtureGetGames);
+    const saveQuestion = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => cfg,
+      fixtureGetGames,
+    );
     const r = parseToolResult(
       await saveQuestion.handler(
         {

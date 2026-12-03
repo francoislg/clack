@@ -113,6 +113,36 @@ describe("set_workspace_config", () => {
     assert.equal(loadTriviaConfig()?.tagPlayers, undefined);
   });
 
+  it("sets and clears workspace subjectSpacing", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, {});
+    const tool = createSetWorkspaceConfigTool();
+    const set = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ subjectSpacing: { window: 12 } }), SESSION),
+    );
+    assert.ok(set.updatedFields.includes("subjectSpacing"));
+    assert.deepEqual(loadTriviaConfig()?.subjectSpacing, { window: 12 });
+
+    const cleared = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ subjectSpacing: null }), SESSION),
+    );
+    assert.ok(cleared.updatedFields.includes("subjectSpacing (cleared)"));
+    assert.equal(loadTriviaConfig()?.subjectSpacing, undefined);
+  });
+
+  for (const window of [-1, 1.5]) {
+    it(`rejects workspace subjectSpacing { window: ${window} }`, async () => {
+      const { sdk } = createFakeSdk();
+      primeTriviaConfig(sdk, {});
+      const tool = createSetWorkspaceConfigTool();
+      const result = parseToolResult(
+        await tool.handler(setWorkspaceConfigArgs({ subjectSpacing: { window } }), SESSION),
+      );
+      assert.ok(result.error || result.isError);
+      assert.equal(loadTriviaConfig()?.subjectSpacing, undefined);
+    });
+  }
+
   it("sets and clears workspace questionLayout", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk, {});
