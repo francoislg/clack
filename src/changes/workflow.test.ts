@@ -2931,6 +2931,33 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
     assert.deepEqual(mockReclaimIdleWorker.mock.calls, [["my-repo"]]);
   });
 
+  it("logs the queue position and marks the change waiting until the re-acquire resolves", async () => {
+    mockGetConfig.mockImplementation(() => reusableConfig);
+    const deps = makeDeps();
+    const basePool = deps.pool;
+    const activeChange = makeActiveChangeState({ status: "pr_created", worktree: undefined });
+    let waitingWhileQueued: typeof activeChange.waiting;
+    deps.pool = {
+      ...basePool,
+      acquire: async (repo, branch, sessionId, options) => {
+        options?.onQueued?.(2);
+        waitingWhileQueued = activeChange.waiting;
+        return basePool.acquire(repo, branch, sessionId, options);
+      },
+    };
+    const session = makeSessionContext({ activeChange });
+
+    await handleFollowUp(session, "update", "more work", undefined, deps);
+
+    expect(mockAppendExecutionLog).toHaveBeenCalledWith(
+      activeChange.branch,
+      "Queued for worker (position 2) — waiting for a slot to free up",
+      undefined,
+    );
+    assert.ok(waitingWhileQueued, "the change is marked waiting while queued");
+    assert.equal(activeChange.waiting, undefined);
+  });
+
   it("surfaces a remotely-deleted branch as the follow-up error", async () => {
     mockGetConfig.mockImplementation(() => reusableConfig);
     const deps = makeDeps();

@@ -849,6 +849,11 @@ async function runAdoptedContinuation(
     return { success: false, error: "Adopted change session could not be loaded." };
   }
   const command: FollowUpCommand = session.activeChange.status === "failed" ? "continue" : "update";
+  deps.appendExecutionLog(
+    plan.branchName,
+    `Adopted change (status ${session.activeChange.status}) — running ${command}`,
+    deps.executionLogRunId(sessionId),
+  );
   return handleFollowUp(session, command, plan.description, onEvent, deps);
 }
 
@@ -1505,7 +1510,18 @@ export async function handleFollowUp(
         activeChange.branch,
         session.sessionId,
         deps,
-        { resumeRemoteBranch },
+        {
+          resumeRemoteBranch,
+          requesterId: session.userId,
+          onQueued: (position) => {
+            activeChange.waiting = { since: new Date() };
+            deps.appendExecutionLog(
+              activeChange.branch,
+              `Queued for worker (position ${position}) — waiting for a slot to free up`,
+              deps.executionLogRunId(session.sessionId),
+            );
+          },
+        },
       );
       activeChange.worktree = workerToWorktreeInfo(worker);
     } catch (err) {
@@ -1513,6 +1529,8 @@ export async function handleFollowUp(
         success: false,
         error: `Failed to re-acquire worker for branch ${activeChange.branch}: ${errorMessage(err)}`,
       };
+    } finally {
+      activeChange.waiting = undefined;
     }
   }
 
