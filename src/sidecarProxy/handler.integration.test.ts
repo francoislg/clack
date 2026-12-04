@@ -57,11 +57,13 @@ describe("sidecar proxy handler", () => {
   let received: ReturnType<typeof vi.fn<(req: ReceivedRequest) => void>>;
   let log: ReturnType<typeof vi.fn<ProxyHandlerDeps["log"]>>;
   let credentialHeader: ReturnType<typeof vi.fn<ProxyHandlerDeps["credentialHeader"]>>;
+  let credentialRejected: ReturnType<typeof vi.fn<ProxyHandlerDeps["credentialRejected"]>>;
 
   async function answerUpstream(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readBody(req);
     received({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body });
-    res.writeHead(200, { "content-type": "text/plain", "x-upstream": "yes" });
+    const status = req.url === "/api/expired" ? 401 : 200;
+    res.writeHead(status, { "content-type": "text/plain", "x-upstream": "yes" });
     res.end(`upstream ${req.method} ${req.url}`);
   }
 
@@ -70,7 +72,8 @@ describe("sidecar proxy handler", () => {
     log = vi.fn<ProxyHandlerDeps["log"]>();
     credentialHeader = vi
       .fn<ProxyHandlerDeps["credentialHeader"]>()
-      .mockReturnValue({ name: "x-api-key", value: "the-secret" });
+      .mockResolvedValue({ name: "x-api-key", value: "the-secret" });
+    credentialRejected = vi.fn<ProxyHandlerDeps["credentialRejected"]>();
     upstream = createServer((req, res) => {
       answerUpstream(req, res).catch((err: unknown) => {
         res.destroy(err instanceof Error ? err : new Error(String(err)));
@@ -93,6 +96,7 @@ describe("sidecar proxy handler", () => {
         token: TOKEN,
         allowLoopback: false,
         credentialHeader,
+        credentialRejected,
         request,
         log,
       }),
@@ -198,13 +202,22 @@ describe("sidecar proxy handler", () => {
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^sidecar metabase: upstream error:/));
   });
 
-  it("answers 502 without forwarding when the credential header throws", async () => {
-    credentialHeader.mockImplementation(() => {
-      throw new Error("bad key");
-    });
+  it("answers 502 without forwarding when the credential header fails", async () => {
+    credentialHeader.mockRejectedValue(new Error("bad key"));
     const res = await send("GET", "/api/user", { host: aliasHost });
     expect(res).toEqual({ status: 502, body: "sidecar: credential error" });
     expect(received).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("sidecar metabase: credential error: bad key");
+  });
+
+  it("passes an upstream 401 through and reports the credential it rejected", async () => {
+    const res = await send("GET", "/api/expired", { host: aliasHost });
+    expect(res).toEqual({ status: 401, body: "upstream GET /api/expired" });
+    expect(credentialRejected).toHaveBeenCalledWith("the-secret");
+  });
+
+  it("does not report the credential on a successful response", async () => {
+    await send("GET", "/api/user", { host: aliasHost });
+    expect(credentialRejected).not.toHaveBeenCalled();
   });
 });

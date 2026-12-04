@@ -5,6 +5,8 @@ import { startSidecarProxy } from "./server.js";
 startSidecarProxy({
   readFile: (path) => readFileSync(path, "utf8"),
   env: process.env,
+  fetch,
+  now: () => Date.now(),
   log: (line) => {
     console.error(line);
   },

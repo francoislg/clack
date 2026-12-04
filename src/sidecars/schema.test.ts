@@ -35,6 +35,19 @@ function header(overrides: RawEntry = {}): RawEntry {
   };
 }
 
+function oauth(overrides: RawEntry = {}): RawEntry {
+  return {
+    kind: "oauthClientCredentials",
+    port: 8083,
+    upstream: "https://mcp.linear.app",
+    allow: ["* /mcp*"],
+    credential: "app.json",
+    tokenUrl: "https://api.linear.app/oauth/token",
+    scope: "read,write",
+    ...overrides,
+  };
+}
+
 function custom(overrides: RawEntry = {}): RawEntry {
   return { kind: "custom", port: 8082, ...overrides };
 }
@@ -50,6 +63,7 @@ const CREDENTIAL = "credential must be a plain file name";
 const EXACTLY_ONE = "custom entry needs exactly one of build or image";
 const BUILD = "build must be a folder under data/sidecars/";
 const IMAGE = "image needs a pinned tag other than latest, or a digest";
+const TOKEN_URL = "tokenUrl must be an https URL with no credentials";
 
 const refusals: [string, RawFile, string][] = [
   ["an uppercase name", { Metabase: iap() }, NAME],
@@ -73,6 +87,13 @@ const refusals: [string, RawFile, string][] = [
     { x: header({ format: "Bearer" }) },
     "format must contain {secret}",
   ],
+  ["an http tokenUrl", { x: oauth({ tokenUrl: "http://api.linear.app/oauth/token" }) }, TOKEN_URL],
+  [
+    "a tokenUrl with user:pass",
+    { x: oauth({ tokenUrl: "https://id:secret@api.linear.app/oauth/token" }) },
+    TOKEN_URL,
+  ],
+  ["a blank scope", { x: oauth({ scope: "  " }) }, "scope must name at least one scope"],
   ["custom with build and image", { x: custom({ build: "b", image: "v/t:1" }) }, EXACTLY_ONE],
   ["custom with neither build nor image", { x: custom() }, EXACTLY_ONE],
   ["build ../x", { x: custom({ build: "../x" }) }, BUILD],
@@ -96,6 +117,12 @@ describe("sidecarsFileZod", () => {
     const result = parse({ api: header() });
     expect(result.success).toBe(true);
     expect(result.data?.api).toEqual(header());
+  });
+
+  it("parses an oauthClientCredentials entry with the authHeader default", () => {
+    const result = parse({ linear: oauth() });
+    expect(result.success).toBe(true);
+    expect(result.data?.linear).toEqual({ ...oauth(), authHeader: "authorization" });
   });
 
   it("parses custom build and image entries", () => {

@@ -63,6 +63,26 @@ export const headerEntryZod = z.strictObject({
   format: z.string().refine((s) => s.includes("{secret}"), "format must contain {secret}"),
 });
 
+function isHttpsUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.username === "" && url.password === "";
+  } catch {
+    return false;
+  }
+}
+
+export const oauthClientCredentialsEntryZod = z.strictObject({
+  kind: z.literal("oauthClientCredentials"),
+  port,
+  upstream: upstreamZod,
+  allow: z.array(allowRuleZod).min(1),
+  credential: credentialFileZod,
+  tokenUrl: z.url().refine(isHttpsUrl, "tokenUrl must be an https URL with no credentials"),
+  scope: z.string().trim().min(1, "scope must name at least one scope"),
+  authHeader: z.string().regex(HEADER_NAME_PATTERN).default("authorization"),
+});
+
 function isBuildFolder(build: string): boolean {
   if (build === "" || build.startsWith("/") || build.includes("\\")) return false;
   return !build.split("/").includes("..");
@@ -109,6 +129,7 @@ export const customEntryZod = z
 export const sidecarEntryZod = z.discriminatedUnion("kind", [
   googleIapEntryZod,
   headerEntryZod,
+  oauthClientCredentialsEntryZod,
   customEntryZod,
 ]);
 
@@ -131,5 +152,8 @@ export const sidecarsFileZod = z.record(
 export type SidecarEntry = z.infer<typeof sidecarEntryZod>;
 export type GoogleIapEntry = z.infer<typeof googleIapEntryZod>;
 export type HeaderEntry = z.infer<typeof headerEntryZod>;
+export type OAuthClientCredentialsEntry = z.infer<typeof oauthClientCredentialsEntryZod>;
+/** An entry served by the built-in proxy image. */
+export type ProxyEntry = GoogleIapEntry | HeaderEntry | OAuthClientCredentialsEntry;
 export type CustomEntry = z.infer<typeof customEntryZod>;
 export type SidecarsFile = z.infer<typeof sidecarsFileZod>;

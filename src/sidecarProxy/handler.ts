@@ -1,17 +1,21 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse, request } from "node:http";
-import type { GoogleIapEntry, HeaderEntry } from "../sidecars/schema.js";
+import type { ProxyEntry } from "../sidecars/schema.js";
 import { hasAccess } from "./access.js";
 import { matchesAllow } from "./allow.js";
 
 export interface ProxyHandlerDeps {
   name: string;
-  entry: GoogleIapEntry | HeaderEntry;
+  entry: ProxyEntry;
   token: string;
   allowLoopback: boolean;
-  credentialHeader: () => { name: string; value: string };
+  credentialHeader: () => Promise<{ name: string; value: string }>;
+  /** Called with the credential value the upstream answered 401 to. */
+  credentialRejected: (value: string) => void;
   request: typeof request;
   log: (line: string) => void;
 }
+
+const UNAUTHORIZED = 401;
 
 const TOKEN_HEADER = "x-clack-sidecar-token";
 const DROPPED_HEADERS = new Set([
@@ -79,14 +83,37 @@ export function createProxyHandler(
       return;
     }
 
+    forwardWithCredential(req, res, method, url).catch((err: unknown) => {
+      deps.log(`sidecar ${deps.name}: forward error: ${errorMessage(err)}`);
+      if (!res.headersSent) sendText(res, 502, "sidecar: forward error");
+      else res.end();
+    });
+  };
+
+  async function forwardWithCredential(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    url: string,
+  ): Promise<void> {
     let credential: { name: string; value: string };
     try {
-      credential = deps.credentialHeader();
+      credential = await deps.credentialHeader();
     } catch (err) {
       deps.log(`sidecar ${deps.name}: credential error: ${errorMessage(err)}`);
       sendText(res, 502, "sidecar: credential error");
       return;
     }
+    forward(req, res, method, url, credential);
+  }
+
+  function forward(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    url: string,
+    credential: { name: string; value: string },
+  ): void {
     const headers: OutgoingHttpHeaders = {};
     for (const [key, value] of Object.entries(req.headers)) {
       const lower = key.toLowerCase();
@@ -105,6 +132,7 @@ export function createProxyHandler(
         headers,
       },
       (upstreamRes) => {
+        if (upstreamRes.statusCode === UNAUTHORIZED) deps.credentialRejected(credential.value);
         res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
         upstreamRes.pipe(res);
       },
@@ -115,5 +143,5 @@ export function createProxyHandler(
       else res.end();
     });
     req.pipe(upstreamReq);
-  };
+  }
 }

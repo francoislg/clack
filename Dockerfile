@@ -17,8 +17,8 @@ COPY src/ ./src/
 COPY tsconfig.json tsconfig.build.json ./
 RUN npm run build
 
-# Built-in sidecar proxy (data/sidecars.json kinds googleIap and header): the proxy, the
-# shared entry schema and zod, nothing else from the app.
+# Built-in sidecar proxy (data/sidecars.json kinds googleIap, header and
+# oauthClientCredentials): the proxy, the shared entry schema and zod, nothing else from the app.
 FROM node:22-alpine AS sidecar-proxy
 WORKDIR /app
 COPY --from=builder /app/dist/sidecarProxy ./dist/sidecarProxy
