@@ -13,7 +13,7 @@ The system SHALL support two answer formats: `boolean` (true/false questions) an
 #### Scenario: Choice record shape
 
 - **WHEN** a `TriviaQuestion` record has `answersFormat: "choice"`
-- **THEN** the record carries `choices: string[]` (length 2–4) and `correctIndex: number` (0-based)
+- **THEN** the record carries `choices: string[]` (length 2–8) and `correctIndex: number` (0-based)
 - **AND** the record does not carry `isTrue`
 
 #### Scenario: Boolean record shape
@@ -45,8 +45,8 @@ The system SHALL accept an optional `trivia.answersFormat` configuration block �
 #### Scenario: Choices block is a cascading axis
 
 - **WHEN** a `choices` block is set at the slot, season, game, or workspace (`trivia.choices`) tier
-- **THEN** the system accepts it at that tier, validated identically at every tier (both fields must satisfy `2 ≤ min ≤ max ≤ 4`)
-- **AND** when `choices` is absent at every tier, the built-in default is `DEFAULT_TRIVIA_CHOICES`
+- **THEN** the system accepts it at that tier, validated identically at every tier (both fields must satisfy `2 ≤ min ≤ max ≤ 8`)
+- **AND** when `choices` is absent at every tier, the built-in default is `DEFAULT_TRIVIA_CHOICES`, `{ min: 4, max: 4 }`
 
 #### Scenario: Default configuration generates boolean questions only
 
@@ -70,13 +70,13 @@ The system SHALL accept an optional `trivia.answersFormat` configuration block �
 
 - **GIVEN** `data/config.json` has `trivia.choices: { min: 5, max: 10 }`
 - **WHEN** the config is loaded
-- **THEN** the system rejects the config with a validation error indicating bounds must satisfy `2 ≤ min ≤ max ≤ 4`
+- **THEN** the system rejects the config with a validation error indicating bounds must satisfy `2 ≤ min ≤ max ≤ 8`
 
 #### Scenario: Invalid choice bounds rejected at any tier
 
 - **GIVEN** a game carries `choices: { min: 1, max: 4 }`
 - **WHEN** the config is loaded (or `upsert_game` is called with those bounds)
-- **THEN** the system rejects it with the same `2 ≤ min ≤ max ≤ 4` validation error used at the workspace tier
+- **THEN** the system rejects it with the same `2 ≤ min ≤ max ≤ 8` validation error used at the workspace tier
 
 ### Requirement: answersFormat is per-season, with config fallback
 

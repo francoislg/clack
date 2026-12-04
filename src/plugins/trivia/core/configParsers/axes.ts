@@ -576,7 +576,7 @@ export const triviaChoiceEmojiStyleZod = z.enum(
   CHOICE_EMOJI_STYLE_KEYS as readonly [ChoiceEmojiStyle, ...ChoiceEmojiStyle[]],
 );
 
-/** Shared zod schema for the `choices` axis (structural; `2 ≤ min ≤ max ≤ 4` in `validateTriviaChoicesConfig`). */
+/** Shared zod schema for the `choices` axis (structural; `2 ≤ min ≤ max ≤ 8` in `validateTriviaChoicesConfig`). */
 export const triviaChoicesZod = z.object({
   min: z.number().int(),
   max: z.number().int(),

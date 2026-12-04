@@ -79,7 +79,7 @@ export function createSetWorkspaceConfigTool() {
           "Workspace difficulty-bucket-roll ratio per format. Each format key carries { easy, medium, hard } non-negative integer weights (at least one strictly positive). Defaults to { easy: 3, medium: 6, hard: 1 } for boolean/choice and { easy: 5, medium: 4, hard: 1 } for freeform when absent. null clears.",
         ),
       choices: z
-        .object({ min: z.number().int().min(2).max(4), max: z.number().int().min(2).max(4) })
+        .object({ min: z.number().int().min(2).max(8), max: z.number().int().min(2).max(8) })
         .nullable()
         .optional()
         .describe("Choice question option-count bounds. null clears (falls back to {4,4})."),

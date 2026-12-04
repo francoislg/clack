@@ -25,13 +25,19 @@ describe("validateTriviaChoicesConfig", () => {
     if (r.ok) assert.deepEqual(r.value, { min: 3, max: 3 });
   });
 
+  it("accepts { min: 2, max: 8 }", () => {
+    const r = validateTriviaChoicesConfig({ min: 2, max: 8 }, "choices");
+    assert.equal(r.ok, true);
+    if (r.ok) assert.deepEqual(r.value, { min: 2, max: 8 });
+  });
+
   it("rejects min below 2", () => {
     const r = validateTriviaChoicesConfig({ min: 1, max: 4 }, "choices");
     assert.equal(r.ok, false);
   });
 
-  it("rejects max above 4", () => {
-    const r = validateTriviaChoicesConfig({ min: 2, max: 5 }, "choices");
+  it("rejects max above 8", () => {
+    const r = validateTriviaChoicesConfig({ min: 5, max: 9 }, "choices");
     assert.equal(r.ok, false);
   });
 
@@ -79,7 +85,7 @@ describe("validateFormat — per-slot choices", () => {
   });
 
   it("rejects invalid bounds on a format slot", () => {
-    const r = validateFormat({ questions: [{ choices: { min: 5, max: 5 } }] }, "format");
+    const r = validateFormat({ questions: [{ choices: { min: 9, max: 9 } }] }, "format");
     assert.equal(r.ok, false);
     if (!r.ok) assert.match(r.error, /format\.questions\[0\]\.choices/);
   });

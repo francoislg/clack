@@ -886,6 +886,44 @@ describe("upsert_game — choices", () => {
     assert.ok(result.error || result.isError);
   });
 
+  it("accepts bounds up to { min: 2, max: 8 }", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, { games: [] });
+    const tool = createUpsertGameTool(() => loadTriviaConfig()?.games ?? []);
+    await tool.handler(
+      upsertGameArgs({
+        name: "wide-game",
+        channel: "C1",
+        questionCron: "0 9 * * *",
+        revealCron: "0 17 * * *",
+        timezone: "UTC",
+        choices: { min: 2, max: 8 },
+      }),
+      SESSION,
+    );
+    assert.deepEqual(loadTriviaConfig()?.games?.[0]?.choices, { min: 2, max: 8 });
+  });
+
+  it("rejects max above 8", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, { games: [] });
+    const tool = createUpsertGameTool(() => loadTriviaConfig()?.games ?? []);
+    const result = parseToolResult(
+      await tool.handler(
+        upsertGameArgs({
+          name: "too-wide-game",
+          channel: "C1",
+          questionCron: "0 9 * * *",
+          revealCron: "0 17 * * *",
+          timezone: "UTC",
+          choices: { min: 2, max: 9 },
+        }),
+        SESSION,
+      ),
+    );
+    assert.ok(result.error || result.isError);
+  });
+
   it("updates and then clears choices on an existing game", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk, {

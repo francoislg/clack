@@ -102,7 +102,7 @@ export interface TriviaQuestion {
   media?: QuestionMedia;
   /** Truth value for boolean questions. Absent on choice and freeform questions. */
   isTrue?: boolean;
-  /** Option list for choice questions (2–4 entries). Absent on boolean and freeform questions. */
+  /** Option list for choice questions (2–8 entries). Absent on boolean and freeform questions. */
   choices?: string[];
   /** 0-based index of the correct choice. Absent on boolean and freeform questions. */
   correctIndex?: number;

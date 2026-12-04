@@ -336,12 +336,12 @@ describe("validateTriviaChoicesConfig", () => {
       {
         name: "min out of range",
         input: { min: 1, max: 4 },
-        error: "'choices.min' must be an integer in [2, 4] (got 1)",
+        error: "'choices.min' must be an integer in [2, 8] (got 1)",
       },
       {
         name: "max out of range",
-        input: { min: 2, max: 5 },
-        error: "'choices.max' must be an integer in [2, 4] (got 5)",
+        input: { min: 2, max: 9 },
+        error: "'choices.max' must be an integer in [2, 8] (got 9)",
       },
       {
         name: "min > max",

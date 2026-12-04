@@ -54,8 +54,8 @@ export const CHOICE_SAVE_FIELDS = {
     ),
 } as const;
 
-/** Numbered-emoji prefixes for choice buttons + roster labels, in index order (0..3). */
-const CHOICE_NUMBER_EMOJI = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"] as const;
+/** Numbered-emoji prefixes for choice buttons + roster labels, in index order (0..7). */
+const CHOICE_NUMBER_EMOJI = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"] as const;
 
 /**
  * The emoji prefix for option `idx`: the stamped themed emoji when the record

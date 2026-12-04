@@ -266,7 +266,7 @@ The trivia plugin SHALL register an MCP tool named `post_questions` (admin role)
 
 ### Requirement: post_questions appends answer buttons sized to answersFormat
 
-For each item, `post_questions` SHALL append an `actions` block to the END of the item's `blocks` array (after Claude's authored content), sized and labeled per the question's stored `answersFormat`: two vote buttons for `"boolean"` (or absent), 2–4 numbered-emoji buttons sized to `question.choices.length` for `"choice"`, and one `Answer` button for `"freeform"`.
+For each item, `post_questions` SHALL append an `actions` block to the END of the item's `blocks` array (after Claude's authored content), sized and labeled per the question's stored `answersFormat`: two vote buttons for `"boolean"` (or absent), 2–8 numbered-emoji buttons sized to `question.choices.length` for `"choice"`, and one `Answer` button for `"freeform"`.
 
 #### Scenario: Boolean or absent answersFormat gets TRUE and FALSE buttons
 
@@ -278,7 +278,7 @@ For each item, `post_questions` SHALL append an `actions` block to the END of th
 
 - **GIVEN** a question with `answersFormat === "choice"`
 - **WHEN** `post_questions` posts it
-- **THEN** button `i` (0-indexed) has `text: "<numbered-emoji> <choices[i]>"`, where the numbered emoji is `1️⃣`, `2️⃣`, `3️⃣`, `4️⃣` for indices 0–3 respectively
+- **THEN** button `i` (0-indexed) has `text: "<numbered-emoji> <choices[i]>"`, where the numbered emoji is `1️⃣` through `8️⃣` for indices 0–7 respectively
 - **AND** button `i` has `action_id: "plugin:trivia:vote:<questionId>:<i>"`
 
 #### Scenario: Freeform question gets one Answer button

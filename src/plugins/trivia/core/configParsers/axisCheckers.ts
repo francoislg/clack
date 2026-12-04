@@ -287,11 +287,11 @@ export function choicesCheck(
   if (!isJsonObject(raw)) return { path: [], message: "must be an object" };
   const min = raw.min ?? defaults.min;
   const max = raw.max ?? defaults.max;
-  if (typeof min !== "number" || !Number.isInteger(min) || min < 2 || min > 4) {
-    return { path: ["min"], message: `must be an integer in [2, 4] (got ${JSON.stringify(min)})` };
+  if (typeof min !== "number" || !Number.isInteger(min) || min < 2 || min > 8) {
+    return { path: ["min"], message: `must be an integer in [2, 8] (got ${JSON.stringify(min)})` };
   }
-  if (typeof max !== "number" || !Number.isInteger(max) || max < 2 || max > 4) {
-    return { path: ["max"], message: `must be an integer in [2, 4] (got ${JSON.stringify(max)})` };
+  if (typeof max !== "number" || !Number.isInteger(max) || max < 2 || max > 8) {
+    return { path: ["max"], message: `must be an integer in [2, 8] (got ${JSON.stringify(max)})` };
   }
   if (min > max) return { path: [], message: `min (${min}) must be <= max (${max})` };
   return null;

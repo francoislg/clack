@@ -71,6 +71,22 @@ describe("choiceAnswerHandler", () => {
       );
       assert.equal(getActionButtons(blocks[0]).length, 2);
     });
+
+    it("emits 8 buttons labeled 1️⃣–8️⃣ for an 8-option question", () => {
+      const choices = ["A", "B", "C", "D", "E", "F", "G", "H"];
+      const blocks = choiceAnswerHandler.appendActionsBlock(
+        [],
+        actionIdFn,
+        makeQuestion({ choices }),
+      );
+      const buttons = getActionButtons(blocks[0]);
+      const emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"];
+      assert.equal(buttons.length, 8);
+      buttons.forEach((button, i) => {
+        assert.equal(button.action_id, `plugin:trivia:vote:QC:${i}`);
+        assert.equal(button.text?.text, `${emojis[i]} ${choices[i]}`);
+      });
+    });
   });
 
   describe("resolveClick", () => {
@@ -136,8 +152,8 @@ describe("choiceAnswerHandler", () => {
 
     it("falls back to a #-prefixed marker for out-of-range keys", () => {
       assert.equal(
-        choiceAnswerHandler.rosterGroupLabel({ groupKey: "5", rows: [] }, makeQuestion()),
-        "#5",
+        choiceAnswerHandler.rosterGroupLabel({ groupKey: "8", rows: [] }, makeQuestion()),
+        "#8",
       );
     });
   });

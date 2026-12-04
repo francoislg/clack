@@ -57,7 +57,7 @@ describe("upsert_season — choices argument", () => {
           slug: "bad",
           startedAt: future,
           expectedEndAt: future + 30 * DAY,
-          choices: { min: 2, max: 5 },
+          choices: { min: 2, max: 9 },
         }),
         SESSION,
       ),

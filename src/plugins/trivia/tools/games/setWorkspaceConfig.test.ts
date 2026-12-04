@@ -239,6 +239,28 @@ describe("set_workspace_config", () => {
     assert.match(result.error, /min.*> max|must be <= max/);
   });
 
+  it("accepts choices { min: 2, max: 8 }", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, {});
+    const tool = createSetWorkspaceConfigTool();
+    const set = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ choices: { min: 2, max: 8 } }), SESSION),
+    );
+    assert.ok(set.updatedFields.includes("choices"));
+    assert.deepEqual(loadTriviaConfig()?.choices, { min: 2, max: 8 });
+  });
+
+  it("rejects choices max above 8", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk, {});
+    const tool = createSetWorkspaceConfigTool();
+    const result = parseToolResult(
+      await tool.handler(setWorkspaceConfigArgs({ choices: { min: 2, max: 9 } }), SESSION),
+    );
+    assert.ok(result.error || result.isError);
+    assert.equal(loadTriviaConfig()?.choices, undefined);
+  });
+
   it("rejects invalid axis (all-zero weights)", async () => {
     const { sdk } = createFakeSdk();
     primeTriviaConfig(sdk, {});

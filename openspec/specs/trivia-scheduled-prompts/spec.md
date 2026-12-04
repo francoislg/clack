@@ -124,7 +124,7 @@ The `SEND_QUESTIONS_INSTRUCTIONS` constant SHALL contain a numbered step flow th
 
 - **WHEN** step 9 (**Format using Block Kit — FOUR-BLOCK + actions layout**) is inspected
 - **THEN** the layout is: `header` — show banner (slot-0 of multi-slot uses a calmer date-stamped round opener); `section` — warm-up patter (topical-flag-required for `questionType: "topical"`); `card` — title `{ <emoji> <Category> }`, optional `subtitle: "Current News"` for topical, body `{ <statement> }`; `context` — closer line nudging users to vote
-- **AND** affordances live entirely in the `actions` block that `post_questions` appends automatically: `👍 TRUE` and `👎 FALSE` buttons for boolean, `1️⃣ <choice0>` … `4️⃣ <choiceN>` buttons for choice, and an `Answer` button for freeform
+- **AND** affordances live entirely in the `actions` block that `post_questions` appends automatically: `👍 TRUE` and `👎 FALSE` buttons for boolean, one numbered-emoji button per option (`1️⃣ <choice0>` …) for choice, and an `Answer` button for freeform
 - **AND** the prompt does NOT instruct Claude to render the legacy inline "answer options" block #4 ("👍 TRUE • 👎 FALSE" inline text, or "1️⃣ Beatles · 2️⃣ Zeppelin · …" inline choice text)
 
 #### Scenario: Step 10 post behavior

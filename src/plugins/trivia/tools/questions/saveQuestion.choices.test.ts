@@ -92,6 +92,21 @@ describe("save_question — choice bounds resolve through the cascade", () => {
     assert.deepEqual(parsed.question.choices, ["Mercury", "Venus"]);
   });
 
+  it("accepts 8 choices when the game tier widens bounds to { min: 2, max: 8 }", async () => {
+    const eight = ["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"];
+    const tool = createSaveQuestionTool(
+      data,
+      createFakeSdk().sdk,
+      () => null,
+      gamesWithChoices({ min: 2, max: 8 }),
+    );
+    const parsed = parseToolResult(
+      await tool.handler({ ...CHOICE_ARGS, choices: eight, correctIndex: 0 }, SESSION),
+    );
+    assert.equal(parsed.saved, true);
+    assert.deepEqual(parsed.question.choices, eight);
+  });
+
   it("uses the workspace tier when no game-tier override is set", async () => {
     const config: TriviaConfig = { choices: { min: 2, max: 3 } };
     const tool = createSaveQuestionTool(data, createFakeSdk().sdk, () => config, fixtureGetGames);

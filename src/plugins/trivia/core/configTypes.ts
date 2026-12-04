@@ -91,7 +91,7 @@ export interface TriviaContextEntry {
 
 /**
  * Bounds for the number of options in a `choice` question. Both bounds must satisfy
- * `2 <= min <= max <= 4`. A first-wins cascade axis: resolves
+ * `2 <= min <= max <= 8`. A first-wins cascade axis: resolves
  * `slot → season → game → workspace → DEFAULT_TRIVIA_CHOICES`.
  */
 export interface TriviaChoicesConfig {
