@@ -172,7 +172,7 @@ function main(): void {
 
   if (features.directMessages) {
     console.log(
-      `\nNote: switching directMessages.dmType between "assistant" and "classic" requires re-uploading this manifest (the bot events subscribed differ between modes).`,
+      `\nNote: switching directMessages.dmType between "assistant", "agent" and "classic" requires re-uploading this manifest (the bot events subscribed differ between modes).`,
     );
   }
 }
