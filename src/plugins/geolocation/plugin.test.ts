@@ -25,7 +25,7 @@ describe("geolocation plugin load", () => {
     assert.equal(result.instructions[0].role, "user");
     assert.equal(
       result.instructions[0].filename,
-      "topics/geolocation:lookup/geolocation__usage.md",
+      "topics/geolocation+lookup/geolocation__usage.md",
     );
 
     assert.equal(result.toolMappings.get("geolocate_ip"), "Geolocating IPs — {ips}");

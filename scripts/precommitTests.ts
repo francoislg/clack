@@ -8,7 +8,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { posix, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildImportGraph, loadSources, reachableSet } from "./importGraph.js";
 
@@ -86,7 +87,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log("precommit: no tests for the staged files");
     process.exit(0);
   }
-  const result = spawnSync("npx", ["vitest", "run", ...plan.testFiles], {
+  // Vitest's CLI through `node` itself: spawning `npx` fails on Windows, where it is `npx.cmd`.
+  const vitestCli = join(
+    dirname(createRequire(import.meta.url).resolve("vitest/package.json")),
+    "vitest.mjs",
+  );
+  const result = spawnSync(process.execPath, [vitestCli, "run", ...plan.testFiles], {
     cwd: root,
     stdio: "inherit",
     env: { ...process.env, LOG_LEVEL: "silent" },

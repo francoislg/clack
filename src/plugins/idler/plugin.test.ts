@@ -314,7 +314,7 @@ describe("idler plugin reconcile", () => {
     assert.ok(behavior, "behavior plugin instruction must be registered");
     assert.equal(behavior.role, "dev");
     const manage = result.instructions.find(
-      (i) => i.filename === "topics/idler:management/idler__manage.md",
+      (i) => i.filename === "topics/idler+management/idler__manage.md",
     );
     assert.ok(manage, "management instruction must be bound to the management group");
     assert.equal(manage.role, "admin");

@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync, rmSync, existsSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { loadConfig } from "./config.js";
-import { resolveInstructions } from "./cascadingConfigResolver.js";
+import { listRoleTopicDirFiles, resolveInstructions } from "./cascadingConfigResolver.js";
 import { loadInstructions } from "./instructions.js";
 
 // Integration test: resolveInstructions against the REAL shipped
@@ -158,5 +158,19 @@ describe("shipped default_configuration smoke test", () => {
       attached.includes("Actions by Delivery Context"),
       "other shipped topic files still load",
     );
+  });
+
+  it("an operator override of a group topic in its '+' folder wins and is listed under the group", () => {
+    const overrideDir = join(smokeBase, "data", "configuration", "admin", "topics", "clack+admin");
+    mkdirSync(overrideDir, { recursive: true });
+    writeFileSync(join(overrideDir, "config-updates.md"), "GROUP OVERRIDE MARKER\n");
+
+    const result = resolveInstructions(["user", "admin"], ADMIN_TOPIC);
+    assert.ok(result.includes("GROUP OVERRIDE MARKER"), "group topic override content wins");
+
+    const adminTopic = listRoleTopicDirFiles().find(
+      (t) => t.role === "admin" && t.topic === "clack:admin",
+    );
+    assert.deepEqual(adminTopic?.files, [{ filename: "config-updates.md", source: "customized" }]);
   });
 });

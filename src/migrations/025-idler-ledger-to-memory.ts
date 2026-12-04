@@ -1,5 +1,6 @@
 import type { Migration, StaticFileResult } from "./types.js";
 import { logger } from "../logger.js";
+import { entryFor } from "./staticFiles.js";
 
 /**
  * Fold the idler plugin's standalone ledger (`data/plugins/idler/ideas.json`) into the core
@@ -39,16 +40,6 @@ function parse(raw: string | null, label: string): JsonObjectShape | null {
     );
     return null;
   }
-}
-
-function entryFor(
-  files: Record<string, string | null>,
-  suffix: string,
-): { key: string; raw: string | null } | null {
-  for (const [key, raw] of Object.entries(files)) {
-    if (key.endsWith(suffix)) return { key, raw };
-  }
-  return null;
 }
 
 function str(value: JsonValue | undefined): string {
@@ -117,7 +108,7 @@ export function foldIdlerLedgerIntoMemory(
   const ideasEntry = entryFor(files, IDEAS_PATH);
   const memoryEntry = entryFor(files, MEMORY_PATH);
   const migratedEntryFile = entryFor(files, MIGRATED_PATH);
-  if (ideasEntry === null || memoryEntry === null || migratedEntryFile === null) {
+  if (ideasEntry === undefined || memoryEntry === undefined || migratedEntryFile === undefined) {
     return {};
   }
 

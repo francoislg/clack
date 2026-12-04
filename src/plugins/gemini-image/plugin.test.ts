@@ -15,7 +15,7 @@ describe("gemini-image plugin load", () => {
     assert.equal(result.instructions[0].role, "user");
     assert.equal(
       result.instructions[0].filename,
-      "topics/gemini-image:images/gemini-image__usage.md",
+      "topics/gemini-image+images/gemini-image__usage.md",
     );
 
     assert.equal(result.tools.length, 1);

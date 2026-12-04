@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { resolve, join, relative } from "node:path";
+import { resolve, join, relative, basename } from "node:path";
 import { z } from "zod";
+import { topicNameFromFolder } from "./topicFolders.js";
 
 // Integration guard: enforces the instruction/context-file hygiene invariants over
 // the REAL on-disk instruction trees, so the always-on prompt surface can't silently
@@ -55,9 +56,9 @@ function listTopicDirPaths(root: string): string[] {
   return out;
 }
 
-/** Topic folder NAMES (leaf directory names) under `root`. */
+/** The topic names whose folders exist under `root`. */
 function listTopicNames(root: string): string[] {
-  return listTopicDirPaths(root).map((p) => p.split("/").pop() ?? "");
+  return listTopicDirPaths(root).map((p) => topicNameFromFolder(basename(p)));
 }
 
 const rel = (p: string) => relative(projectRoot, p);

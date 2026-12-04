@@ -4,7 +4,7 @@
  * values (candidate channels, fallback topics, die, skip-strictness variant) live in
  * the reconcile-time cron prompt, so admins can hot-reload config without touching
  * this content. Admin override path:
- * `data/configuration/user/topics/casual-talk:engagement/casual-talk__engagement.md`.
+ * `data/configuration/user/topics/casual-talk+engagement/casual-talk__engagement.md`.
  */
 export const ENGAGEMENT_CONTENT = [
   `# Casual-talk engagement`,

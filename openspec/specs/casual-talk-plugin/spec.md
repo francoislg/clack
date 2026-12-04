@@ -649,7 +649,7 @@ The plugin SHALL register an on-demand group `engagement` (`sdk.registerToolGrou
 
 #### Scenario: Admins override the engagement content
 
-- **WHEN** an admin places override content at the group's topic override path (`data/configuration/user/topics/casual-talk:engagement/`)
+- **WHEN** an admin places override content at the group's topic override path (`data/configuration/user/topics/casual-talk+engagement/`)
 - **THEN** that content overrides the shipped engagement content
 
 #### Scenario: Attach resolves instructions-only

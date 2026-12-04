@@ -46,6 +46,7 @@ import { test as test014 } from "./014.js";
 import { test as test024 } from "./024.js";
 import { test as test026 } from "./026.js";
 import { test as test027 } from "./027.js";
+import { test as test028 } from "./028.js";
 
 const allTests: MigrationTest[] = [
   test001,
@@ -63,6 +64,7 @@ const allTests: MigrationTest[] = [
   test024,
   test026,
   test027,
+  test028,
 ];
 
 // --- Config ---

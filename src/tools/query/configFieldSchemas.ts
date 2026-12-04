@@ -1,15 +1,15 @@
 import { z } from "zod";
 import { REPO_FILE_ENUM } from "../../repoInstructionFiles.js";
+import { topicPathPrefix } from "../../topicFolders.js";
 
 export const ROLE_ENUM = z.enum(["user", "dev", "admin", "owner"]);
 export type ConfigRole = z.infer<typeof ROLE_ENUM>;
 
-export { REPO_FILE_ENUM };
 export type RepoFile = z.infer<typeof REPO_FILE_ENUM>;
 
-export const TOPIC_PATTERN = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, {
+export const TOPIC_PATTERN = z.string().regex(/^[a-z0-9][a-z0-9_-]*(:[a-z0-9][a-z0-9_-]*)?$/i, {
   message:
-    "Invalid topic name. Topics must start with a letter or digit and contain only letters, digits, underscores, and hyphens.",
+    "Invalid topic name. Topics must start with a letter or digit and contain only letters, digits, underscores, and hyphens, with at most one ':' separating a group's owner from its name (e.g. 'clack:history').",
 });
 
 export const FILE_PATTERN = z.string().regex(/^[\w][\w.-]*\.md$/, {
@@ -98,7 +98,7 @@ export function buildInstructionPath(
   topic: string | undefined,
   file: string,
 ): string {
-  return topic ? `${role}/topics/${topic}/${file}` : `${role}/${file}`;
+  return topic ? `${role}/${topicPathPrefix(topic)}${file}` : `${role}/${file}`;
 }
 
 /**

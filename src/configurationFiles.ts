@@ -4,6 +4,7 @@ import { getConfig, getConfigurationDir, getDefaultConfigurationDir } from "./co
 import { logger } from "./logger.js";
 import { interpolateVariables } from "./instructions.js";
 import { REPO_INSTRUCTION_FILES } from "./repoInstructionFiles.js";
+import { topicNameFromFolder, topicPathPrefix } from "./topicFolders.js";
 import {
   listRoleDirFiles,
   listRoleTopicDirFiles,
@@ -172,7 +173,7 @@ export function readInstructionFile(filepath: string): {
   }
 
   if (parts.length === 4 && parts[0] && parts[1] === "topics" && parts[2] && parts[3]) {
-    return readRoleTopicFile(parts[0], parts[2], parts[3]);
+    return readRoleTopicFile(parts[0], topicNameFromFolder(parts[2]), parts[3]);
   }
 
   return { default_content: null, custom_content: null };
@@ -277,7 +278,10 @@ export function searchInstructionFiles(query: string): InstructionFileSearchResu
     const files = annotate(role.files, (f) => `${role.role}/${f}`);
     const topics: SearchTopicEntry[] = [];
     for (const topic of role.topics) {
-      const topicFiles = annotate(topic.files, (f) => `${role.role}/topics/${topic.topic}/${f}`);
+      const topicFiles = annotate(
+        topic.files,
+        (f) => `${role.role}/${topicPathPrefix(topic.topic)}${f}`,
+      );
       if (topicFiles.length > 0) topics.push({ topic: topic.topic, files: topicFiles });
     }
     if (files.length > 0 || topics.length > 0) roles.push({ role: role.role, files, topics });

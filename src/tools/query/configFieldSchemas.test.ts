@@ -1,16 +1,22 @@
-import { describe, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   ROLE_ENUM,
   TOPIC_PATTERN,
   FILE_PATTERN,
-  REPO_FILE_ENUM,
   buildInstructionPath,
   buildConfigPath,
   validateConfigTarget,
 } from "./configFieldSchemas.js";
+import { topicPathPrefix } from "../../topicFolders.js";
+
+vi.mock("../../topicFolders.js", () => ({ topicPathPrefix: vi.fn() }));
 
 describe("configFieldSchemas", () => {
+  beforeEach(() => {
+    vi.mocked(topicPathPrefix).mockReturnValue("topics/topic-folder/");
+  });
+
   describe("ROLE_ENUM", () => {
     it("accepts each valid role", () => {
       for (const role of ["user", "dev", "admin", "owner"]) {
@@ -30,6 +36,18 @@ describe("configFieldSchemas", () => {
     it("accepts safe topic names", () => {
       for (const topic of ["metabase", "monday", "foo-bar_1", "newIntegration", "Topic1"]) {
         assert.equal(TOPIC_PATTERN.safeParse(topic).success, true, `should accept ${topic}`);
+      }
+    });
+
+    it("accepts a tool group's topic name", () => {
+      for (const topic of ["clack:history", "casual-talk:management"]) {
+        assert.equal(TOPIC_PATTERN.safeParse(topic).success, true, `should accept ${topic}`);
+      }
+    });
+
+    it("rejects a misplaced or repeated ':' and the '+' folder spelling", () => {
+      for (const topic of ["a:b:c", ":history", "clack:", "clack+history"]) {
+        assert.equal(TOPIC_PATTERN.safeParse(topic).success, false, `should reject ${topic}`);
       }
     });
 
@@ -75,30 +93,12 @@ describe("configFieldSchemas", () => {
       assert.equal(buildInstructionPath("user", undefined, "identity.md"), "user/identity.md");
     });
 
-    it("composes a topic-scoped path when topic is provided", () => {
+    it("composes a topic-scoped path from the topic's folder prefix", () => {
       assert.equal(
-        buildInstructionPath("dev", "metabase", "rules.md"),
-        "dev/topics/metabase/rules.md",
+        buildInstructionPath("admin", "clack:admin", "rules.md"),
+        "admin/topics/topic-folder/rules.md",
       );
-    });
-  });
-
-  describe("REPO_FILE_ENUM", () => {
-    it("accepts the five editable per-repo markdown files", () => {
-      for (const file of [
-        "changes_instructions.md",
-        "worktree_setup_instructions.md",
-        "worktree_install_instructions.md",
-        "test_instructions.md",
-        "tester_data_setup_instructions.md",
-      ]) {
-        assert.equal(REPO_FILE_ENUM.safeParse(file).success, true, `should accept ${file}`);
-      }
-    });
-
-    it("rejects the non-markdown dirty-ignore file and arbitrary names", () => {
-      assert.equal(REPO_FILE_ENUM.safeParse("worktree_dirty_ignore.txt").success, false);
-      assert.equal(REPO_FILE_ENUM.safeParse("README.md").success, false);
+      expect(topicPathPrefix).toHaveBeenCalledWith("clack:admin");
     });
   });
 
@@ -117,8 +117,9 @@ describe("configFieldSchemas", () => {
     it("composes a topic path in role mode", () => {
       assert.equal(
         buildConfigPath({ role: "dev", topic: "metabase", file: "rules.md" }),
-        "dev/topics/metabase/rules.md",
+        "dev/topics/topic-folder/rules.md",
       );
+      expect(topicPathPrefix).toHaveBeenCalledWith("metabase");
     });
   });
 

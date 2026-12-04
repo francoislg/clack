@@ -67,7 +67,7 @@ The plugin SHALL register its usage instructions for the `user` role on the `ten
 
 #### Scenario: Instructions loaded
 - **WHEN** the plugin loads
-- **THEN** a file `user/topics/tenor-gif:gifs/tenor-gif__usage.md` is registered through the group handle
+- **THEN** a file `user/topics/tenor-gif+gifs/tenor-gif__usage.md` is registered through the group handle
 - **AND** it appears in the cascading config resolver's output for a session only once `tenor-gif:gifs` is attached or pre-attached
 
 #### Scenario: Required rules present

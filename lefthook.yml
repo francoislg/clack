@@ -1,6 +1,8 @@
 pre-commit:
   parallel: true
   commands:
+    portable-paths:
+      run: npm run -s check:paths
     typecheck:
       glob: "*.{ts,json}"
       run: npm run -s typecheck

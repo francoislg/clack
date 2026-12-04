@@ -5,6 +5,7 @@ import type { UserRole } from "./roles.js";
 import { canEditConfig, canRequestChanges, meetsMinimumRole } from "./permissions.js";
 import { logger } from "./logger.js";
 import { isPathInsideSync, isWithinOrEqual } from "./pathContainment.js";
+import { topicFolderName, topicNameFromFolder, topicPathPrefix } from "./topicFolders.js";
 
 /** Known role directory names in cascade order (lowest to highest) */
 export const ALL_ROLE_DIRS = ["user", "dev", "admin", "owner"] as const;
@@ -185,12 +186,13 @@ export function resolveTopicFiles(
 ): string {
   const defaultDir = getDefaultConfigurationDir();
   const configDir = getConfigurationDir();
-  const topicPrefix = `topics/${topic}/`;
+  const topicPrefix = topicPathPrefix(topic);
+  const folder = topicFolderName(topic);
 
   // 1. Discover every filename that could contribute to this topic.
   const allFilenames = new Set<string>();
   for (const role of roleChain) {
-    for (const filename of scanMdFiles(resolve(defaultDir, role, "topics", topic))) {
+    for (const filename of scanMdFiles(resolve(defaultDir, role, "topics", folder))) {
       allFilenames.add(filename);
     }
     const virtualForRole = virtualDefaults?.get(role);
@@ -201,7 +203,7 @@ export function resolveTopicFiles(
         }
       }
     }
-    for (const filename of scanMdFiles(resolve(configDir, role, "topics", topic))) {
+    for (const filename of scanMdFiles(resolve(configDir, role, "topics", folder))) {
       allFilenames.add(filename);
     }
   }
@@ -215,7 +217,7 @@ export function resolveTopicFiles(
     let resolvedContent: string | null = null;
 
     for (const role of roleChain) {
-      const defaultPath = resolve(defaultDir, role, "topics", topic, filename);
+      const defaultPath = resolve(defaultDir, role, "topics", folder, filename);
       if (existsSync(defaultPath)) {
         resolvedContent = readFileSync(defaultPath, "utf-8");
       }
@@ -225,7 +227,7 @@ export function resolveTopicFiles(
         resolvedContent = virtualContent;
       }
 
-      const customPath = resolve(configDir, role, "topics", topic, filename);
+      const customPath = resolve(configDir, role, "topics", folder, filename);
       if (existsSync(customPath)) {
         resolvedContent = readFileSync(customPath, "utf-8");
       }
@@ -329,7 +331,7 @@ export function scanTopicNames(role: string, virtualDefaults?: VirtualDefaults):
     if (!existsSync(topicsRoot)) continue;
     try {
       for (const entry of readdirSync(topicsRoot, { withFileTypes: true })) {
-        if (entry.isDirectory()) names.add(entry.name);
+        if (entry.isDirectory()) names.add(topicNameFromFolder(entry.name));
       }
     } catch {
       // Ignore — directory unreadable
@@ -341,7 +343,7 @@ export function scanTopicNames(role: string, virtualDefaults?: VirtualDefaults):
     for (const key of virtualForRole.keys()) {
       const parts = key.split("/");
       if (parts.length >= 3 && parts[0] === "topics" && parts[1]) {
-        names.add(parts[1]);
+        names.add(topicNameFromFolder(parts[1]));
       }
     }
   }
@@ -370,13 +372,14 @@ export function listRoleTopicDirFiles(virtualDefaults?: VirtualDefaults): RoleTo
   for (const role of ALL_ROLE_DIRS) {
     const topics = scanTopicNames(role, virtualDefaults);
     for (const topic of topics) {
-      const defaultFiles = new Set(scanMdFiles(resolve(defaultDir, role, "topics", topic)));
-      const customFiles = new Set(scanMdFiles(resolve(configDir, role, "topics", topic)));
+      const folder = topicFolderName(topic);
+      const defaultFiles = new Set(scanMdFiles(resolve(defaultDir, role, "topics", folder)));
+      const customFiles = new Set(scanMdFiles(resolve(configDir, role, "topics", folder)));
 
       const virtualFiles = new Set<string>();
       const virtualForRole = virtualDefaults?.get(role);
       if (virtualForRole) {
-        const prefix = `topics/${topic}/`;
+        const prefix = topicPathPrefix(topic);
         for (const key of virtualForRole.keys()) {
           if (key.startsWith(prefix)) virtualFiles.add(key.slice(prefix.length));
         }
@@ -426,9 +429,10 @@ export function readRoleTopicFile(
   const defaultDir = getDefaultConfigurationDir();
   const configDir = getConfigurationDir();
 
+  const folder = topicFolderName(topic);
   return {
-    default_content: readContainedFile(defaultDir, [role, "topics", topic, filename]),
-    custom_content: readContainedFile(configDir, [role, "topics", topic, filename]),
+    default_content: readContainedFile(defaultDir, [role, "topics", folder, filename]),
+    custom_content: readContainedFile(configDir, [role, "topics", folder, filename]),
   };
 }
 

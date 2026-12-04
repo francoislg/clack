@@ -96,7 +96,7 @@ sdk.reconcileCronJobs([
 
 - `sdk.addInlineInstruction(role, filename, content)` — baseline, every turn, at `<plugin>__<filename>.md`. Counted against the baseline budget; keep it to what every turn needs.
 - `sdk.addPluginInstruction(role, filename, content)` — the plugin's **implicit topic** (named after the plugin), at `topics/<plugin>/<plugin>__<filename>.md`. It loads whenever any of the plugin's groups loads and on every cron turn of a spec the plugin owns, never on its own; it has no catalog entry and `attach_integration("<plugin>")` is refused. A spec never lists its own plugin topic.
-- `handle.addInstruction(role, filename, content)` — loads with that group, at `topics/<plugin>:<name>/<plugin>__<filename>.md`.
+- `handle.addInstruction(role, filename, content)` — loads with that group, at `topics/<plugin>+<name>/<plugin>__<filename>.md`.
 
 Admins override any of them with a file at the same path under `data/configuration/<role>/`.
 

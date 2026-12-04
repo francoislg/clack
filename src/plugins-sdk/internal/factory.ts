@@ -23,6 +23,7 @@ import { createCronSurface } from "./cron.js";
 import { createMessagingSurface } from "./messaging.js";
 import { createPreferencesSurface } from "./preferences.js";
 import type { RoleDir } from "../../cascadingConfigResolver.js";
+import { topicPathPrefix } from "../../topicFolders.js";
 import { openDmChannel } from "../../slack/channelResolver.js";
 import { logger } from "../../logger.js";
 import { getSlackClient as defaultGetSlackClient } from "../../slack/slackClient.js";
@@ -211,6 +212,11 @@ export function createClackSdk(
         `${method} name must not contain ':' (got "${name}" in plugin "${pluginName}"). The SDK auto-prefixes the plugin name to produce "<plugin>:<name>".`,
       );
     }
+    if (name.includes("+")) {
+      throw new Error(
+        `${method} name must not contain '+' (got "${name}" in plugin "${pluginName}"). The group's topic folder spells "<plugin>:<name>" as "<plugin>+<name>".`,
+      );
+    }
     if (mcpServers.some((s) => s.key === name)) {
       throw new Error(
         `${method}("${name}") reuses a group name in plugin "${pluginName}" — names must be unique within a plugin.`,
@@ -228,7 +234,7 @@ export function createClackSdk(
       registerTool: (minRole, toolDef, mapping, options) =>
         registerToolOn(key, minRole, toolDef, mapping, options),
       addInstruction(role: RoleDir, filename: string, content: string): void {
-        const filenameKey = `topics/${fullName}/${pluginName}__${filename}.md`;
+        const filenameKey = `${topicPathPrefix(fullName)}${pluginName}__${filename}.md`;
         instructions.push({ role, filename: filenameKey, content });
       },
     };
@@ -363,7 +369,7 @@ export function createClackSdk(
     },
 
     addPluginInstruction(role: RoleDir, filename: string, content: string): void {
-      const key = `topics/${pluginName}/${pluginName}__${filename}.md`;
+      const key = `${topicPathPrefix(pluginName)}${pluginName}__${filename}.md`;
       instructions.push({ role, filename: key, content });
     },
 

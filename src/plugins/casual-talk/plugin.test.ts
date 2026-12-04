@@ -132,7 +132,7 @@ describe("casual-talk plugin load", () => {
     const result = harvest();
 
     const engagement = result.instructions.find(
-      (i) => i.filename === "topics/casual-talk:engagement/casual-talk__engagement.md",
+      (i) => i.filename === "topics/casual-talk+engagement/casual-talk__engagement.md",
     );
     assert.ok(engagement, "engagement topic instruction must be registered");
     assert.equal(engagement.role, "user");

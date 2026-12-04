@@ -20,7 +20,8 @@
 npm run build              # Compile TypeScript into dist/
 npm run dev                # Watch mode (tsc --watch & node --watch)
 npm run start              # Run compiled output
-npm run check              # Every gate CI runs: all type-checks, lint, format check, full test suite
+npm run check              # Every gate CI runs: portable paths, all type-checks, lint, format check, full test suite
+npm run check:paths        # Every tracked path checks out on Windows, macOS and Linux
 npm run typecheck          # Incremental tsc --noEmit over src/, test files included (cache: .tscache/)
 npm run typecheck:scripts  # Incremental tsc --noEmit over scripts/ (cache: .tscache/)
 npm run typecheck:external-plugin  # Emit the SDK declarations, then type-check fixtures/external-plugin/ against them
@@ -40,7 +41,9 @@ Never run a bare `npx tsc`: it writes compiled files into the repo. Type-check w
 
 **CI** (`.github/workflows/ci.yml`) runs `npm run check`.
 
-**Pre-commit hook (lefthook):** runs in parallel — both type-checks over the whole project, incrementally (the cache lives in the gitignored `.tscache/`, so the first commit in a checkout builds it), `oxlint --deny-warnings` and `oxfmt --check` on the staged files, and `scripts/precommitTests.ts` on the staged `.ts` files: the tests that import them (the same set as `vitest related`) when there are at most 60, otherwise only the staged files' own tests. CI's `npm run check` runs the full suite. All must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage. The test step follows imports only, so guard tests that scan the filesystem (plugin boundary, credential paths, i18n parity) run only in the full suite — run `npm run check` before pushing a change they cover.
+**Portable paths:** every tracked path must check out on Windows, macOS and Linux — no `< > : " | ? * \` or control characters, no Windows device names (`con`, `nul`, `com1`…), no name ending in a dot or space, and no two paths differing only by case. `scripts/check-portable-paths.ts` enforces it over the index, in `npm run check` and the pre-commit hook. A topic folder spells a group topic's `:` as `+` (`topics/clack+history/`, see `src/topicFolders.ts`).
+
+**Pre-commit hook (lefthook):** runs in parallel — the portable-paths check, both type-checks over the whole project, incrementally (the cache lives in the gitignored `.tscache/`, so the first commit in a checkout builds it), `oxlint --deny-warnings` and `oxfmt --check` on the staged files, and `scripts/precommitTests.ts` on the staged `.ts` files: the tests that import them (the same set as `vitest related`) when there are at most 60, otherwise only the staged files' own tests. CI's `npm run check` runs the full suite. All must pass. If `oxfmt --check` fails, run `npx oxfmt` on the flagged files and re-stage. The test step follows imports only, so guard tests that scan the filesystem (plugin boundary, credential paths, i18n parity) run only in the full suite — run `npm run check` before pushing a change they cover.
 
 ## Key Conventions
 

@@ -42,7 +42,7 @@ The system SHALL register the trivia admin instructions (the management instruct
 - **GIVEN** an admin session that has called `attach_integration("trivia:management")`
 - **WHEN** the system assembles the admin's instruction set for the next turn
 - **THEN** both admin instructions are present
-- **AND** the resolved override path of the management instruction is `data/configuration/admin/topics/trivia:management/trivia__trivia-management.md`
+- **AND** the resolved override path of the management instruction is `data/configuration/admin/topics/trivia+management/trivia__trivia-management.md`
 
 ### Requirement: Topic-gated tool registration for management tools
 

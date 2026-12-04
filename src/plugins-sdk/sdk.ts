@@ -191,7 +191,7 @@ export interface ToolGroupHandle {
   ): void;
   /**
    * Add an instruction file loaded whenever the group is loaded. Stored as a virtual default at
-   * `topics/<pluginName>:<key>/<pluginName>__<filename>.md`; admins override it with a file at
+   * `topics/<pluginName>+<key>/<pluginName>__<filename>.md`; admins override it with a file at
    * the same path under `data/configuration/<role>/`.
    */
   addInstruction(role: RoleDir, filename: string, content: string): void;

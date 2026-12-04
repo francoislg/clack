@@ -315,8 +315,8 @@ describe("ClackSdk", () => {
       const { sdk: b, harvest: hb } = makeSdk("weather");
       a.registerToolGroup("shared", { description: "d" }).addInstruction("user", "rules", "A");
       b.registerToolGroup("shared", { description: "d" }).addInstruction("user", "rules", "B");
-      assert.equal(ha().instructions[0].filename, "topics/trivia:shared/trivia__rules.md");
-      assert.equal(hb().instructions[0].filename, "topics/weather:shared/weather__rules.md");
+      assert.equal(ha().instructions[0].filename, "topics/trivia+shared/trivia__rules.md");
+      assert.equal(hb().instructions[0].filename, "topics/weather+shared/weather__rules.md");
     });
 
     it("baseline addInlineInstruction is unaffected by topic registration", () => {
@@ -662,7 +662,7 @@ describe("ClackSdk", () => {
       handle.addInstruction("admin", "manage", "...content...");
       const result = harvest();
       assert.equal(result.instructions.length, 1);
-      assert.equal(result.instructions[0].filename, "topics/trivia:management/trivia__manage.md");
+      assert.equal(result.instructions[0].filename, "topics/trivia+management/trivia__manage.md");
       assert.equal(result.instructions[0].role, "admin");
       assert.equal(result.instructions[0].content, "...content...");
     });
@@ -701,10 +701,11 @@ describe("ClackSdk", () => {
         (sdk: ClackSdk, name: string) => sdk.registerToolGroup(name, { description: "d" }),
       ],
       ["registerCronToolGroup", (sdk: ClackSdk, name: string) => sdk.registerCronToolGroup(name)],
-    ] as const)("%s rejects an empty name and a name with ':'", (_label, register) => {
+    ] as const)("%s rejects an empty name and a name with ':' or '+'", (_label, register) => {
       const { sdk } = makeSdk("trivia");
       expect(() => register(sdk, "")).toThrow(/non-empty name/);
       expect(() => register(sdk, "trivia:rounds")).toThrow(/must not contain ':'/);
+      expect(() => register(sdk, "trivia+rounds")).toThrow(/must not contain '\+'/);
     });
 
     it("rejects a group name reused across kinds", () => {
@@ -747,7 +748,7 @@ describe("ClackSdk", () => {
           serverKey: "rounds",
         });
         expect(result.instructions).toEqual([
-          { role: "admin", filename: "topics/trivia:rounds/trivia__rules.md", content: "content" },
+          { role: "admin", filename: "topics/trivia+rounds/trivia__rules.md", content: "content" },
         ]);
         expect(result.mcpServers).toEqual([
           kind === "cron"

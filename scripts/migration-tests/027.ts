@@ -42,39 +42,39 @@ interface MoveCase {
 const MOVES: MoveCase[] = [
   {
     old: `${CONF}/user/topics/scheduling/scheduling.md`,
-    next: `${CONF}/user/topics/clack:scheduling/scheduling.md`,
+    next: `${CONF}/user/topics/clack+scheduling/scheduling.md`,
   },
   {
     old: `${CONF}/user/topics/scheduling/scheduled-messages.md`,
-    next: `${CONF}/user/topics/clack:scheduling/scheduled-messages.md`,
+    next: `${CONF}/user/topics/clack+scheduling/scheduled-messages.md`,
   },
   {
     old: `${CONF}/admin/config-updates.md`,
-    next: `${CONF}/admin/topics/clack:admin/config-updates.md`,
+    next: `${CONF}/admin/topics/clack+admin/config-updates.md`,
   },
   {
     old: `${CONF}/admin/casual-talk-admin.md`,
-    next: `${CONF}/admin/topics/casual-talk:management/casual-talk-admin.md`,
+    next: `${CONF}/admin/topics/casual-talk+management/casual-talk-admin.md`,
   },
   {
     old: `${CONF}/admin/trivia__trivia-games.md`,
-    next: `${CONF}/admin/topics/trivia:management/trivia__trivia-games.md`,
+    next: `${CONF}/admin/topics/trivia+management/trivia__trivia-games.md`,
   },
   {
     old: `${CONF}/user/giphy__usage.md`,
-    next: `${CONF}/user/topics/giphy:gifs/giphy__usage.md`,
+    next: `${CONF}/user/topics/giphy+gifs/giphy__usage.md`,
   },
   {
     old: `${CONF}/user/tenor-gif__usage.md`,
-    next: `${CONF}/user/topics/tenor-gif:gifs/tenor-gif__usage.md`,
+    next: `${CONF}/user/topics/tenor-gif+gifs/tenor-gif__usage.md`,
   },
   {
     old: `${CONF}/user/gemini-image__usage.md`,
-    next: `${CONF}/user/topics/gemini-image:images/gemini-image__usage.md`,
+    next: `${CONF}/user/topics/gemini-image+images/gemini-image__usage.md`,
   },
   {
     old: `${CONF}/user/geolocation__usage.md`,
-    next: `${CONF}/user/topics/geolocation:lookup/geolocation__usage.md`,
+    next: `${CONF}/user/topics/geolocation+lookup/geolocation__usage.md`,
   },
 ];
 

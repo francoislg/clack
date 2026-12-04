@@ -13,7 +13,7 @@ describe("tenor-gif plugin load", () => {
     assert.equal(result.name, "tenor-gif");
     assert.equal(result.instructions.length, 1);
     assert.equal(result.instructions[0].role, "user");
-    assert.equal(result.instructions[0].filename, "topics/tenor-gif:gifs/tenor-gif__usage.md");
+    assert.equal(result.instructions[0].filename, "topics/tenor-gif+gifs/tenor-gif__usage.md");
 
     assert.equal(result.tools.length, 1);
     assert.equal(result.tools[0].name, "find_gif");

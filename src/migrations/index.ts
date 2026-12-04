@@ -26,6 +26,7 @@ import { migration as m24 } from "./024-trivia-users-to-registry.js";
 import { migration as m25 } from "./025-idler-ledger-to-memory.js";
 import { migration as m26 } from "./026-cron-jobs-response-rendering-topic.js";
 import { migration as m27 } from "./027-tool-loading-buckets.js";
+import { migration as m28 } from "./028-topic-folder-plus-separator.js";
 
 // Register migrations here in version order.
 export const migrations: Migration[] = [
@@ -56,4 +57,5 @@ export const migrations: Migration[] = [
   m25,
   m26,
   m27,
+  m28,
 ];

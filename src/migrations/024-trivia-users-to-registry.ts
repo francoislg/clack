@@ -1,5 +1,6 @@
 import type { Migration, StaticFileResult } from "./types.js";
 import { logger } from "../logger.js";
+import { entryFor } from "./staticFiles.js";
 
 /**
  * Fold the trivia plugin's standalone user file (`data/plugins/trivia/users.json`) into the
@@ -47,18 +48,6 @@ function parse(raw: string | null, label: string): JsonObjectShape | null {
   }
 }
 
-// Files are identified by path suffix, not exact key: the test runner rewrites the keys to
-// sandboxed absolute paths, while production passes the relative constants.
-function entryFor(
-  files: Record<string, string | null>,
-  suffix: string,
-): { key: string; raw: string | null } | null {
-  for (const [key, raw] of Object.entries(files)) {
-    if (key.endsWith(suffix)) return { key, raw };
-  }
-  return null;
-}
-
 /**
  * Pure transform. Given the two file contents (each may be `null` for missing), returns the
  * staged registry write plus the trivia-file drop (or empty for no-ops). Exported for test reach.
@@ -68,7 +57,7 @@ export function foldTriviaUsersIntoRegistry(
 ): Record<string, StaticFileResult> {
   const triviaEntry = entryFor(files, TRIVIA_USERS_PATH);
   const registryEntry = entryFor(files, REGISTRY_PATH);
-  if (triviaEntry === null || registryEntry === null) {
+  if (triviaEntry === undefined || registryEntry === undefined) {
     return {}; // the migration always declares both files; defensive guard
   }
 

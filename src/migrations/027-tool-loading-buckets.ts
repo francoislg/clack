@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Migration, StaticFileResult } from "./types.js";
 import { logger } from "../logger.js";
+import { entryFor } from "./staticFiles.js";
 
 /**
  * Tool loading buckets: core and plugin tools move onto per-group MCP servers loaded through
@@ -286,52 +287,41 @@ export function migrateCronJobs(root: CronJobsFile): { root: CronJobsFile; chang
 const OVERRIDE_MOVES: ReadonlyArray<readonly [string, string]> = [
   [
     "data/configuration/user/topics/scheduling/scheduling.md",
-    "data/configuration/user/topics/clack:scheduling/scheduling.md",
+    "data/configuration/user/topics/clack+scheduling/scheduling.md",
   ],
   [
     "data/configuration/user/topics/scheduling/scheduled-messages.md",
-    "data/configuration/user/topics/clack:scheduling/scheduled-messages.md",
+    "data/configuration/user/topics/clack+scheduling/scheduled-messages.md",
   ],
   [
     "data/configuration/admin/config-updates.md",
-    "data/configuration/admin/topics/clack:admin/config-updates.md",
+    "data/configuration/admin/topics/clack+admin/config-updates.md",
   ],
   [
     "data/configuration/admin/casual-talk-admin.md",
-    "data/configuration/admin/topics/casual-talk:management/casual-talk-admin.md",
+    "data/configuration/admin/topics/casual-talk+management/casual-talk-admin.md",
   ],
   [
     "data/configuration/admin/trivia__trivia-games.md",
-    "data/configuration/admin/topics/trivia:management/trivia__trivia-games.md",
+    "data/configuration/admin/topics/trivia+management/trivia__trivia-games.md",
   ],
   [
     "data/configuration/user/giphy__usage.md",
-    "data/configuration/user/topics/giphy:gifs/giphy__usage.md",
+    "data/configuration/user/topics/giphy+gifs/giphy__usage.md",
   ],
   [
     "data/configuration/user/tenor-gif__usage.md",
-    "data/configuration/user/topics/tenor-gif:gifs/tenor-gif__usage.md",
+    "data/configuration/user/topics/tenor-gif+gifs/tenor-gif__usage.md",
   ],
   [
     "data/configuration/user/gemini-image__usage.md",
-    "data/configuration/user/topics/gemini-image:images/gemini-image__usage.md",
+    "data/configuration/user/topics/gemini-image+images/gemini-image__usage.md",
   ],
   [
     "data/configuration/user/geolocation__usage.md",
-    "data/configuration/user/topics/geolocation:lookup/geolocation__usage.md",
+    "data/configuration/user/topics/geolocation+lookup/geolocation__usage.md",
   ],
 ];
-
-/** The entry of `files` whose key ends with `suffix` (keys may carry a root prefix). */
-function entryFor(
-  files: Record<string, string | null>,
-  suffix: string,
-): { key: string; raw: string | null } | undefined {
-  for (const [key, raw] of Object.entries(files)) {
-    if (key.endsWith(suffix)) return { key, raw };
-  }
-  return undefined;
-}
 
 function moveOverrides(
   files: Record<string, string | null>,
@@ -340,9 +330,10 @@ function moveOverrides(
   for (const [oldSuffix, newSuffix] of OVERRIDE_MOVES) {
     const source = entryFor(files, oldSuffix);
     if (!source || source.raw === null) continue;
-    const destKey = source.key.slice(0, source.key.length - oldSuffix.length) + newSuffix;
-    const existing = files[destKey];
-    if (existing !== null && existing !== undefined) {
+    const dest = entryFor(files, newSuffix);
+    const destKey =
+      dest?.key ?? source.key.slice(0, source.key.length - oldSuffix.length) + newSuffix;
+    if (dest !== undefined && dest.raw !== null) {
       logger.warn(
         `[migration 027] ${source.key} not moved: ${destKey} already exists. Both files are left in place.`,
       );
