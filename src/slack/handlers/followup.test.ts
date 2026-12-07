@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { SessionContext } from "../../sessions.js";
 import type { SessionInfo } from "../activeSessions.js";
@@ -18,7 +18,7 @@ const mockDecodeActionValue = vi.fn<FollowupDeps["decodeActionValue"]>();
 const mockRestoreSessionInfo = vi.fn<(id: string) => Promise<SessionInfo | undefined>>();
 
 const mockExecuteAndDeliver = vi.fn<FollowupDeps["executeAndDeliver"]>();
-const mockGetHandlerClaudeOptions = vi.fn<(info: SessionInfo) => Promise<AskClaudeOptions>>();
+const mockPrepareClickerTurn = vi.fn<FollowupDeps["prepareClickerTurn"]>();
 
 function makeDeps(): FollowupDeps {
   return {
@@ -27,7 +27,7 @@ function makeDeps(): FollowupDeps {
     decodeActionValue: mockDecodeActionValue,
     restoreSession: mockRestoreSessionInfo,
     executeAndDeliver: mockExecuteAndDeliver,
-    getHandlerClaudeOptions: mockGetHandlerClaudeOptions,
+    prepareClickerTurn: mockPrepareClickerTurn,
   };
 }
 
@@ -75,12 +75,12 @@ beforeEach(() => {
   mockDecodeActionValue.mockClear();
   mockRestoreSessionInfo.mockClear();
   mockExecuteAndDeliver.mockClear();
-  mockGetHandlerClaudeOptions.mockClear();
+  mockPrepareClickerTurn.mockClear();
 
   // Defaults
-  mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-    role: "dev",
-    changesWorkflowEnabled: false,
+  mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+    sessionInfo: { ...info, userId: clickerId },
+    claudeOptions: { role: "dev", changesWorkflowEnabled: false },
   }));
 
   app = makeApp(makeDeps());
@@ -141,6 +141,7 @@ describe("registerFollowupHandler", () => {
       messages: [{ role: "user", source: "followup", text: "tell me more", ts: 1 }],
     });
     const claudeOptions: AskClaudeOptions = { role: "dev", changesWorkflowEnabled: false };
+    const turnSessionInfo = makeSessionInfo({ userId: "U_CLICKER" });
 
     mockDecodeActionValue.mockImplementation(() => ({
       sessionId: "sess-1",
@@ -153,7 +154,7 @@ describe("registerFollowupHandler", () => {
       callCount++;
       return callCount === 1 ? session : updatedSession;
     });
-    mockGetHandlerClaudeOptions.mockImplementation(async () => claudeOptions);
+    mockPrepareClickerTurn.mockResolvedValue({ sessionInfo: turnSessionInfo, claudeOptions });
 
     const client = makeClient();
     const [, handler] = app.action.mock.calls[0];
@@ -172,8 +173,9 @@ describe("registerFollowupHandler", () => {
     const deliverArgs = mockExecuteAndDeliver.mock.calls[0]![0];
     assert.equal(deliverArgs.client, client);
     assert.equal(deliverArgs.session, updatedSession);
-    assert.equal(deliverArgs.sessionInfo, sessionInfo);
+    assert.equal(deliverArgs.sessionInfo, turnSessionInfo);
     assert.equal(deliverArgs.claudeOptions, claudeOptions);
+    expect(mockPrepareClickerTurn).toHaveBeenCalledWith(client, sessionInfo, "U_CLICKER");
   });
 
   it("calls ack immediately", async () => {

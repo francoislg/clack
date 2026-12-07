@@ -3,7 +3,8 @@ import { logger } from "../../logger.js";
 import { getSession, appendUserMessage } from "../../sessions.js";
 import { decodeActionValue } from "../blocks.js";
 import { activeSessions } from "../activeSessions.js";
-import { executeAndDeliver, getHandlerClaudeOptions } from "./handlerResponse.js";
+import { executeAndDeliver } from "./handlerResponse.js";
+import { prepareClickerTurn } from "./clickerTurn.js";
 
 export interface FollowupDeps {
   getSession: typeof getSession;
@@ -11,7 +12,7 @@ export interface FollowupDeps {
   decodeActionValue: typeof decodeActionValue;
   restoreSession: typeof activeSessions.restore;
   executeAndDeliver: typeof executeAndDeliver;
-  getHandlerClaudeOptions: typeof getHandlerClaudeOptions;
+  prepareClickerTurn: typeof prepareClickerTurn;
 }
 
 export const defaultFollowupDeps: FollowupDeps = {
@@ -20,7 +21,7 @@ export const defaultFollowupDeps: FollowupDeps = {
   decodeActionValue,
   restoreSession: activeSessions.restore.bind(activeSessions),
   executeAndDeliver,
-  getHandlerClaudeOptions,
+  prepareClickerTurn,
 };
 
 export function registerFollowupHandler(app: App, deps: FollowupDeps = defaultFollowupDeps): void {
@@ -57,12 +58,12 @@ export function registerFollowupHandler(app: App, deps: FollowupDeps = defaultFo
     });
     const updatedSession = (await deps.getSession(session.sessionId))!;
 
-    const claudeOptions = await deps.getHandlerClaudeOptions(sessionInfo);
+    const turn = await deps.prepareClickerTurn(client, sessionInfo, body.user.id);
     await deps.executeAndDeliver({
       client,
       session: updatedSession,
-      sessionInfo,
-      claudeOptions,
+      sessionInfo: turn.sessionInfo,
+      claudeOptions: turn.claudeOptions,
     });
   });
 }

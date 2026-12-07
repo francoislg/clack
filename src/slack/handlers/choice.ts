@@ -3,9 +3,9 @@ import { logger } from "../../logger.js";
 import { getSession, appendUserMessage, type SessionContext } from "../../sessions.js";
 import { decodeActionValue } from "../blocks.js";
 import { activeSessions, type SessionInfo } from "../activeSessions.js";
-import { executeAndDeliver, getHandlerClaudeOptions } from "./handlerResponse.js";
+import { executeAndDeliver } from "./handlerResponse.js";
+import { prepareClickerTurn } from "./clickerTurn.js";
 import { canRequestChanges } from "../../permissions.js";
-import type { AskClaudeOptions } from "../../claude/index.js";
 import type { UserRole } from "../../roles.js";
 
 export interface ChoiceDeps {
@@ -17,7 +17,7 @@ export interface ChoiceDeps {
   restoreSession: (sessionId: string) => Promise<SessionInfo | undefined>;
   getSession: (sessionId: string) => Promise<SessionContext | null>;
   appendUserMessage: typeof appendUserMessage;
-  getHandlerClaudeOptions: (info: SessionInfo) => Promise<AskClaudeOptions>;
+  prepareClickerTurn: typeof prepareClickerTurn;
   canRequestChanges: (role: UserRole) => boolean;
   executeAndDeliver: typeof executeAndDeliver;
 }
@@ -27,7 +27,7 @@ export const defaultChoiceDeps: ChoiceDeps = {
   restoreSession: (sessionId: string) => activeSessions.restore(sessionId),
   getSession,
   appendUserMessage,
-  getHandlerClaudeOptions,
+  prepareClickerTurn,
   canRequestChanges,
   executeAndDeliver,
 };
@@ -67,17 +67,17 @@ export function registerChoiceHandler(app: App, deps: ChoiceDeps = defaultChoice
     });
     const updatedSession = (await deps.getSession(session.sessionId))!;
 
-    const claudeOptions = await deps.getHandlerClaudeOptions(sessionInfo);
+    const turn = await deps.prepareClickerTurn(client, sessionInfo, body.user.id);
     const effectiveWorkMode =
       workMode &&
-      claudeOptions.changesWorkflowEnabled &&
-      deps.canRequestChanges(claudeOptions.role ?? "member");
+      turn.claudeOptions.changesWorkflowEnabled &&
+      deps.canRequestChanges(turn.claudeOptions.role ?? "member");
 
     await deps.executeAndDeliver({
       client,
       session: updatedSession,
-      sessionInfo,
-      claudeOptions: { ...claudeOptions, workMode: effectiveWorkMode || false },
+      sessionInfo: turn.sessionInfo,
+      claudeOptions: { ...turn.claudeOptions, workMode: effectiveWorkMode || false },
     });
   });
 }

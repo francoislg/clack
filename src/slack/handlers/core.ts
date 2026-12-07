@@ -71,6 +71,7 @@ import type { AskClaudeOptions, ClaudeResponse } from "../../claude/index.js";
 import { formatReferencedTag, type RequesterIdentity } from "../../claude/promptBuilder.js";
 import type { SessionInfo } from "../activeSessions.js";
 import type { UserRole } from "../../roles.js";
+import { requesterGithubUsername } from "./requesterGithub.js";
 
 /**
  * Default emoji applied to a user message when their follow-up is appended onto an
@@ -636,15 +637,7 @@ async function setupSession(
   const [userInfo, channelInfo, githubUsername] = await Promise.all([
     deps.getUserInfo(client, userId),
     isChannellessChannelId(channelId) ? null : deps.getChannelInfo(client, channelId),
-    isScheduled
-      ? null
-      : deps.getUserRecord(userId).then(
-          (r) => r?.github?.username ?? null,
-          (err) => {
-            logger.debug(`Requester GitHub lookup failed for ${userId}: ${errorMessage(err)}`);
-            return null;
-          },
-        ),
+    isScheduled ? null : requesterGithubUsername(deps.getUserRecord, userId),
   ]);
 
   if (!session) {

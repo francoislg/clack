@@ -1,4 +1,4 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { SessionInfo } from "../activeSessions.js";
 import type { SessionContext, ThreadMessage } from "../../sessions.js";
@@ -19,7 +19,7 @@ const mockUpdateThreadContext =
 const mockRestoreSessionInfo = vi.fn<(sessionId: string) => Promise<SessionInfo | undefined>>();
 const mockFetchThreadContext = vi.fn<RetryDeps["fetchThreadContext"]>();
 const mockExecuteAndDeliver = vi.fn<RetryDeps["executeAndDeliver"]>();
-const mockGetHandlerClaudeOptions = vi.fn<(info: SessionInfo) => Promise<AskClaudeOptions>>();
+const mockPrepareClickerTurn = vi.fn<RetryDeps["prepareClickerTurn"]>();
 const mockGetConfig = vi.fn<() => Config>();
 
 function makeDeps(): RetryDeps {
@@ -29,7 +29,7 @@ function makeDeps(): RetryDeps {
     restoreSession: mockRestoreSessionInfo,
     fetchThreadContext: mockFetchThreadContext,
     executeAndDeliver: mockExecuteAndDeliver,
-    getHandlerClaudeOptions: mockGetHandlerClaudeOptions,
+    prepareClickerTurn: mockPrepareClickerTurn,
     getConfig: mockGetConfig,
   };
 }
@@ -84,8 +84,13 @@ beforeEach(() => {
   mockRestoreSessionInfo.mockClear();
   mockFetchThreadContext.mockClear();
   mockExecuteAndDeliver.mockClear();
-  mockGetHandlerClaudeOptions.mockClear();
+  mockPrepareClickerTurn.mockClear();
   mockGetConfig.mockClear();
+
+  mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+    sessionInfo: { ...info, userId: clickerId },
+    claudeOptions: { role: "dev", changesWorkflowEnabled: false },
+  }));
 
   // Default config (minimal mock)
   mockGetConfig.mockImplementation(() =>
@@ -142,7 +147,8 @@ describe("registerRetryHandler", () => {
       threadContext: [{ text: "msg", userId: "U001", isBot: false, ts: "1" }],
     });
     const sessionInfo = makeSessionInfo();
-    const claudeOptions: AskClaudeOptions = { model: "claude-test" } as AskClaudeOptions;
+    const claudeOptions: AskClaudeOptions = { model: "claude-test" };
+    const turnSessionInfo = makeSessionInfo({ userId: "U_CLICKER" });
     const response: ClaudeResponse = { success: true, answer: "done" };
 
     let getSessionCallCount = 0;
@@ -155,12 +161,12 @@ describe("registerRetryHandler", () => {
     mockFetchThreadContext.mockImplementation(async () => [
       { text: "msg", userId: "U001", isBot: false, ts: "1" },
     ]);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => claudeOptions);
+    mockPrepareClickerTurn.mockResolvedValue({ sessionInfo: turnSessionInfo, claudeOptions });
     mockExecuteAndDeliver.mockImplementation(async () => response);
 
     const client = makeClient("B001");
     const [, handler] = app.action.mock.calls[0];
-    const args = createBlockActionArgs({ value: "session-1", client });
+    const args = createBlockActionArgs({ value: "session-1", client, userId: "U_CLICKER" });
 
     await handler(args);
 
@@ -180,8 +186,9 @@ describe("registerRetryHandler", () => {
     const deliverArgs = mockExecuteAndDeliver.mock.calls[0][0];
     assert.equal(deliverArgs.client, client);
     assert.equal(deliverArgs.session, updatedSession);
-    assert.equal(deliverArgs.sessionInfo, sessionInfo);
+    assert.equal(deliverArgs.sessionInfo, turnSessionInfo);
     assert.equal(deliverArgs.claudeOptions, claudeOptions);
+    expect(mockPrepareClickerTurn).toHaveBeenCalledWith(client, sessionInfo, "U_CLICKER");
   });
 
   it("passes fetchAndStoreUsername config to fetchThreadContext", async () => {
@@ -190,7 +197,6 @@ describe("registerRetryHandler", () => {
     mockGetSession.mockImplementation(async () => session);
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockFetchThreadContext.mockImplementation(async () => []);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({}) as AskClaudeOptions);
 
     mockGetConfig.mockImplementation(() =>
       stub<Config>({
@@ -230,19 +236,19 @@ describe("registerRetryHandler", () => {
     assert.ok(ackOrder < respondOrder, "ack should be called before respond");
   });
 
-  it("gets handler claude options from sessionInfo", async () => {
+  it("prepares the turn as the clicker", async () => {
     const session = makeSession();
     const sessionInfo = makeSessionInfo({ triggerType: "reactions" });
     mockGetSession.mockImplementation(async () => session);
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockFetchThreadContext.mockImplementation(async () => []);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({}) as AskClaudeOptions);
 
+    const client = makeClient();
     const [, handler] = app.action.mock.calls[0];
-    const args = createBlockActionArgs({ value: "session-1", client: makeClient() });
+    const args = createBlockActionArgs({ value: "session-1", client, userId: "U_CLICKER" });
     await handler(args);
 
-    assert.equal(mockGetHandlerClaudeOptions.mock.calls.length, 1);
-    assert.equal(mockGetHandlerClaudeOptions.mock.calls[0][0], sessionInfo);
+    expect(mockPrepareClickerTurn).toHaveBeenCalledTimes(1);
+    expect(mockPrepareClickerTurn).toHaveBeenCalledWith(client, sessionInfo, "U_CLICKER");
   });
 });

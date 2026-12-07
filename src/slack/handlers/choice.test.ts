@@ -1,8 +1,7 @@
-import { describe, it, vi, beforeEach } from "vitest";
+import { describe, it, vi, beforeEach, expect } from "vitest";
 import assert from "node:assert/strict";
 import type { SessionContext } from "../../sessions.js";
 import type { SessionInfo } from "../activeSessions.js";
-import type { AskClaudeOptions } from "../../claude/index.js";
 import type { UserRole } from "../../roles.js";
 import { registerChoiceHandler, type ChoiceDeps } from "./choice.js";
 import { createSlackClientMock, type MockSlackClient } from "../testSlackClient.js";
@@ -20,7 +19,7 @@ const mockDecodeActionValue =
 const mockRestoreSessionInfo = vi.fn<(id: string) => Promise<SessionInfo | undefined>>();
 
 const mockExecuteAndDeliver = vi.fn<ChoiceDeps["executeAndDeliver"]>();
-const mockGetHandlerClaudeOptions = vi.fn<(info: SessionInfo) => Promise<AskClaudeOptions>>();
+const mockPrepareClickerTurn = vi.fn<ChoiceDeps["prepareClickerTurn"]>();
 const mockCanRequestChanges = vi.fn<(role: UserRole) => boolean>();
 
 function makeDeps(): ChoiceDeps {
@@ -29,7 +28,7 @@ function makeDeps(): ChoiceDeps {
     restoreSession: mockRestoreSessionInfo,
     getSession: mockGetSession,
     appendUserMessage: mockAppendUserMessage,
-    getHandlerClaudeOptions: mockGetHandlerClaudeOptions,
+    prepareClickerTurn: mockPrepareClickerTurn,
     canRequestChanges: mockCanRequestChanges,
     executeAndDeliver: mockExecuteAndDeliver,
   };
@@ -83,13 +82,13 @@ beforeEach(() => {
   mockDecodeActionValue.mockClear();
   mockRestoreSessionInfo.mockClear();
   mockExecuteAndDeliver.mockClear();
-  mockGetHandlerClaudeOptions.mockClear();
+  mockPrepareClickerTurn.mockClear();
   mockCanRequestChanges.mockClear();
 
   // Defaults
-  mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-    role: "dev",
-    changesWorkflowEnabled: false,
+  mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+    sessionInfo: { ...info, userId: clickerId },
+    claudeOptions: { role: "dev", changesWorkflowEnabled: false },
   }));
   mockCanRequestChanges.mockImplementation(() => true);
 
@@ -159,6 +158,11 @@ describe("registerChoiceHandler", () => {
       choiceValue: "option-a",
     }));
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
+    const turn = {
+      sessionInfo: makeSessionInfo({ userId: "U_CLICKER" }),
+      claudeOptions: { role: "dev" as const, changesWorkflowEnabled: false },
+    };
+    mockPrepareClickerTurn.mockResolvedValue(turn);
     // First call returns original, second returns updated
     let callCount = 0;
     mockGetSession.mockImplementation(async () => {
@@ -183,7 +187,9 @@ describe("registerChoiceHandler", () => {
     const deliverArgs = mockExecuteAndDeliver.mock.calls[0][0];
     assert.equal(deliverArgs.client, client);
     assert.equal(deliverArgs.session, updatedSession);
-    assert.equal(deliverArgs.sessionInfo, sessionInfo);
+    assert.equal(deliverArgs.sessionInfo, turn.sessionInfo);
+    assert.deepEqual(deliverArgs.claudeOptions, { ...turn.claudeOptions, workMode: false });
+    expect(mockPrepareClickerTurn).toHaveBeenCalledWith(client, sessionInfo, "U_CLICKER");
   });
 
   it("sets workMode false when workMode is not in the decoded value", async () => {
@@ -196,9 +202,9 @@ describe("registerChoiceHandler", () => {
     }));
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockGetSession.mockImplementation(async () => session);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-      role: "dev",
-      changesWorkflowEnabled: true,
+    mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+      sessionInfo: { ...info, userId: clickerId },
+      claudeOptions: { role: "dev", changesWorkflowEnabled: true },
     }));
 
     const [, handler] = app.action.mock.calls[0];
@@ -221,9 +227,9 @@ describe("registerChoiceHandler", () => {
     }));
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockGetSession.mockImplementation(async () => session);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-      role: "dev",
-      changesWorkflowEnabled: true,
+    mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+      sessionInfo: { ...info, userId: clickerId },
+      claudeOptions: { role: "dev", changesWorkflowEnabled: true },
     }));
     mockCanRequestChanges.mockImplementation(() => true);
 
@@ -247,9 +253,9 @@ describe("registerChoiceHandler", () => {
     }));
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockGetSession.mockImplementation(async () => session);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-      role: "dev",
-      changesWorkflowEnabled: false,
+    mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+      sessionInfo: { ...info, userId: clickerId },
+      claudeOptions: { role: "dev", changesWorkflowEnabled: false },
     }));
 
     const [, handler] = app.action.mock.calls[0];
@@ -272,9 +278,9 @@ describe("registerChoiceHandler", () => {
     }));
     mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
     mockGetSession.mockImplementation(async () => session);
-    mockGetHandlerClaudeOptions.mockImplementation(async () => ({
-      role: "member",
-      changesWorkflowEnabled: true,
+    mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+      sessionInfo: { ...info, userId: clickerId },
+      claudeOptions: { role: "member", changesWorkflowEnabled: true },
     }));
     mockCanRequestChanges.mockImplementation(() => false);
 
@@ -285,5 +291,33 @@ describe("registerChoiceHandler", () => {
     const deliverArgs = mockExecuteAndDeliver.mock.calls[0][0];
     const opts = deliverArgs.claudeOptions;
     assert.equal(opts.workMode, false);
+  });
+
+  it("runs a non-owner's click as the clicker", async () => {
+    const session = makeSession({ userId: "U001" });
+    const sessionInfo = makeSessionInfo({ userId: "U001" });
+
+    mockDecodeActionValue.mockImplementation(() => ({
+      sessionId: "sess-1",
+      choiceValue: "option-a",
+      workMode: true,
+    }));
+    mockRestoreSessionInfo.mockImplementation(async () => sessionInfo);
+    mockGetSession.mockImplementation(async () => session);
+    mockPrepareClickerTurn.mockImplementation(async (_client, info, clickerId) => ({
+      sessionInfo: { ...info, userId: clickerId },
+      claudeOptions: { role: "member", changesWorkflowEnabled: true },
+    }));
+    mockCanRequestChanges.mockImplementation((role) => role !== "member");
+
+    const client = makeClient();
+    const [, handler] = app.action.mock.calls[0];
+    await handler(createBlockActionArgs({ value: "raw", client, userId: "U_CLICKER" }));
+
+    expect(mockPrepareClickerTurn).toHaveBeenCalledWith(client, sessionInfo, "U_CLICKER");
+    expect(mockCanRequestChanges).toHaveBeenCalledWith("member");
+    const deliverArgs = mockExecuteAndDeliver.mock.calls[0][0];
+    assert.equal(deliverArgs.sessionInfo.userId, "U_CLICKER");
+    assert.equal(deliverArgs.claudeOptions.workMode, false);
   });
 });

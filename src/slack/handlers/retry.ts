@@ -4,7 +4,8 @@ import { logger } from "../../logger.js";
 import { getSession, updateThreadContext } from "../../sessions.js";
 import { activeSessions } from "../activeSessions.js";
 import { fetchThreadContext } from "../messagesApi.js";
-import { executeAndDeliver, getHandlerClaudeOptions } from "./handlerResponse.js";
+import { executeAndDeliver } from "./handlerResponse.js";
+import { prepareClickerTurn } from "./clickerTurn.js";
 import { t } from "../../i18n/t.js";
 
 export interface RetryDeps {
@@ -13,7 +14,7 @@ export interface RetryDeps {
   restoreSession: typeof activeSessions.restore;
   fetchThreadContext: typeof fetchThreadContext;
   executeAndDeliver: typeof executeAndDeliver;
-  getHandlerClaudeOptions: typeof getHandlerClaudeOptions;
+  prepareClickerTurn: typeof prepareClickerTurn;
   getConfig: typeof getConfig;
 }
 
@@ -23,7 +24,7 @@ export const defaultRetryDeps: RetryDeps = {
   restoreSession: activeSessions.restore.bind(activeSessions),
   fetchThreadContext,
   executeAndDeliver,
-  getHandlerClaudeOptions,
+  prepareClickerTurn,
   getConfig,
 };
 
@@ -65,12 +66,12 @@ export function registerRetryHandler(app: App, deps: RetryDeps = defaultRetryDep
 
     // Delegate to executeAndDeliver — streaming replaces "Retrying..." text
     logger.info(`Retrying Claude Code (session: ${session.sessionId})...`);
-    const claudeOptions = await deps.getHandlerClaudeOptions(sessionInfo);
+    const turn = await deps.prepareClickerTurn(client, sessionInfo, body.user.id);
     await deps.executeAndDeliver({
       client,
       session,
-      sessionInfo,
-      claudeOptions,
+      sessionInfo: turn.sessionInfo,
+      claudeOptions: turn.claudeOptions,
     });
   });
 }
