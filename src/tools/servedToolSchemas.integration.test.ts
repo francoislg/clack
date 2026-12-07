@@ -183,7 +183,6 @@ function isolatedSdkDeps(): Partial<ClackSdkDeps> {
     updateJob: vi.fn<NonNullable<ClackSdkDeps["updateJob"]>>(),
     deleteJob: vi.fn<NonNullable<ClackSdkDeps["deleteJob"]>>(),
     registerDelayedBootHandler: vi.fn<NonNullable<ClackSdkDeps["registerDelayedBootHandler"]>>(),
-    computeMissedRuns: vi.fn<NonNullable<ClackSdkDeps["computeMissedRuns"]>>().mockReturnValue([]),
   };
 }
 

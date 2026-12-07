@@ -1,8 +1,7 @@
 // Implementation half of the plugin SDK — bridge file (imports bot core).
 // Kept OUT of `sdk.ts` so that plugins can value-import the `sdk.js` façade
 // without evaluating the core module graph (sdk → cronScheduler → handlers/core
-// → tools/server → lifecycle → registry → plugin — the cycle documented on
-// `ClackSdkDeps.executeCronJob`). Core (registry/lifecycle) imports the factory
+// → tools/server → lifecycle → registry → plugin). Core (registry/lifecycle) imports the factory
 // from here; plugins never do — plugin tests get `createClackSdk` via
 // `plugins-sdk/testHelpers.js`.
 
@@ -29,7 +28,7 @@ import { logger } from "../../logger.js";
 import { getSlackClient as defaultGetSlackClient } from "../../slack/slackClient.js";
 import type { PluginActionHandler, PluginViewHandler } from "../../slack/pluginActionRegistry.js";
 import { findByPluginOwner, createJob, updateJob, deleteJob } from "../../cronJobs.js";
-import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
+import { registerDelayedBootHandler } from "../../cronCatchUp.js";
 import { registerCronFireGate } from "../../cronFireGates.js";
 import { registerChangeOutcomeListener } from "../../changeOutcomeListeners.js";
 import { findOpenCodeChannel } from "../../codeChannels/registry.js";
@@ -146,7 +145,6 @@ export const defaultClackSdkDeps: ClackSdkDeps = {
   registerDelayedBootHandler,
   registerCronFireGate,
   registerChangeOutcomeListener,
-  computeMissedRuns,
   clackQuery: defaultClackQuery,
   createFile,
   reservePath,

@@ -49,12 +49,11 @@ import type {
   createJob,
   updateJob,
   deleteJob,
-  CronJob,
   PluginJobRole,
   SkipDate,
 } from "../cronJobs.js";
-import type { registerDelayedBootHandler, computeMissedRuns } from "../cronCatchUp.js";
-import type { registerCronFireGate, CronFireDecision } from "../cronFireGates.js";
+import type { registerDelayedBootHandler } from "../cronCatchUp.js";
+import type { registerCronFireGate, CronFireContext, CronFireDecision } from "../cronFireGates.js";
 import type {
   registerChangeOutcomeListener,
   PluginChangeOutcome,
@@ -384,6 +383,12 @@ export interface CronJobSpec {
    * occurrences can overlap. Declarative: omit to clear the resulting `CronJob.jitterMinutes`.
    */
   jitterMinutes?: number;
+  /**
+   * Minutes after a missed slot (e.g. one that passed while the process was down) within which
+   * core replays it on boot; an integer in `[0, 20160]`. Absent means a missed slot is never
+   * replayed. Declarative: omit to clear the resulting `CronJob.replayWindowMinutes`.
+   */
+  replayWindowMinutes?: number;
 }
 
 /**
@@ -816,8 +821,7 @@ export interface ClackSdk {
    * scheduler starts (default 3 min) — on EVERY boot, whether or not any fires were missed.
    * Handlers across plugins run sequentially in registration order; a throwing handler is
    * logged and does not block later handlers. Registrations are cleared and re-collected
-   * on soft restart. Typical use: query {@link missedRuns} for the plugin's own jobs and
-   * decide in code what (if anything) to catch up via {@link runCronJobNow}.
+   * on soft restart.
    */
   onDelayedBoot(handler: () => void | Promise<void>): void;
   /**
@@ -825,13 +829,14 @@ export interface ClackSdk {
    * every fire of that job, after the `skipDates` gate and before the slot is marked
    * started: `{ skip: true, reason }` records the run as skipped without opening a Claude
    * session (a one-shot job is deleted, as on a `skipDates` skip); `{ skip: false }` fires
-   * normally. A throwing gate is logged and the job fires. One gate per specKey:
-   * registering again replaces it. Registrations are cleared and re-collected on soft
-   * restart.
+   * normally. A throwing gate is logged and the job fires. The handler receives
+   * `{ replayOf?: Date }`: `replayOf` is set when the fire replays a missed slot, to that
+   * slot. One gate per specKey: registering again replaces it. Registrations are cleared
+   * and re-collected on soft restart.
    */
   onBeforeCronFire(
     specKey: string,
-    handler: () => Promise<CronFireDecision> | CronFireDecision,
+    handler: (context: CronFireContext) => Promise<CronFireDecision> | CronFireDecision,
   ): void;
   /**
    * Register a listener called when a change workflow this plugin requested (requester
@@ -845,23 +850,6 @@ export interface ClackSdk {
   onChangeOutcome(handler: (outcome: PluginChangeOutcome) => void | Promise<void>): void;
   /** The open code channel of a repo and branch, or null when there is none or code channels are disabled. */
   findOpenCodeChannel(repo: string, branch: string): Promise<{ channelId: string } | null>;
-  /**
-   * Cron occurrences of one of this plugin's own jobs that were expected but never
-   * started: canonical slot times strictly after `max(lastRunAt ?? createdAt, now − 14d)`
-   * and at or before now, capped at 100 entries. Disabled jobs report none. Owner-scoped:
-   * `specKey` resolves only within this plugin's reconciled jobs; an unknown or foreign
-   * specKey rejects.
-   */
-  missedRuns(specKey: string): Promise<{ lastExpectedRuns: Date[] }>;
-  /**
-   * Fire one of this plugin's own jobs immediately as a plain run — NO `asOf` replay
-   * semantics. Routed through the scheduler's `executeJob`, so the `skipDates` gate
-   * (against today), the running-jobs guard, `markJobStarted` double-fire protection,
-   * and run-history recording all apply; the tick will not re-fire the caught-up slot.
-   * Awaits run completion. Rejects on unknown/foreign specKey or when no Slack client
-   * is available yet.
-   */
-  runCronJobNow(specKey: string): Promise<void>;
   /**
    * Send a DM to the deployment owner (the user with the `owner` role).
    *
@@ -1175,15 +1163,6 @@ export interface ClackSdkDeps {
   codeChannels?: Partial<CodeChannelsSurfaceDeps>;
   /** Backs `sdk.pullRequests` — optional; each member defaults to the real modules. */
   pullRequests?: Partial<PullRequestsSurfaceDeps>;
-  /** Backs `sdk.missedRuns` — optional in tests that don't exercise catch-up. */
-  computeMissedRuns?: typeof computeMissedRuns;
-  /**
-   * Backs `sdk.runCronJobNow`. Bound at the `loadAndInstallPlugins` call sites to the
-   * scheduler's `executeJob` (which isn't importable here — a static import would close
-   * the module cycle sdk → cronScheduler → handlers/core → tools/server → lifecycle →
-   * registry → sdk). Absent → `runCronJobNow` rejects, mirroring `startThreadConversation`.
-   */
-  executeCronJob?: (job: CronJob, client: App["client"]) => Promise<void>;
   clackQuery: typeof defaultClackQuery;
   /** Backs `sdk.files.create`. */
   createFile: typeof createFile;
@@ -1255,5 +1234,5 @@ export type {
 } from "../slack/messagePoster.js";
 export type { SlackBlocks } from "../slack/blocks.js";
 export type { CronJob, SkipDate, CreateCronJobParams, UpdateCronJobParams } from "../cronJobs.js";
-export type { CronFireDecision } from "../cronFireGates.js";
+export type { CronFireContext, CronFireDecision } from "../cronFireGates.js";
 export type { PluginChangeOutcome } from "../changeOutcomeListeners.js";

@@ -14,11 +14,16 @@ import { createSlackClientMock } from "../../slack/testSlackClient.js";
 import { clearCronJobsCache, getJobs, createJob } from "../../cronJobs.js";
 import { validateTopicNames } from "./topicValidation.js";
 import { ACCESS_DENIED_MESSAGE, checkConversationAccess } from "../../slack/requesterAccess.js";
+import { defaultReplayWindowMinutes } from "../../replayWindowDefault.js";
 
 vi.mock("../../slack/requesterAccess.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../slack/requesterAccess.js")>()),
   checkConversationAccess: vi.fn(),
 }));
+
+vi.mock("../../replayWindowDefault.js");
+
+const DEFAULT_REPLAY_WINDOW_SENTINEL = 123;
 
 const originalCwd = process.cwd;
 
@@ -79,6 +84,8 @@ interface CallArgs {
   skipConditions?: string;
   submitResponseMode?: "always" | "optional" | "skipped";
   jitterMinutes?: number;
+  replayWindowMinutes?: number;
+  oneShot?: boolean;
   attached_topics?: string[];
   editable_by_anyone?: boolean;
   creator_only_run?: boolean;
@@ -98,6 +105,7 @@ function callHandler(tool: CreateTool, args: CallArgs) {
       timezone: "America/New_York",
       oneShot: undefined,
       jitterMinutes: undefined,
+      replayWindowMinutes: undefined,
       requiredTools: undefined,
       plugin: undefined,
       skipConditions: undefined,
@@ -121,6 +129,9 @@ describe("createScheduledMessage tool", () => {
     process.cwd = () => tempDir;
     clearCronJobsCache();
     vi.mocked(checkConversationAccess).mockReset().mockResolvedValue({ allowed: true });
+    vi.mocked(defaultReplayWindowMinutes)
+      .mockReset()
+      .mockReturnValue(DEFAULT_REPLAY_WINDOW_SENTINEL);
   });
 
   afterEach(async () => {
@@ -320,6 +331,7 @@ describe("createScheduledMessage tool", () => {
         requiredTools: ["mcp__clack__not_a_real_tool", "bare_name_missing_prefix"],
         oneShot: undefined,
         jitterMinutes: undefined,
+        replayWindowMinutes: undefined,
         plugin: undefined,
         skipConditions: undefined,
         submitResponseMode: undefined,
@@ -357,6 +369,7 @@ describe("createScheduledMessage tool", () => {
         requiredTools: ["mcp__clack__fetch_channel_messages"],
         oneShot: undefined,
         jitterMinutes: undefined,
+        replayWindowMinutes: undefined,
         plugin: undefined,
         skipConditions: undefined,
         submitResponseMode: undefined,
@@ -456,6 +469,57 @@ describe("createScheduledMessage tool", () => {
 
     const jobs = await getJobs();
     assert.equal(jobs[0].jitterMinutes, undefined);
+  });
+
+  it("stamps the default replay window computed from the job's schedule when none is given", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    await callHandler(tool, {
+      channel: "C456",
+      prompt: "x",
+      hour: "9",
+      dayOfWeek: "1-5",
+      timezone: "Europe/Paris",
+    });
+
+    expect(defaultReplayWindowMinutes).toHaveBeenCalledWith("0 9 * * 1-5", "Europe/Paris", false);
+    const jobs = await getJobs();
+    assert.equal(jobs[0].replayWindowMinutes, DEFAULT_REPLAY_WINDOW_SENTINEL);
+  });
+
+  it("passes the oneShot flag to the default replay window", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    await callHandler(tool, { channel: "C456", prompt: "x", oneShot: true });
+
+    expect(defaultReplayWindowMinutes).toHaveBeenCalledWith("0 9 * * *", "America/New_York", true);
+    const jobs = await getJobs();
+    assert.equal(jobs[0].replayWindowMinutes, DEFAULT_REPLAY_WINDOW_SENTINEL);
+  });
+
+  it("keeps an explicit replayWindowMinutes without computing a default", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    await callHandler(tool, { channel: "C456", prompt: "x", replayWindowMinutes: 45 });
+
+    expect(defaultReplayWindowMinutes).not.toHaveBeenCalled();
+    const jobs = await getJobs();
+    assert.equal(jobs[0].replayWindowMinutes, 45);
+  });
+
+  it("keeps an explicit replayWindowMinutes of 0 without computing a default", async () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    await callHandler(tool, { channel: "C456", prompt: "x", replayWindowMinutes: 0 });
+
+    expect(defaultReplayWindowMinutes).not.toHaveBeenCalled();
+    const jobs = await getJobs();
+    assert.equal(jobs[0].replayWindowMinutes, 0);
+  });
+
+  it("refuses an out-of-range replayWindowMinutes in the schema", () => {
+    const tool = createCreateScheduledMessageTool(buildCtx(), makeDeps());
+    const schema = tool.inputSchema.replayWindowMinutes;
+    expect(schema.safeParse(20160).success).toBe(true);
+    expect(schema.safeParse(20161).success).toBe(false);
+    expect(schema.safeParse(-1).success).toBe(false);
+    expect(schema.safeParse(1.5).success).toBe(false);
   });
 
   it("persists the name on the saved job", async () => {

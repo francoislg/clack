@@ -9,13 +9,18 @@ import {
   createJob,
   updateJob,
   deleteJob,
+  isIntegerInRange,
   MAX_JITTER_MINUTES,
+  MAX_REPLAY_WINDOW_MINUTES,
   PLUGIN_JOB_ROLES,
   pluginOfOwnerKey,
-  type CronJob,
 } from "../../cronJobs.js";
-import { registerDelayedBootHandler, computeMissedRuns } from "../../cronCatchUp.js";
-import { registerCronFireGate, type CronFireDecision } from "../../cronFireGates.js";
+import { registerDelayedBootHandler } from "../../cronCatchUp.js";
+import {
+  registerCronFireGate,
+  type CronFireContext,
+  type CronFireDecision,
+} from "../../cronFireGates.js";
 import type { ClackSdk, ClackSdkDeps, CronJobSpec } from "../sdk.js";
 
 function validateCronJobSpec(spec: CronJobSpec): string | null {
@@ -63,12 +68,13 @@ function validateCronJobSpec(spec: CronJobSpec): string | null {
     return `role "${String(spec.role)}" is invalid (expected ${PLUGIN_JOB_ROLES.join(" | ")})`;
   }
   if (spec.jitterMinutes !== undefined) {
-    if (
-      !Number.isInteger(spec.jitterMinutes) ||
-      spec.jitterMinutes < 0 ||
-      spec.jitterMinutes > MAX_JITTER_MINUTES
-    ) {
+    if (!isIntegerInRange(spec.jitterMinutes, MAX_JITTER_MINUTES)) {
       return `jitterMinutes must be an integer in [0, ${MAX_JITTER_MINUTES}] (got ${spec.jitterMinutes})`;
+    }
+  }
+  if (spec.replayWindowMinutes !== undefined) {
+    if (!isIntegerInRange(spec.replayWindowMinutes, MAX_REPLAY_WINDOW_MINUTES)) {
+      return `replayWindowMinutes must be an integer in [0, ${MAX_REPLAY_WINDOW_MINUTES}] (got ${spec.replayWindowMinutes})`;
     }
   }
   return null;
@@ -94,30 +100,12 @@ export function createCronSurface(
     | "deleteJob"
     | "registerDelayedBootHandler"
     | "registerCronFireGate"
-    | "computeMissedRuns"
-    | "getSlackClient"
-    | "executeCronJob"
   >,
   onReconciled?: (reconciledSpecCount: number, toolGroupNames: string[]) => void,
 ): Pick<
   ClackSdk,
-  | "reconcileCronJobs"
-  | "findOwnedCronJobs"
-  | "onDelayedBoot"
-  | "onBeforeCronFire"
-  | "missedRuns"
-  | "runCronJobNow"
+  "reconcileCronJobs" | "findOwnedCronJobs" | "onDelayedBoot" | "onBeforeCronFire"
 > {
-  async function resolveOwnedCronJob(specKey: string): Promise<CronJob> {
-    const find = deps.findByPluginOwner ?? findByPluginOwner;
-    const jobs = await find(pluginName);
-    const job = jobs.find((j) => j.specKey === specKey);
-    if (!job) {
-      throw new Error(`No cron job with specKey "${specKey}" is owned by plugin "${pluginName}"`);
-    }
-    return job;
-  }
-
   return {
     async reconcileCronJobs(ownerKey: string, specs: CronJobSpec[]): Promise<void> {
       if (typeof ownerKey !== "string" || ownerKey.length === 0) {
@@ -208,6 +196,8 @@ export function createCronSurface(
             // updateJob treats `null` as "clear" — a spec dropping jitterMinutes reverts the
             // job to firing on the canonical slot.
             jitterMinutes: spec.jitterMinutes ?? null,
+            // A spec dropping replayWindowMinutes stops the job's missed slots from replaying.
+            replayWindowMinutes: spec.replayWindowMinutes ?? null,
             // updateJob: undefined leaves the persisted name untouched, while a non-empty
             // string overwrites it. The spec contract is "spec.name absent → leave alone",
             // so we deliberately omit the field rather than passing "".
@@ -238,6 +228,9 @@ export function createCronSurface(
             ...(spec.attentionLevel ? { attentionLevel: spec.attentionLevel } : {}),
             ...(spec.role ? { role: spec.role } : {}),
             ...(spec.jitterMinutes ? { jitterMinutes: spec.jitterMinutes } : {}),
+            ...(spec.replayWindowMinutes !== undefined
+              ? { replayWindowMinutes: spec.replayWindowMinutes }
+              : {}),
           });
         }
       }
@@ -274,35 +267,13 @@ export function createCronSurface(
 
     onBeforeCronFire(
       specKey: string,
-      handler: () => Promise<CronFireDecision> | CronFireDecision,
+      handler: (context: CronFireContext) => Promise<CronFireDecision> | CronFireDecision,
     ): void {
       if (typeof handler !== "function") {
         throw new Error("onBeforeCronFire: handler must be a function");
       }
       const register = deps.registerCronFireGate ?? registerCronFireGate;
       register(pluginName, specKey, handler);
-    },
-
-    async missedRuns(specKey: string): Promise<{ lastExpectedRuns: Date[] }> {
-      const job = await resolveOwnedCronJob(specKey);
-      const compute = deps.computeMissedRuns ?? computeMissedRuns;
-      return { lastExpectedRuns: compute(job, new Date()) };
-    },
-
-    async runCronJobNow(specKey: string): Promise<void> {
-      const job = await resolveOwnedCronJob(specKey);
-      if (!deps.executeCronJob) {
-        throw new Error(
-          `runCronJobNow("${specKey}"): no executeCronJob dependency wired in this context`,
-        );
-      }
-      const client = deps.getSlackClient();
-      if (!client) {
-        throw new Error(
-          `runCronJobNow("${specKey}"): no Slack client available yet — the cron scheduler has not started`,
-        );
-      }
-      await deps.executeCronJob(job, client);
     },
   };
 }

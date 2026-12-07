@@ -53,6 +53,7 @@ function callHandler(
     };
     timezone?: string;
     jitterMinutes?: number;
+    replayWindowMinutes?: number;
     attached_topics?: string[];
     enabled?: boolean;
     editable_by_anyone?: boolean;
@@ -66,6 +67,7 @@ function callHandler(
       schedule: args.schedule,
       timezone: args.timezone,
       jitterMinutes: args.jitterMinutes,
+      replayWindowMinutes: args.replayWindowMinutes,
       channel: args.channel,
       prompt: args.prompt,
       requiredTools: undefined,
@@ -187,6 +189,57 @@ describe("update_scheduled_message tool — skipConditions", () => {
 
     const updated = await getJob(job.id);
     assert.equal(updated?.jitterMinutes, 4);
+  });
+
+  it("opts a job without a replay window into replays", async () => {
+    const job = await seedJob();
+    const tool = createUpdateScheduledMessageTool(buildCtx());
+
+    const result = await callHandler(tool, { id: job.id, replayWindowMinutes: 120 });
+
+    assert.notEqual(result.isError, true);
+    const updated = await getJob(job.id);
+    assert.equal(updated?.replayWindowMinutes, 120);
+  });
+
+  it("turns replays off when replayWindowMinutes is 0", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "Summarize PRs",
+      createdBy: "U123",
+      timezone: "UTC",
+      replayWindowMinutes: 360,
+    });
+    const tool = createUpdateScheduledMessageTool(buildCtx());
+
+    await callHandler(tool, { id: job.id, replayWindowMinutes: 0 });
+
+    const updated = await getJob(job.id);
+    assert.equal(updated?.replayWindowMinutes, 0);
+  });
+
+  it("leaves replayWindowMinutes unchanged when the field is omitted", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "Summarize PRs",
+      createdBy: "U123",
+      timezone: "UTC",
+      replayWindowMinutes: 360,
+    });
+    const tool = createUpdateScheduledMessageTool(buildCtx());
+
+    await callHandler(tool, { id: job.id, prompt: "New prompt" });
+
+    const updated = await getJob(job.id);
+    assert.equal(updated?.replayWindowMinutes, 360);
+  });
+
+  it("refuses an out-of-range replayWindowMinutes in the schema", () => {
+    const schema = createUpdateScheduledMessageTool(buildCtx()).inputSchema.replayWindowMinutes;
+    expect(schema.safeParse(20161).success).toBe(false);
+    expect(schema.safeParse(-1).success).toBe(false);
   });
 
   it("returns an error when the job does not exist", async () => {

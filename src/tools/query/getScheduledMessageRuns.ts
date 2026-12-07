@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
 import { getJob } from "../../cronJobs.js";
-import { slackLink } from "../../slack/logContext.js";
+import { projectCronRun } from "./cronRunProjection.js";
 import { canViewFull, isPrivateTarget } from "../cronJobAccess.js";
 
 export function createGetScheduledMessageRunsTool(ctx: QueryToolContext) {
@@ -13,7 +13,9 @@ export function createGetScheduledMessageRunsTool(ctx: QueryToolContext) {
       'Interpreting `status: "skipped"`: if the response carries `submitResponseMode: "skipped"`, ' +
       "every skipped run is an *expected* terminator-skip — the job's deliverable is a domain tool " +
       "(e.g. post_questions for trivia), not submit_response. Treat those skipped rows as successful runs. " +
-      "Without that field, `skipped` means skipConditions or skipDates matched and the job posted nothing.",
+      "Without that field, `skipped` means skipConditions or skipDates matched and the job posted nothing. " +
+      "`missed` means slots passed while the bot was down: `missedSlot` is the newest one and " +
+      "`missedCount` how many were missed.",
     {
       id: z.string().describe("The scheduled message ID"),
     },
@@ -49,22 +51,12 @@ export function createGetScheduledMessageRunsTool(ctx: QueryToolContext) {
       };
 
       const runs = job.runs ?? [];
-      if (runs.length === 0 || !ctx.slackClient) {
+      const slackClient = ctx.slackClient;
+      if (runs.length === 0 || !slackClient) {
         return textResult({ ok: true, id: job.id, count: 0, runs: [], ...meta });
       }
 
-      const formatted = await Promise.all(
-        runs.map(async (run) => ({
-          executedAt: run.executedAt,
-          status: run.status,
-          // Channelless jobs (no `job.channel`) can't render a Slack deep-link from the
-          // job alone — the responseTs is from a `post_to` call whose channel isn't
-          // recorded on the run today. Skip the link in that case.
-          ...(run.responseTs && job.channel
-            ? { link: (await slackLink(ctx.slackClient!, job.channel, run.responseTs)).trim() }
-            : {}),
-        })),
-      );
+      const formatted = await Promise.all(runs.map((run) => projectCronRun(job, run, slackClient)));
 
       return textResult({
         ok: true,

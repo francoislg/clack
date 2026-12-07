@@ -18,6 +18,7 @@ import {
   type NotifyErrorDeps,
 } from "./cronScheduler.js";
 import type { CronJob } from "./cronJobs.js";
+import type { CronFireGate } from "./cronFireGates.js";
 import type { ClaudeResponse } from "./claude/index.js";
 import { getRole, type RolesConfig } from "./roles.js";
 import { beginQuiesce, _resetForTesting } from "./shutdown.js";
@@ -624,6 +625,30 @@ describe("cronScheduler", () => {
       );
     });
 
+    it("tells Claude a replayed one-shot message is late, with its due time", async () => {
+      const { deps } = makeDeps({ skipped: false });
+      const asOf = new Date("2026-05-08T09:00:00.000Z");
+
+      await executeJob(baseJob({ oneShot: true }), fakeClient(), deps, asOf);
+
+      const additional = deps.processMessage.mock.calls[0]?.[0].additionalSystemPrompt ?? "";
+      expect(additional).toContain(
+        "This one-time message was due at 2026-05-08T09:00:00.000Z and is being delivered " +
+          "late because the bot was offline",
+      );
+    });
+
+    it("does not tell Claude a replayed recurring job is late", async () => {
+      const { deps } = makeDeps({ skipped: false });
+      const asOf = new Date("2026-05-08T09:00:00.000Z");
+
+      await executeJob(baseJob(), fakeClient(), deps, asOf);
+
+      const additional = deps.processMessage.mock.calls[0]?.[0].additionalSystemPrompt ?? "";
+      expect(additional).toContain("REPLAY CONTEXT");
+      expect(additional).not.toContain("delivered late");
+    });
+
     it("forwards replayOf to updateJobRunStatus on successful replay", async () => {
       const { deps } = makeDeps({ skipped: false });
       const client = fakeClient();
@@ -847,12 +872,23 @@ describe("cronScheduler", () => {
       await executeJob(pluginJob(), fakeClient(), deps, asOf);
 
       expect(deps.getCronFireGate).toHaveBeenCalledWith("idler", "light");
-      expect(gate).toHaveBeenCalledTimes(1);
+      expect(gate.mock.calls).toEqual([[{ replayOf: asOf }]]);
       expect(deps.markJobStarted).not.toHaveBeenCalled();
       expect(deps.processMessage).not.toHaveBeenCalled();
       expect(deps.updateJobRunStatus.mock.calls).toEqual([
         ["job-gate-1", "skipped", undefined, "2026-12-26T09:00:00.000Z"],
       ]);
+    });
+
+    it("calls the gate without replayOf on a tick fire", async () => {
+      const { deps } = makeDeps();
+      const gate = vi.fn<CronFireGate>(() => ({ skip: false }));
+      deps.getCronFireGate.mockReturnValue(gate);
+
+      await executeJob(pluginJob(), fakeClient(), deps);
+
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(gate.mock.calls[0]?.[0].replayOf).toBeUndefined();
     });
 
     it("deletes a one-shot job the gate skips", async () => {

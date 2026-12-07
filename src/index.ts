@@ -59,7 +59,6 @@ import {
   restartAll,
 } from "./lifecycle.js";
 import { setRestartApp } from "./restartHook.js";
-import { executeJob } from "./cronScheduler.js";
 import { addFailedMcpServers } from "./mcpStatus.js";
 import { diagnoseMcpServer, type DiagnosableConfig } from "./mcpDiagnose.js";
 import {
@@ -168,7 +167,6 @@ async function main(): Promise<void> {
     await loadAndInstallPlugins(pluginNames, {
       requestSoftRestart,
       startThreadConversation,
-      executeCronJob: executeJob,
     });
   }
 

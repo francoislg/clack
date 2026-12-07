@@ -27,6 +27,15 @@ import {
 // prediction generation), `find_previous_subjects` (image subflow only), and `save_question`
 // (skipped when a slot is served from the staged pool) are NOT guaranteed and are excluded.
 
+/**
+ * Replay window for the lock, reveal and question specs: the full catch-up lookback (14 days),
+ * so the core boot replay pass replays a missed slot whenever it falls in the lookback. The
+ * question spec's fire gate (`questionReplayGate.ts`) decides whether a question replay is
+ * still worth posting. `:prep` declares none: the question prompt falls back to inline
+ * generation.
+ */
+const REPLAY_WINDOW_MINUTES = 20160;
+
 /** Image-search groups pre-attached to the question and prep specs (see the NOTE above). */
 const IMAGE_SEARCH_TOPICS = [
   "brave-image-search:search",
@@ -179,6 +188,7 @@ export function buildGameSpecs(
       // Trivia is button-driven; keep auto-respond conservative so Clack doesn't chime into
       // chatter in the game thread.
       attentionLevel: "low",
+      replayWindowMinutes: REPLAY_WINDOW_MINUTES,
       ...(skipDates ? { skipDates } : {}),
     });
 
@@ -197,6 +207,7 @@ export function buildGameSpecs(
         requiredTools: lockRequiredTools(rounds),
         submitResponseMode: "skipped",
         toolGroups: [rounds],
+        replayWindowMinutes: REPLAY_WINDOW_MINUTES,
         ...(skipDates ? { skipDates } : {}),
       });
     }
@@ -216,6 +227,7 @@ export function buildGameSpecs(
       // `response-rendering` because the reveal posts a rich Claude-authored message.
       attachedTopics: ["response-rendering"],
       attentionLevel: "low",
+      replayWindowMinutes: REPLAY_WINDOW_MINUTES,
       ...(skipDates ? { skipDates } : {}),
     });
 

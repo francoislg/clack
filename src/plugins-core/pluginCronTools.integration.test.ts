@@ -103,9 +103,6 @@ describe("bundled plugin cron specs — tool assembly at their tier", () => {
         deleteJob: vi.fn<NonNullable<ClackSdkDeps["deleteJob"]>>(),
         registerDelayedBootHandler:
           vi.fn<NonNullable<ClackSdkDeps["registerDelayedBootHandler"]>>(),
-        computeMissedRuns: vi
-          .fn<NonNullable<ClackSdkDeps["computeMissedRuns"]>>()
-          .mockReturnValue([]),
       },
       pluginsDir,
     );

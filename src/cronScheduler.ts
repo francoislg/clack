@@ -31,7 +31,7 @@ import { checkConversationAccess } from "./slack/requesterAccess.js";
 import { makeChannellessChannelId } from "./channelless.js";
 import { slackGrant, type AccessGrant } from "./accessGrants.js";
 import { coreToolFullName } from "./tools/coreToolGroups.js";
-import { getCronFireGate } from "./cronFireGates.js";
+import { getCronFireGate, type CronFireContext } from "./cronFireGates.js";
 
 // ============================================================================
 // Injectable deps (for tests; production uses module-level imports)
@@ -59,6 +59,11 @@ let tickInterval: ReturnType<typeof setInterval> | null = null;
 const runningJobs = new Set<string>();
 
 let slackClient: App["client"] | null = null;
+
+/** Whether `jobId` is inside {@link executeJob} right now. */
+export function isJobRunning(jobId: string): boolean {
+  return runningJobs.has(jobId);
+}
 
 // ============================================================================
 // Scheduler Lifecycle
@@ -286,12 +291,16 @@ const defaultDeps: CronSchedulerDeps = {
 };
 
 /** The reason a plugin's fire gate gives for skipping `job`, or `null` to fire. */
-async function fireGateSkipReason(job: CronJob, deps: CronSchedulerDeps): Promise<string | null> {
+async function fireGateSkipReason(
+  job: CronJob,
+  deps: CronSchedulerDeps,
+  context: CronFireContext,
+): Promise<string | null> {
   if (!job.pluginManaged || !job.plugin || !job.specKey) return null;
   const gate = deps.getCronFireGate(pluginOfOwnerKey(job.plugin), job.specKey);
   if (!gate) return null;
   try {
-    const decision = await gate();
+    const decision = await gate(context);
     return decision.skip ? decision.reason : null;
   } catch (error) {
     logger.warn(`Cron job ${job.id} fire gate threw — firing normally:`, error);
@@ -322,7 +331,7 @@ export async function executeJob(
 ): Promise<void> {
   if (isQuiescing()) {
     logger.info(
-      `Cron job ${job.id} skipped — process is shutting down; catch-up will recover it on the next boot`,
+      `Cron job ${job.id} skipped — process is shutting down; a replay window on the job lets the next boot replay it`,
     );
     return;
   }
@@ -348,7 +357,7 @@ export async function executeJob(
       return;
     }
 
-    const gateSkipReason = await fireGateSkipReason(job, deps);
+    const gateSkipReason = await fireGateSkipReason(job, deps, { replayOf: asOf });
     if (gateSkipReason !== null) {
       await recordPreFireSkip(job, `plugin fire gate (${gateSkipReason})`, replayOf, deps);
       return;
@@ -577,7 +586,11 @@ async function buildAdditionalSystemPrompt(job: CronJob, asOf?: Date): Promise<s
       `effective current date as ${iso} — NOT the wall-clock time shown in CURRENT DATE. ` +
       "Note that the underlying tools still see real wall-clock time; you must translate " +
       "relative date phrases into explicit dates anchored on the replay timestamp before " +
-      "passing them as tool arguments.",
+      "passing them as tool arguments." +
+      (job.oneShot
+        ? ` This one-time message was due at ${iso} and is being delivered late because the ` +
+          "bot was offline; mention briefly in the delivered message that it is late."
+        : ""),
   ].join("\n");
   return attribution + replayContext;
 }

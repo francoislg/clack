@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { createGetScheduledMessageTool } from "./getScheduledMessage.js";
 import type { QueryToolContext } from "../types.js";
 import { parseToolResult } from "../testToolResult.js";
-import { clearCronJobsCache, createJob } from "../../cronJobs.js";
+import { clearCronJobsCache, createJob, recordMissedSlots } from "../../cronJobs.js";
+import { createSlackClientMock } from "../../slack/testSlackClient.js";
 
 const originalCwd = process.cwd;
 
@@ -152,5 +153,61 @@ describe("get_scheduled_message tool", () => {
     assert.equal(parsed.pluginManaged, true);
     assert.equal(parsed.specKey, "chatter");
     assert.deepEqual(parsed.attachedTopics, ["casual-talk"]);
+  });
+  it("returns replayWindowMinutes and missed run entries in the full view", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "p",
+      createdBy: "U123",
+      timezone: "UTC",
+      replayWindowMinutes: 360,
+    });
+    await recordMissedSlots(job.id, new Date("2026-03-02T09:00:00Z"), 1);
+
+    const tool = createGetScheduledMessageTool(buildCtx({ slackClient: createSlackClientMock() }));
+    const parsed = parseToolResult(await tool.handler({ id: job.id }, { sessionId: "test" }));
+
+    assert.equal(parsed.replayWindowMinutes, 360);
+    assert.equal(parsed.recentRuns.length, 1);
+    assert.equal(parsed.recentRuns[0].status, "missed");
+    assert.equal(parsed.recentRuns[0].missedSlot, "2026-03-02T09:00:00.000Z");
+    assert.equal(parsed.recentRuns[0].missedCount, 1);
+  });
+
+  it("returns replayWindowMinutes: null when the job has none", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "p",
+      createdBy: "U123",
+      timezone: "UTC",
+    });
+
+    const tool = createGetScheduledMessageTool(buildCtx());
+    const parsed = parseToolResult(await tool.handler({ id: job.id }, { sessionId: "test" }));
+
+    assert.equal(parsed.replayWindowMinutes, null);
+  });
+
+  it("omits replayWindowMinutes and runs from a redacted summary", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "p",
+      createdBy: "U999",
+      timezone: "UTC",
+      replayWindowMinutes: 360,
+    });
+    await recordMissedSlots(job.id, new Date("2026-03-02T09:00:00Z"), 1);
+
+    const tool = createGetScheduledMessageTool(
+      buildCtx({ userId: "U123", slackClient: createSlackClientMock() }),
+    );
+    const parsed = parseToolResult(await tool.handler({ id: job.id }, { sessionId: "test" }));
+
+    assert.equal(parsed.redacted, true);
+    assert(!("replayWindowMinutes" in parsed));
+    assert(!("recentRuns" in parsed));
   });
 });

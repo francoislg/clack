@@ -1898,23 +1898,85 @@ describe("ClackSdk", () => {
         );
       });
     });
+
+    describe("replayWindowMinutes", () => {
+      it("persists replayWindowMinutes on create", async () => {
+        const { sdk } = makeReconcileSdk("casual-talk");
+
+        await sdk.reconcileCronJobs("casual-talk", [{ ...validSpec, replayWindowMinutes: 360 }]);
+
+        expect(createJob).toHaveBeenCalledWith(
+          expect.objectContaining({ replayWindowMinutes: 360 }),
+        );
+      });
+
+      it("creates a job without replayWindowMinutes when the spec omits it", async () => {
+        const { sdk } = makeReconcileSdk("casual-talk");
+
+        await sdk.reconcileCronJobs("casual-talk", [validSpec]);
+
+        expect(createJob).toHaveBeenCalledTimes(1);
+        expect(createJob.mock.calls[0][0]).not.toHaveProperty("replayWindowMinutes");
+      });
+
+      it("updates replayWindowMinutes in place, preserving id", async () => {
+        const { sdk } = makeReconcileSdk("casual-talk");
+        findByPluginOwner.mockResolvedValue([pluginJob({ id: "job-2", specKey: "ops:question" })]);
+
+        await sdk.reconcileCronJobs("casual-talk", [{ ...validSpec, replayWindowMinutes: 120 }]);
+
+        expect(updateJob).toHaveBeenCalledWith(
+          "job-2",
+          expect.objectContaining({ replayWindowMinutes: 120 }),
+        );
+      });
+
+      it("clears replayWindowMinutes on re-reconcile without it, leaving the job's state alone", async () => {
+        const { sdk } = makeReconcileSdk("casual-talk");
+        findByPluginOwner.mockResolvedValue([
+          pluginJob({
+            id: "job-2",
+            specKey: "ops:question",
+            replayWindowMinutes: 360,
+            enabled: false,
+            lastRunAt: "2026-03-01T09:00:00.000Z",
+            missedThrough: "2026-03-02T09:00:00.000Z",
+            runs: [{ executedAt: "2026-03-01T09:00:00.000Z", status: "success" }],
+          }),
+        ]);
+
+        await sdk.reconcileCronJobs("casual-talk", [validSpec]);
+
+        expect(createJob).not.toHaveBeenCalled();
+        expect(deleteJob).not.toHaveBeenCalled();
+        expect(updateJob).toHaveBeenCalledTimes(1);
+        expect(updateJob).toHaveBeenCalledWith(
+          "job-2",
+          expect.objectContaining({ replayWindowMinutes: null }),
+        );
+        const params = updateJob.mock.calls[0][1];
+        for (const key of ["id", "runs", "enabled", "lastRunAt", "missedThrough"]) {
+          expect(params).not.toHaveProperty(key);
+        }
+      });
+
+      it("skips a spec with an out-of-range replayWindowMinutes without dropping siblings", async () => {
+        const { sdk } = makeReconcileSdk("casual-talk");
+
+        await sdk.reconcileCronJobs("casual-talk", [
+          { ...validSpec, specKey: "bad", replayWindowMinutes: 20161 },
+          { ...validSpec, specKey: "good", replayWindowMinutes: 30 },
+        ]);
+
+        expect(createJob).toHaveBeenCalledTimes(1);
+        expect(createJob).toHaveBeenCalledWith(
+          expect.objectContaining({ specKey: "good", replayWindowMinutes: 30 }),
+        );
+      });
+    });
   });
 
   describe("delayed-boot catch-up surface", () => {
-    const ownedJob = {
-      id: "job-1",
-      cronExpression: "0 10 * * *",
-      prompt: "p",
-      createdBy: null,
-      systemActor: "plugin:test-plugin",
-      createdAt: "2026-06-01T00:00:00.000Z",
-      enabled: true,
-      timezone: "UTC",
-      plugin: "test-plugin",
-      pluginManaged: true,
-      specKey: "daily:question",
-    };
-
     it("onDelayedBoot registers the handler under the plugin's name", () => {
       const registerDelayedBootHandler =
         vi.fn<(ownerKey: string, handler: () => void | Promise<void>) => void>();
@@ -1999,71 +2061,6 @@ describe("ClackSdk", () => {
 
       await expect(sdk.findOpenCodeChannel("web", "feat/x")).resolves.toBeNull();
       expect(warn).toHaveBeenCalledWith("[test-plugin]", expect.stringContaining("boom"));
-    });
-
-    it("missedRuns resolves the plugin's own job and returns computed dates", async () => {
-      const dates = [new Date("2026-06-10T10:00:00.000Z")];
-      const computeMissedRuns = vi.fn<(job: CronJob, now?: Date) => Date[]>(() => dates);
-      const { sdk } = makeSdk("test-plugin", {
-        findByPluginOwner: async () => [ownedJob],
-        computeMissedRuns,
-      });
-
-      const result = await sdk.missedRuns("daily:question");
-
-      assert.deepEqual(result, { lastExpectedRuns: dates });
-      assert.equal(computeMissedRuns.mock.calls[0]?.[0], ownedJob);
-    });
-
-    it("missedRuns rejects an unknown specKey without leaking other owners' jobs", async () => {
-      const { sdk } = makeSdk("test-plugin", {
-        findByPluginOwner: async () => [ownedJob],
-        computeMissedRuns: vi.fn(() => []),
-      });
-
-      await assert.rejects(() => sdk.missedRuns("other-plugin:reveal"), /other-plugin:reveal/);
-    });
-
-    it("runCronJobNow executes the resolved job with the live Slack client", async () => {
-      const client = new WebClient("xoxb-test");
-      const executeCronJob = vi.fn<(job: CronJob, client: WebClient) => Promise<void>>(
-        async () => {},
-      );
-      const { sdk } = makeSdk("test-plugin", {
-        findByPluginOwner: async () => [ownedJob],
-        getSlackClient: () => client,
-        executeCronJob,
-      });
-
-      await sdk.runCronJobNow("daily:question");
-
-      assert.equal(executeCronJob.mock.calls[0]?.[0], ownedJob);
-      assert.equal(executeCronJob.mock.calls[0]?.[1], client);
-    });
-
-    it("runCronJobNow rejects when no Slack client is available", async () => {
-      const executeCronJob = vi.fn(async () => {});
-      const { sdk } = makeSdk("test-plugin", {
-        findByPluginOwner: async () => [ownedJob],
-        getSlackClient: () => null,
-        executeCronJob,
-      });
-
-      await assert.rejects(() => sdk.runCronJobNow("daily:question"), /no Slack client/);
-      assert.equal(executeCronJob.mock.calls.length, 0);
-    });
-
-    it("runCronJobNow rejects an unknown specKey without executing anything", async () => {
-      const client = new WebClient("xoxb-test");
-      const executeCronJob = vi.fn(async () => {});
-      const { sdk } = makeSdk("test-plugin", {
-        findByPluginOwner: async () => [ownedJob],
-        getSlackClient: () => client,
-        executeCronJob,
-      });
-
-      await assert.rejects(() => sdk.runCronJobNow("nope"), /nope/);
-      assert.equal(executeCronJob.mock.calls.length, 0);
     });
   });
 

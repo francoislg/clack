@@ -45,6 +45,7 @@ import {
 } from "../state/stateQuarantineRegistry.js";
 import type { QuarantineEntry } from "../state/resilientCollection.js";
 import { t } from "../i18n/t.js";
+import { slackDate } from "./slackDate.js";
 import type { RegisteredFeature, RegisteredProvider } from "../connections/registry.js";
 import type { ConnectionGrant } from "../connections/store.js";
 
@@ -1710,6 +1711,52 @@ describe("buildHomeView — Scheduled Messages skipConditions", () => {
     assert.ok(!skippedLine, "should NOT render 'last run skipped' for submitResponseMode=skipped");
   });
 
+  describe("missed badge", () => {
+    const missedThrough = "2026-12-07T09:00:00.000Z";
+    const missedText = t("home.scheduled.missed_suffix", {
+      time: slackDate(new Date(missedThrough)),
+    });
+
+    async function rowTexts(jobs: CronJob[]): Promise<string[]> {
+      mockGetJobs.mockImplementation(async () => jobs);
+      const view = await buildHomeView({ userId: "U001" }, makeDeps());
+      const texts = findContextTexts(view);
+      for (const b of view.blocks as KnownBlock[]) {
+        if (b.type === "section" && b.text?.type === "mrkdwn") texts.push(b.text.text);
+      }
+      return texts;
+    }
+
+    it("shows the badge with the slot's time on a full row when missedThrough is after lastRunAt", async () => {
+      setDefaultMocks("member");
+      const texts = await rowTexts([
+        baseJob({ missedThrough, lastRunAt: "2026-12-06T09:00:00.000Z" }),
+      ]);
+      expect(texts.some((s) => s.includes("<#C456>") && s.includes(missedText))).toBe(true);
+    });
+
+    it("shows the badge for a job that never ran", async () => {
+      setDefaultMocks("member");
+      const texts = await rowTexts([baseJob({ missedThrough })]);
+      expect(texts.some((s) => s.includes(missedText))).toBe(true);
+    });
+
+    it("shows the badge on a restricted row", async () => {
+      setDefaultMocks("member");
+      const texts = await rowTexts([baseJob({ createdBy: "U999", missedThrough })]);
+      const row = texts.find((s) => s.includes("<@U999>"));
+      expect(row).toContain(missedText);
+    });
+
+    it("hides the badge once a later run happened", async () => {
+      setDefaultMocks("member");
+      const texts = await rowTexts([
+        baseJob({ missedThrough, lastRunAt: "2026-12-08T09:00:00.000Z" }),
+      ]);
+      expect(texts.some((s) => s.includes(missedText))).toBe(false);
+    });
+  });
+
   it("hides the user-created scheduled messages subsection when cron.userSchedules is false", async () => {
     setDefaultMocks("admin");
     mockGetConfig.mockImplementation(() => ({
@@ -1879,6 +1926,51 @@ describe("buildCronJobModal — jitter input", () => {
     if (input.type === "input" && "initial_value" in input.element) {
       assert.equal(input.element.initial_value, undefined);
     }
+  });
+});
+
+describe("buildCronJobModal — replay window", () => {
+  function jobWith(overrides: Partial<CronJob> = {}): CronJob {
+    return {
+      id: "job-1",
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "Summarize PRs",
+      createdBy: "U001",
+      createdAt: new Date().toISOString(),
+      enabled: true,
+      timezone: "UTC",
+      ...overrides,
+    };
+  }
+
+  function findReplayWindowInput(view: View): KnownBlock | undefined {
+    const blocks = view.blocks as KnownBlock[];
+    return blocks.find((b) => "block_id" in b && b.block_id === "cron_replay_window_block");
+  }
+
+  it("includes an optional replay-window input pre-filled from the job", () => {
+    const input = findReplayWindowInput(buildCronJobModal(jobWith({ replayWindowMinutes: 90 })));
+    assert.ok(input && input.type === "input" && input.element.type === "plain_text_input");
+    expect(input.optional).toBe(true);
+    expect(input.label.text).toBe(t("home.scheduled.replay_window_label"));
+    expect(input.element.initial_value).toBe("90");
+  });
+
+  it("leaves the input empty when the job has no replay window", () => {
+    const input = findReplayWindowInput(buildCronJobModal(jobWith()));
+    assert.ok(input && input.type === "input" && input.element.type === "plain_text_input");
+    expect(input.element.initial_value).toBeUndefined();
+  });
+
+  it("shows the window in the plugin job detail view", () => {
+    const modal = buildCronJobModal(
+      jobWith({ pluginManaged: true, plugin: "trivia", replayWindowMinutes: 90 }),
+    );
+    const texts = (modal.blocks as KnownBlock[]).flatMap((b) =>
+      b.type === "section" && b.text ? [b.text.text] : [],
+    );
+    expect(texts).toContain(`*${t("home.scheduled.replay_window_modal_label")}*: 90m`);
   });
 });
 

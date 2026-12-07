@@ -2026,6 +2026,10 @@ export async function buildScheduledMessagesSection(
 }
 
 function jobStatusLabel(job: CronJob): string {
+  return `${jobRunStatusLabel(job)}${missedBadge(job)}`;
+}
+
+function jobRunStatusLabel(job: CronJob): string {
   if (!job.enabled) {
     return t("home.scheduled.paused_suffix");
   }
@@ -2038,6 +2042,21 @@ function jobStatusLabel(job: CronJob): string {
       : t("home.scheduled.skipped_suffix");
   }
   return "";
+}
+
+/**
+ * The "missed" badge, with the missed slot's time, while the job's latest missed slot is later
+ * than its last run (a job that never ran counts its last run as earlier than any slot).
+ */
+function missedBadge(job: CronJob): string {
+  if (!job.missedThrough) return "";
+  const missed = new Date(job.missedThrough);
+  if (Number.isNaN(missed.getTime())) return "";
+  if (job.lastRunAt) {
+    const lastRun = new Date(job.lastRunAt).getTime();
+    if (!Number.isNaN(lastRun) && lastRun >= missed.getTime()) return "";
+  }
+  return t("home.scheduled.missed_suffix", { time: slackDate(missed) });
 }
 
 function renderJobRow(
@@ -2086,7 +2105,7 @@ function renderJobRowRestricted(
   deps: HomeTabDeps,
 ): (KnownBlock | Block)[] {
   const schedule = deps.humanReadableSchedule(job.cronExpression, job.timezone, viewerTz);
-  const statusLabel = !job.enabled ? t("home.scheduled.paused_suffix") : "";
+  const statusLabel = `${!job.enabled ? t("home.scheduled.paused_suffix") : ""}${missedBadge(job)}`;
   const namePrefix = job.name
     ? `*${escapeMrkdwn(job.name)}* — `
     : `${t("home.scheduled.unnamed")} — `;
@@ -2505,13 +2524,12 @@ function buildPluginCronJobModal(job: CronJob, viewerTimezone?: string): View {
     },
   });
   if (job.jitterMinutes) {
-    blocks.push({
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `*${t("home.scheduled.jitter_modal_label")}*: ${job.jitterMinutes}m`,
-      },
-    });
+    blocks.push(minutesSummarySection(t("home.scheduled.jitter_modal_label"), job.jitterMinutes));
+  }
+  if (job.replayWindowMinutes) {
+    blocks.push(
+      minutesSummarySection(t("home.scheduled.replay_window_modal_label"), job.replayWindowMinutes),
+    );
   }
 
   if (job.prompt) {
@@ -2562,6 +2580,38 @@ function buildPluginCronJobModal(job: CronJob, viewerTimezone?: string): View {
     title: { type: "plain_text", text: t("home.scheduled.plugin_modal_title") },
     close: { type: "plain_text", text: t("common.close") },
     blocks,
+  };
+}
+
+/** A read-only `*label*: Nm` line for a whole-minutes job setting. */
+function minutesSummarySection(label: string, minutes: number): KnownBlock {
+  return {
+    type: "section",
+    text: { type: "mrkdwn", text: `*${label}*: ${minutes}m` },
+  };
+}
+
+/** An optional whole-minutes text input, prefilled when `minutes` is set and non-zero. */
+function minutesInputBlock(opts: {
+  blockId: string;
+  actionId: string;
+  minutes: number | null | undefined;
+  label: string;
+  placeholder: string;
+  hint: string;
+}): KnownBlock {
+  return {
+    type: "input",
+    block_id: opts.blockId,
+    label: { type: "plain_text", text: opts.label },
+    optional: true,
+    element: {
+      type: "plain_text_input",
+      action_id: opts.actionId,
+      ...(opts.minutes && { initial_value: String(opts.minutes) }),
+      placeholder: { type: "plain_text", text: opts.placeholder },
+    },
+    hint: { type: "plain_text", text: opts.hint },
   };
 }
 
@@ -2651,19 +2701,22 @@ export function buildCronJobModal(
         text: t("home.scheduled.cron_hint"),
       },
     },
-    {
-      type: "input",
-      block_id: "cron_jitter_block",
-      label: { type: "plain_text", text: t("home.scheduled.jitter_label") },
-      optional: true,
-      element: {
-        type: "plain_text_input",
-        action_id: "cron_jitter",
-        ...(job?.jitterMinutes && { initial_value: String(job.jitterMinutes) }),
-        placeholder: { type: "plain_text", text: t("home.scheduled.jitter_placeholder") },
-      },
-      hint: { type: "plain_text", text: t("home.scheduled.jitter_hint") },
-    },
+    minutesInputBlock({
+      blockId: "cron_jitter_block",
+      actionId: "cron_jitter",
+      minutes: job?.jitterMinutes,
+      label: t("home.scheduled.jitter_label"),
+      placeholder: t("home.scheduled.jitter_placeholder"),
+      hint: t("home.scheduled.jitter_hint"),
+    }),
+    minutesInputBlock({
+      blockId: "cron_replay_window_block",
+      actionId: "cron_replay_window",
+      minutes: job?.replayWindowMinutes,
+      label: t("home.scheduled.replay_window_label"),
+      placeholder: t("home.scheduled.replay_window_placeholder"),
+      hint: t("home.scheduled.replay_window_hint"),
+    }),
     {
       type: "input",
       block_id: "cron_prompt_block",

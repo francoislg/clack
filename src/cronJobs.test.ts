@@ -14,10 +14,13 @@ import {
   updateJob,
   updateJobRunStatus,
   markJobStarted,
+  recordMissedSlots,
+  getQuarantinedJobSummaries,
   clearCronJobsCache,
   findByPluginOwner,
   getJobByIdFromCache,
   pluginOfOwnerKey,
+  isIntegerInRange,
 } from "./cronJobs.js";
 import { writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -1376,6 +1379,68 @@ describe("cronJobs", () => {
     });
   });
 
+  describe("replayWindowMinutes", () => {
+    const base = {
+      name: "Replay",
+      cronExpression: "0 9 * * *",
+      channel: "C123",
+      prompt: "p",
+      createdBy: "U456",
+      timezone: "UTC",
+    };
+
+    it("persists replayWindowMinutes and round-trips through disk", async () => {
+      const job = await createJob({ ...base, replayWindowMinutes: 360 });
+      assert.equal(job.replayWindowMinutes, 360);
+
+      clearCronJobsCache();
+      const loaded = await getJob(job.id);
+      assert.ok(loaded);
+      assert.equal(loaded.replayWindowMinutes, 360);
+    });
+
+    it("omits replayWindowMinutes when not supplied", async () => {
+      const job = await createJob(base);
+      assert.equal(job.replayWindowMinutes, undefined);
+    });
+
+    it("keeps an explicit 0", async () => {
+      const job = await createJob({ ...base, replayWindowMinutes: 0 });
+      assert.equal(job.replayWindowMinutes, 0);
+    });
+
+    for (const bad of [20161, 7.5, -1]) {
+      it(`rejects an out-of-range replayWindowMinutes (${bad}) at create time`, async () => {
+        await assert.rejects(
+          createJob({ ...base, replayWindowMinutes: bad }),
+          /replayWindowMinutes must be an integer in \[0, 20160\]/,
+        );
+      });
+    }
+
+    it("update sets, keeps 0, clears on null, and leaves an omitted value unchanged", async () => {
+      const job = await createJob(base);
+      assert.equal(
+        (await updateJob(job.id, { replayWindowMinutes: 120 }))?.replayWindowMinutes,
+        120,
+      );
+      assert.equal((await updateJob(job.id, { prompt: "q" }))?.replayWindowMinutes, 120);
+      assert.equal((await updateJob(job.id, { replayWindowMinutes: 0 }))?.replayWindowMinutes, 0);
+      assert.equal(
+        (await updateJob(job.id, { replayWindowMinutes: null }))?.replayWindowMinutes,
+        undefined,
+      );
+    });
+
+    it("update rejects an out-of-range replayWindowMinutes", async () => {
+      const job = await createJob(base);
+      await assert.rejects(
+        updateJob(job.id, { replayWindowMinutes: 20161 }),
+        /replayWindowMinutes must be an integer/,
+      );
+    });
+  });
+
   describe("jitterMinutes", () => {
     it("persists jitterMinutes and round-trips through disk", async () => {
       const job = await createJob({
@@ -1776,6 +1841,116 @@ describe("cronJobs", () => {
       assert.equal(updated.prompt, "new prompt");
     });
   });
+
+  describe("missed-run fields", () => {
+    const cronJobsPath = (): string => join(tempDir, "data", "state", "cron-jobs.json");
+    const baseRow = {
+      cronExpression: "0 9 * * *",
+      channel: "C1",
+      prompt: "p",
+      createdBy: "U1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      enabled: true,
+      timezone: "UTC",
+    };
+
+    async function writeRows(rows: unknown[]): Promise<void> {
+      await writeFile(cronJobsPath(), JSON.stringify({ jobs: rows }, null, 2));
+      clearCronJobsCache();
+    }
+
+    it("round-trips replayWindowMinutes, missedThrough and a missed run through save and load", async () => {
+      const missedRun = {
+        executedAt: "2026-01-02T09:05:00.000Z",
+        status: "missed",
+        missedSlot: "2026-01-02T09:00:00.000Z",
+        missedCount: 2,
+      };
+      await writeRows([
+        {
+          ...baseRow,
+          id: "missed1",
+          replayWindowMinutes: 360,
+          missedThrough: "2026-01-02T09:00:00.000Z",
+          runs: [missedRun],
+        },
+      ]);
+
+      await updateJob("missed1", { prompt: "saved again" });
+      clearCronJobsCache();
+
+      const loaded = await getJob("missed1");
+      expect(loaded?.prompt).toBe("saved again");
+      expect(loaded?.replayWindowMinutes).toBe(360);
+      expect(loaded?.missedThrough).toBe("2026-01-02T09:00:00.000Z");
+      expect(loaded?.runs).toEqual([missedRun]);
+      expect(await getQuarantinedJobSummaries()).toEqual([]);
+    });
+
+    it("loads a legacy row without the new fields unchanged", async () => {
+      await writeRows([{ ...baseRow, id: "legacy1" }]);
+
+      const loaded = await getJob("legacy1");
+      expect(loaded).toEqual({ ...baseRow, id: "legacy1" });
+      expect(await getQuarantinedJobSummaries()).toEqual([]);
+    });
+
+    it("recordMissedSlots appends a missed run and sets missedThrough, leaving lastRun fields alone", async () => {
+      await writeRows([
+        {
+          ...baseRow,
+          id: "missed2",
+          lastRunAt: "2026-01-01T09:00:00.000Z",
+          lastRunStatus: "success",
+        },
+      ]);
+
+      await recordMissedSlots("missed2", new Date("2026-01-03T09:00:00.000Z"), 2);
+      clearCronJobsCache();
+
+      const loaded = await getJob("missed2");
+      expect(loaded?.lastRunAt).toBe("2026-01-01T09:00:00.000Z");
+      expect(loaded?.lastRunStatus).toBe("success");
+      expect(loaded?.missedThrough).toBe("2026-01-03T09:00:00.000Z");
+      expect(loaded?.runs).toEqual([
+        {
+          executedAt: expect.any(String),
+          status: "missed",
+          missedSlot: "2026-01-03T09:00:00.000Z",
+          missedCount: 2,
+        },
+      ]);
+    });
+
+    it("recordMissedSlots is a no-op for an unknown job", async () => {
+      await writeRows([{ ...baseRow, id: "missed3" }]);
+
+      await recordMissedSlots("nonexistent", new Date("2026-01-03T09:00:00.000Z"), 1);
+
+      expect(await getJob("nonexistent")).toBeNull();
+      expect((await getJob("missed3"))?.runs).toBeUndefined();
+    });
+
+    it("recordMissedSlots applies the run history cap", async () => {
+      const job = await createJob({
+        cronExpression: "0 9 * * *",
+        channel: "C1",
+        prompt: "p",
+        createdBy: "U1",
+        timezone: "UTC",
+      });
+      for (let i = 0; i < 50; i++) {
+        await updateJobRunStatus(job.id, "success", `ts-${i}`);
+      }
+
+      await recordMissedSlots(job.id, new Date("2026-01-03T09:00:00.000Z"), 1);
+
+      const updated = await getJob(job.id);
+      expect(updated?.runs?.length).toBe(50);
+      expect(updated?.runs?.[0].responseTs).toBe("ts-1");
+      expect(updated?.runs?.[49].status).toBe("missed");
+    });
+  });
 });
 
 describe("pluginOfOwnerKey", () => {
@@ -1789,5 +1964,26 @@ describe("pluginOfOwnerKey", () => {
 
   it("keeps a hyphenated prefix distinct from its stem", () => {
     assert.equal(pluginOfOwnerKey("trivia-extra:daily"), "trivia-extra");
+  });
+});
+
+describe("isIntegerInRange", () => {
+  it("accepts integers from 0 to max inclusive", () => {
+    expect(isIntegerInRange(0, 30)).toBe(true);
+    expect(isIntegerInRange(15, 30)).toBe(true);
+    expect(isIntegerInRange(30, 30)).toBe(true);
+  });
+
+  it("rejects negatives, values above max, and non-integers", () => {
+    expect(isIntegerInRange(-1, 30)).toBe(false);
+    expect(isIntegerInRange(31, 30)).toBe(false);
+    expect(isIntegerInRange(1.5, 30)).toBe(false);
+    expect(isIntegerInRange(Number.NaN, 30)).toBe(false);
+  });
+
+  it("rejects non-numbers", () => {
+    expect(isIntegerInRange("5", 30)).toBe(false);
+    expect(isIntegerInRange(undefined, 30)).toBe(false);
+    expect(isIntegerInRange(null, 30)).toBe(false);
   });
 });

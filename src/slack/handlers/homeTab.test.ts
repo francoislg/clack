@@ -21,7 +21,7 @@ import {
 } from "../../state/stateQuarantineRegistry.js";
 import type { AutoRespondRule } from "../../autoRespond.js";
 import type { SettableAttentionLevel } from "../../sessions.js";
-import type { CronJob } from "../../cronJobs.js";
+import { MAX_REPLAY_WINDOW_MINUTES, type CronJob } from "../../cronJobs.js";
 import type { RoleChangeResult, UserRole } from "../../roles.js";
 import type { JsonObject } from "../../config.js";
 import type { RegisteredPreferences } from "../../plugins-sdk/sdk.js";
@@ -2192,7 +2192,13 @@ describe("scheduled job actions", () => {
 
   function editSubmitArgs(
     userId: string,
-    fields: { prompt?: string; channel?: string; cron?: string; creatorOnly?: boolean } = {},
+    fields: {
+      prompt?: string;
+      channel?: string;
+      cron?: string;
+      creatorOnly?: boolean;
+      replayWindow?: string;
+    } = {},
     client?: MockSlackClient,
   ) {
     const creatorOnlyOption = {
@@ -2213,6 +2219,9 @@ describe("scheduled job actions", () => {
         },
         cron_expression_block: { cron_expression: textInputValue(fields.cron ?? "0 9 * * *") },
         cron_prompt_block: { prompt: textInputValue(fields.prompt ?? "Summarize PRs") },
+        ...(fields.replayWindow !== undefined && {
+          cron_replay_window_block: { cron_replay_window: textInputValue(fields.replayWindow) },
+        }),
         ...(fields.creatorOnly !== undefined && {
           cron_creator_only_block: {
             cron_creator_only: {
@@ -2448,6 +2457,48 @@ describe("scheduled job actions", () => {
   });
 
   describe("cron_edit_job_modal submission", () => {
+    it("saves the entered replay window", async () => {
+      mockGetJob.mockResolvedValue(job());
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_CREATOR", { replayWindow: "90" }),
+      );
+      expect(mockUpdateJob).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({ replayWindowMinutes: 90 }),
+      );
+    });
+
+    it("turns replays off when the replay window is blank", async () => {
+      mockGetJob.mockResolvedValue(job({ replayWindowMinutes: 90 }));
+      await getViewHandler("cron_edit_job_modal")(
+        editSubmitArgs("U_CREATOR", { replayWindow: "  " }),
+      );
+      expect(mockUpdateJob).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({ replayWindowMinutes: 0 }),
+      );
+    });
+
+    it.each(["abc", "-1", "1.5", String(MAX_REPLAY_WINDOW_MINUTES + 1)])(
+      "refuses the invalid replay window %s",
+      async (value) => {
+        mockGetJob.mockResolvedValue(job());
+        const args = editSubmitArgs("U_CREATOR", { replayWindow: value });
+
+        await getViewHandler("cron_edit_job_modal")(args);
+
+        expect(mockUpdateJob).not.toHaveBeenCalled();
+        expect(args.ack).toHaveBeenCalledWith({
+          response_action: "errors",
+          errors: {
+            cron_replay_window_block: t("home.scheduled.error_replay_window_range", {
+              max: MAX_REPLAY_WINDOW_MINUTES,
+            }),
+          },
+        });
+      },
+    );
+
     it("refuses a stale submission by a user who can't edit the job", async () => {
       mockGetJob.mockResolvedValue(job());
       const args = editSubmitArgs("U_STRANGER", { prompt: "Hijack" });

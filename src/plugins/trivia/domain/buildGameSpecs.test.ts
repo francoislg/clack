@@ -617,6 +617,25 @@ describe("buildGameSpecs", () => {
     });
   });
 
+  describe("replay windows", () => {
+    it("lock, reveal and question declare the full 14-day replay window; prep and reminder declare none", () => {
+      const specs = buildGameSpecs(
+        [{ ...baseGame, prepCron: "30 8 * * 1-5", lockCron: "0 19 * * 1-5" }],
+        rounds,
+      );
+      assert.deepEqual(
+        specs.map((s) => [s.specKey, s.replayWindowMinutes]),
+        [
+          ["ops:prep", undefined],
+          ["ops:question", 20160],
+          ["ops:lock", 20160],
+          ["ops:reveal", 20160],
+          ["ops:reminder", undefined],
+        ],
+      );
+    });
+  });
+
   describe("offDays propagation", () => {
     it("propagates offDays into every emitted spec's skipDates", () => {
       const offDays = [

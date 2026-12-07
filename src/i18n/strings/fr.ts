@@ -377,6 +377,12 @@ export const fr: Partial<Record<StringKey, string>> = {
   "home.scheduled.jitter_hint":
     "Étale chaque exécution d'un décalage aléatoire allant jusqu'à ce nombre de minutes après l'heure programmée, pour qu'un message récurrent ne tombe pas toujours pile à l'heure ronde. 0 ou vide = exécution exactement à l'heure. Max 30.",
   "home.scheduled.jitter_modal_label": "Décalage aléatoire",
+  "home.scheduled.replay_window_label": "Fenêtre de rattrapage (minutes, optionnel)",
+  "home.scheduled.replay_window_placeholder": "p.ex. 90",
+  "home.scheduled.replay_window_hint":
+    "Quand une exécution est manquée (p.ex. pendant que le bot était hors ligne), elle s'exécute quand même au redémarrage si celui-ci survient dans ce nombre de minutes après l'heure manquée. Vide ou 0 = ne jamais rattraper une exécution manquée.",
+  "home.scheduled.replay_window_modal_label": "Fenêtre de rattrapage",
+  "home.scheduled.missed_suffix": " _(manquée : {time})_",
   "home.scheduled.prompt_label": "Prompt (contenu dynamique)",
   "home.scheduled.prompt_placeholder":
     "Que doit faire Claude ? ex. Résumer les PR mergées aujourd'hui",
@@ -411,6 +417,8 @@ export const fr: Partial<Record<StringKey, string>> = {
   "home.scheduled.error_prompt_required": "Indiquez un prompt",
   "home.scheduled.error_cron_invalid": "Expression cron invalide",
   "home.scheduled.error_jitter_range": "Saisissez un nombre entier de minutes entre 0 et {max}",
+  "home.scheduled.error_replay_window_range":
+    "Saisissez un nombre entier de minutes entre 0 et {max}",
   "home.scheduled.shared_header": "Partagées",
   "home.scheduled.yours_header": "Vos programmations",
   "home.scheduled.non_accessible_header": "Non accessibles",

@@ -4,7 +4,15 @@
 /** What a fire gate decides for one fire of a plugin-managed cron job. */
 export type CronFireDecision = { skip: false } | { skip: true; reason: string };
 
-export type CronFireGate = () => Promise<CronFireDecision> | CronFireDecision;
+/** What the scheduler tells a fire gate about the fire it is deciding. */
+export interface CronFireContext {
+  /** The missed slot this fire replays; absent for an on-time fire. */
+  replayOf?: Date;
+}
+
+export type CronFireGate = (
+  context: CronFireContext,
+) => Promise<CronFireDecision> | CronFireDecision;
 
 const gates = new Map<string, CronFireGate>();
 

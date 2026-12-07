@@ -7,7 +7,13 @@ import { WebClient } from "@slack/web-api";
 import { createGetScheduledMessageRunsTool } from "./getScheduledMessageRuns.js";
 import type { QueryToolContext } from "../types.js";
 import { parseToolResult, toolResultText } from "../testToolResult.js";
-import { clearCronJobsCache, createJob, updateJobRunStatus } from "../../cronJobs.js";
+import {
+  clearCronJobsCache,
+  createJob,
+  recordMissedSlots,
+  updateJobRunStatus,
+} from "../../cronJobs.js";
+import { createSlackClientMock } from "../../slack/testSlackClient.js";
 
 const originalCwd = process.cwd;
 
@@ -51,6 +57,32 @@ describe("get_scheduled_message_runs tool — skipped outcome", () => {
   afterEach(async () => {
     process.cwd = originalCwd;
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("lists a missed entry with its slot and count alongside other runs", async () => {
+    const job = await createJob({
+      cronExpression: "0 9 * * *",
+      channel: "C456",
+      prompt: "PRs",
+      createdBy: "U123",
+      timezone: "UTC",
+    });
+    await updateJobRunStatus(job.id, "success");
+    await recordMissedSlots(job.id, new Date("2026-03-02T09:00:00Z"), 1);
+
+    const tool = createGetScheduledMessageRunsTool(
+      buildCtx({ slackClient: createSlackClientMock() }),
+    );
+    const parsed = parseToolResult(await tool.handler({ id: job.id }, { sessionId: "test" }));
+
+    assert.equal(parsed.count, 2);
+    assert.deepEqual(parsed.runs[1], {
+      executedAt: parsed.runs[1].executedAt,
+      status: "missed",
+      missedSlot: "2026-03-02T09:00:00.000Z",
+      missedCount: 1,
+    });
+    assert.equal(parsed.runs[0].missedSlot, undefined);
   });
 
   it("returns runs where status is 'skipped' distinctly from success and error", async () => {

@@ -17,7 +17,8 @@ import { startCompletionMonitor, stopCompletionMonitor } from "./changes/monitor
 import { validateInstructionFiles } from "./instructions.js";
 import { startConfigWatcher } from "./configWatcher.js";
 import { startPluginEntryWatcher } from "./pluginEntryWatcher.js";
-import { startCronScheduler, stopCronScheduler, executeJob } from "./cronScheduler.js";
+import { startCronScheduler, stopCronScheduler } from "./cronScheduler.js";
+import { runReplayPass } from "./cronReplay.js";
 import { startStateBackupScheduler, stopStateBackupScheduler } from "./stateBackup.js";
 import {
   startManagedFilesSweepScheduler,
@@ -128,6 +129,7 @@ export interface LifecycleDeps {
   startManagedFilesSweepScheduler: typeof startManagedFilesSweepScheduler;
   stopManagedFilesSweepScheduler: typeof stopManagedFilesSweepScheduler;
   armDelayedBootDispatch: typeof armDelayedBootDispatch;
+  runReplayPass: typeof runReplayPass;
   cancelDelayedBootDispatch: typeof cancelDelayedBootDispatch;
   clearDelayedBootHandlers: typeof clearDelayedBootHandlers;
   clearCronFireGates: typeof clearCronFireGates;
@@ -190,6 +192,7 @@ export const defaultLifecycleDeps: LifecycleDeps = {
   startManagedFilesSweepScheduler,
   stopManagedFilesSweepScheduler,
   armDelayedBootDispatch,
+  runReplayPass,
   cancelDelayedBootDispatch,
   clearDelayedBootHandlers,
   clearCronFireGates,
@@ -304,9 +307,11 @@ function startSchedulers(deps: LifecycleDeps = defaultLifecycleDeps): void {
     const client = deps.getSlackClient();
     if (client) {
       deps.startCronScheduler(client);
-      // Delayed-boot hooks need the scheduler's Slack client (runCronJobNow), so the
+      // The replay pass and delayed-boot hooks need the scheduler's Slack client, so the
       // dispatch timer arms only when the scheduler actually started.
-      deps.armDelayedBootDispatch(deps.getCronCatchUpDelayMinutes());
+      deps.armDelayedBootDispatch(deps.getCronCatchUpDelayMinutes(), () =>
+        deps.runReplayPass(client),
+      );
     }
   }
 
@@ -481,7 +486,6 @@ export async function restartAll(
       await deps.loadAndInstallPlugins(pluginNames, {
         requestSoftRestart: (reason) => requestSoftRestart(reason, deps),
         startThreadConversation,
-        executeCronJob: executeJob,
       });
       // Labels cached while plugins were reloading would miss their mappings.
       deps.resetToolMappingCache();

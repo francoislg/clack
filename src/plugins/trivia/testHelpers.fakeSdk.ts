@@ -72,8 +72,6 @@ type MockedSdkKeys =
   | "onBeforeCronFire"
   | "onChangeOutcome"
   | "findOpenCodeChannel"
-  | "missedRuns"
-  | "runCronJobNow"
   | "dmOwner"
   | "dmUser"
   | "sendMessage"
@@ -412,10 +410,6 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     findOpenCodeChannel: vi.fn<ClackSdk["findOpenCodeChannel"]>(
       overrides.findOpenCodeChannel ?? (async () => null),
     ),
-    missedRuns: vi.fn<ClackSdk["missedRuns"]>(
-      overrides.missedRuns ?? (async () => ({ lastExpectedRuns: [] })),
-    ),
-    runCronJobNow: vi.fn<ClackSdk["runCronJobNow"]>(overrides.runCronJobNow ?? (async () => {})),
     dmOwner: vi.fn<ClackSdk["dmOwner"]>(overrides.dmOwner ?? (async () => ({ ok: true }))),
     dmUser: vi.fn<ClackSdk["dmUser"]>(overrides.dmUser ?? (async () => ({ ok: true }))),
     sendMessage: vi.fn<ClackSdk["sendMessage"]>(

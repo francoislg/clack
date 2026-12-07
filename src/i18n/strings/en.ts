@@ -362,6 +362,12 @@ export const en = {
   "home.scheduled.jitter_hint":
     "Spreads each fire by a random offset of up to this many minutes past the scheduled time, so a recurring post doesn't always land exactly on the clock tick. 0 or empty = fire precisely on schedule. Max 30.",
   "home.scheduled.jitter_modal_label": "Jitter",
+  "home.scheduled.replay_window_label": "Replay window (minutes, optional)",
+  "home.scheduled.replay_window_placeholder": "e.g. 90",
+  "home.scheduled.replay_window_hint":
+    "When a run is missed (e.g. while the bot was offline), it still runs on restart if the restart comes within this many minutes of the missed time. Empty or 0 = never replay a missed run.",
+  "home.scheduled.replay_window_modal_label": "Replay window",
+  "home.scheduled.missed_suffix": " _(missed: {time})_",
   "home.scheduled.prompt_label": "Prompt (dynamic content)",
   "home.scheduled.prompt_placeholder":
     "What should Claude do? e.g. Summarize merged PRs from today",
@@ -395,6 +401,7 @@ export const en = {
   "home.scheduled.error_prompt_required": "Provide a prompt",
   "home.scheduled.error_cron_invalid": "Invalid cron expression",
   "home.scheduled.error_jitter_range": "Enter a whole number of minutes between 0 and {max}",
+  "home.scheduled.error_replay_window_range": "Enter a whole number of minutes between 0 and {max}",
   "home.scheduled.shared_header": "Shared",
   "home.scheduled.yours_header": "Yours",
   "home.scheduled.non_accessible_header": "Non-Accessible",

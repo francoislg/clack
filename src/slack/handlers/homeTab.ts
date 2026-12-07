@@ -72,6 +72,8 @@ import {
   getJob,
   updateJob,
   MAX_JITTER_MINUTES,
+  MAX_REPLAY_WINDOW_MINUTES,
+  isIntegerInRange,
   type UpdateCronJobParams,
 } from "../../cronJobs.js";
 import { getQuarantineStore } from "../../state/stateQuarantineRegistry.js";
@@ -1568,6 +1570,8 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
     const skipConditions =
       view.state.values.cron_skip_conditions_block?.skip_conditions.value ?? "";
     const jitterRaw = view.state.values.cron_jitter_block?.cron_jitter.value?.trim() ?? "";
+    const replayWindowRaw =
+      view.state.values.cron_replay_window_block?.cron_replay_window.value?.trim() ?? "";
     const sharedChecked =
       (view.state.values.cron_shared_block?.cron_shared?.selected_options?.length ?? 0) > 0;
     const creatorOnlyBlock = view.state.values.cron_creator_only_block?.cron_creator_only;
@@ -1612,21 +1616,27 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       return;
     }
 
-    // Empty clears jitter (null); otherwise an integer in [0, MAX_JITTER_MINUTES].
-    let jitterMinutes: number | null = null;
-    if (jitterRaw.length > 0) {
-      const parsed = Number(jitterRaw);
-      if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_JITTER_MINUTES) {
-        await ack({
-          response_action: "errors",
-          errors: {
-            cron_jitter_block: t("home.scheduled.error_jitter_range", { max: MAX_JITTER_MINUTES }),
-          },
-        });
-        return;
-      }
-      jitterMinutes = parsed;
-    }
+    // Empty clears jitter (null).
+    const jitter = await readMinutesField(ack, {
+      raw: jitterRaw,
+      blockId: "cron_jitter_block",
+      max: MAX_JITTER_MINUTES,
+      errorKey: "home.scheduled.error_jitter_range",
+      blank: null,
+    });
+    if (!jitter) return;
+    const jitterMinutes = jitter.value;
+
+    // Empty turns replays off (0).
+    const replayWindow = await readMinutesField(ack, {
+      raw: replayWindowRaw,
+      blockId: "cron_replay_window_block",
+      max: MAX_REPLAY_WINDOW_MINUTES,
+      errorKey: "home.scheduled.error_replay_window_range",
+      blank: 0,
+    });
+    if (!replayWindow) return;
+    const replayWindowMinutes = replayWindow.value;
 
     let acked = false;
     try {
@@ -1657,6 +1667,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         | "prompt"
         | "skipConditions"
         | "jitterMinutes"
+        | "replayWindowMinutes"
         | "editableByAnyone"
         | "creatorOnlyRun"
         | "createdBy"
@@ -1668,6 +1679,7 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
         prompt,
         skipConditions,
         jitterMinutes,
+        replayWindowMinutes,
       };
 
       if (canToggleShared(job, viewer) && sharedChecked !== (job.editableByAnyone ?? false)) {
@@ -1809,6 +1821,30 @@ export function registerHomeTabHandler(app: App, deps: HomeTabDeps = defaultHome
       }
     },
   );
+}
+
+type MinutesRangeErrorKey =
+  | "home.scheduled.error_jitter_range"
+  | "home.scheduled.error_replay_window_range";
+
+/**
+ * Read an optional whole-minutes modal field: blank gives `blank`, otherwise an integer in
+ * [0, max]. Out of range, it acks the submission with the field's error and returns null.
+ */
+async function readMinutesField<B extends number | null>(
+  ack: (response: { response_action: "errors"; errors: Record<string, string> }) => Promise<void>,
+  field: { raw: string; blockId: string; max: number; errorKey: MinutesRangeErrorKey; blank: B },
+): Promise<{ value: number | B } | null> {
+  if (field.raw.length === 0) return { value: field.blank };
+  const parsed = Number(field.raw);
+  if (!isIntegerInRange(parsed, field.max)) {
+    await ack({
+      response_action: "errors",
+      errors: { [field.blockId]: t(field.errorKey, { max: field.max }) },
+    });
+    return null;
+  }
+  return { value: parsed };
 }
 
 /** Read the `storeId::key` a quarantine action button carries in its `value`. */

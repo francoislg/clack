@@ -14,19 +14,27 @@ export const MISSED_RUNS_MAX_ENTRIES = 100;
 
 /**
  * Cron occurrences of `job` that were expected but never started: canonical slot times
- * (jitter deliberately ignored) strictly after `max(lastRunAt ?? createdAt, now − 14d)`
- * and at or before `now`, capped at {@link MISSED_RUNS_MAX_ENTRIES}. Disabled jobs have
- * no missed runs by definition. Invalid cron expressions or timezones log and return `[]`.
+ * (jitter deliberately ignored) strictly after
+ * `max(lastRunAt ?? createdAt, missedThrough, now − 14d)` and at or before `now`, capped at
+ * {@link MISSED_RUNS_MAX_ENTRIES}. Slots at or before `missedThrough` were already recorded
+ * as missed, so they are not reported again. Disabled jobs have no missed runs by definition.
+ * Invalid cron expressions or timezones log and return `[]`.
  */
 export function computeMissedRuns(job: CronJob, now: Date = new Date()): Date[] {
   if (!job.enabled) return [];
 
   const lastRunMs = job.lastRunAt ? new Date(job.lastRunAt).getTime() : undefined;
-  const anchorMs = lastRunMs ?? new Date(job.createdAt).getTime();
-  if (!Number.isFinite(anchorMs)) {
+  const baseMs = lastRunMs ?? new Date(job.createdAt).getTime();
+  if (!Number.isFinite(baseMs)) {
     logger.error(`computeMissedRuns: job ${job.id} has unparseable lastRunAt/createdAt — skipping`);
     return [];
   }
+  const missedThroughMs = job.missedThrough ? new Date(job.missedThrough).getTime() : undefined;
+  const coveredMs =
+    missedThroughMs !== undefined && Number.isFinite(missedThroughMs)
+      ? Math.max(lastRunMs ?? -Infinity, missedThroughMs)
+      : lastRunMs;
+  const anchorMs = Math.max(baseMs, coveredMs ?? -Infinity);
   const sinceMs = Math.max(anchorMs, now.getTime() - MISSED_RUNS_LOOKBACK_MS);
 
   try {
@@ -39,7 +47,7 @@ export function computeMissedRuns(job: CronJob, now: Date = new Date()): Date[] 
     while (missed.length < MISSED_RUNS_MAX_ENTRIES) {
       const occurrence = interval.next().toDate();
       if (occurrence.getTime() > now.getTime()) break;
-      if (lastRunMs !== undefined && occurrence.getTime() <= lastRunMs) continue;
+      if (coveredMs !== undefined && occurrence.getTime() <= coveredMs) continue;
       missed.push(occurrence);
     }
     return missed;
@@ -106,12 +114,31 @@ export async function dispatchDelayedBoot(): Promise<void> {
 
 let dispatchTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function armDelayedBootDispatch(delayMinutes: number): void {
+async function runDelayedBoot(replayPass: (() => Promise<void>) | undefined): Promise<void> {
+  if (replayPass) {
+    try {
+      await replayPass();
+    } catch (error) {
+      logger.error("Cron replay pass failed:", error);
+    }
+  }
+  logger.info(`Dispatching ${handlers.length} delayed-boot handler(s)`);
+  await dispatchDelayedBoot();
+}
+
+/**
+ * Arm the one-shot delayed-boot timer. When it fires, `replayPass` (the core missed-slot
+ * replay, passed in so this module needs no scheduler import) runs first; its failure is
+ * logged and the registered handlers still run.
+ */
+export function armDelayedBootDispatch(
+  delayMinutes: number,
+  replayPass?: () => Promise<void>,
+): void {
   cancelDelayedBootDispatch();
   dispatchTimer = setTimeout(() => {
     dispatchTimer = null;
-    logger.info(`Dispatching ${handlers.length} delayed-boot handler(s)`);
-    dispatchDelayedBoot().catch((error) => {
+    runDelayedBoot(replayPass).catch((error) => {
       logger.error("Delayed-boot dispatch failed:", error);
     });
   }, delayMinutes * 60_000);

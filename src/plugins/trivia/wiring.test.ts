@@ -313,6 +313,31 @@ describe("trivia plugin wiring", () => {
     }
   });
 
+  it("registers one question replay gate per configured game, each resolving its own game", async () => {
+    // A question every minute always precedes the deadline, so any replay is declined with a DM.
+    const game = (name: string, channel: string) => ({
+      name,
+      channel,
+      questionCron: "* * * * *",
+      revealCron: "0 16 * * *",
+      timezone: "UTC",
+    });
+    const sdk = await bootTrivia({ games: [game("alpha", "C1"), game("beta", "C2")] });
+
+    const calls = sdk.onBeforeCronFire.mock.calls;
+    expect(calls.map((call) => call[0])).toEqual(["alpha:question", "beta:question"]);
+
+    for (const [specKey, gate] of calls) {
+      sdk.dmOwner.mockClear();
+      await expect(gate({ replayOf: new Date("2026-06-09T10:00:00.000Z") })).resolves.toEqual({
+        skip: true,
+        reason: "next regular fire covers the round",
+      });
+      const name = specKey.split(":")[0];
+      expect(sdk.dmOwner.mock.calls).toEqual([[`catchup.quiz_lost:${name}:2026-06-09`]]);
+    }
+  });
+
   it("advertises an exhaustive and exact tool list in the trivia:management description", async () => {
     const sdk = await bootTrivia(SEASONS_ON);
     expect(advertisedTools(groupDescription(sdk, "management")).sort()).toEqual(

@@ -94,6 +94,7 @@ function createMockDeps() {
   const mockClearCronJobsCache = vi.fn<LifecycleDeps["clearCronJobsCache"]>();
   const mockClearUserSkillBodyCache = vi.fn<LifecycleDeps["clearUserSkillBodyCache"]>();
   const mockArmDelayedBootDispatch = vi.fn<LifecycleDeps["armDelayedBootDispatch"]>();
+  const mockRunReplayPass = vi.fn<LifecycleDeps["runReplayPass"]>(async () => {});
   const mockCancelDelayedBootDispatch = vi.fn<LifecycleDeps["cancelDelayedBootDispatch"]>();
   const mockClearDelayedBootHandlers = vi.fn<LifecycleDeps["clearDelayedBootHandlers"]>();
   const mockClearCronFireGates = vi.fn<LifecycleDeps["clearCronFireGates"]>();
@@ -168,6 +169,7 @@ function createMockDeps() {
     mockClearCronJobsCache,
     mockClearUserSkillBodyCache,
     mockArmDelayedBootDispatch,
+    mockRunReplayPass,
     mockCancelDelayedBootDispatch,
     mockClearDelayedBootHandlers,
     mockClearCronFireGates,
@@ -222,6 +224,7 @@ function createMockDeps() {
     startManagedFilesSweepScheduler: mockStartManagedFilesSweepScheduler,
     stopManagedFilesSweepScheduler: mockStopManagedFilesSweepScheduler,
     armDelayedBootDispatch: mockArmDelayedBootDispatch,
+    runReplayPass: mockRunReplayPass,
     cancelDelayedBootDispatch: mockCancelDelayedBootDispatch,
     clearDelayedBootHandlers: mockClearDelayedBootHandlers,
     clearCronFireGates: mockClearCronFireGates,
@@ -501,7 +504,7 @@ describe("restartAll", () => {
     assert.equal(mocks.mockArmDelayedBootDispatch.mock.calls.length, 0);
   });
 
-  it("arms the delayed-boot dispatch with the config delay after starting the cron scheduler", async () => {
+  it("arms the delayed-boot dispatch with the config delay and the replay pass after starting the cron scheduler", async () => {
     const { deps, mocks } = createMockDeps();
     const cronEnabledConfig = () =>
       stub<Config>({
@@ -519,7 +522,11 @@ describe("restartAll", () => {
     await restartAll(deps);
 
     assert.equal(mocks.mockStartCronScheduler.mock.calls.length, 1);
-    assert.deepEqual(mocks.mockArmDelayedBootDispatch.mock.calls[0], [7]);
+    const armCall = mocks.mockArmDelayedBootDispatch.mock.calls[0]!;
+    assert.equal(armCall[0], 7);
+    assert.equal(mocks.mockRunReplayPass.mock.calls.length, 0);
+    await armCall[1]!();
+    assert.deepEqual(mocks.mockRunReplayPass.mock.calls, [[client]]);
     assert.ok(
       mocks.mockArmDelayedBootDispatch.mock.invocationCallOrder[0]! >
         mocks.mockStartCronScheduler.mock.invocationCallOrder[0]!,

@@ -6,6 +6,7 @@ import { logger } from "./logger.js";
 import { errorMessage } from "./errors.js";
 import { fileExists } from "./fs.js";
 import { getCronMaxRunHistory } from "./config.js";
+import { MISSED_RUNS_LOOKBACK_MS } from "./cronCatchUp.js";
 import { SETTABLE_ATTENTION_LEVELS, type SettableAttentionLevel } from "./sessions.js";
 import { moveLegacyAccessGranted, readAccessGrants, type AccessGrant } from "./accessGrants.js";
 
@@ -46,9 +47,14 @@ export interface SkipDate {
 
 export interface CronRun {
   executedAt: string;
-  status: "success" | "error" | "skipped";
+  /** `"missed"` records slots dropped while the process was down; see {@link recordMissedSlots}. */
+  status: "success" | "error" | "skipped" | "missed";
   /** Slack message timestamp — absent when delivery failed or was skipped */
   responseTs?: string;
+  /** ISO datetime of the newest dropped slot. Set only on `"missed"` entries. */
+  missedSlot?: string;
+  /** Number of slots dropped. Set only on `"missed"` entries. */
+  missedCount?: number;
   /**
    * ISO datetime of the run this entry was a replay of — set when the run was fired
    * on-demand via `run_scheduled_message_now` with an `asOf` argument. Absent for
@@ -211,6 +217,16 @@ export interface CronJob {
    */
   creatorOnlyRun?: boolean;
   /**
+   * Minutes after a missed slot within which the boot replay pass replays it (integer in
+   * `[0, MAX_REPLAY_WINDOW_MINUTES]`). Absent or `0` means a missed slot is never replayed.
+   */
+  replayWindowMinutes?: number;
+  /**
+   * ISO datetime of the newest missed slot recorded for this job (see {@link recordMissedSlots}).
+   * Slots at or before it are no longer reported as missed.
+   */
+  missedThrough?: string;
+  /**
    * Recent execution history (most recent last). Capped by
    * `config.cron.maxRunHistory` (default 50); older entries are
    * dropped from the front when {@link updateJobRunStatus} records a new run.
@@ -282,9 +298,11 @@ export function setCronQuarantineNotifier(
 
 const cronRunZod = z.object({
   executedAt: z.string(),
-  status: z.enum(["success", "error", "skipped"]),
+  status: z.enum(["success", "error", "skipped", "missed"]),
   responseTs: z.string().optional(),
   replayOf: z.string().optional(),
+  missedSlot: z.string().optional(),
+  missedCount: z.number().optional(),
 });
 
 const skipDateZod = z.object({
@@ -340,6 +358,8 @@ const cronJobObjectZod = z.object({
     .optional()
     .catch(undefined)
     .transform((value) => (value === true ? true : undefined)),
+  replayWindowMinutes: z.number().optional(),
+  missedThrough: z.string().optional(),
   runs: z.array(cronRunZod).optional(),
 });
 
@@ -575,6 +595,8 @@ export interface CreateCronJobParams {
   role?: PluginJobRole;
   /** Forward match-window jitter in minutes. See `CronJob.jitterMinutes`. */
   jitterMinutes?: number;
+  /** Missed-slot replay window in minutes; `0` is kept. See `CronJob.replayWindowMinutes`. */
+  replayWindowMinutes?: number;
   /** When true, any user may edit/disable/run the job. See `CronJob.editableByAnyone`. */
   editableByAnyone?: boolean;
   /** When true, only the creator may run the job now. See `CronJob.creatorOnlyRun`. */
@@ -584,6 +606,14 @@ export interface CreateCronJobParams {
 /** Upper bound on `jitterMinutes`; a coarse safety cap (plugins must keep jitter below their cron gap). */
 export const MAX_JITTER_MINUTES = 30;
 
+/** Upper bound on `replayWindowMinutes`: the 14-day missed-run lookback, in minutes. */
+export const MAX_REPLAY_WINDOW_MINUTES = MISSED_RUNS_LOOKBACK_MS / 60_000;
+
+/** True when `value` is an integer in `[0, max]`. */
+export function isIntegerInRange(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+}
+
 /**
  * Throw if `jitterMinutes` is present but not an integer in `[0, MAX_JITTER_MINUTES]`. Defense in
  * depth: the plugin reconcile path and casual-talk config already validate, so a bad value here is
@@ -591,9 +621,22 @@ export const MAX_JITTER_MINUTES = 30;
  */
 function assertValidJitter(jitterMinutes: number | null | undefined): void {
   if (jitterMinutes === undefined || jitterMinutes === null) return;
-  if (!Number.isInteger(jitterMinutes) || jitterMinutes < 0 || jitterMinutes > MAX_JITTER_MINUTES) {
+  if (!isIntegerInRange(jitterMinutes, MAX_JITTER_MINUTES)) {
     throw new Error(
       `createJob: jitterMinutes must be an integer in [0, ${MAX_JITTER_MINUTES}] (got ${jitterMinutes})`,
+    );
+  }
+}
+
+/**
+ * Throw if `replayWindowMinutes` is present but not an integer in `[0, MAX_REPLAY_WINDOW_MINUTES]`.
+ * The tool schemas and the plugin reconcile path validate first; this guards every other caller.
+ */
+function assertValidReplayWindow(replayWindowMinutes: number | null | undefined): void {
+  if (replayWindowMinutes === undefined || replayWindowMinutes === null) return;
+  if (!isIntegerInRange(replayWindowMinutes, MAX_REPLAY_WINDOW_MINUTES)) {
+    throw new Error(
+      `replayWindowMinutes must be an integer in [0, ${MAX_REPLAY_WINDOW_MINUTES}] (got ${replayWindowMinutes})`,
     );
   }
 }
@@ -616,6 +659,7 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
     throw new Error("createJob: systemActor must not be set when createdBy is a user ID");
   }
   assertValidJitter(params.jitterMinutes);
+  assertValidReplayWindow(params.replayWindowMinutes);
 
   const jobs = await loadJobs();
   const job: CronJob = {
@@ -651,6 +695,9 @@ export async function createJob(params: CreateCronJobParams): Promise<CronJob> {
     ...(params.role ? { role: params.role } : {}),
     ...(params.jitterMinutes && params.jitterMinutes > 0
       ? { jitterMinutes: params.jitterMinutes }
+      : {}),
+    ...(params.replayWindowMinutes !== undefined
+      ? { replayWindowMinutes: params.replayWindowMinutes }
       : {}),
     ...(params.editableByAnyone ? { editableByAnyone: true } : {}),
     ...(params.creatorOnlyRun ? { creatorOnlyRun: true } : {}),
@@ -729,6 +776,11 @@ export interface UpdateCronJobParams {
   role?: PluginJobRole | null;
   /** Pass minutes to set; `null` or `0` to clear; undefined leaves the field unchanged. */
   jitterMinutes?: number | null;
+  /**
+   * Pass minutes to set (`0` is kept and turns replays off); `null` to clear; undefined leaves
+   * the field unchanged.
+   */
+  replayWindowMinutes?: number | null;
   /** Pass `true` to set; `false` or `null` to clear; undefined leaves the field unchanged. */
   editableByAnyone?: boolean | null;
   /** Pass `true` to set; `false` or `null` to clear; undefined leaves the field unchanged. */
@@ -801,6 +853,11 @@ export async function updateJob(
         ? undefined
         : params.jitterMinutes;
   }
+  if (params.replayWindowMinutes !== undefined) {
+    assertValidReplayWindow(params.replayWindowMinutes);
+    job.replayWindowMinutes =
+      params.replayWindowMinutes === null ? undefined : params.replayWindowMinutes;
+  }
   if (params.editableByAnyone !== undefined) {
     job.editableByAnyone = params.editableByAnyone === true ? true : undefined;
   }
@@ -857,20 +914,51 @@ export async function updateJobRunStatus(
   job.lastRunAt = now;
   job.lastRunStatus = status;
 
-  if (!job.runs) job.runs = [];
-  job.runs.push({
+  appendRun(job, {
     executedAt: now,
     status,
     ...(responseTs ? { responseTs } : {}),
     ...(replayOf ? { replayOf } : {}),
   });
 
+  await saveState({ jobs });
+}
+
+/**
+ * Record slots dropped while the process was down: one `"missed"` run entry naming the newest
+ * dropped slot and the count, and `missedThrough` set to that slot. `lastRunAt` and
+ * `lastRunStatus` are left as they are.
+ */
+export async function recordMissedSlots(
+  jobId: string,
+  newestSlot: Date,
+  count: number,
+): Promise<void> {
+  const jobs = await loadJobs();
+  const job = jobs.find((j) => j.id === jobId);
+  if (!job) return;
+
+  const missedSlot = newestSlot.toISOString();
+  appendRun(job, {
+    executedAt: new Date().toISOString(),
+    status: "missed",
+    missedSlot,
+    missedCount: count,
+  });
+  job.missedThrough = missedSlot;
+
+  await saveState({ jobs });
+}
+
+/** Append `run` to the job's history, dropping the oldest entries past `config.cron.maxRunHistory`. */
+function appendRun(job: CronJob, run: CronRun): void {
+  if (!job.runs) job.runs = [];
+  job.runs.push(run);
+
   const maxHistory = getCronMaxRunHistory();
   if (job.runs.length > maxHistory) {
     job.runs.splice(0, job.runs.length - maxHistory);
   }
-
-  await saveState({ jobs });
 }
 
 // Clear cache (useful for testing). Also resets the freeze flag, matching a fresh process:

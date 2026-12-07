@@ -43,6 +43,44 @@ describe("computeMissedRuns", () => {
     expect(computeMissedRuns(job, now)).toEqual([]);
   });
 
+  it("does not report a slot at or before missedThrough", () => {
+    const job = makeJob({
+      lastRunAt: "2026-06-08T10:00:05.000Z",
+      missedThrough: "2026-06-10T10:00:00.000Z",
+    });
+    const now = new Date("2026-06-10T10:30:00.000Z");
+
+    expect(computeMissedRuns(job, now)).toEqual([]);
+  });
+
+  it("ignores an unparseable missedThrough and falls back to lastRunAt", () => {
+    const job = makeJob({ lastRunAt: "2026-06-09T10:00:05.000Z", missedThrough: "not-a-date" });
+    const now = new Date("2026-06-10T10:30:00.000Z");
+
+    expect(computeMissedRuns(job, now)).toEqual([new Date("2026-06-10T10:00:00.000Z")]);
+  });
+
+  it("reports only the slots after missedThrough", () => {
+    const job = makeJob({
+      lastRunAt: "2026-06-08T10:00:05.000Z",
+      missedThrough: "2026-06-09T10:00:00.000Z",
+    });
+    const now = new Date("2026-06-10T10:30:00.000Z");
+
+    expect(computeMissedRuns(job, now)).toEqual([new Date("2026-06-10T10:00:00.000Z")]);
+  });
+
+  it("honors missedThrough for a job that has never run", () => {
+    const job = makeJob({
+      createdAt: "2026-06-08T00:00:00.000Z",
+      lastRunAt: undefined,
+      missedThrough: "2026-06-09T10:00:00.000Z",
+    });
+    const now = new Date("2026-06-10T10:30:00.000Z");
+
+    expect(computeMissedRuns(job, now)).toEqual([new Date("2026-06-10T10:00:00.000Z")]);
+  });
+
   it("returns empty for a disabled job even with missed slots", () => {
     const job = makeJob({ enabled: false, lastRunAt: "2026-06-09T10:00:05.000Z" });
     const now = new Date("2026-06-10T10:30:00.000Z");
@@ -191,6 +229,39 @@ describe("delayed-boot registry and dispatch", () => {
     armDelayedBootDispatch(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs the replay pass before the handlers", async () => {
+    const handler = vi.fn();
+    const replayPass = vi.fn(async () => {
+      expect(handler).not.toHaveBeenCalled();
+    });
+    registerDelayedBootHandler("plugin:a", handler);
+    armDelayedBootDispatch(1, replayPass);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(replayPass).toHaveBeenCalledOnce();
+    expect(handler).toHaveBeenCalledOnce();
+    expect(replayPass.mock.invocationCallOrder[0]!).toBeLessThan(
+      handler.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("still runs the handlers when the replay pass throws", async () => {
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const handler = vi.fn();
+    const replayPass = vi.fn(async () => {
+      throw new Error("replay boom");
+    });
+    registerDelayedBootHandler("plugin:a", handler);
+    armDelayedBootDispatch(1, replayPass);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(handler).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledWith("Cron replay pass failed:", expect.any(Error));
+    errorSpy.mockRestore();
   });
 
   it("invokes nothing after handlers are cleared", async () => {

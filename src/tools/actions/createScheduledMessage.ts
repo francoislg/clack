@@ -10,7 +10,13 @@ import {
   accessRequestFrom,
   checkConversationAccess,
 } from "../../slack/requesterAccess.js";
-import { createJob, MAX_JITTER_MINUTES, type CronJob } from "../../cronJobs.js";
+import {
+  createJob,
+  MAX_JITTER_MINUTES,
+  MAX_REPLAY_WINDOW_MINUTES,
+  type CronJob,
+} from "../../cronJobs.js";
+import { defaultReplayWindowMinutes } from "../../replayWindowDefault.js";
 import { slackGrant } from "../../accessGrants.js";
 import { isValidTimezone } from "../../timezone.js";
 import { logger } from "../../logger.js";
@@ -134,6 +140,19 @@ export function createCreateScheduledMessageTool(
             "exactly on the clock tick. The cron expression itself is never changed. Omit or 0 = " +
             `fire precisely on schedule (today's behavior). Max ${MAX_JITTER_MINUTES}; keep it below ` +
             "the cron's inter-fire gap.",
+        ),
+      replayWindowMinutes: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_REPLAY_WINDOW_MINUTES)
+        .optional()
+        .describe(
+          "Optional replay window in minutes. When a run is missed (e.g. while the bot was " +
+            "offline), it still runs on restart if the restart comes within this many minutes " +
+            "of the missed time. 0 = never replay a missed run. Omit to use a default derived " +
+            "from the schedule's cadence (half the gap between runs, at most 360). " +
+            `Max ${MAX_REPLAY_WINDOW_MINUTES}.`,
         ),
       requiredTools: z
         .array(z.string())
@@ -278,6 +297,9 @@ export function createCreateScheduledMessageTool(
           timezone: args.timezone,
           oneShot: args.oneShot,
           jitterMinutes: args.jitterMinutes,
+          replayWindowMinutes:
+            args.replayWindowMinutes ??
+            defaultReplayWindowMinutes(cronExpression, args.timezone, args.oneShot ?? false),
           requiredTools: args.requiredTools,
           plugin: args.plugin,
           skipConditions: args.skipConditions,

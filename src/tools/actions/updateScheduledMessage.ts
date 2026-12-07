@@ -10,7 +10,12 @@ import {
   accessRequestFrom,
   checkConversationAccess,
 } from "../../slack/requesterAccess.js";
-import { getJob, updateJob, MAX_JITTER_MINUTES } from "../../cronJobs.js";
+import {
+  getJob,
+  updateJob,
+  MAX_JITTER_MINUTES,
+  MAX_REPLAY_WINDOW_MINUTES,
+} from "../../cronJobs.js";
 import { humanReadableSchedule } from "../../cronFormatter.js";
 import { isValidTimezone } from "../../timezone.js";
 import { validateRequiredToolNames, formatRequiredToolNameError } from "../toolNameValidator.js";
@@ -94,6 +99,17 @@ export function createUpdateScheduledMessageTool(
           "Forward jitter in minutes — spreads each fire by a deterministic random offset of up " +
             "to this many minutes past the scheduled time (the cron expression is never changed). " +
             `Pass 0 to clear jitter (fire precisely on schedule). Omit to leave unchanged. Max ${MAX_JITTER_MINUTES}.`,
+        ),
+      replayWindowMinutes: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_REPLAY_WINDOW_MINUTES)
+        .optional()
+        .describe(
+          "Replay window in minutes. When a run is missed (e.g. while the bot was offline), it " +
+            "still runs on restart if the restart comes within this many minutes of the missed " +
+            `time. Pass 0 to never replay missed runs. Omit to leave unchanged. Max ${MAX_REPLAY_WINDOW_MINUTES}.`,
         ),
       channel: z.string().optional().describe("New target channel"),
       prompt: z
@@ -315,6 +331,9 @@ export function createUpdateScheduledMessageTool(
           ...(newCronExpression && { cronExpression: newCronExpression }),
           ...(args.timezone !== undefined && { timezone: args.timezone }),
           ...(args.jitterMinutes !== undefined && { jitterMinutes: args.jitterMinutes }),
+          ...(args.replayWindowMinutes !== undefined && {
+            replayWindowMinutes: args.replayWindowMinutes,
+          }),
           ...(channelId && { channel: channelId }),
           ...(accessGrants && { accessGrants }),
           ...(args.prompt !== undefined && { prompt: args.prompt }),

@@ -4,7 +4,7 @@ import type { QueryToolContext } from "../types.js";
 import { textResult } from "../helpers.js";
 import { getJobs, type CronJob } from "../../cronJobs.js";
 import { humanReadableSchedule } from "../../cronFormatter.js";
-import { slackLink } from "../../slack/logContext.js";
+import { projectCronRun, type CronRunRow } from "./cronRunProjection.js";
 import { canViewFull, isPrivateTarget, type Viewer } from "../cronJobAccess.js";
 import { buildRedactedJobRow, type RedactedJobRow } from "../redactedJobProjection.js";
 
@@ -15,12 +15,6 @@ import { buildRedactedJobRow, type RedactedJobRow } from "../redactedJobProjecti
  * `get_scheduled_message(id)`.
  */
 const PROMPT_PREVIEW_CHARS = 200;
-
-interface FormattedRunInfo {
-  executedAt: string;
-  status: "success" | "error" | "skipped";
-  link?: string;
-}
 
 interface FullJobRow {
   id: string;
@@ -41,9 +35,10 @@ interface FullJobRow {
   skipConditions: string | null;
   submitResponseMode: string | null;
   attentionLevel: string | null;
+  replayWindowMinutes: number | null;
   editableByAnyone: boolean;
   totalRuns: number;
-  recentRuns: FormattedRunInfo[];
+  recentRuns: CronRunRow[];
 }
 
 type FormattedJobRow = FullJobRow | RedactedJobRow;
@@ -146,6 +141,7 @@ async function formatJobRow(
       skipConditions: job.skipConditions ?? null,
       submitResponseMode: job.submitResponseMode ?? null,
       attentionLevel: job.attentionLevel ?? null,
+      replayWindowMinutes: job.replayWindowMinutes ?? null,
       editableByAnyone: job.editableByAnyone ?? false,
       totalRuns: (job.runs ?? []).length,
       recentRuns: await formatRuns(job, ctx),
@@ -155,19 +151,10 @@ async function formatJobRow(
   return buildRedactedJobRow(job);
 }
 
-async function formatRuns(job: CronJob, ctx: QueryToolContext): Promise<FormattedRunInfo[]> {
+async function formatRuns(job: CronJob, ctx: QueryToolContext): Promise<CronRunRow[]> {
   const runs = job.runs ?? [];
-  if (runs.length === 0 || !ctx.slackClient) return [];
+  const slackClient = ctx.slackClient;
+  if (runs.length === 0 || !slackClient) return [];
 
-  const recent = runs.slice(-5);
-  return Promise.all(
-    recent.map(async (run) => ({
-      executedAt: run.executedAt,
-      status: run.status,
-      // Channelless jobs (no `job.channel`) can't render a deep-link from job alone.
-      ...(run.responseTs && job.channel
-        ? { link: (await slackLink(ctx.slackClient!, job.channel, run.responseTs)).trim() }
-        : {}),
-    })),
-  );
+  return Promise.all(runs.slice(-5).map((run) => projectCronRun(job, run, slackClient)));
 }
