@@ -850,6 +850,10 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.record_disabled": "Les tests ne sont pas disponibles : le testeur est désactivé.",
   "codeChannels.record_no_pr":
     "Les tests nécessitent une PR. Réessayez quand le worker en aura ouvert une.",
+  "codeChannels.merge_no_pr":
+    "Ce canal n'a pas de PR à fusionner. Utilisez /done pour le terminer, ou Abandonner sur l'exécution échouée.",
+  "codeChannels.close_no_pr":
+    "Ce canal n'a pas de PR à fermer. Utilisez /done pour le terminer, ou Abandonner sur l'exécution échouée.",
   "codeChannels.progress_worker_running": "Le worker est en cours d'exécution.",
   "codeChannels.progress_worker_waiting": "Le worker attend de la capacité.",
   "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",

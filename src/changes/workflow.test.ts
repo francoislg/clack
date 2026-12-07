@@ -1159,6 +1159,18 @@ describe("startChangeWorkflow", () => {
     assert.ok(result.error?.includes("PR was not created"));
   });
 
+  it("leaves the change failed when execution succeeds but PR was not created", async () => {
+    mockGetSession.mockImplementation(async () =>
+      makeSessionContext({
+        activeChange: makeActiveChangeState({ prUrl: undefined }),
+      }),
+    );
+
+    await startChangeWorkflow(makeRequest(), makePlan(), "session-123", undefined, makeDeps());
+
+    expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith("session-123", "failed");
+  });
+
   it("returns failure when session has no activeChange after execution", async () => {
     // getSession returns session without activeChange
     mockGetSession.mockImplementation(async () => makeSessionContext());
@@ -2204,6 +2216,33 @@ describe("handleFollowUp", () => {
       );
       expect(mockExecuteChange.mock.calls[0][0].request).not.toHaveProperty("userDisplayName");
     });
+  });
+
+  describe("merge or close without a pull request", () => {
+    it.each(["merge", "close"] as const)(
+      "%s is refused without running Claude when the change has no PR",
+      async (command) => {
+        const session = makeSessionContext({
+          activeChange: makeActiveChangeState({ status: "pr_created", prUrl: undefined }),
+        });
+
+        const result = await handleFollowUp(
+          session,
+          command,
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
+
+        assert.equal(result.success, false);
+        assert.equal(
+          result.error,
+          `This change has no pull request to ${command}. Mark it done, or discard it.`,
+        );
+        expect(mockRunClaudeInWorktree).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("merge command", () => {

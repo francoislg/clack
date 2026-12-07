@@ -13,6 +13,7 @@ import { getGitInstance } from "../../repositories.js";
 import { findRepoByName } from "../../config.js";
 import { errorMessage } from "../../errors.js";
 import { codeChannelWorkerState } from "../../codeChannels/progressText.js";
+import { codeChannelPrUrl } from "../../codeChannels/prUrl.js";
 import { isRecording, recordingSessionId } from "../../codeChannels/recordingState.js";
 
 function recordingState(entry: CodeChannelEntry) {
@@ -73,7 +74,7 @@ export function createCodeChannelProgressTool(ctx: QueryToolContext) {
       if (!entry) return errorResult("This code channel is not registered.");
 
       const change = getActiveChange(entry.frontSessionId);
-      const prUrl = change?.prUrl ?? entry.prUrl;
+      const prUrl = codeChannelPrUrl(entry, change);
       const [diff, unresolvedPlanComments] = await Promise.all([
         diffStat(ctx, entry.repo, change),
         planComments(ctx, entry),

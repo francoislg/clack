@@ -10,6 +10,7 @@ import { forwardContextAction } from "./contextActions.js";
 import { postDoneConfirm, stageAndPostPrConfirm } from "./confirm.js";
 import { handleHelpersCommand } from "./helpersCommand.js";
 import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
+import { codeChannelPrUrl } from "./prUrl.js";
 import { progressText, type ProgressRecording } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
 import { isRecording, recordingSessionId } from "./recordingState.js";
@@ -182,7 +183,8 @@ function progressRecording(
 /**
  * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/test`, `/merge`, `/close-pr`,
  * `/done` and `/helpers`. Every command but `/progress` needs a dev with write access or one of the channel's helpers; `/done` needs a dev. `/rebase`, `/reviews`, `/merge`,
- * `/close-pr` and `/done` are refused while a recording runs. `/test` answers ephemerally only when no recording starts or queues; a
+ * `/close-pr` and `/done` are refused while a recording runs, and `/merge` and `/close-pr` are
+ * refused when the channel has no PR. `/test` answers ephemerally only when no recording starts or queues; a
  * started or queued recording posts in the channel. `/helpers` checks its own access (listing is
  * for anyone).
  */
@@ -264,6 +266,13 @@ export function registerCodeChannelCommandListener(
       }
 
       if (name === "merge" || name === "close-pr") {
+        if (!codeChannelPrUrl(entry, deps.getActiveChange(entry.frontSessionId))) {
+          await respond({
+            response_type: "ephemeral",
+            text: t(name === "merge" ? "codeChannels.merge_no_pr" : "codeChannels.close_no_pr"),
+          });
+          return;
+        }
         await deps.stageAndPostPrConfirm(client, {
           entry,
           action: name === "merge" ? "merge" : "close",

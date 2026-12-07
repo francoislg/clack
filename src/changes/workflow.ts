@@ -1414,7 +1414,9 @@ async function runAcquiredChangeWorkflow(
     };
   }
 
-  // PR wasn't created — execution ran but the workflow didn't fully complete
+  // PR wasn't created — execution ran but the workflow didn't fully complete. The change is
+  // left `failed` so the recovery actions (Continue / Start over / Discard) and done apply.
+  deps.updateActiveChangeStatus(sessionId, "failed");
   return {
     success: false,
     summary: execResult.summary,
@@ -1583,6 +1585,12 @@ export async function handleFollowUp(
     return {
       success: false,
       error: "Recovery actions only apply to a failed change.",
+    };
+  }
+  if ((command === "merge" || command === "close") && !activeChange.prUrl) {
+    return {
+      success: false,
+      error: `This change has no pull request to ${command}. Mark it done, or discard it.`,
     };
   }
 

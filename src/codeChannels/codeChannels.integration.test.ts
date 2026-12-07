@@ -376,6 +376,7 @@ describe("code channel flow", () => {
 
   it("stages a merge and posts its confirm button on /merge from a developer", async () => {
     const entry = await openChannel();
+    await setPrStage(client, entry, PR_URL);
     client.chat.postMessage.mockClear();
 
     const args = await runCommand("/merge", DEV);

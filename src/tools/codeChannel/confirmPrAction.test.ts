@@ -7,12 +7,28 @@ import { stub } from "../../testStubs.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
 import { postPrConfirm } from "../../codeChannels/confirm.js";
 import { activeSessions } from "../../slack/activeSessions.js";
+import { getActiveChange, type ActiveChangeState } from "../../changes/activeState.js";
+import { findCodeChannelByChannel, type CodeChannelEntry } from "../../codeChannels/registry.js";
 
 vi.mock("../../codeChannels/confirm.js", () => ({ postPrConfirm: vi.fn() }));
 vi.mock("../../slack/activeSessions.js", () => ({ activeSessions: { get: vi.fn() } }));
+vi.mock("../../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
+vi.mock("../../codeChannels/registry.js", () => ({ findCodeChannelByChannel: vi.fn() }));
 
 const post = vi.mocked(postPrConfirm);
 const getSessionInfo = vi.mocked(activeSessions.get);
+const activeChange = vi.mocked(getActiveChange);
+const findEntry = vi.mocked(findCodeChannelByChannel);
+
+const PR_URL = "https://github.com/o/my-repo/pull/1";
+const ENTRY: CodeChannelEntry = {
+  repo: "my-repo",
+  branch: "clack/fix/x",
+  channelId: "C_CODE",
+  frontSessionId: "sess-front",
+  kickoffTs: "100.0",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
 
 function makeCtx(overrides?: Partial<QueryToolContext>): QueryToolContext {
   return {
@@ -61,7 +77,41 @@ describe("confirm_pr_action", () => {
     post.mockResolvedValue();
     getSessionInfo.mockReset();
     getSessionInfo.mockReturnValue({ channelId: "C_CODE", threadTs: "200.0", userId: "U_DEV" });
+    activeChange.mockReset();
+    activeChange.mockReturnValue(stub<ActiveChangeState>({ prUrl: PR_URL }));
+    findEntry.mockReset();
+    findEntry.mockResolvedValue(ENTRY);
   });
+
+  it("stages the intent when only the channel's registry entry has a PR", async () => {
+    activeChange.mockReturnValue(undefined);
+    findEntry.mockResolvedValue({ ...ENTRY, prUrl: PR_URL });
+    const result = await createConfirmPrActionTool(
+      makeCtx({ slackClient: client }),
+      intentStore,
+    ).handler({ action: "merge" }, extra);
+    expect(activeChange).toHaveBeenCalledWith("sess-front");
+    expect(findEntry).toHaveBeenCalledWith("C_CODE");
+    expect(intentStore.stage).toHaveBeenCalled();
+    expect(post).toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+  });
+
+  it.each(["merge" as const, "close" as const])(
+    "refuses to %s when the code channel has no PR",
+    async (action) => {
+      activeChange.mockReturnValue(stub<ActiveChangeState>({ status: "failed" }));
+      const result = await createConfirmPrActionTool(
+        makeCtx({ slackClient: client }),
+        intentStore,
+      ).handler({ action }, extra);
+      expect(activeChange).toHaveBeenCalledWith("sess-front");
+      expect(findEntry).toHaveBeenCalledWith("C_CODE");
+      expect(result.isError).toBe(true);
+      expect(intentStore.stage).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["merge" as const, "close" as const])(
     "stages a %s intent and posts its confirm button in the turn's thread",

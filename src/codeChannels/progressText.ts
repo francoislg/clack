@@ -1,5 +1,6 @@
 import type { ActiveChangeState } from "../changes/activeState.js";
 import { t } from "../i18n/t.js";
+import { codeChannelPrUrl } from "./prUrl.js";
 import type { CodeChannelEntry } from "./registry.js";
 
 export type CodeChannelWorkerState = "running" | "waiting" | "failed" | "idle";
@@ -64,7 +65,7 @@ export function progressText(params: {
   } else {
     lines.push(t("codeChannels.progress_no_milestones"));
   }
-  const prUrl = active?.prUrl ?? entry.prUrl;
+  const prUrl = codeChannelPrUrl(entry, active);
   lines.push(prUrl ? t("codeChannels.progress_pr", { prUrl }) : t("codeChannels.progress_no_pr"));
   return lines.join("\n");
 }

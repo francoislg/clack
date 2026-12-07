@@ -816,6 +816,10 @@ export const en = {
   "codeChannels.no_active_change": "This channel has no active change to send that to.",
   "codeChannels.record_disabled": "Testing isn't available: the tester is turned off.",
   "codeChannels.record_no_pr": "Testing needs a PR. Try again once the worker has opened one.",
+  "codeChannels.merge_no_pr":
+    "This channel has no PR to merge. Use /done to end it, or Discard on the failed run.",
+  "codeChannels.close_no_pr":
+    "This channel has no PR to close. Use /done to end it, or Discard on the failed run.",
   "codeChannels.progress_worker_running": "The worker is running.",
   "codeChannels.progress_worker_waiting": "The worker is waiting for capacity.",
   "codeChannels.progress_worker_failed": "The worker's last run failed.",

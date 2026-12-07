@@ -62,6 +62,8 @@ const ENTRY: CodeChannelEntry = {
   kickoffTs: "100.0",
   createdAt: "2026-01-01T00:00:00.000Z",
 };
+const PR_URL = "https://github.com/o/my-repo/pull/1";
+const PR_ENTRY: CodeChannelEntry = { ...ENTRY, prUrl: PR_URL };
 
 describe("registerCodeChannelCommands", () => {
   let client: MockSlackClient;
@@ -433,9 +435,31 @@ describe("registerCodeChannelCommandListener", () => {
     ["/merge", "merge" as const],
     ["/close-pr", "close" as const],
   ])("stages %s and posts its confirm button", async (command, action) => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(PR_ENTRY);
     await invoke(command);
-    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action });
+    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: PR_ENTRY, action });
     expect(forwardContextAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/merge", "merge" as const],
+    ["/close-pr", "close" as const],
+  ])("stages %s when only the active change has a PR", async (command, action) => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ prUrl: PR_URL }));
+    await invoke(command);
+    expect(getActiveChange).toHaveBeenCalledWith("sess-front");
+    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action });
+  });
+
+  it.each([
+    ["/merge", "codeChannels.merge_no_pr"],
+    ["/close-pr", "codeChannels.close_no_pr"],
+  ] as const)("refuses %s when the channel has no PR", async (command, key) => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "failed" }));
+    const args = await invoke(command);
+    expect(getActiveChange).toHaveBeenCalledWith("sess-front");
+    expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: t(key) });
+    expect(stageAndPostPrConfirm).not.toHaveBeenCalled();
   });
 
   it.each(["/rebase", "/reviews", "/test", "/merge", "/close-pr", "/done"])(
@@ -470,14 +494,18 @@ describe("registerCodeChannelCommandListener", () => {
   });
 
   it("stages /merge for a helper", async () => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(PR_ENTRY);
     vi.mocked(getRole).mockResolvedValue("member");
     vi.mocked(resolveCodeChannelAccess).mockResolvedValue("helper");
     await invoke("/merge", "U_HELPER");
     expect(resolveCodeChannelAccess).toHaveBeenCalledWith(
       { userId: "U_HELPER", role: "member" },
-      ENTRY,
+      PR_ENTRY,
     );
-    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, { entry: ENTRY, action: "merge" });
+    expect(stageAndPostPrConfirm).toHaveBeenCalledWith(client, {
+      entry: PR_ENTRY,
+      action: "merge",
+    });
   });
 
   it("refuses /done to a helper", async () => {
@@ -521,6 +549,7 @@ describe("registerCodeChannelCommandListener", () => {
   );
 
   it("does not throw when a command fails", async () => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(PR_ENTRY);
     vi.mocked(stageAndPostPrConfirm).mockRejectedValue(new Error("disk full"));
     const error = vi.spyOn(logger, "error");
     await invoke("/merge");
