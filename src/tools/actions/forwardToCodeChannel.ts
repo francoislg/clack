@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
-import { textResult, errorResult } from "../helpers.js";
+import { textResult } from "../helpers.js";
+import { slackRequesterClient } from "../slackRequester.js";
 import { errorMessage } from "../../errors.js";
-import { isPluginRequester } from "../../changeOutcomeListeners.js";
 import type { ToolArgs } from "../../streaming/toolMappingLoader.js";
 // Type-only: a value import of run.ts would close an import cycle.
 import type { ForwardOutcome, forwardToCodeChannelWorker } from "../../codeChannels/run.js";
@@ -58,11 +58,12 @@ export function createForwardToCodeChannelTool(
       request: z.string().describe("The work request to pass to each worker, in full"),
     },
     async (args) => {
-      if (ctx.noRequester === true || isPluginRequester(ctx.userId)) {
-        return errorResult("Only a Slack user can forward work to code channels.");
-      }
-      const client = ctx.slackClient;
-      if (!client) return errorResult("No Slack client is available in this context.");
+      const requester = slackRequesterClient(
+        ctx,
+        "Only a Slack user can forward work to code channels.",
+      );
+      if ("refused" in requester) return requester.refused;
+      const client = requester.client;
       const visible = new Map(
         (await deps.visibleCodeChannels(ctx, client)).map((e) => [e.channelId, e]),
       );

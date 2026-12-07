@@ -156,15 +156,16 @@ export async function getPRStatus(
     const octokit = await deps.getOctokit({ repoUrl: `${owner}/${repo}` });
     const { data } = await octokit.pulls.get({ owner, repo, pull_number });
 
-    if (data.merged) {
-      return { state: "MERGED" };
-    }
-    if (data.state === "closed") {
-      return { state: "CLOSED" };
-    }
-    return { state: "OPEN" };
+    return { state: prStateOf(data) };
   } catch (error) {
     logger.debug(`Failed to get PR status for ${prUrl}: ${errorMessage(error)}`);
     return null;
   }
+}
+
+/** A PR's lifecycle state from GitHub's `merged` flag and `state`. */
+export function prStateOf(pr: { merged?: boolean | null; state: string }): PRState {
+  if (pr.merged) return "MERGED";
+  if (pr.state === "closed") return "CLOSED";
+  return "OPEN";
 }

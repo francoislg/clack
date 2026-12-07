@@ -121,6 +121,12 @@
     "list_code_channels": {
       "label": { "en": "Listing code channels {repo}", "fr": "Liste des canaux de code {repo}" }
     },
+    "find_closed_code_channels": {
+      "label": {
+        "en": "Finding code channels closed {on}{from} {to}",
+        "fr": "Recherche des canaux de code fermés {on}{from} {to}"
+      }
+    },
     "forward_to_code_channel": {
       "label": {
         "en": "Forwarding to {count} code channels",

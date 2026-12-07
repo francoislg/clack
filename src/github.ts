@@ -245,18 +245,24 @@ export async function getOctokit(scope?: { repoUrl: string }): Promise<Octokit> 
   return octokitInstance;
 }
 
-/** The open PRs whose head is `branch` in `owner/repo`. */
-export async function listOpenPrsForBranch(
+export const BRANCH_PRS_PAGE_SIZE = 100;
+
+/** The branch's PRs (head `owner:branch`) in the given state: the first BRANCH_PRS_PAGE_SIZE, newest first. */
+export async function listBranchPrs(
   octokit: Octokit,
   owner: string,
   repo: string,
   branch: string,
+  state: "open" | "all",
 ) {
   const { data } = await octokit.pulls.list({
     owner,
     repo,
     head: `${owner}:${branch}`,
-    state: "open",
+    state,
+    per_page: BRANCH_PRS_PAGE_SIZE,
+    sort: "created",
+    direction: "desc",
   });
   return data;
 }

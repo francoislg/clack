@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { Octokit } from "@octokit/rest";
 import type { WorkerToolContext } from "../types.js";
 import { textResult, errorResult } from "../helpers.js";
-import { getOctokit, listOpenPrsForBranch, parseRepoUrl } from "../../github.js";
+import { getOctokit, listBranchPrs, parseRepoUrl } from "../../github.js";
 import { updateActiveChangePrUrl, updateActiveChangeStatus } from "../../changes/activeState.js";
 import { appendExecutionLog } from "../../changes/persistence.js";
 import { findRepoByName, type Config, type RepositoryConfig } from "../../config.js";
@@ -127,7 +127,7 @@ export function createEnsurePRTool(
         const octokit = await deps.getOctokit({ repoUrl: ctx.repoUrl });
 
         // Check for existing open PRs on this branch
-        const existingPRs = await listOpenPrsForBranch(octokit, owner, repoName, ctx.branchName);
+        const existingPRs = await listBranchPrs(octokit, owner, repoName, ctx.branchName, "open");
 
         if (existingPRs.length > 0) {
           const existingPR = existingPRs[0];
@@ -199,7 +199,7 @@ export function createEnsurePRTool(
           // GitHub returns 422 if a PR already exists for this head/base combo
           const status = (createError as { status?: number }).status;
           if (status === 422) {
-            const retryPRs = await listOpenPrsForBranch(octokit, owner, repoName, ctx.branchName);
+            const retryPRs = await listBranchPrs(octokit, owner, repoName, ctx.branchName, "open");
             if (retryPRs.length > 0) {
               prUrl = retryPRs[0].html_url;
               prNumber = retryPRs[0].number;

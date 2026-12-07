@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
-import { textResult, errorResult } from "../helpers.js";
-import { isPluginRequester } from "../../changeOutcomeListeners.js";
+import { textResult } from "../helpers.js";
+import { slackRequesterClient } from "../slackRequester.js";
 import { codeChannelView, readEntryFreshness } from "../../codeChannels/view.js";
 // Type-only: a value import of run.ts would close an import cycle.
 import type { codeChannelWorkerState } from "../../codeChannels/run.js";
@@ -23,11 +23,13 @@ export function createListCodeChannelsTool(ctx: QueryToolContext, deps: ListCode
       repo: z.string().optional().describe("Only channels on this repository"),
     },
     async (args) => {
-      if (ctx.noRequester === true || isPluginRequester(ctx.userId)) {
-        return errorResult("Code channels can only be listed for a Slack user.");
-      }
-      if (!ctx.slackClient) return errorResult("No Slack client is available in this context.");
-      let entries = await deps.visibleCodeChannels(ctx, ctx.slackClient);
+      const requester = slackRequesterClient(
+        ctx,
+        "Code channels can only be listed for a Slack user.",
+      );
+      if ("refused" in requester) return requester.refused;
+      const client = requester.client;
+      let entries = await deps.visibleCodeChannels(ctx, client);
       if (args.repo) entries = entries.filter((entry) => entry.repo === args.repo);
       const channels = await Promise.all(
         entries.map(async (entry) =>

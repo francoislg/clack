@@ -3,6 +3,9 @@ import { getCodeChannelsPath } from "../config.js";
 import { createArrayStore } from "../state/resilientStore.js";
 import { createWriteChain } from "../state/writeChain.js";
 
+export const CODE_CHANNEL_OUTCOMES = ["merged", "closed", "discarded", "done"] as const;
+export type CodeChannelOutcome = (typeof CODE_CHANNEL_OUTCOMES)[number];
+
 export const codeChannelHelperZod = z.object({
   userId: z.string(),
   grantedBy: z.string(),
@@ -23,6 +26,8 @@ export const codeChannelEntryZod = z.object({
   originTs: z.string().optional(),
   originThreadTs: z.string().optional(),
   archivedAt: z.string().optional(),
+  /** How the channel ended (a CodeChannelOutcome); absent on entries archived before it was recorded. */
+  archivedOutcome: z.string().optional(),
   diffHash: z.string().optional(),
   prUrl: z.string().optional(),
   planCanvasId: z.string().optional(),
@@ -83,6 +88,12 @@ export async function listOpenCodeChannels(): Promise<CodeChannelEntry[]> {
   return entries.filter((e) => e.archivedAt === undefined);
 }
 
+/** Every archived code channel. */
+export async function listArchivedCodeChannels(): Promise<CodeChannelEntry[]> {
+  const entries = await store.load();
+  return entries.filter((e) => e.archivedAt !== undefined);
+}
+
 export async function countArchivedCodeChannels(repo: string, branch: string): Promise<number> {
   const entries = await store.load();
   return entries.filter((e) => e.repo === repo && e.branch === branch && e.archivedAt !== undefined)
@@ -124,14 +135,18 @@ async function patchOpenEntry(
 }
 
 /**
- * Marks the channel archived, under the registry's write chain, when no one has yet. Returns
- * whether this caller set `archivedAt`: false when the channel is unknown or already archived.
+ * Marks the channel archived and records its outcome, under the registry's write chain, when no
+ * one has yet. Returns whether this caller set `archivedAt` and `archivedOutcome`: false when the
+ * channel is unknown or already archived.
  */
-export async function claimCodeChannelArchive(channelId: string): Promise<boolean> {
+export async function claimCodeChannelArchive(
+  channelId: string,
+  outcome: CodeChannelOutcome,
+): Promise<boolean> {
   const claimed = await patchOpenEntry(
     channelId,
     () => true,
-    () => ({ archivedAt: new Date().toISOString() }),
+    () => ({ archivedAt: new Date().toISOString(), archivedOutcome: outcome }),
   );
   if (claimed) openChannels.delete(channelId);
   return claimed;

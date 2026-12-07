@@ -5,6 +5,7 @@ import {
   classifyCheckRuns,
   getPRChecks,
   getPRStatus,
+  prStateOf,
   type CheckRunInput,
   type PrDeps,
 } from "./pr.js";
@@ -239,5 +240,23 @@ describe("classifyCheckRuns", () => {
       run({ name: "lint", conclusion: "failure" }),
     ]);
     assert.equal(snap.status, "some_failed");
+  });
+});
+
+describe("prStateOf", () => {
+  it("returns MERGED for a merged PR, even though GitHub reports it closed", () => {
+    assert.equal(prStateOf({ merged: true, state: "closed" }), "MERGED");
+  });
+
+  it("returns CLOSED for a closed, unmerged PR", () => {
+    assert.equal(prStateOf({ merged: false, state: "closed" }), "CLOSED");
+  });
+
+  it("returns OPEN for an open PR", () => {
+    assert.equal(prStateOf({ merged: false, state: "open" }), "OPEN");
+  });
+
+  it("returns OPEN when merged is null and the PR is open", () => {
+    assert.equal(prStateOf({ merged: null, state: "open" }), "OPEN");
   });
 });

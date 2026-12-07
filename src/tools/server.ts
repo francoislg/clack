@@ -116,10 +116,12 @@ import { createCodeChannelProgressTool } from "./codeChannel/codeChannelProgress
 import { createForwardToWorkerTool } from "./codeChannel/forwardToWorker.js";
 import { createRequestRecordingTool } from "./codeChannel/requestRecording.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "../codeChannels/ports.js";
-import { visibleCodeChannels } from "../codeChannels/visible.js";
+import { filterVisibleCodeChannels, visibleCodeChannels } from "../codeChannels/visible.js";
+import { readClosedChannelPr } from "../codeChannels/closedPr.js";
 import { readBranchFreshness } from "../codeChannels/freshness.js";
 import { resolveCodeChannelAccess } from "../codeChannels/access.js";
 import { createListCodeChannelsTool } from "./query/listCodeChannels.js";
+import { createFindClosedCodeChannelsTool } from "./query/findClosedCodeChannels.js";
 import { createForwardToCodeChannelTool } from "./actions/forwardToCodeChannel.js";
 import { createScheduleReminderTool } from "./actions/scheduleReminder.js";
 import { createCancelReminderTool } from "./actions/cancelReminder.js";
@@ -175,7 +177,7 @@ import { createMergePRTool } from "./worker/mergePR.js";
 import { createClosePRTool } from "./worker/closePR.js";
 import { createReportStatusTool } from "./worker/reportStatus.js";
 import { createUpdatePlanTool } from "./worker/updatePlan.js";
-import { isCodeChannel } from "../codeChannels/registry.js";
+import { isCodeChannel, listArchivedCodeChannels } from "../codeChannels/registry.js";
 import { createRecordAndUploadTool } from "./worker/recordAndUpload.js";
 import { createUploadScreenshotsTool } from "./worker/uploadScreenshots.js";
 import { createProposeSpinoffTool } from "./worker/proposeSpinoff.js";
@@ -759,6 +761,13 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         visibleCodeChannels,
         codeChannelWorkerState: ports.codeChannelWorkerState,
         readBranchFreshness,
+      }),
+    );
+    tools.push(
+      createFindClosedCodeChannelsTool(ctx, {
+        listArchivedCodeChannels,
+        filterVisibleCodeChannels,
+        readClosedChannelPr,
       }),
     );
     tools.push(

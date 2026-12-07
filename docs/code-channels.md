@@ -1,6 +1,6 @@
 # Code channels
 
-With `codeChannels.enabled`, an accepted change runs in its own Slack code channel (`agents.conversations.*`) instead of the thread that asked for it. The channel lives as long as the branch: it opens at Accept and is archived when the PR merges or closes, or the change is discarded.
+With `codeChannels.enabled`, an accepted change runs in its own Slack code channel (`agents.conversations.*`) instead of the thread that asked for it. The channel lives as long as the branch: it opens at Accept and is archived when the PR merges or closes, or the change is discarded. When the archive is claimed (`claimCodeChannelArchive`), the registry record stores `archivedAt` and `archivedOutcome` (`merged`, `closed`, `discarded` or `done`) in one write.
 
 Code lives in `src/codeChannels/`.
 
@@ -64,10 +64,11 @@ The entry records `requesterId` (a Slack user id, or `plugin:<name>`) and `isPri
 
 ### Overview and cross-channel requests
 
-Two tools in the `clack:history` group, present only while `codeChannels.enabled` is on, work on code channels from any conversation. Both act for a Slack-user requester and refuse a plugin or system turn.
+Three tools in the `clack:history` group, present only while `codeChannels.enabled` is on, work on code channels from any conversation. Each acts for a Slack-user requester and refuses a plugin or system turn.
 
-- **Which channels:** `visibleCodeChannels` (`src/codeChannels/visible.ts`) keeps the open channels on repositories the requester can read and, unless the channel is recorded as public, that they are a member of (`checkConversationAccess`). A channel outside that set is never named.
+- **Which channels:** `filterVisibleCodeChannels` (`src/codeChannels/visible.ts`) is the shared rule: it keeps the channels on repositories the requester can read and, unless the channel is recorded as public, that they are a member of (`checkConversationAccess`). `visibleCodeChannels` applies it to the open channels. A channel outside that set is never named.
 - **`list_code_channels`:** for each visible channel, its repo, branch, PR, worker state (`codeChannelWorkerState`, `src/codeChannels/run.ts`: `recording`, `waiting`, `running`, `idle`), owner (`requesterId`, or `unknown`), helpers, and freshness from GitHub (`readBranchFreshness`, `src/codeChannels/freshness.ts`): commits behind and ahead of the repository's base branch, and whether the PR has conflicts. A failed or impossible lookup reads as `unknown` and never drops the channel.
+- **`find_closed_code_channels`:** archived channels, matched by the local day of `archivedAt` in `backup.timezone` (`on`, or `from`/`to` up to 31 days; `to` defaults to today), optionally narrowed by `repo` and `branch`, newest first, at most 50 with `truncated` set when more matched. Visibility uses the same rule as open channels (`filterVisibleCodeChannels`). Each result carries owner, `sessionId` (the front session, for `find_session_transcript`), `openedAt`, `closedAt`, `outcome` (`archivedOutcome`, `unknown` when absent) and the PR (`readClosedChannelPr`, `src/codeChannels/closedPr.ts`): the recorded PR, otherwise the branch's newest PR in any state created before the archive, `null` when none, `unknown` when GitHub can't tell. The monitor polls every `monitoringIntervalMinutes`, so a PR merged outside Clack just before midnight can be archived the next day; the result's PR `mergedAt` shows the actual merge time.
 - **`forward_to_code_channel`:** one request to several channels. Each target is checked on its own with `resolveCodeChannelAccess`: a dev of that channel or one of its own helpers passes, anyone else is refused. Permitted targets go through `forwardToCodeChannelWorker` with `joinLiveRun: false`, so a running, launching, waiting or recording worker is reported and skipped rather than interrupted. A started run's start message names the requester; the channel's owner gets no DM.
 
 ### Plugin requests

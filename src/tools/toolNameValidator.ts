@@ -51,6 +51,7 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "find_sessions",
   "find_changes",
   "list_code_channels",
+  "find_closed_code_channels",
   "forward_to_code_channel",
   "find_pull_requests",
   "resolve_review_thread",

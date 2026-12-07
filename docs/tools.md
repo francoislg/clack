@@ -35,6 +35,7 @@ Code-channel tools (inline, loaded only in a code channel's front turns while `c
 Code-channel overview tools (`clack:history` group, registered while `codeChannels.enabled` is on and a Slack client is present, every role; each refuses a plugin or system requester):
 
 - `list_code_channels` — the open code channels the requester can see, with worker state, owner, helpers and freshness against the base branch (see "Overview and cross-channel requests" in [`code-channels.md`](code-channels.md))
+- `find_closed_code_channels` — the archived code channels the requester can see that closed on a local day or within a range of up to 31 days (`backup.timezone`), with how each ended, its owner, its front session id and its PR (see "Overview and cross-channel requests" in [`code-channels.md`](code-channels.md))
 - `forward_to_code_channel` — one request to several code channels' workers, each target checked with `resolveCodeChannelAccess` (its devs and its own helpers only); busy and recording workers are skipped, never joined
 
 Worker tools (in worktree context):

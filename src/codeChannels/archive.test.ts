@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n/t.js";
 import { closeChannelStatus } from "../slack/agentSessionStatus.js";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
+import { archiveCodeChannel, archiveCodeChannelForBranch } from "./archive.js";
 import {
-  archiveCodeChannel,
-  archiveCodeChannelForBranch,
+  claimCodeChannelArchive,
+  findOpenCodeChannel,
+  type CodeChannelEntry,
   type CodeChannelOutcome,
-} from "./archive.js";
-import { claimCodeChannelArchive, findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+} from "./registry.js";
 import { clearCodeChannelSteps } from "./stepBuffers.js";
 import { archiveCodeChannelConversation, setContextBar } from "./slackApi.js";
 import { archivedContextBar } from "./views.js";
@@ -94,7 +95,7 @@ describe("archiveCodeChannel", () => {
         expect.objectContaining({ item_type: "action" }),
       );
       expect(archiveCodeChannelConversation).toHaveBeenCalledWith(client, "C_CODE", SUMMARY_TS);
-      expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE");
+      expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE", outcome);
       expect(clearCodeChannelSteps).toHaveBeenCalledWith("C_CODE");
       expect(client.chat.postMessage).toHaveBeenNthCalledWith(2, {
         channel: "C_ORIGIN",
@@ -142,7 +143,7 @@ describe("archiveCodeChannel", () => {
 
     await archiveCodeChannel(client, entry, "merged");
 
-    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE");
+    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE", "merged");
     expect(client.chat.postMessage).not.toHaveBeenCalled();
     expect(closeChannelStatus).not.toHaveBeenCalled();
     expect(setContextBar).not.toHaveBeenCalled();
@@ -171,7 +172,7 @@ describe("archiveCodeChannel", () => {
     expect(archiveCodeChannelConversation).toHaveBeenCalledWith(client, "C_CODE", undefined);
     expect(closeChannelStatus).toHaveBeenCalled();
     expect(setContextBar).toHaveBeenCalled();
-    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE");
+    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE", "merged");
     expect(clearCodeChannelSteps).toHaveBeenCalledWith("C_CODE");
     expect(client.chat.postMessage).toHaveBeenLastCalledWith(
       expect.objectContaining({ channel: "C_ORIGIN", thread_ts: "100.1" }),
@@ -183,7 +184,7 @@ describe("archiveCodeChannel", () => {
 
     await expect(archiveCodeChannel(client, entry, "discarded")).resolves.toBeUndefined();
 
-    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE");
+    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE", "discarded");
     expect(clearCodeChannelSteps).toHaveBeenCalledWith("C_CODE");
   });
 });
@@ -196,7 +197,7 @@ describe("archiveCodeChannelForBranch", () => {
 
     expect(findOpenCodeChannel).toHaveBeenCalledWith("app", "fix-login");
     expect(archiveCodeChannelConversation).toHaveBeenCalledWith(client, "C_CODE", SUMMARY_TS);
-    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE");
+    expect(claimCodeChannelArchive).toHaveBeenCalledWith("C_CODE", "merged");
   });
 
   it("does nothing when the branch has no open channel", async () => {

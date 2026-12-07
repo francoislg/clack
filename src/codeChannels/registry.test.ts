@@ -19,7 +19,9 @@ vi.mock("../config.js", () => ({
 
 import {
   addCodeChannelHelper,
+  claimCodeChannelArchive,
   codeChannelEntryZod,
+  listArchivedCodeChannels,
   mergeCodeChannelPluginData,
   removeCodeChannelHelper,
 } from "./registry.js";
@@ -70,6 +72,60 @@ describe("codeChannelEntryZod", () => {
     const parsed = codeChannelEntryZod.safeParse({ ...base, pluginData: { idler: { x: 1 } } });
 
     expect(parsed.data?.pluginData).toEqual({ idler: { x: 1 } });
+  });
+
+  it("parses an entry without archivedOutcome", () => {
+    const parsed = codeChannelEntryZod.safeParse(base);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.archivedOutcome).toBeUndefined();
+  });
+
+  it("keeps archivedOutcome when present", () => {
+    const parsed = codeChannelEntryZod.safeParse({ ...base, archivedOutcome: "merged" });
+
+    expect(parsed.data?.archivedOutcome).toBe("merged");
+  });
+});
+
+describe("claimCodeChannelArchive", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.save.mockResolvedValue(true);
+  });
+
+  it("records the archive time and the outcome", async () => {
+    store.load.mockResolvedValue([{ ...base }]);
+
+    await expect(claimCodeChannelArchive("C1", "discarded")).resolves.toBe(true);
+    expect(store.save).toHaveBeenCalledWith([
+      { ...base, archivedAt: expect.any(String), archivedOutcome: "discarded" },
+    ]);
+  });
+
+  it("returns false and does not save for an already archived channel", async () => {
+    store.load.mockResolvedValue([{ ...base, archivedAt: "2026-01-03T00:00:00.000Z" }]);
+
+    await expect(claimCodeChannelArchive("C1", "discarded")).resolves.toBe(false);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("listArchivedCodeChannels", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns only the archived channels", async () => {
+    const archived = {
+      ...base,
+      channelId: "C2",
+      archivedAt: "2026-01-03T00:00:00.000Z",
+      archivedOutcome: "merged",
+    };
+    store.load.mockResolvedValue([{ ...base }, archived]);
+
+    await expect(listArchivedCodeChannels()).resolves.toEqual([archived]);
   });
 });
 

@@ -1,6 +1,6 @@
 import type { RepositoryConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
-import { getOctokit, listOpenPrsForBranch, parseRepoUrl } from "../github.js";
+import { getOctokit, listBranchPrs, parseRepoUrl } from "../github.js";
 import { logger } from "../logger.js";
 
 /** The branch's open PR on GitHub, or undefined when it has none or the lookup fails. */
@@ -11,7 +11,7 @@ export async function findOpenPrForBranch(
   try {
     const { owner, repo: repoName } = parseRepoUrl(repo.url);
     const octokit = await getOctokit({ repoUrl: repo.url });
-    const [pr] = await listOpenPrsForBranch(octokit, owner, repoName, branch);
+    const [pr] = await listBranchPrs(octokit, owner, repoName, branch, "open");
     return pr ? { url: pr.html_url, title: pr.title } : undefined;
   } catch (err) {
     logger.warn(`Open PR lookup for ${repo.name}/${branch} failed: ${errorMessage(err)}`);

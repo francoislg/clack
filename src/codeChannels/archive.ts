@@ -3,12 +3,15 @@ import { t } from "../i18n/t.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { closeChannelStatus } from "../slack/agentSessionStatus.js";
-import { claimCodeChannelArchive, findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+import {
+  claimCodeChannelArchive,
+  findOpenCodeChannel,
+  type CodeChannelEntry,
+  type CodeChannelOutcome,
+} from "./registry.js";
 import { clearCodeChannelSteps } from "./stepBuffers.js";
 import { archiveCodeChannelConversation, setContextBar } from "./slackApi.js";
 import { archivedContextBar } from "./views.js";
-
-export type CodeChannelOutcome = "merged" | "closed" | "discarded" | "done";
 
 const SUMMARY_KEYS = {
   merged: "codeChannels.archived_merged",
@@ -49,7 +52,7 @@ export async function archiveCodeChannel(
 ): Promise<void> {
   if (entry.archivedAt) return;
   const { channelId } = entry;
-  if (!(await step("claim", channelId, () => claimCodeChannelArchive(channelId)))) return;
+  if (!(await step("claim", channelId, () => claimCodeChannelArchive(channelId, outcome)))) return;
 
   const summary = await step("summary", channelId, () =>
     client.chat.postMessage({ channel: channelId, text: t(SUMMARY_KEYS[outcome]) }),

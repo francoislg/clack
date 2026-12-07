@@ -2192,6 +2192,7 @@ describe("buildClackTools — core tool groups", () => {
       "get_conversation_stats",
       "find_changes",
       "list_code_channels",
+      "find_closed_code_channels",
       "forward_to_code_channel",
       "resolve_review_thread",
       "archive",
@@ -2398,7 +2399,11 @@ describe("buildClackTools — code-channel tools", () => {
     for (const name of DEV_TOOLS) expect(names).not.toContain(name);
   });
 
-  const OVERVIEW_TOOLS = ["list_code_channels", "forward_to_code_channel"];
+  const OVERVIEW_TOOLS = [
+    "list_code_channels",
+    "find_closed_code_channels",
+    "forward_to_code_channel",
+  ];
 
   it.each(["member", "dev"] as const)(
     "registers the code-channel overview tools for a %s outside a code channel",

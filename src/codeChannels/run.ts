@@ -22,8 +22,12 @@ import { createConfiguredStreamer } from "../streaming/createStreamer.js";
 import type { SlackStreamer } from "../streaming/slackStreamer.js";
 import { createCodeChannelSink } from "./sink.js";
 import { idleBar, refreshDiffView, runningBar, setPrStage } from "./views.js";
-import { findCodeChannelByChannel, type CodeChannelEntry } from "./registry.js";
-import { archiveCodeChannel, type CodeChannelOutcome } from "./archive.js";
+import {
+  findCodeChannelByChannel,
+  type CodeChannelEntry,
+  type CodeChannelOutcome,
+} from "./registry.js";
+import { archiveCodeChannel } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
 import { resolveChannelChange } from "./channelChange.js";
 import { findOpenPrForBranch } from "./existingPr.js";

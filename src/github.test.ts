@@ -11,7 +11,7 @@ import {
   getRepoScopedToken,
   getTokenFreeCloneUrl,
   gitHubCredentialsExist,
-  listOpenPrsForBranch,
+  listBranchPrs,
   loadGitHubCredentials,
   parseRepoUrl,
   scopePermissions,
@@ -341,16 +341,48 @@ describe("parseRepoUrl", () => {
   });
 });
 
-describe("listOpenPrsForBranch", () => {
+describe("listBranchPrs", () => {
   it("lists the open PRs whose head is the branch", async () => {
     const list = vi.fn().mockResolvedValue({ data: [{ number: 7 }] });
     const octokit = stub<Octokit>({ pulls: { list } });
 
-    const prs = await listOpenPrsForBranch(octokit, "org", "app", "fix-login");
+    const prs = await listBranchPrs(octokit, "org", "app", "fix-login", "open");
 
     assert.deepEqual(prs, [{ number: 7 }]);
     assert.deepEqual(list.mock.calls, [
-      [{ owner: "org", repo: "app", head: "org:fix-login", state: "open" }],
+      [
+        {
+          owner: "org",
+          repo: "app",
+          head: "org:fix-login",
+          state: "open",
+          per_page: 100,
+          sort: "created",
+          direction: "desc",
+        },
+      ],
+    ]);
+  });
+
+  it("lists the branch's PRs in every state", async () => {
+    const list = vi.fn().mockResolvedValue({ data: [{ number: 7 }, { number: 3 }] });
+    const octokit = stub<Octokit>({ pulls: { list } });
+
+    const prs = await listBranchPrs(octokit, "org", "app", "fix-login", "all");
+
+    assert.deepEqual(prs, [{ number: 7 }, { number: 3 }]);
+    assert.deepEqual(list.mock.calls, [
+      [
+        {
+          owner: "org",
+          repo: "app",
+          head: "org:fix-login",
+          state: "all",
+          per_page: 100,
+          sort: "created",
+          direction: "desc",
+        },
+      ],
     ]);
   });
 });

@@ -1,25 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Octokit } from "@octokit/rest";
 import type { RepositoryConfig } from "../config.js";
-import { getOctokit, listOpenPrsForBranch, parseRepoUrl } from "../github.js";
+import { getOctokit, listBranchPrs, parseRepoUrl } from "../github.js";
 import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
 import { findOpenPrForBranch } from "./existingPr.js";
 
 vi.mock("../github.js", () => ({
   getOctokit: vi.fn(),
-  listOpenPrsForBranch: vi.fn(),
+  listBranchPrs: vi.fn(),
   parseRepoUrl: vi.fn(),
 }));
 vi.mock("../logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-type OpenPrs = Awaited<ReturnType<typeof listOpenPrsForBranch>>;
+type OpenPrs = Awaited<ReturnType<typeof listBranchPrs>>;
 
 let repo: RepositoryConfig;
 let octokit: Octokit;
-const list = vi.mocked(listOpenPrsForBranch);
+const list = vi.mocked(listBranchPrs);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,7 +43,7 @@ describe("findOpenPrForBranch", () => {
     expect(pr).toEqual({ url: "https://github.com/org/app/pull/7", title: "Fix login" });
     expect(parseRepoUrl).toHaveBeenCalledWith("https://github.com/org/app.git");
     expect(getOctokit).toHaveBeenCalledWith({ repoUrl: "https://github.com/org/app.git" });
-    expect(list).toHaveBeenCalledWith(octokit, "org", "app", "fix-login");
+    expect(list).toHaveBeenCalledWith(octokit, "org", "app", "fix-login", "open");
   });
 
   it("returns undefined when the branch has no open PR", async () => {

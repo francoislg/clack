@@ -120,7 +120,11 @@ describe("code channel registry", () => {
     await recordCodeChannel(entry("C2", { branch: "feat/y" }));
     expect(isCodeChannel("C1")).toBe(true);
 
-    await expect(claimCodeChannelArchive("C1")).resolves.toBe(true);
+    await expect(claimCodeChannelArchive("C1", "merged")).resolves.toBe(true);
+    await expect(findCodeChannelByChannel("C1")).resolves.toMatchObject({
+      archivedOutcome: "merged",
+      archivedAt: expect.any(String),
+    });
     expect(isCodeChannel("C1")).toBe(false);
     expect(isCodeChannel("C2")).toBe(true);
 
@@ -136,8 +140,8 @@ describe("code channel registry", () => {
     await recordCodeChannel(entry("C1"));
 
     const claims = await Promise.all([
-      claimCodeChannelArchive("C1"),
-      claimCodeChannelArchive("C1"),
+      claimCodeChannelArchive("C1", "merged"),
+      claimCodeChannelArchive("C1", "merged"),
     ]);
 
     expect(claims.filter(Boolean)).toHaveLength(1);
@@ -145,11 +149,11 @@ describe("code channel registry", () => {
     await expect(findCodeChannelByChannel("C1")).resolves.toMatchObject({
       archivedAt: expect.any(String),
     });
-    await expect(claimCodeChannelArchive("C1")).resolves.toBe(false);
+    await expect(claimCodeChannelArchive("C1", "merged")).resolves.toBe(false);
   });
 
   it("does not claim an unknown channel", async () => {
-    await expect(claimCodeChannelArchive("C_MISSING")).resolves.toBe(false);
+    await expect(claimCodeChannelArchive("C_MISSING", "merged")).resolves.toBe(false);
   });
 
   it("persists diffHash and prUrl updates", async () => {
