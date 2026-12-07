@@ -1125,7 +1125,7 @@ export const CODE_CHANNEL_RECORDING_DELIVERY = ["channel", "thread"] as const;
 
 /**
  * Slack code channels. `enabled` on: the manifest declares the `code_channels` feature, requests
- * `code_channels:manage` and `canvases:write`, and subscribes to the code-channel events. `privacy` decides a new
+ * `code_channels:manage`, `canvases:write`, `channels:manage` and `groups:write`, and subscribes to the code-channel events. `privacy` decides a new
  * channel's privacy: `"origin"` follows the origin conversation, `"private"` always private.
  */
 export const codeChannelsZod = z

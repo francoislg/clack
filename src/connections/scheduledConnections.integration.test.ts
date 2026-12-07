@@ -50,6 +50,7 @@ vi.mock("../roles.js", async (importOriginal) => ({
 const CREATOR = "UCREATOR";
 const CLICKER = "UCLICKER";
 const CREATOR_GRANT = acmeGrant(CREATOR, "creator@example.com");
+const CLICKER_GRANT = acmeGrant(CLICKER, "clicker@example.com");
 
 function job(): CronJob {
   return {
@@ -91,7 +92,7 @@ describe("scheduled runs use the job creator's connection end to end", () => {
         name: "general",
       })),
       getConnection: vi.fn<TurnConnectionDeps["getConnection"]>(async (userId) =>
-        userId === CREATOR ? CREATOR_GRANT : null,
+        userId === CREATOR ? CREATOR_GRANT : userId === CLICKER ? CLICKER_GRANT : null,
       ),
       getFeature,
       connectionsEnabled: () => true,
@@ -156,24 +157,29 @@ describe("scheduled runs use the job creator's connection end to end", () => {
   }
 
   it.each([
-    ["a scheduled fire", undefined],
-    ["a run-now by another user", { actor: { userId: CLICKER, role: "admin" as const } }],
-  ])("%s uses the creator's grant", async (_label, override) => {
+    ["a scheduled fire uses the creator's grant", undefined, CREATOR, CLICKER],
+    [
+      "a run-now by another user uses the clicker's grant",
+      { actor: { userId: CLICKER, role: "admin" as const } },
+      CLICKER,
+      CREATOR,
+    ],
+  ])("%s", async (_label, override, owner, other) => {
     await executeDynamicJob(job(), client, cronDeps, undefined, override);
     const { access } = await dispatchedTurn();
 
-    expect(access.connectionUserId).toBe(CREATOR);
+    expect(access.connectionUserId).toBe(owner);
     expect(access.scheduled).toBe(true);
     expect(access.usableFeatures.has(FEATURE)).toBe(true);
-    expect(gateDeps.getConnection).toHaveBeenCalledWith(CREATOR, "acme");
-    expect(gateDeps.getConnection).not.toHaveBeenCalledWith(CLICKER, "acme");
+    expect(gateDeps.getConnection).toHaveBeenCalledWith(owner, "acme");
+    expect(gateDeps.getConnection).not.toHaveBeenCalledWith(other, "acme");
     expect(connectionToolVerdict(FEATURE, access, VERDICT_DEPS)).toEqual({ kind: "register" });
     expect(Object.keys(registryForTurn(REGISTRY, access.usableFeatures)).sort()).toEqual([
       SERVER,
       "other",
     ]);
     expect(await toolContext(access)).toEqual(
-      expect.objectContaining({ requesterId: CREATOR, conversation: "none", scheduled: true }),
+      expect.objectContaining({ requesterId: owner, conversation: "none", scheduled: true }),
     );
     expect(
       selectConversation(
@@ -182,7 +188,7 @@ describe("scheduled runs use the job creator's connection end to end", () => {
         access.usableFeatures.size > 0,
         access.addressed || access.scheduled,
       ),
-    ).toEqual({ kind: "private", ownerId: CREATOR, fork: false });
+    ).toEqual({ kind: "private", ownerId: owner, fork: false });
   });
 
   it("leaves the feature out, with a note and no stub, when Scheduled jobs is not ticked", async () => {

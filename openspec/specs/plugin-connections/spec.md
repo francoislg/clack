@@ -67,7 +67,7 @@ Plugin tool handlers SHALL receive, as their second argument instead of the SDK'
 - **THEN** connection calls with it are refused
 
 #### Scenario: Scheduled run using a connection
-- **WHEN** a job created by user A uses a connection feature during its run, whoever started the run
+- **WHEN** a job created by user A fires on schedule and uses a connection feature during its run
 - **THEN** the tool's context names A as requester and its conversation is `none`
 
 #### Scenario: Other plugin tools in that run
@@ -314,7 +314,7 @@ In a turn that any permission of a feature denies, no resource shared in the thr
 - **THEN** `read_doc` is not registered in full or shared mode, and the stub says Docs only works in a DM with Clack
 
 ### Requirement: Scheduled runs use the creator's grant
-A scheduled run of a job with a creator (`createdBy` set) SHALL be able to use a feature when the feature's Where value includes Scheduled jobs, the creator's grant makes the feature usable, and the creator's role meets the feature's Minimum role. The run SHALL use the creator's grant whatever the job's destination and whoever started the run (the scheduler or a run-now). Group DMs and Channels SHALL NOT be consulted. A job without a creator SHALL never use a connection.
+A scheduled run of a job with a creator (`createdBy` set) SHALL be able to use a feature when the feature's Where value includes Scheduled jobs, the creator's grant makes the feature usable, and the creator's role meets the feature's Minimum role. A scheduled fire SHALL use the creator's grant whatever the job's destination; a run-now SHALL use the clicker's grant and role under the same rules. Group DMs and Channels SHALL NOT be consulted. A job without a creator SHALL never use a connection.
 
 #### Scenario: Creator's job posts to a channel
 - **WHEN** user A's job, posting to a channel, fires and Docs allows DMs and Scheduled jobs only
@@ -326,7 +326,7 @@ A scheduled run of a job with a creator (`createdBy` set) SHALL be able to use a
 
 #### Scenario: Run-now by another user
 - **WHEN** user B runs user A's job now and the feature allows Scheduled jobs
-- **THEN** the run's connection tools act with A's grant, never B's
+- **THEN** the run's connection tools act with B's grant and B's role, never A's
 
 #### Scenario: System job
 - **WHEN** a plugin-managed or core system job fires

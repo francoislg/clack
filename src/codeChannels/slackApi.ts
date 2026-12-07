@@ -71,6 +71,21 @@ export async function createCodeChannel(
   }
 }
 
+/** Adds a user to a code channel; a user already in it counts as added. */
+export async function inviteToCodeChannel(
+  client: WebClient,
+  channelId: string,
+  userId: string,
+): Promise<CodeChannelApiResult> {
+  try {
+    await client.conversations.invite({ channel: channelId, users: userId });
+    return { ok: true };
+  } catch (err) {
+    if (errorCode(err) === "already_in_channel") return { ok: true };
+    return failure("invite", channelId, err);
+  }
+}
+
 export async function setContextBar(
   client: WebClient,
   channelId: string,

@@ -485,23 +485,28 @@ function buildDeliverFn(ctx: DeliveryContext): DeliverFn {
         // the bot. Inherit "similar context" (channel, channelName, extraContext) from the
         // parent. Log on failure — losing the follow-up session is a UX regression, not a
         // correctness failure, so delivery should still succeed.
+        // The follow-up session belongs to this turn's actor; the owner's names are copied only
+        // when the actor is the session owner, so they never mislabel someone else.
         if (ts && ctx.deps.createSession) {
           try {
+            const actorId = ctx.sessionInfo.userId;
+            const actorIsOwner = actorId === ctx.session.userId;
             const followUp = await ctx.deps.createSession({
               channelId: ctx.targetChannel,
               messageTs: ts,
               threadTs: ts,
-              userId: ctx.session.userId,
+              userId: actorId,
               trigger: {
                 type: "autoRespond",
-                userId: ctx.session.userId,
+                userId: actorId,
                 messageTs: ts,
                 messageText: fallbackText.slice(0, 500),
               },
               additionalSystemPrompt: ctx.session.additionalSystemPrompt,
               channelName: ctx.session.channelName,
-              username: ctx.session.username,
-              displayName: ctx.session.displayName,
+              ...(actorIsOwner
+                ? { username: ctx.session.username, displayName: ctx.session.displayName }
+                : {}),
             });
             await appendToConversationLedger(ctx, followUp.sessionId);
           } catch (err) {

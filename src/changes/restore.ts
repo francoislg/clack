@@ -201,7 +201,7 @@ export async function restoreWorkerSessions(
         }),
       },
       {
-        userId: unifiedSession.userId,
+        userId: state.userId,
         channelId: unifiedSession.channelId,
         threadTs: unifiedSession.threadTs,
         triggerType: unifiedSession.triggerType,
@@ -211,7 +211,7 @@ export async function restoreWorkerSessions(
     if (wasDowngraded) {
       const restoredState: WriteableSessionState = {
         id: unifiedSession.sessionId,
-        userId: unifiedSession.userId,
+        userId: state.userId,
         plan: { branchName: state.branch, description: state.description, targetRepo: state.repo },
         prUrl: state.prUrl ?? undefined,
         status: effectiveStatus,

@@ -387,9 +387,9 @@ export interface ProcessMessageParams {
   /** autoRespond rule name — propagated onto the trigger when a rule matched. */
   autoRespondRuleName?: string;
   /**
-   * Explicit role override that bypasses `getRole(userId)`. Set by the cron scheduler
-   * (a plugin-managed job runs at its spec's `role`, a core system job as `"system"`) and
-   * by `startThreadConversation` (`"member"`), whose synthetic actor ids have no role.
+   * Explicit role override that bypasses `getRole(userId)`. Set by the cron scheduler: a
+   * plugin-managed job runs at its spec's `role`, a core system job as `"system"`, since
+   * their synthetic actor ids have no role.
    */
   roleOverride?: UserRole;
   /** True when the run has no requester (plugin and system turns): requester-access checks
@@ -1238,11 +1238,12 @@ export async function processMessage(
  * (no `silentThinking`), and an engaged `attentionLevel` so the thread auto-follows.
  * `messageTs` is the thread anchor since there is no distinct triggering message.
  *
- * The turn runs as the calling plugin (`plugin:<name>`): member tool tier plus the
- * plugin's own tools, and no requester. `params.userId` is the audience, named in the
- * system prompt so Claude addresses them; their own later replies in the thread run
- * as their own turns. Bound into `ClackSdkDeps.startThreadConversation` at the
- * `loadAndInstallPlugins` call sites.
+ * The turn runs as `params.userId`, the user on whose behalf the plugin starts it: their
+ * own role, requester access and connections apply, and the session is attributed to
+ * them. The system prompt names them so Claude addresses them directly; their later
+ * replies in the thread run as their own turns. `params.pluginName` identifies the
+ * calling plugin and does not change the run identity. Bound into
+ * `ClackSdkDeps.startThreadConversation` at the `loadAndInstallPlugins` call sites.
  */
 export async function startThreadConversation(
   params: {
@@ -1261,9 +1262,7 @@ export async function startThreadConversation(
   await processMessage(
     {
       client: params.client,
-      userId: `plugin:${params.pluginName}`,
-      roleOverride: "member",
-      pluginActor: params.pluginName,
+      userId: params.userId,
       channelId: params.channel,
       messageTs: params.threadTs,
       messageText: params.prompt,

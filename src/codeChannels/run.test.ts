@@ -611,12 +611,15 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true, summary: "Reviewed" });
 
-    const result = await runCodeChannelFollowUp(client, session, "review", "look again", "meh");
+    const result = await runCodeChannelFollowUp(client, session, "review", "look again", "meh", {
+      requesterId: "U1",
+    });
 
     expect(result).toEqual({ success: true, summary: "Reviewed" });
     expect(handleFollowUp).toHaveBeenCalledWith(
       session,
       "review",
+      "U1",
       "look again",
       expect.any(Function),
       undefined,
@@ -653,6 +656,20 @@ describe("runCodeChannelFollowUp", () => {
     });
   });
 
+  it("runs the follow-up on behalf of the given requester", async () => {
+    const session = stub<SessionContext>({
+      userId: "U1",
+      codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
+    });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+
+    await runCodeChannelFollowUp(client, session, "merge", undefined, undefined, {
+      requesterId: "U_ACTOR",
+    });
+
+    expect(vi.mocked(handleFollowUp).mock.calls[0][2]).toBe("U_ACTOR");
+  });
+
   it("names a plugin requester by the plugin's name in the start message", async () => {
     const session = stub<SessionContext>({
       userId: "U1",
@@ -677,7 +694,9 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update", "<@U2> asked for: do it");
+    await runCodeChannelFollowUp(client, session, "update", "<@U2> asked for: do it", undefined, {
+      requesterId: "U1",
+    });
 
     expect(postedArgs()[0]).toEqual({ channel: "C_CODE", text: "<@U2> asked for: do it" });
   });
@@ -689,7 +708,10 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, { ts: "7.7" });
+    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, {
+      requesterId: "U1",
+      ts: "7.7",
+    });
 
     expect(postedArgs()).not.toContainEqual(expect.objectContaining({ text: "do it" }));
     expect(vi.mocked(createConfiguredStreamer).mock.calls[0][0]).toMatchObject({
@@ -730,13 +752,16 @@ describe("runCodeChannelFollowUp", () => {
     vi.mocked(unresolvedPlanCommentLines).mockReturnValue(['"Step 2": Why?']);
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update", "do it");
+    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, {
+      requesterId: "U1",
+    });
 
     expect(getPlanCanvas).toHaveBeenCalledWith(client, "C_CODE", "F_PLAN");
     expect(unresolvedPlanCommentLines).toHaveBeenCalledWith(comments);
     expect(handleFollowUp).toHaveBeenCalledWith(
       session,
       "update",
+      "U1",
       'do it\n\nUnresolved comments on the plan canvas:\n- "Step 2": Why?',
       expect.any(Function),
       undefined,
@@ -754,9 +779,11 @@ describe("runCodeChannelFollowUp", () => {
     vi.mocked(unresolvedPlanCommentLines).mockReturnValue(['"x": y']);
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update");
+    await runCodeChannelFollowUp(client, session, "update", undefined, undefined, {
+      requesterId: "U1",
+    });
 
-    expect(vi.mocked(handleFollowUp).mock.calls[0][2]).toBe(
+    expect(vi.mocked(handleFollowUp).mock.calls[0][3]).toBe(
       'Unresolved comments on the plan canvas:\n- "x": y',
     );
   });
@@ -774,9 +801,11 @@ describe("runCodeChannelFollowUp", () => {
     vi.mocked(unresolvedPlanCommentLines).mockReturnValue(lines);
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update", "do it");
+    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, {
+      requesterId: "U1",
+    });
 
-    expect(vi.mocked(handleFollowUp).mock.calls[0][2]).toBe("do it");
+    expect(vi.mocked(handleFollowUp).mock.calls[0][3]).toBe("do it");
   });
 
   it("does not read a canvas when the entry has none", async () => {
@@ -786,7 +815,9 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update", "do it");
+    await runCodeChannelFollowUp(client, session, "update", "do it", undefined, {
+      requesterId: "U1",
+    });
 
     expect(getPlanCanvas).not.toHaveBeenCalled();
   });
@@ -806,7 +837,9 @@ describe("runCodeChannelFollowUp", () => {
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
     vi.mocked(archiveCodeChannel).mockResolvedValue();
 
-    await runCodeChannelFollowUp(client, session, command);
+    await runCodeChannelFollowUp(client, session, command, undefined, undefined, {
+      requesterId: "U1",
+    });
 
     expect(archiveCodeChannel).toHaveBeenCalledWith(client, fresh, outcome);
   });
@@ -836,7 +869,9 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "conflict" });
 
-    await runCodeChannelFollowUp(client, session, "merge");
+    await runCodeChannelFollowUp(client, session, "merge", undefined, undefined, {
+      requesterId: "U1",
+    });
 
     expect(archiveCodeChannel).not.toHaveBeenCalled();
   });
@@ -848,13 +883,22 @@ describe("runCodeChannelFollowUp", () => {
     });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, session, "update");
+    await runCodeChannelFollowUp(client, session, "update", undefined, undefined, {
+      requesterId: "U1",
+    });
 
     expect(archiveCodeChannel).not.toHaveBeenCalled();
   });
 
   it("returns null when the session has no code channel", async () => {
-    const result = await runCodeChannelFollowUp(client, stub<SessionContext>({}), "update");
+    const result = await runCodeChannelFollowUp(
+      client,
+      stub<SessionContext>({}),
+      "update",
+      undefined,
+      undefined,
+      { requesterId: "U1" },
+    );
 
     expect(result).toBeNull();
     expect(handleFollowUp).not.toHaveBeenCalled();
@@ -932,6 +976,7 @@ describe("forwardToCodeChannelWorker", () => {
     expect(handleFollowUp).toHaveBeenCalledWith(
       session,
       "update",
+      "U2",
       forwarded(),
       expect.any(Function),
       undefined,
@@ -1080,6 +1125,7 @@ describe("forwardToCodeChannelWorker", () => {
       expect(handleFollowUp).toHaveBeenCalledWith(
         session,
         "update",
+        "U2",
         forwarded(),
         expect.any(Function),
         undefined,
@@ -1212,6 +1258,7 @@ describe("forwardToCodeChannelWorker", () => {
       expect(handleFollowUp).toHaveBeenCalledWith(
         session,
         "continue",
+        "U2",
         forwarded(),
         expect.any(Function),
         undefined,
@@ -1786,7 +1833,9 @@ describe("pending recording after a front-session run", () => {
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
 
-    await runCodeChannelFollowUp(client, followUpSession(), "update", "do it");
+    await runCodeChannelFollowUp(client, followUpSession(), "update", "do it", undefined, {
+      requesterId: "U1",
+    });
 
     const [label, work] = vi.mocked(trackShutdownWork).mock.calls[0];
     expect(label).toBe("code-channel-record:fix-login");
@@ -1835,7 +1884,9 @@ describe("pending recording after a front-session run", () => {
     vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
     vi.mocked(archiveCodeChannel).mockResolvedValue();
 
-    await runCodeChannelFollowUp(client, followUpSession(), "merge");
+    await runCodeChannelFollowUp(client, followUpSession(), "merge", undefined, undefined, {
+      requesterId: "U1",
+    });
 
     expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
     expect(trackShutdownWork).not.toHaveBeenCalled();
@@ -1852,7 +1903,9 @@ describe("pending recording after a front-session run", () => {
     vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
     vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "conflict" });
 
-    await runCodeChannelFollowUp(client, followUpSession(), "merge");
+    await runCodeChannelFollowUp(client, followUpSession(), "merge", undefined, undefined, {
+      requesterId: "U1",
+    });
 
     expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
     expect(trackShutdownWork).not.toHaveBeenCalled();

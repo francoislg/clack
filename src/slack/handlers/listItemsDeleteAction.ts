@@ -108,15 +108,16 @@ async function resolveDeletionIntent(
 
 /**
  * The session whose access grants count for this click: the staging session when the clicker is
- * its requester, none otherwise. Someone else's grants never vouch for the clicker.
+ * the user whose turn staged the deletion, none otherwise (an intent without a recorded requester
+ * included). Someone else's grants never vouch for the clicker.
  */
 async function ownSession(
   sessionId: string,
-  sessionInfo: SessionInfo,
+  intent: StagedListItemsDeleteIntent,
   userId: string,
   deps: Pick<ListItemsDeleteActionDeps, "getSession">,
 ): Promise<SessionContext | undefined> {
-  if (sessionInfo.userId !== userId) return undefined;
+  if (intent.requesterId === undefined || intent.requesterId !== userId) return undefined;
   return (await deps.getSession(sessionId)) ?? undefined;
 }
 
@@ -185,7 +186,7 @@ export function registerListItemsDeleteActionHandler(
         return;
       }
 
-      const session = await ownSession(sessionId, sessionInfo, userId, deps);
+      const session = await ownSession(sessionId, intent, userId, deps);
       const verdict = await deps.checkFileAccess({ client, userId, role, session }, intent.listId);
       if (!verdict.allowed) {
         await notify(client, userId, thread, t("errors.list_delete_access_denied"));

@@ -83,7 +83,7 @@ export async function resolveChannelChange(
       }),
     };
     deps.setActiveChange(entry.frontSessionId, change, {
-      userId: session.userId,
+      userId: state.userId,
       channelId: session.channelId,
       threadTs: session.threadTs,
       triggerType: session.triggerType,

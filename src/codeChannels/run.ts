@@ -434,14 +434,14 @@ export async function runCodeChannelFollowUp(
   client: WebClient,
   session: SessionContext,
   command: FollowUpCommand,
-  instructions?: string,
-  userFeedback?: string,
-  start: { requesterId?: string; ts?: string } = {},
+  instructions: string | undefined,
+  userFeedback: string | undefined,
+  start: { requesterId: string; ts?: string },
 ): Promise<ChangeResult | null> {
   if (!session.codeChannel) return null;
   const entry = await findCodeChannelByChannel(session.codeChannel.channelId);
   if (!entry) return null;
-  const requester = start.requesterId ?? session.userId;
+  const requester = start.requesterId;
   if (isRecording(entry.channelId)) {
     try {
       await client.chat.postEphemeral({
@@ -477,6 +477,7 @@ export async function runCodeChannelFollowUp(
       codeChannelPorts().handleFollowUp(
         session,
         command,
+        requester,
         fullInstructions,
         onEvent,
         undefined,

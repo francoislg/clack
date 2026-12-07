@@ -1525,7 +1525,14 @@ describe("handleFollowUp", () => {
   it("returns error when session has no active change", async () => {
     const session = makeSessionContext();
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.equal(result.error, "No active change in this thread.");
@@ -1536,7 +1543,14 @@ describe("handleFollowUp", () => {
       activeChange: makeActiveChangeState({ worktree: undefined }),
     });
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.equal(result.error, "No worktree exists for this change.");
@@ -1548,7 +1562,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "completed" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("already completed"));
@@ -1559,7 +1580,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "failed" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("This change failed"));
@@ -1575,7 +1603,14 @@ describe("handleFollowUp", () => {
             activeChange: makeActiveChangeState({ status }),
           });
 
-          const result = await handleFollowUp(session, command, undefined, undefined, makeDeps());
+          const result = await handleFollowUp(
+            session,
+            command,
+            "U001",
+            undefined,
+            undefined,
+            makeDeps(),
+          );
 
           assert.equal(result.success, false);
           assert.ok(result.error?.includes(`already ${status}`));
@@ -1588,7 +1623,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "executing" }),
       });
 
-      const result = await handleFollowUp(session, "restart", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "restart",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("currently executing"));
@@ -1599,7 +1641,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "continue",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("only apply to a failed change"));
@@ -1610,7 +1659,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "executing" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("currently executing"));
@@ -1621,7 +1677,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "reviewing" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("currently reviewing"));
@@ -1632,7 +1695,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "merging" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("currently merging"));
@@ -1643,7 +1713,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       // Should not return a guard error — proceeds to actual execution
       assert.notEqual(
@@ -1657,7 +1734,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "planning" }),
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       // Should not return a guard error — proceeds to actual execution
       assert.notEqual(
@@ -1673,7 +1757,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "reviewing");
     });
@@ -1685,7 +1769,7 @@ describe("handleFollowUp", () => {
       });
       const session = makeSessionContext({ activeChange });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       expect(mockExecuteChange).toHaveBeenCalledTimes(1);
       expect(mockExecuteChange).toHaveBeenCalledWith(
@@ -1714,7 +1798,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "review", "only fix the typos", undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", "only fix the typos", undefined, makeDeps());
 
       const opts = mockExecuteChange.mock.calls[0][0];
       const expected = `${PR_FEEDBACK_REQUEST}\n\nAlso: only fix the typos`;
@@ -1729,7 +1813,14 @@ describe("handleFollowUp", () => {
       });
       mockExecuteChange.mockResolvedValue({ success: true, summary: "Fixed two review threads" });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
       assert.equal(result.summary, "Fixed two review threads");
@@ -1745,7 +1836,14 @@ describe("handleFollowUp", () => {
       });
       mockExecuteChange.mockResolvedValue({ success: true });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
       assert.equal(result.summary, "Review feedback addressed");
@@ -1761,7 +1859,14 @@ describe("handleFollowUp", () => {
         reply: "Every comment was already addressed.",
       });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.reply, "Every comment was already addressed.");
     });
@@ -1775,7 +1880,7 @@ describe("handleFollowUp", () => {
         sdkSessionId: "sdk-new",
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       assert.equal(activeChange.sdkSessionId, "sdk-new");
     });
@@ -1786,7 +1891,14 @@ describe("handleFollowUp", () => {
       });
       mockExecuteChange.mockResolvedValue({ success: false, error: "Claude failed" });
 
-      const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.equal(result.error, "Claude failed");
@@ -1803,7 +1915,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "update", "Add error handling", undefined, makeDeps());
+      await handleFollowUp(session, "update", "U001", "Add error handling", undefined, makeDeps());
 
       assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "executing");
     });
@@ -1813,7 +1925,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "update", "Add error handling", undefined, makeDeps());
+      await handleFollowUp(session, "update", "U001", "Add error handling", undefined, makeDeps());
 
       assert.equal(mockExecuteChange.mock.calls.length, 1);
       const arg = mockExecuteChange.mock.calls[0][0] as ExecuteChangeCallArg;
@@ -1831,7 +1943,7 @@ describe("handleFollowUp", () => {
         }),
       });
 
-      await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "update", "U001", undefined, undefined, makeDeps());
 
       const arg = mockExecuteChange.mock.calls[0][0] as ExecuteChangeCallArg;
       const plan = arg.plan as ChangePlan;
@@ -1843,7 +1955,14 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      const result = await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
       assert.ok(result.prUrl);
@@ -1863,7 +1982,14 @@ describe("handleFollowUp", () => {
         summary: "Nothing to change.",
       }));
 
-      const result = await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       expect(result.success).toBe(true);
       expect(result.reply).toBe("Nothing to change.");
@@ -1879,7 +2005,14 @@ describe("handleFollowUp", () => {
         error: "Tests failed",
       }));
 
-      const result = await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.equal(result.error, "Tests failed");
@@ -1894,7 +2027,7 @@ describe("handleFollowUp", () => {
       });
       const onEvent = () => {};
 
-      await handleFollowUp(session, "update", undefined, onEvent, makeDeps());
+      await handleFollowUp(session, "update", "U001", undefined, onEvent, makeDeps());
 
       const arg = mockExecuteChange.mock.calls[0][0] as ExecuteChangeCallArg;
       const passedOnEvent = arg.onEvent;
@@ -1916,7 +2049,14 @@ describe("handleFollowUp", () => {
         error: "Execution aborted",
       }));
 
-      const result = await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.equal(result.cancelled, true);
@@ -1935,7 +2075,7 @@ describe("handleFollowUp", () => {
           activeChange: makeActiveChangeState({ status: "pr_created" }),
         });
 
-        await handleFollowUp(session, command, undefined, undefined, makeDeps());
+        await handleFollowUp(session, command, "U001", undefined, undefined, makeDeps());
 
         expect(mockBuildWorkerContext).toHaveBeenCalledWith(
           expect.objectContaining({ prOutcome: command }),
@@ -1948,10 +2088,121 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "update", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "update", "U001", undefined, undefined, makeDeps());
 
       expect(mockBuildWorkerContext).toHaveBeenCalledTimes(1);
       expect(mockBuildWorkerContext.mock.calls[0][0]).not.toHaveProperty("prOutcome");
+    });
+  });
+
+  describe("acting user", () => {
+    function ownedSession(): SessionContext {
+      return makeSessionContext({
+        userId: "U_OWNER",
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+    }
+
+    beforeEach(() => {
+      mockGetUserRecord.mockImplementation(async (userId) =>
+        userId === "U_ACTOR"
+          ? {
+              userId: "U_ACTOR",
+              displayName: "Actor",
+              lastFetched: 0,
+              github: { username: "actor-gh" },
+            }
+          : null,
+      );
+    });
+
+    it("runs an update on behalf of the actor", async () => {
+      await handleFollowUp(
+        ownedSession(),
+        "update",
+        "U_ACTOR",
+        "Add error handling",
+        undefined,
+        makeDeps(),
+      );
+
+      expect(mockGetUserRecord).toHaveBeenCalledWith("U_ACTOR");
+      expect(mockBuildWorkerContext).toHaveBeenCalledWith(
+        expect.objectContaining({ requestingUserGithubUsername: "actor-gh" }),
+      );
+      expect(mockExecuteChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: expect.objectContaining({ userId: "U_ACTOR", userDisplayName: "Actor" }),
+        }),
+      );
+    });
+
+    it("runs a review on behalf of the actor", async () => {
+      await handleFollowUp(ownedSession(), "review", "U_ACTOR", undefined, undefined, makeDeps());
+
+      expect(mockExecuteChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: expect.objectContaining({ userId: "U_ACTOR", userDisplayName: "Actor" }),
+        }),
+      );
+    });
+
+    function failedOwnedSession(): SessionContext {
+      return makeSessionContext({
+        userId: "U_OWNER",
+        activeChange: makeActiveChangeState({ status: "failed", prUrl: undefined }),
+      });
+    }
+
+    it("runs a continue on behalf of the actor", async () => {
+      await handleFollowUp(
+        failedOwnedSession(),
+        "continue",
+        "U_ACTOR",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(mockExecuteChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: expect.objectContaining({ userId: "U_ACTOR", userDisplayName: "Actor" }),
+        }),
+      );
+    });
+
+    it("runs a restart on behalf of the actor", async () => {
+      await handleFollowUp(
+        failedOwnedSession(),
+        "restart",
+        "U_ACTOR",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(mockExecuteChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: expect.objectContaining({ userId: "U_ACTOR", userDisplayName: "Actor" }),
+        }),
+      );
+    });
+
+    it("omits the display name when the actor has no user record", async () => {
+      await handleFollowUp(
+        ownedSession(),
+        "update",
+        "U_OWNER",
+        "Add error handling",
+        undefined,
+        makeDeps(),
+      );
+
+      expect(mockGetUserRecord).toHaveBeenCalledWith("U_OWNER");
+      expect(mockBuildWorkerContext).toHaveBeenCalledWith(
+        expect.objectContaining({ requestingUserGithubUsername: null }),
+      );
+      expect(mockExecuteChange.mock.calls[0][0].request).not.toHaveProperty("userDisplayName");
     });
   });
 
@@ -1961,7 +2212,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "merge", "U001", undefined, undefined, makeDeps());
 
       assert.equal(mockUpdateActiveChangeStatus.mock.calls[0][1], "merging");
     });
@@ -1974,7 +2225,7 @@ describe("handleFollowUp", () => {
         }),
       });
 
-      await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "merge", "U001", undefined, undefined, makeDeps());
 
       assert.equal(mockRunClaudeInWorktree.mock.calls.length, 1);
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
@@ -1995,7 +2246,14 @@ describe("handleFollowUp", () => {
         }),
       );
 
-      const result = await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "merge",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
       assert.equal(result.summary, "PR merged successfully");
@@ -2009,7 +2267,14 @@ describe("handleFollowUp", () => {
         makeSessionContext({ activeChange: undefined }),
       );
 
-      const result = await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "merge",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
     });
@@ -2024,7 +2289,14 @@ describe("handleFollowUp", () => {
         }),
       );
 
-      const result = await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "merge",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("Merge failed"));
@@ -2035,7 +2307,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "merge", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "merge", "U001", undefined, undefined, makeDeps());
 
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
       const callArg = options as RunClaudeCallArg;
@@ -2055,7 +2327,7 @@ describe("handleFollowUp", () => {
         }),
       });
 
-      await handleFollowUp(session, "close", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "close", "U001", undefined, undefined, makeDeps());
 
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
       assert.ok(options.prompt.includes("close_pr"));
@@ -2072,7 +2344,14 @@ describe("handleFollowUp", () => {
         }),
       );
 
-      const result = await handleFollowUp(session, "close", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "close",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, true);
       assert.equal(result.summary, "PR closed");
@@ -2088,7 +2367,14 @@ describe("handleFollowUp", () => {
         }),
       );
 
-      const result = await handleFollowUp(session, "close", undefined, undefined, makeDeps());
+      const result = await handleFollowUp(
+        session,
+        "close",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
 
       assert.equal(result.success, false);
       assert.ok(result.error?.includes("Close failed"));
@@ -2102,6 +2388,7 @@ describe("handleFollowUp", () => {
       await handleFollowUp(
         session,
         "close",
+        "U001",
         "Please delete the remote branch",
         undefined,
         makeDeps(),
@@ -2116,7 +2403,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "close", "Just close it", undefined, makeDeps());
+      await handleFollowUp(session, "close", "U001", "Just close it", undefined, makeDeps());
 
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
       assert.ok(!options.prompt.includes("delete_branch: true"));
@@ -2127,7 +2414,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "close", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "close", "U001", undefined, undefined, makeDeps());
 
       const [, options] = mockRunClaudeInWorktree.mock.calls[0];
       assert.ok(!options.prompt.includes("delete_branch: true"));
@@ -2156,7 +2443,7 @@ describe("handleFollowUp", () => {
         }));
         const session = failedSession({ sdkSessionId: "sdk-1" });
 
-        await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+        await handleFollowUp(session, "continue", "U001", undefined, undefined, makeDeps());
 
         assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls[0].slice(0, 2), [
           "session-123",
@@ -2172,7 +2459,7 @@ describe("handleFollowUp", () => {
       it("reads the persisted state before flipping the status", async () => {
         const session = failedSession();
 
-        await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+        await handleFollowUp(session, "continue", "U001", undefined, undefined, makeDeps());
 
         assert.ok(
           mockReadSessionState.mock.invocationCallOrder[0] <
@@ -2187,6 +2474,7 @@ describe("handleFollowUp", () => {
         await handleFollowUp(
           session,
           "continue",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ refreshSetup }),
@@ -2207,6 +2495,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "continue",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ refreshSetup }),
@@ -2226,7 +2515,14 @@ describe("handleFollowUp", () => {
         }));
         const session = failedSession();
 
-        const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "continue",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, false);
         assert.equal(result.error, "tests are red");
@@ -2245,7 +2541,14 @@ describe("handleFollowUp", () => {
         );
         const session = failedSession();
 
-        const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "continue",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, true);
         assert.equal(result.prUrl, "https://github.com/org/my-repo/pull/77");
@@ -2254,7 +2557,14 @@ describe("handleFollowUp", () => {
       it("returns to failed when execution succeeds without creating a PR", async () => {
         const session = failedSession();
 
-        const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "continue",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, false);
         assert.ok(result.error?.includes("PR was not created"));
@@ -2267,7 +2577,7 @@ describe("handleFollowUp", () => {
       it("force-resets the worktree and starts a fresh run", async () => {
         const session = failedSession({ sdkSessionId: "sdk-1" });
 
-        await handleFollowUp(session, "restart", undefined, undefined, makeDeps());
+        await handleFollowUp(session, "restart", "U001", undefined, undefined, makeDeps());
 
         assert.equal(mockForceResetBranch.mock.calls.length, 1);
         assert.equal(mockForceResetBranch.mock.calls[0][2], "feat/test-branch");
@@ -2284,7 +2594,14 @@ describe("handleFollowUp", () => {
         });
         const session = failedSession();
 
-        const result = await handleFollowUp(session, "restart", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "restart",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, false);
         assert.ok(result.error?.includes("git checkout failed"));
@@ -2302,6 +2619,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "discard",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ release }),
@@ -2322,6 +2640,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "discard",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ release }),
@@ -2342,6 +2661,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "discard",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ release }),
@@ -2363,6 +2683,7 @@ describe("handleFollowUp", () => {
           const result = await handleFollowUp(
             session,
             "done",
+            "U001",
             undefined,
             undefined,
             depsWithPool({ release }),
@@ -2380,7 +2701,14 @@ describe("handleFollowUp", () => {
       it("leaves a completed change's status alone", async () => {
         const session = failedSession({ status: "completed", worktree: undefined });
 
-        const result = await handleFollowUp(session, "done", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "done",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, true);
         assert.equal(mockUpdateActiveChangeStatus.mock.calls.length, 0);
@@ -2393,6 +2721,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "done",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ release }),
@@ -2406,7 +2735,14 @@ describe("handleFollowUp", () => {
       it("succeeds with nothing to do when the session has no active change", async () => {
         const session = makeSessionContext({ activeChange: undefined });
 
-        const result = await handleFollowUp(session, "done", undefined, undefined, makeDeps());
+        const result = await handleFollowUp(
+          session,
+          "done",
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
 
         assert.equal(result.success, true);
       });
@@ -2420,6 +2756,7 @@ describe("handleFollowUp", () => {
         const result = await handleFollowUp(
           session,
           "done",
+          "U001",
           undefined,
           undefined,
           depsWithPool({ release }),
@@ -2438,7 +2775,7 @@ describe("handleFollowUp", () => {
       const before = new Date();
       const session = makeSessionContext({ activeChange });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       const after = new Date();
       assert.ok(activeChange.lastActivityAt >= before);
@@ -2457,7 +2794,7 @@ describe("handleFollowUp", () => {
         const activeChange = makeActiveChangeState({ status: "pr_created" });
         const session = makeSessionContext({ activeChange });
 
-        await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+        await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
         assert.equal(activeChange.lastActivityAt.getTime(), runEnd.getTime());
       } finally {
@@ -2477,7 +2814,7 @@ describe("handleFollowUp", () => {
         }),
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       assert.equal(mockBuildWorkerContext.mock.calls.length, 1);
       const params = mockBuildWorkerContext.mock.calls[0][0] as WorkerContextParams;
@@ -2496,7 +2833,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       expect(isCodeChannel).toHaveBeenCalledWith("C999");
       expect(mockBuildWorkerContext).toHaveBeenCalledWith(
@@ -2510,7 +2847,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       expect(mockBuildWorkerContext.mock.lastCall?.[0]).not.toHaveProperty("topLevel");
     });
@@ -2520,7 +2857,7 @@ describe("handleFollowUp", () => {
         activeChange: makeActiveChangeState({ status: "pr_created" }),
       });
 
-      await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+      await handleFollowUp(session, "review", "U001", undefined, undefined, makeDeps());
 
       assert.equal(mockBuildClackTools.mock.calls.length, 1);
     });
@@ -2654,6 +2991,23 @@ describe("startChangeWorkflow adoption", () => {
 
     assert.equal(result.success, true);
     assert.equal(mockAdoptActiveChange.mock.calls.length, 1);
+  });
+
+  it("runs the adopted continuation on behalf of the requester", async () => {
+    makeAdoptableSetup({ ownerUserId: "U999" });
+    mockGetUserRole.mockImplementation(async () => "admin");
+
+    const result = await startChangeWorkflow(
+      makeRequest({ userId: "U_ADMIN", channel: "C-DM" }),
+      makePlan({ resumeRemoteBranch: true }),
+      "session-dm",
+      undefined,
+      makeDeps(),
+    );
+
+    assert.equal(result.success, true);
+    expect(mockGetUserRecord).toHaveBeenCalledWith("U_ADMIN");
+    assert.equal(mockExecuteChange.mock.calls[0][0].request.userId, "U_ADMIN");
   });
 
   it("lets a plugin system actor adopt another user's parked change without a role lookup", async () => {
@@ -2885,11 +3239,27 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
       activeChange: makeActiveChangeState({ status: "pr_created", worktree: undefined }),
     });
 
-    await handleFollowUp(session, "update", "more work", undefined, deps);
+    await handleFollowUp(session, "update", "U001", "more work", undefined, deps);
 
     const options = getCaptured();
     assert.equal(options.length, 1);
     assert.equal(options[0]?.resumeRemoteBranch, true);
+  });
+
+  it("re-acquires on behalf of the acting user, not the session owner", async () => {
+    mockGetConfig.mockImplementation(() => reusableConfig);
+    const deps = makeDeps();
+    const getCaptured = captureAcquireOptions(deps);
+    const session = makeSessionContext({
+      userId: "U_OWNER",
+      activeChange: makeActiveChangeState({ status: "pr_created", worktree: undefined }),
+    });
+
+    await handleFollowUp(session, "update", "U_ACTOR", "more work", undefined, deps);
+
+    const options = getCaptured();
+    assert.equal(options.length, 1);
+    assert.equal(options[0]?.requesterId, "U_ACTOR");
   });
 
   it("re-acquires a failed non-PR change from the default branch", async () => {
@@ -2904,7 +3274,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
       }),
     });
 
-    await handleFollowUp(session, "continue", undefined, undefined, deps);
+    await handleFollowUp(session, "continue", "U001", undefined, undefined, deps);
 
     const options = getCaptured();
     assert.equal(options.length, 1);
@@ -2926,7 +3296,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
       activeChange: makeActiveChangeState({ status: "pr_created", worktree: undefined }),
     });
 
-    await handleFollowUp(session, "update", "more work", undefined, deps);
+    await handleFollowUp(session, "update", "U001", "more work", undefined, deps);
 
     assert.deepEqual(mockReclaimIdleWorker.mock.calls, [["my-repo"]]);
   });
@@ -2947,7 +3317,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
     };
     const session = makeSessionContext({ activeChange });
 
-    await handleFollowUp(session, "update", "more work", undefined, deps);
+    await handleFollowUp(session, "update", "U001", "more work", undefined, deps);
 
     expect(mockAppendExecutionLog).toHaveBeenCalledWith(
       activeChange.branch,
@@ -2972,7 +3342,7 @@ describe("handleFollowUp detached re-acquire resume mode", () => {
       activeChange: makeActiveChangeState({ status: "pr_created", worktree: undefined }),
     });
 
-    const result = await handleFollowUp(session, "update", "more work", undefined, deps);
+    const result = await handleFollowUp(session, "update", "U001", "more work", undefined, deps);
 
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("Remote branch"));
@@ -2996,7 +3366,14 @@ describe("handleFollowUp shutdown interruption", () => {
       activeChange: makeActiveChangeState({ status: "pr_created" }),
     });
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.equal(result.interrupted, true);
@@ -3016,7 +3393,14 @@ describe("handleFollowUp shutdown interruption", () => {
       activeChange: makeActiveChangeState({ status: "pr_created" }),
     });
 
-    const result = await handleFollowUp(session, "update", "more work", undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "update",
+      "U001",
+      "more work",
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.interrupted, true);
     assert.deepEqual(mockUpdateActiveChangeStatus.mock.calls.at(-1), ["session-123", "pr_created"]);
@@ -3034,7 +3418,14 @@ describe("handleFollowUp shutdown interruption", () => {
       activeChange: makeActiveChangeState({ status: "failed", prUrl: undefined }),
     });
 
-    const result = await handleFollowUp(session, "continue", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "continue",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.equal(result.interrupted, true);
@@ -3055,7 +3446,14 @@ describe("handleFollowUp shutdown interruption", () => {
       return { success: false, error: "stopped" };
     });
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.cancelled, true);
     assert.equal(result.interrupted, undefined);
@@ -3092,7 +3490,14 @@ describe("quiesce gates", () => {
       activeChange: makeActiveChangeState({ status: "pr_created" }),
     });
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.ok(result.error);

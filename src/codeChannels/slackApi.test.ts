@@ -6,6 +6,7 @@ import {
   createCodeChannel,
   createPlanCanvas,
   getPlanCanvas,
+  inviteToCodeChannel,
   setAgentResource,
   setCodeChannelCommands,
   setCodeChannelView,
@@ -74,6 +75,32 @@ describe("createCodeChannel", () => {
     });
 
     expect(result).toEqual({ ok: false, error: "socket hang up" });
+  });
+});
+
+describe("inviteToCodeChannel", () => {
+  it("invites the user to the channel", async () => {
+    client.conversations.invite.mockResolvedValue({ ok: true });
+
+    const result = await inviteToCodeChannel(client, "C_CODE", "U1");
+
+    expect(result).toEqual({ ok: true });
+    expect(client.conversations.invite).toHaveBeenCalledWith({ channel: "C_CODE", users: "U1" });
+  });
+
+  it("treats a user already in the channel as invited", async () => {
+    client.conversations.invite.mockRejectedValue(slackError("already_in_channel"));
+
+    expect(await inviteToCodeChannel(client, "C_CODE", "U1")).toEqual({ ok: true });
+  });
+
+  it("returns the Slack error code for any other failure", async () => {
+    client.conversations.invite.mockRejectedValue(slackError("missing_scope"));
+
+    expect(await inviteToCodeChannel(client, "C_CODE", "U1")).toEqual({
+      ok: false,
+      error: "missing_scope",
+    });
   });
 });
 

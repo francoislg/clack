@@ -423,6 +423,47 @@ describe("restoreWorkerSessions", () => {
       assert.equal(sessionRef.threadTs, "1700000000.000001");
     });
 
+    it("keeps the persisted state's userId when the session owner differs", async () => {
+      const mockSetActiveChange = vi.fn<typeof setActiveChange>();
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({ status: "pr_created", userId: "U_REQUESTER" }),
+        ]),
+        setActiveChange: mockSetActiveChange,
+      });
+
+      await restoreWorkerSessions(deps);
+
+      assert.equal(mockSetActiveChange.mock.calls.length, 1);
+      const sessionRef = mockSetActiveChange.mock.calls[0]![2];
+      assert.equal(sessionRef.userId, "U_REQUESTER");
+      assert.equal(sessionRef.channelId, defaultUnifiedSession.channelId);
+      assert.equal(sessionRef.threadTs, defaultUnifiedSession.threadTs);
+      assert.equal(sessionRef.triggerType, defaultUnifiedSession.triggerType);
+    });
+
+    it("writes the persisted state's userId on a downgraded restore when the session owner differs", async () => {
+      const mockWriteSessionState = vi.fn<RestoreDeps["writeSessionState"]>();
+      const deps = makeDeps({
+        getAllPersistedSessions: vi.fn(async () => [
+          makePersistedState({
+            status: "executing",
+            prUrl: "https://github.com/org/repo/pull/1",
+            userId: "U_REQUESTER",
+          }),
+        ]),
+        writeSessionState: mockWriteSessionState,
+      });
+
+      await restoreWorkerSessions(deps);
+
+      assert.equal(mockWriteSessionState.mock.calls.length, 1);
+      const [restoredState] = mockWriteSessionState.mock.calls[0]!;
+      assert.equal(restoredState.id, defaultUnifiedSession.sessionId);
+      assert.equal(restoredState.userId, "U_REQUESTER");
+      assert.equal(restoredState.status, "pr_created");
+    });
+
     it("does not write session state when not downgraded", async () => {
       const mockWriteSessionState = vi.fn<RestoreDeps["writeSessionState"]>();
       const deps = makeDeps({

@@ -11,6 +11,7 @@ import {
   type ListItemsDeleteActionDeps,
 } from "./listItemsDeleteAction.js";
 import { createBlockActionArgs, createSlackAppMock } from "../testBoltApp.js";
+import { makeSession } from "../requesterAccess.testHelpers.js";
 
 type MockedDeps = {
   [K in keyof ListItemsDeleteActionDeps]: Mock<ListItemsDeleteActionDeps[K]>;
@@ -26,6 +27,7 @@ const INTENT: StagedListItemsDeleteIntent = {
     { id: "Rec1", label: "Buy milk" },
     { id: "Rec2", label: "Buy eggs" },
   ],
+  requesterId: "U001",
 };
 
 const SUMMARY_SECTION = { type: "section", text: { type: "mrkdwn", text: "Ready to remove" } };
@@ -166,12 +168,44 @@ describe("registerListItemsDeleteActionHandler", () => {
     );
   });
 
-  it("never lends the requester's session grants to another clicker", async () => {
+  it("gives the staging requester the session's grants even when the session's user is someone else", async () => {
+    const session = makeSession();
+    deps.getSession.mockResolvedValue(session);
     deps.restoreSession.mockResolvedValue({
       channelId: "C001",
       threadTs: THREAD_TS,
       userId: "U999",
     });
+
+    const args = await click();
+
+    expect(deps.getSession).toHaveBeenCalledWith("session-1");
+    expect(deps.checkFileAccess).toHaveBeenCalledWith(
+      { client: args.client, userId: "U001", role: "dev", session },
+      LIST_ID,
+    );
+  });
+
+  it("never lends the staging requester's grants to another clicker, even the session's user", async () => {
+    const intent: StagedListItemsDeleteIntent = { ...INTENT, requesterId: "U999" };
+    deps.getStagedIntent.mockResolvedValue(intent);
+    deps.consumeStagedIntent.mockResolvedValue(intent);
+    deps.getSession.mockResolvedValue(makeSession());
+
+    const args = await click();
+
+    expect(deps.getSession).not.toHaveBeenCalled();
+    expect(deps.checkFileAccess).toHaveBeenCalledWith(
+      { client: args.client, userId: "U001", role: "dev", session: undefined },
+      LIST_ID,
+    );
+  });
+
+  it("lends no session grants for an intent staged without a requester", async () => {
+    const { requesterId: _requesterId, ...legacy } = INTENT;
+    deps.getStagedIntent.mockResolvedValue(legacy);
+    deps.consumeStagedIntent.mockResolvedValue(legacy);
+    deps.getSession.mockResolvedValue(makeSession());
 
     const args = await click();
 

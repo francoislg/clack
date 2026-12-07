@@ -9,6 +9,7 @@ import {
   archiveCodeChannelConversation,
   createCodeChannel,
   createPlanCanvas,
+  inviteToCodeChannel,
   setCodeChannelView,
   setContextBar,
 } from "./slackApi.js";
@@ -19,6 +20,7 @@ import { codeChannelSessionId } from "./naming.js";
 vi.mock("./slackApi.js", () => ({
   createCodeChannel: vi.fn(),
   createPlanCanvas: vi.fn(),
+  inviteToCodeChannel: vi.fn(),
   setContextBar: vi.fn(),
   setCodeChannelView: vi.fn(),
   archiveCodeChannelConversation: vi.fn(),
@@ -78,6 +80,7 @@ beforeEach(() => {
   vi.mocked(countArchivedCodeChannels).mockResolvedValue(0);
   vi.mocked(createCodeChannel).mockResolvedValue({ ok: true, channelId: "C_CODE" });
   vi.mocked(setContextBar).mockResolvedValue({ ok: true });
+  vi.mocked(inviteToCodeChannel).mockResolvedValue({ ok: true });
   vi.mocked(setCodeChannelView).mockResolvedValue({ ok: true });
   vi.mocked(createPlanCanvas).mockResolvedValue({ ok: true, canvasId: "F_PLAN" });
   vi.mocked(archiveCodeChannelConversation).mockResolvedValue({ ok: true });
@@ -150,6 +153,29 @@ describe("openCodeChannel", () => {
     );
     expect(archiveCodeChannelConversation).not.toHaveBeenCalled();
     expectNothingPostedToOrigin();
+  });
+
+  it("invites a user requester to the channel", async () => {
+    await openCodeChannel(client, baseParams());
+
+    expect(inviteToCodeChannel).toHaveBeenCalledWith(client, "C_CODE", "U1");
+  });
+
+  it("does not invite a plugin requester", async () => {
+    const entry = await openCodeChannel(client, baseParams({ requesterId: "plugin:idler" }));
+
+    expect(inviteToCodeChannel).not.toHaveBeenCalled();
+    expect(entry).toMatchObject({ requesterId: "plugin:idler" });
+  });
+
+  it("still opens the channel when the invite fails", async () => {
+    vi.mocked(inviteToCodeChannel).mockResolvedValue({ ok: false, error: "missing_scope" });
+
+    const entry = await openCodeChannel(client, baseParams());
+
+    expect(entry).toMatchObject({ channelId: "C_CODE", requesterId: "U1" });
+    expect(recordCodeChannel).toHaveBeenCalledWith(entry);
+    expect(archiveCodeChannelConversation).not.toHaveBeenCalled();
   });
 
   it("creates a private channel and attaches the plan canvas but no steps view when given a plan", async () => {

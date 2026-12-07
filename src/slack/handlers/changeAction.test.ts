@@ -15,6 +15,9 @@ import { trackShutdownWork } from "../../shutdown.js";
 import { maybeOfferRecovery } from "./changeThreadActions.js";
 import { deferred } from "../../testDeferred.js";
 import { logger } from "../../logger.js";
+import { stub } from "../../testStubs.js";
+import type { Config, RepositoryConfig } from "../../config.js";
+import { t } from "../../i18n/t.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -76,7 +79,10 @@ const mockProvisionSpinoffSiblings = vi.fn<ChangeActionDeps["provisionSpinoffSib
 );
 const mockSetAttentionLevel = vi.fn<ChangeActionDeps["setAttentionLevel"]>(async () => {});
 const mockNotifyChangeOutcome = vi.fn<ChangeActionDeps["notifyChangeOutcome"]>(async () => {});
-const mockGetConfig = vi.fn<ChangeActionDeps["getConfig"]>(() => ({}));
+const mockGetConfig = vi.fn<ChangeActionDeps["getConfig"]>(() => stub<Config>({}));
+const mockFindRepoByName = vi.fn<ChangeActionDeps["findRepoByName"]>();
+const mockCanWriteRepo = vi.fn<ChangeActionDeps["canWriteRepo"]>();
+const REPO = stub<RepositoryConfig>({ name: "org/repo" });
 const mockStartInCodeChannel = vi.fn<ChangeActionDeps["startInCodeChannel"]>(async () => false);
 const mockPostEphemeralFn = vi.fn<
   (args: { channel: string; user: string; text: string }) => Promise<{ ok: boolean }>
@@ -101,6 +107,8 @@ function makeDeps(): ChangeActionDeps {
     provisionSpinoffSiblings: mockProvisionSpinoffSiblings,
     notifyChangeOutcome: mockNotifyChangeOutcome,
     getConfig: mockGetConfig,
+    findRepoByName: mockFindRepoByName,
+    canWriteRepo: mockCanWriteRepo,
     startInCodeChannel: mockStartInCodeChannel,
   };
 }
@@ -259,7 +267,9 @@ beforeEach(() => {
   mockFinalizeStreamedWorkflow.mockImplementation(async () => {});
   mockProvisionSpinoffSiblings.mockImplementation(async () => {});
   mockNotifyChangeOutcome.mockReset().mockImplementation(async () => {});
-  mockGetConfig.mockReset().mockReturnValue({});
+  mockGetConfig.mockReset().mockReturnValue(stub<Config>({}));
+  mockFindRepoByName.mockReset().mockReturnValue(REPO);
+  mockCanWriteRepo.mockReset().mockReturnValue(true);
   mockStartInCodeChannel.mockReset().mockResolvedValue(false);
   vi.mocked(trackShutdownWork)
     .mockReset()
@@ -337,6 +347,51 @@ describe("registerChangeActionHandler — permissions", () => {
   });
 });
 
+describe("registerChangeActionHandler — repository write access", () => {
+  const changeIntent: StagedChangeIntent = {
+    type: "change",
+    branch: "feat/x",
+    description: "desc",
+    repo: "org/repo",
+  };
+
+  it("refuses a dev without write access to the change's repo, leaving the button", async () => {
+    mockGetStagedIntent.mockResolvedValue(changeIntent);
+    mockCanWriteRepo.mockReturnValue(false);
+    const args = makeHandlerArgs();
+
+    await capturedHandler(args);
+
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.deepEqual(mockFindRepoByName.mock.calls, [
+      ["org/repo", mockGetConfig.mock.results[0]?.value],
+    ]);
+    assert.deepEqual(mockCanWriteRepo.mock.calls, [["dev", REPO]]);
+    assert.deepEqual(mockPostEphemeralFn.mock.calls, [
+      [
+        {
+          channel: "C001",
+          user: "U001",
+          thread_ts: "1700000000.000001",
+          text: t("errors.change_permission_denied"),
+        },
+      ],
+    ]);
+    assert.equal(mockStartChangeWorkflow.mock.calls.length, 0);
+  });
+
+  it("refuses when the change's repo is not configured", async () => {
+    mockGetStagedIntent.mockResolvedValue(changeIntent);
+    mockFindRepoByName.mockReturnValue(undefined);
+
+    await capturedHandler(makeHandlerArgs());
+
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 1);
+    assert.equal(mockPostEphemeralFn.mock.calls[0][0].text, t("errors.change_permission_denied"));
+    assert.equal(mockStartChangeWorkflow.mock.calls.length, 0);
+  });
+});
+
 // ============================================================================
 // Missing ref
 // ============================================================================
@@ -358,13 +413,13 @@ describe("registerChangeActionHandler — missing ref", () => {
 // ============================================================================
 
 describe("registerChangeActionHandler — session not found", () => {
-  it("returns early when session cannot be restored", async () => {
+  it("returns early, leaving the button, when session cannot be restored", async () => {
     mockRestoreSessionInfo.mockImplementation(async () => undefined);
     const args = makeHandlerArgs();
 
     await capturedHandler(args);
 
-    assert.equal(args.respond.mock.calls.length, 1);
+    assert.equal(args.respond.mock.calls.length, 0);
     assert.equal(mockGetStagedIntent.mock.calls.length, 0);
   });
 });
@@ -497,7 +552,7 @@ describe("registerChangeActionHandler — success", () => {
 
 describe("registerChangeActionHandler — code channels", () => {
   it("passes the clicked message ts as originMessageTs", async () => {
-    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
     mockStartInCodeChannel.mockResolvedValue(true);
     const changeIntent: StagedChangeIntent = {
       type: "change",
@@ -548,7 +603,7 @@ describe("triggerChangeWorkflow — code channels", () => {
   });
 
   it("hands the change to the code channel and skips the thread flow", async () => {
-    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
     mockStartInCodeChannel.mockResolvedValue(true);
     const slack = slackCtx();
 
@@ -560,7 +615,7 @@ describe("triggerChangeWorkflow — code channels", () => {
   });
 
   it("runs the thread flow when no code channel could be opened", async () => {
-    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
     mockStartInCodeChannel.mockResolvedValue(false);
 
     await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
@@ -571,7 +626,7 @@ describe("triggerChangeWorkflow — code channels", () => {
   });
 
   it("posts the failure message and skips the thread flow when the code channel handoff throws", async () => {
-    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
     mockStartInCodeChannel.mockRejectedValue(new Error("handoff boom"));
 
     await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
@@ -593,7 +648,7 @@ describe("triggerChangeWorkflow — code channels", () => {
   });
 
   it("never uses a code channel for a test run", async () => {
-    mockGetConfig.mockReturnValue({ codeChannels: { enabled: true } });
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
 
     await triggerChangeWorkflow({ ...intent, kind: "test" }, slackCtx(), makeDeps());
 

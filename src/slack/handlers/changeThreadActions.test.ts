@@ -18,6 +18,8 @@ import { trackShutdownWork } from "../../shutdown.js";
 import { deferred } from "../../testDeferred.js";
 import { DONE_CONFIRM_ACTION_ID } from "../../codeChannels/confirm.js";
 import { t } from "../../i18n/t.js";
+import { stub } from "../../testStubs.js";
+import type { Config, RepositoryConfig } from "../../config.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -85,6 +87,20 @@ const mockResolveChannelChange = vi.fn<ChangeThreadActionsDeps["resolveChannelCh
 );
 const mockClaimChannelLaunch = vi.fn<ChangeThreadActionsDeps["claimChannelLaunch"]>(() => true);
 const mockReleaseChannelLaunch = vi.fn<ChangeThreadActionsDeps["releaseChannelLaunch"]>();
+const mockResolveCodeChannelAccess = vi.fn<ChangeThreadActionsDeps["resolveCodeChannelAccess"]>();
+const mockFindRepoByName = vi.fn<ChangeThreadActionsDeps["findRepoByName"]>();
+const mockGetConfig = vi.fn<ChangeThreadActionsDeps["getConfig"]>();
+const mockCanWriteRepo = vi.fn<ChangeThreadActionsDeps["canWriteRepo"]>();
+const REPO = stub<RepositoryConfig>({ name: "org/repo" });
+const CONFIG = stub<Config>({});
+const CODE_CHANNEL_ENTRY: CodeChannelEntry = {
+  repo: "org/repo",
+  branch: "feat/x",
+  channelId: "C_CODE",
+  frontSessionId: "session-1",
+  kickoffTs: "1700000000.000002",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
 
 const mockPostEphemeralFn = vi.fn<
   (args: {
@@ -124,6 +140,10 @@ function makeDeps(): ChangeThreadActionsDeps {
     resolveChannelChange: mockResolveChannelChange,
     claimChannelLaunch: mockClaimChannelLaunch,
     releaseChannelLaunch: mockReleaseChannelLaunch,
+    resolveCodeChannelAccess: mockResolveCodeChannelAccess,
+    findRepoByName: mockFindRepoByName,
+    getConfig: mockGetConfig,
+    canWriteRepo: mockCanWriteRepo,
   };
 }
 
@@ -279,7 +299,11 @@ beforeEach(() => {
   mockGetSession.mockReset();
   mockGetSession.mockResolvedValue(null);
   mockFindCodeChannelByChannel.mockReset();
-  mockFindCodeChannelByChannel.mockResolvedValue(null);
+  mockFindCodeChannelByChannel.mockResolvedValue(CODE_CHANNEL_ENTRY);
+  mockResolveCodeChannelAccess.mockReset().mockResolvedValue("dev");
+  mockFindRepoByName.mockReset().mockReturnValue(REPO);
+  mockGetConfig.mockReset().mockReturnValue(CONFIG);
+  mockCanWriteRepo.mockReset().mockReturnValue(true);
   mockResolveChannelChange.mockReset();
   mockResolveChannelChange.mockResolvedValue(null);
   mockClaimChannelLaunch.mockReset();
@@ -394,6 +418,185 @@ describe("registerChangeThreadActionHandlers — permissions", () => {
       }
     }
   });
+
+  it("refuses a regular-thread click without write access to the change's repo", async () => {
+    const handler = getHandler("clack_merge");
+    mockGetStagedIntent.mockResolvedValue({ type: "merge", sessionId: "s", instructions: "" });
+    mockCanWriteRepo.mockReturnValue(false);
+    const args = makeHandlerArgs({
+      body: {
+        user: { id: "U001" },
+        channel: { id: "C001" },
+        actions: [{ value: "encoded-value", action_id: "clack_merge_1" }],
+        message: makeFollowUpMessage(),
+      },
+    });
+
+    await handler(args);
+
+    assert.deepEqual(mockFindRepoByName.mock.calls, [["org/repo", CONFIG]]);
+    assert.deepEqual(mockCanWriteRepo.mock.calls, [["dev", REPO]]);
+    assert.deepEqual(mockPostEphemeralFn.mock.calls, [
+      [
+        {
+          channel: "C001",
+          user: "U001",
+          thread_ts: "1700000000.000001",
+          text: t("errors.change_action_permission_denied"),
+        },
+      ],
+    ]);
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.equal(mockHandleFollowUp.mock.calls.length, 0);
+  });
+
+  it("refuses a regular-thread click when the change's repo is no longer configured", async () => {
+    const handler = getHandler("clack_merge");
+    mockGetStagedIntent.mockResolvedValue({ type: "merge", sessionId: "s", instructions: "" });
+    mockFindRepoByName.mockReturnValue(undefined);
+    const args = makeHandlerArgs({
+      body: {
+        user: { id: "U001" },
+        channel: { id: "C001" },
+        actions: [{ value: "encoded-value", action_id: "clack_merge_1" }],
+        message: makeFollowUpMessage(),
+      },
+    });
+
+    await handler(args);
+
+    assert.equal(
+      mockPostEphemeralFn.mock.calls[0]?.[0].text,
+      t("errors.change_action_permission_denied"),
+    );
+    assert.equal(mockCanWriteRepo.mock.calls.length, 0);
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.equal(mockHandleFollowUp.mock.calls.length, 0);
+  });
+
+  it("refuses a code-channel click when the clicker has no access to the channel", async () => {
+    const handler = getHandler("clack_merge");
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" },
+    });
+    mockFindSessionByThread.mockResolvedValue(session);
+    mockGetStagedIntent.mockResolvedValue({ type: "merge", sessionId: "s", instructions: "" });
+    mockResolveCodeChannelAccess.mockResolvedValue("none");
+    const args = makeHandlerArgs();
+
+    await handler(args);
+
+    assert.deepEqual(mockFindCodeChannelByChannel.mock.calls, [["C_CODE"]]);
+    assert.deepEqual(mockResolveCodeChannelAccess.mock.calls, [
+      [{ userId: "U001", role: "dev" }, CODE_CHANNEL_ENTRY],
+    ]);
+    assert.deepEqual(mockPostEphemeralFn.mock.calls, [
+      [
+        {
+          channel: "C001",
+          user: "U001",
+          thread_ts: "1700000000.000001",
+          text: t("codeChannels.dev_only"),
+        },
+      ],
+    ]);
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+  });
+
+  it("refuses a code-channel click when the channel has no registry entry", async () => {
+    const handler = getHandler("clack_merge");
+    mockFindSessionByThread.mockResolvedValue(
+      makeSession({ codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" } }),
+    );
+    mockGetStagedIntent.mockResolvedValue({ type: "merge", sessionId: "s", instructions: "" });
+    mockFindCodeChannelByChannel.mockResolvedValue(null);
+
+    await handler(makeHandlerArgs());
+
+    assert.equal(mockResolveCodeChannelAccess.mock.calls.length, 0);
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 1);
+    assert.equal(mockPostEphemeralFn.mock.calls[0][0].text, t("codeChannels.dev_only"));
+    assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+  });
+
+  it("lets a code-channel helper below dev ask for a review", async () => {
+    const handler = getHandler("clack_review");
+    const session = makeSession({
+      codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" },
+    });
+    mockGetRole.mockResolvedValue("member");
+    mockFindSessionByThread.mockResolvedValue(session);
+    mockGetStagedIntent.mockResolvedValue({ type: "review", sessionId: "s", instructions: "" });
+    mockResolveCodeChannelAccess.mockResolvedValue("helper");
+    const args = makeHandlerArgs();
+
+    await handler(args);
+
+    assert.deepEqual(mockResolveCodeChannelAccess.mock.calls, [
+      [{ userId: "U001", role: "member" }, CODE_CHANNEL_ENTRY],
+    ]);
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 0);
+    assert.deepEqual(mockRunCodeChannelFollowUp.mock.calls, [
+      [args.client, session, "review", undefined, undefined, { requesterId: "U001" }],
+    ]);
+  });
+
+  it("refuses a merge confirm from a code-channel helper", async () => {
+    const handler = getHandler("clack_merge");
+    mockGetRole.mockResolvedValue("member");
+    mockFindSessionByThread.mockResolvedValue(
+      makeSession({ codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" } }),
+    );
+    mockGetStagedIntent.mockResolvedValue({ type: "merge", sessionId: "s", instructions: "" });
+    mockResolveCodeChannelAccess.mockResolvedValue("helper");
+    const args = makeHandlerArgs();
+
+    await handler(args);
+
+    assert.equal(mockPostEphemeralFn.mock.calls[0]?.[0].text, t("codeChannels.dev_only"));
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+  });
+
+  it.each(["clack_continue_change", "clack_restart_change", "clack_discard_change"])(
+    "refuses the %s recovery button from a code-channel helper",
+    async (actionId) => {
+      const handler = getHandler(actionId);
+      mockGetRole.mockResolvedValue("member");
+      mockFindSessionByThread.mockResolvedValue(null);
+      mockGetSession.mockResolvedValue(
+        makeSession({ codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" } }),
+      );
+      mockResolveCodeChannelAccess.mockResolvedValue("helper");
+      const args = makeHandlerArgs();
+
+      await handler(args);
+
+      assert.equal(mockPostEphemeralFn.mock.calls[0]?.[0].text, t("codeChannels.dev_only"));
+      assert.equal(args.respond.mock.calls.length, 0);
+      assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+    },
+  );
+
+  it("refuses done from a code-channel helper", async () => {
+    const handler = getHandler(DONE_CONFIRM_ACTION_ID);
+    mockGetRole.mockResolvedValue("member");
+    mockFindSessionByThread.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue(
+      makeSession({ codeChannel: { channelId: "C_CODE", repo: "org/repo", branch: "feat/x" } }),
+    );
+    mockResolveCodeChannelAccess.mockResolvedValue("helper");
+    const args = makeHandlerArgs();
+
+    await handler(args);
+
+    assert.equal(mockPostEphemeralFn.mock.calls.length, 1);
+    assert.equal(mockPostEphemeralFn.mock.calls[0][0].text, t("codeChannels.dev_only"));
+    assert.equal(args.respond.mock.calls.length, 0);
+    assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 0);
+    assert.deepEqual(mockReleaseChannelLaunch.mock.calls, [["C_CODE"]]);
+  });
 });
 
 // ============================================================================
@@ -418,14 +621,14 @@ describe("registerChangeThreadActionHandlers — missing ref", () => {
 // ============================================================================
 
 describe("registerChangeThreadActionHandlers — session not found", () => {
-  it("returns early when session info cannot be restored", async () => {
+  it("returns early, leaving the buttons, when session info cannot be restored", async () => {
     const handler = getHandler("clack_review");
     mockRestoreSessionInfo.mockImplementation(async () => undefined);
     const args = makeHandlerArgs();
 
     await handler(args);
 
-    assert.equal(args.respond.mock.calls.length, 1);
+    assert.equal(args.respond.mock.calls.length, 0);
     assert.equal(mockGetStagedIntent.mock.calls.length, 0);
   });
 });
@@ -650,7 +853,8 @@ describe("registerChangeThreadActionHandlers — successful review", () => {
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[0], session);
     assert.equal(followUpArgs[1], "review");
-    assert.equal(followUpArgs[2], undefined);
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], undefined);
   });
 });
 
@@ -677,7 +881,8 @@ describe("registerChangeThreadActionHandlers — update with instructions", () =
     assert.equal(mockHandleFollowUp.mock.calls.length, 1);
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[1], "update");
-    assert.equal(followUpArgs[2], "fix the tests please");
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], "fix the tests please");
   });
 });
 
@@ -704,7 +909,8 @@ describe("registerChangeThreadActionHandlers — close", () => {
     assert.equal(mockHandleFollowUp.mock.calls.length, 1);
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[1], "close");
-    assert.equal(followUpArgs[2], undefined);
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], undefined);
   });
 });
 
@@ -818,9 +1024,30 @@ describe("triggerFollowUp", () => {
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[0], session);
     assert.equal(followUpArgs[1], "review");
-    assert.equal(followUpArgs[2], undefined);
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], undefined);
 
     assert.equal(mockFinalizeStreamedWorkflow.mock.calls.length, 1);
+  });
+
+  it("runs the follow-up on behalf of the clicker, not the session owner", async () => {
+    const session = makeSession({ userId: "U_OWNER" });
+
+    await triggerFollowUp(
+      session,
+      "update",
+      "add a test",
+      {
+        channelId: "C001",
+        threadTs: "1700000000.000001",
+        userId: "U_CLICKER",
+        client: makeClient(),
+      },
+      makeDeps(),
+    );
+
+    assert.equal(mockHandleFollowUp.mock.calls.length, 1);
+    assert.equal(mockHandleFollowUp.mock.calls[0][2], "U_CLICKER");
   });
 
   it("re-engages a disengaged thread before running the follow-up", async () => {
@@ -906,7 +1133,8 @@ describe("triggerFollowUp", () => {
 
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[1], "update");
-    assert.equal(followUpArgs[2], "fix the bug");
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], "fix the bug");
   });
 
   it("uses DM stream channel when provided", async () => {
@@ -1104,7 +1332,8 @@ describe("registerChangeThreadActionHandlers — recovery buttons", () => {
     const followUpArgs = mockHandleFollowUp.mock.calls[0];
     assert.equal(followUpArgs[0], session);
     assert.equal(followUpArgs[1], "continue");
-    assert.equal(followUpArgs[2], undefined);
+    assert.equal(followUpArgs[2], "U001");
+    assert.equal(followUpArgs[3], undefined);
   });
 
   it("restart and discard buttons map to their commands", async () => {
@@ -1317,7 +1546,7 @@ describe("registerChangeThreadActionHandlers — recovery buttons", () => {
 
     await handler(args);
 
-    assert.deepEqual(mockFindCodeChannelByChannel.mock.calls, [["C_CODE"]]);
+    assert.deepEqual(mockFindCodeChannelByChannel.mock.calls, [["C_CODE"], ["C_CODE"]]);
     assert.deepEqual(mockResolveChannelChange.mock.calls, [[entry]]);
     assert.equal(mockPostEphemeralFn.mock.calls.length, 0);
     assert.equal(mockRunCodeChannelFollowUp.mock.calls.length, 1);

@@ -1458,20 +1458,32 @@ describe("cronScheduler", () => {
       );
     });
 
-    it("keeps the creator as the scheduled owner of a run-now by another user", async () => {
-      vi.mocked(getRole).mockResolvedValue("member");
-
+    it("names the clicker as the scheduled owner of a run-now by another user", async () => {
       await executeDynamicJob(job({ createdBy: "U_CREATOR" }), client, deps, undefined, {
         actor: { userId: "U_OTHER", role: "admin" },
       });
 
-      expect(getRole).toHaveBeenCalledWith("U_CREATOR");
       expect(processMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: "U_OTHER",
-          scheduledOwner: { userId: "U_CREATOR", role: "member" },
+          scheduledOwner: { userId: "U_OTHER", role: "admin" },
         }),
       );
+    });
+
+    it("sets no scheduled owner for a run-now of a system job", async () => {
+      await executeDynamicJob(
+        job({ systemActor: "system:memory-review" }),
+        client,
+        deps,
+        undefined,
+        {
+          actor: { userId: "U_OTHER", role: "admin" },
+        },
+      );
+
+      expect(processMessage).toHaveBeenCalledTimes(1);
+      expect(processMessage.mock.calls[0]![0].scheduledOwner).toBeUndefined();
     });
 
     it("sets no scheduled owner for a system or plugin-managed job", async () => {

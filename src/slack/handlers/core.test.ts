@@ -1726,7 +1726,7 @@ describe("processMessage — requester recorded on the turn", () => {
   });
 });
 
-describe("startThreadConversation — plugin actor", () => {
+describe("startThreadConversation — runs as the user", () => {
   const THREAD = "1700000000.000001";
   const AUDIENCE_LINE = "This conversation is with <@U001>; address them directly.";
 
@@ -1738,7 +1738,7 @@ describe("startThreadConversation — plugin actor", () => {
     resetShutdown();
   });
 
-  it("runs the turn as the plugin at the member tier with no requester", async () => {
+  it("runs the turn as the user with their own role and as the requester", async () => {
     await startThreadConversation(
       {
         client: makeClient(),
@@ -1752,22 +1752,21 @@ describe("startThreadConversation — plugin actor", () => {
       makeDeps(),
     );
 
-    expect(mockGetClaudeOptions).toHaveBeenCalledWith("plugin:casual-talk", "autoRespond", {
+    expect(mockGetClaudeOptions).toHaveBeenCalledWith("U001", "autoRespond", {
       channelId: "C001",
-      roleOverride: "member",
+      roleOverride: undefined,
     });
-    expect(mockGetRole).not.toHaveBeenCalled();
     expect(mockCreateSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        userId: "plugin:casual-talk",
+        userId: "U001",
         additionalSystemPrompt: `${AUDIENCE_LINE}\n\nBe playful.`,
       }),
     );
     const { claudeOptions, sessionInfo } = mockExecuteAndDeliver.mock.calls[0]![0];
-    expect(sessionInfo.userId).toBe("plugin:casual-talk");
-    expect(claudeOptions.noRequester).toBe(true);
-    expect(claudeOptions.pluginActor).toBe("casual-talk");
-    expect(claudeOptions.requester).toBeUndefined();
+    expect(sessionInfo.userId).toBe("U001");
+    expect(claudeOptions.requester?.userId).toBe("U001");
+    expect(claudeOptions.noRequester).toBeUndefined();
+    expect(claudeOptions.pluginActor).toBeUndefined();
   });
 
   it("gives a plugin actor no requester even when noRequester is not passed", async () => {
@@ -1818,9 +1817,9 @@ describe("startThreadConversation — plugin actor", () => {
       },
       makeDeps(),
     );
-    const pluginSession = makeSession({ userId: "plugin:casual-talk" });
-    mockFindSessionByThread.mockImplementation(async () => pluginSession);
-    mockGetSession.mockImplementation(async () => pluginSession);
+    const userSession = makeSession({ userId: "U001" });
+    mockFindSessionByThread.mockImplementation(async () => userSession);
+    mockGetSession.mockImplementation(async () => userSession);
     mockExecuteAndDeliver.mockClear();
     mockGetClaudeOptions.mockClear();
 

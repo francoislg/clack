@@ -109,7 +109,12 @@ export function createDeleteListItemsTool(
         const item = found.get(id);
         return { id, label: item === undefined ? id : itemLabel(info, item) };
       });
-      const ref = intentStore.stage({ type: "list_items_delete", listId, items });
+      const ref = intentStore.stage({
+        type: "list_items_delete",
+        listId,
+        items,
+        requesterId: ctx.userId,
+      });
 
       return textResult({
         ref,

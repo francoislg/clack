@@ -187,6 +187,17 @@ describe("resolveChannelChange", () => {
     expect(result).toEqual({ change: expected });
   });
 
+  it("stamps the persisted state's userId when the front session's owner differs", async () => {
+    deps.readSessionState.mockResolvedValue(persisted({ userId: "U_REQUESTER" }));
+
+    await resolveChannelChange(entry(), deps);
+
+    expect(deps.setActiveChange).toHaveBeenCalledWith("session-1", expect.anything(), {
+      ...REF,
+      userId: "U_REQUESTER",
+    });
+  });
+
   it("prefers the entry's PR URL over the persisted one", async () => {
     await resolveChannelChange(entry({ prUrl: "https://example.com/pr/2" }), deps);
 

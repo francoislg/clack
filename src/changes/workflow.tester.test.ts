@@ -1308,7 +1308,14 @@ describe("handleFollowUp — tester runs are terminal", () => {
   it("refuses follow-up commands on a test change", async () => {
     const session = makeSession(makeTesterActiveChange());
 
-    const result = await handleFollowUp(session, "review", undefined, undefined, makeDeps());
+    const result = await handleFollowUp(
+      session,
+      "review",
+      "U001",
+      undefined,
+      undefined,
+      makeDeps(),
+    );
 
     assert.equal(result.success, false);
     assert.ok(result.error?.includes("no follow-up actions"));

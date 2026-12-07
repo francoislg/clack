@@ -1,5 +1,5 @@
 import type { WebClient } from "@slack/web-api";
-import { requesterLabel } from "../changeOutcomeListeners.js";
+import { isPluginRequester, requesterLabel } from "../changeOutcomeListeners.js";
 import type { CodeChannelPrivacy } from "../configSchemas.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
@@ -11,6 +11,7 @@ import {
   archiveCodeChannelConversation,
   createCodeChannel,
   createPlanCanvas,
+  inviteToCodeChannel,
   setCodeChannelView,
   setContextBar,
 } from "./slackApi.js";
@@ -89,9 +90,9 @@ async function attachPlan(
 
 /**
  * Opens a Slack code channel for a change: creates the channel, posts the kickoff message,
- * starts its front session, sets the context bar (and plan view), records it and registers its
- * commands. Without an origin the channel is public and the kickoff carries no origin link.
- * Never posts to the origin channel and never throws; returns null when the channel could not
+ * invites the requester (unless a plugin requested the change), starts its front session, sets
+ * the context bar (and plan view), records it and registers its commands. Without an origin the
+ * channel is public and the kickoff carries no origin link. Never posts to the origin channel and never throws; returns null when the channel could not
  * be opened.
  */
 export async function openCodeChannel(
@@ -151,6 +152,12 @@ export async function openCodeChannel(
     kickoffTs = res.ts;
   } catch (err) {
     return await abandon(client, channelId, err);
+  }
+
+  // Slack adds only the origin message's author, so the requester is invited explicitly. A
+  // failed invite is logged by inviteToCodeChannel and never blocks opening.
+  if (!isPluginRequester(requesterId)) {
+    await inviteToCodeChannel(client, channelId, requesterId);
   }
 
   let frontSessionId: string;

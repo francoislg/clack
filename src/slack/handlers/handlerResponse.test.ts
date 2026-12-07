@@ -2483,6 +2483,73 @@ describe("executeAndDeliver — seedChannelReplyThreadHandoff", () => {
     assert.equal(mockAppendSessionToEphemeralRule.mock.calls.length, 0);
   });
 
+  it("seeds the top-level follow-up session for the turn's actor, without the owner's names", async () => {
+    mockAskClaude.mockImplementationOnce(async (_session, options) => {
+      await options?.deliver?.({ blocks: [], postTopLevel: true });
+      return { success: true, answer: "answer" };
+    });
+
+    const client = makeClient();
+    mockPostMessage.mockImplementation(async () => ({ ok: true, ts: "1700000000.000200" }));
+
+    const session = makeSession({
+      userId: "U_OWNER",
+      username: "owner",
+      displayName: "Owner Name",
+    });
+    const sessionInfo = makeSessionInfo({ userId: "U_ACTOR", triggerType: "mentions" });
+
+    await executeAndDeliver({
+      client,
+      session,
+      sessionInfo,
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    const params = mockCreateSession.mock.calls[0]![0];
+    expect(params.userId).toBe("U_ACTOR");
+    expect(params.trigger).toMatchObject({ userId: "U_ACTOR" });
+    expect(params).not.toHaveProperty("username");
+    expect(params).not.toHaveProperty("displayName");
+  });
+
+  it("copies the owner's names onto the top-level follow-up session when the actor is the owner", async () => {
+    mockAskClaude.mockImplementationOnce(async (_session, options) => {
+      await options?.deliver?.({ blocks: [], postTopLevel: true });
+      return { success: true, answer: "answer" };
+    });
+
+    const client = makeClient();
+    mockPostMessage.mockImplementation(async () => ({ ok: true, ts: "1700000000.000200" }));
+
+    const session = makeSession({
+      userId: "U_OWNER",
+      username: "owner",
+      displayName: "Owner Name",
+    });
+    const sessionInfo = makeSessionInfo({ userId: "U_OWNER", triggerType: "mentions" });
+
+    await executeAndDeliver({
+      client,
+      session,
+      sessionInfo,
+      claudeOptions: makeClaudeOptions(),
+      deps,
+    });
+
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "U_OWNER",
+        trigger: expect.objectContaining({ userId: "U_OWNER" }),
+        username: "owner",
+        displayName: "Owner Name",
+      }),
+    );
+  });
+
   it("passes sessionInfo.channelReplyCreationContext as creationContext, not the session's additionalSystemPrompt", async () => {
     const seededSession = makeSession({ sessionId: "thread-session-2" });
     mockRegisterThreadSession.mockImplementation(async () => seededSession);

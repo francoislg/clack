@@ -39,6 +39,9 @@ import {
 import { DONE_CONFIRM_ACTION_ID } from "../../codeChannels/confirm.js";
 import { findCodeChannelByChannel } from "../../codeChannels/registry.js";
 import { resolveChannelChange } from "../../codeChannels/channelChange.js";
+import { resolveCodeChannelAccess } from "../../codeChannels/access.js";
+import { findRepoByName, getConfig } from "../../config.js";
+import { canWriteRepo } from "../../repoAccess.js";
 
 export interface ChangeThreadActionsDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -66,6 +69,10 @@ export interface ChangeThreadActionsDeps {
   resolveChannelChange: typeof resolveChannelChange;
   claimChannelLaunch: typeof claimChannelLaunch;
   releaseChannelLaunch: typeof releaseChannelLaunch;
+  resolveCodeChannelAccess: typeof resolveCodeChannelAccess;
+  findRepoByName: typeof findRepoByName;
+  getConfig: typeof getConfig;
+  canWriteRepo: typeof canWriteRepo;
 }
 
 export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
@@ -88,6 +95,10 @@ export const defaultChangeThreadActionsDeps: ChangeThreadActionsDeps = {
   resolveChannelChange,
   claimChannelLaunch,
   releaseChannelLaunch,
+  resolveCodeChannelAccess,
+  findRepoByName,
+  getConfig,
+  canWriteRepo,
 };
 
 /**
@@ -194,6 +205,7 @@ async function runFollowUp(
     const result = await deps.handleFollowUp(
       session,
       command,
+      userId,
       additionalInstructions,
       streamer.handleEvent,
       undefined,
@@ -237,6 +249,47 @@ async function findFollowUpSession(
   return byId?.codeChannel ? byId : null;
 }
 
+/** The buttons a code-channel helper may click; merge and close confirms, recovery and done stay dev-only. */
+const HELPER_COMMANDS: ReadonlySet<FollowUpCommand> = new Set(["review", "update"]);
+
+/**
+ * Why the clicker may not run `command` on the session's change, as the ephemeral text to show,
+ * or `null` when they may. A code-channel change follows the channel's access rule (a helper may
+ * click only {@link HELPER_COMMANDS}); a thread change needs a dev+ role with write access to
+ * its repository. A thread session without a change passes, so the missing-change path answers.
+ */
+async function clickRefusal(
+  session: SessionContext,
+  command: FollowUpCommand,
+  user: { userId: string; role: UserRole },
+  deps: Pick<
+    ChangeThreadActionsDeps,
+    | "canRequestChanges"
+    | "findCodeChannelByChannel"
+    | "resolveCodeChannelAccess"
+    | "findRepoByName"
+    | "getConfig"
+    | "canWriteRepo"
+  >,
+): Promise<string | null> {
+  if (session.codeChannel) {
+    const entry = await deps.findCodeChannelByChannel(session.codeChannel.channelId);
+    const access = entry ? await deps.resolveCodeChannelAccess(user, entry) : "none";
+    if (access === "none" || (!HELPER_COMMANDS.has(command) && access !== "dev")) {
+      return t("codeChannels.dev_only");
+    }
+    return null;
+  }
+  if (!deps.canRequestChanges(user.role)) return t("errors.change_action_permission_denied");
+  const repoName = session.activeChange?.repo;
+  if (repoName === undefined) return null;
+  const repo = deps.findRepoByName(repoName, deps.getConfig());
+  if (!repo || !deps.canWriteRepo(user.role, repo)) {
+    return t("errors.change_action_permission_denied");
+  }
+  return null;
+}
+
 function registerFollowUpActionHandler(
   app: App,
   actionId: string,
@@ -252,31 +305,30 @@ function registerFollowUpActionHandler(
       const rawValue = (body.actions[0] as { value: string }).value;
       const { sessionId, ref } = deps.decodeActionValue(rawValue);
       const userId = body.user.id;
-
-      // Defense-in-depth: verify the user has dev+ role
       const role = await deps.getRole(userId);
-      if (!deps.canRequestChanges(role)) {
-        await client.chat.postEphemeral({
-          channel: body.channel?.id ?? "",
-          user: userId,
-          text: t("errors.change_action_permission_denied"),
-        });
-        return;
-      }
 
       if (!ref) {
         logger.error(`${actionId} handler: missing ref`);
         return;
       }
 
-      const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
-      if (stripped) {
-        await respond({ replace_original: true, ...stripped });
-      }
-
       const sessionInfo = await deps.restoreSession(sessionId);
       if (!sessionInfo) {
         logger.error(`${actionId} handler: could not restore session ${sessionId}`);
+        return;
+      }
+
+      const session = await findFollowUpSession(sessionId, sessionInfo, deps);
+
+      // Defense-in-depth: the clicker needs access to the change, checked before anything changes.
+      const refusal = session ? await clickRefusal(session, command, { userId, role }, deps) : null;
+      if (refusal !== null) {
+        await client.chat.postEphemeral({
+          channel: sessionInfo.channelId,
+          user: userId,
+          thread_ts: sessionInfo.threadTs,
+          text: refusal,
+        });
         return;
       }
 
@@ -292,7 +344,6 @@ function registerFollowUpActionHandler(
         return;
       }
 
-      const session = await findFollowUpSession(sessionId, sessionInfo, deps);
       if (!session) {
         await client.chat.postEphemeral({
           channel: sessionInfo.channelId,
@@ -301,6 +352,11 @@ function registerFollowUpActionHandler(
           text: missingChangeText(sessionId, deps.getAdoptedAwayRef),
         });
         return;
+      }
+
+      const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
+      if (stripped) {
+        await respond({ replace_original: true, ...stripped });
       }
 
       // Extract additional instructions and user feedback for update commands
@@ -365,16 +421,7 @@ function registerRecoveryActionHandler(
       const rawValue = (body.actions[0] as { value: string }).value;
       const { sessionId } = deps.decodeActionValue(rawValue);
       const userId = body.user.id;
-
       const role = await deps.getRole(userId);
-      if (!deps.canRequestChanges(role)) {
-        await client.chat.postEphemeral({
-          channel: body.channel?.id ?? "",
-          user: userId,
-          text: t("errors.change_action_permission_denied"),
-        });
-        return;
-      }
 
       const sessionInfo = await deps.restoreSession(sessionId);
       if (!sessionInfo) {
@@ -396,8 +443,23 @@ function registerRecoveryActionHandler(
           await postMissingChange();
           return;
         }
-        const doneOnCodeChannel = command === "done" && Boolean(session?.codeChannel);
-        if (!session || (!session.activeChange && !doneOnCodeChannel)) {
+        if (!session) {
+          await postMissingChange();
+          return;
+        }
+        // Defense-in-depth: the clicker needs access to the change, checked before anything changes.
+        const refusal = await clickRefusal(session, command, { userId, role }, deps);
+        if (refusal !== null) {
+          await client.chat.postEphemeral({
+            channel: sessionInfo.channelId,
+            user: userId,
+            thread_ts: sessionInfo.threadTs,
+            text: refusal,
+          });
+          return;
+        }
+        const doneOnCodeChannel = command === "done" && Boolean(session.codeChannel);
+        if (!session.activeChange && !doneOnCodeChannel) {
           await postMissingChange();
           return;
         }

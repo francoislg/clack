@@ -160,6 +160,14 @@ describe("requiredBotScopes", () => {
     expect(requiredBotScopes({ ...NO_FEATURES, codeChannels: true })).toContain("canvases:write");
   });
 
+  it.each(["channels:manage", "groups:write"])(
+    "adds %s only when code channels are enabled",
+    (scope) => {
+      expect(requiredBotScopes(NO_FEATURES)).not.toContain(scope);
+      expect(requiredBotScopes({ ...NO_FEATURES, codeChannels: true })).toContain(scope);
+    },
+  );
+
   it("requests canvases:write once when code channels and canvas writes are both enabled", () => {
     const scopes = requiredBotScopes({ ...NO_FEATURES, codeChannels: true, canvases: "write" });
     expect(scopes.filter((scope) => scope === "canvases:write")).toHaveLength(1);

@@ -82,7 +82,7 @@ describe("delete_list_items", () => {
     return { result, parsed: parseToolResult(result) };
   }
 
-  it("stages the deletion with ids and primary-column labels, and removes nothing", async () => {
+  it("stages the deletion with ids, primary-column labels and the requester, and removes nothing", async () => {
     const { result, parsed } = await call(["Rec2", "Rec1"]);
 
     const items = [
@@ -91,7 +91,12 @@ describe("delete_list_items", () => {
     ];
     expect(result.isError).toBeFalsy();
     expect(stage).toHaveBeenCalledTimes(1);
-    expect(stage).toHaveBeenCalledWith({ type: "list_items_delete", listId: LIST_ID, items });
+    expect(stage).toHaveBeenCalledWith({
+      type: "list_items_delete",
+      listId: LIST_ID,
+      items,
+      requesterId: "U123",
+    });
     expect(parsed.ref).toBe(stage.mock.results[0]?.value);
     expect(parsed.list_id).toBe(LIST_ID);
     expect(parsed.items).toEqual(items);

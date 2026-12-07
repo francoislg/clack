@@ -33,7 +33,8 @@ import type { UserRole } from "../../roles.js";
 import { getUserInfo } from "../userCache.js";
 import { trackShutdownWork } from "../../shutdown.js";
 import { notifyChangeOutcome } from "../../changeOutcomeListeners.js";
-import { getConfig, type Config } from "../../config.js";
+import { findRepoByName, getConfig } from "../../config.js";
+import { canWriteRepo } from "../../repoAccess.js";
 import { startInCodeChannel } from "../../codeChannels/start.js";
 
 export interface ChangeActionDeps {
@@ -72,7 +73,9 @@ export interface ChangeActionDeps {
   ) => Promise<void>;
   provisionSpinoffSiblings: typeof provisionSpinoffSiblings;
   notifyChangeOutcome: typeof notifyChangeOutcome;
-  getConfig: () => Pick<Config, "codeChannels">;
+  getConfig: typeof getConfig;
+  findRepoByName: typeof findRepoByName;
+  canWriteRepo: typeof canWriteRepo;
   startInCodeChannel: typeof startInCodeChannel;
 }
 
@@ -91,6 +94,8 @@ export const defaultChangeActionDeps: ChangeActionDeps = {
   provisionSpinoffSiblings,
   notifyChangeOutcome,
   getConfig,
+  findRepoByName,
+  canWriteRepo,
   startInCodeChannel,
 };
 
@@ -338,11 +343,6 @@ export function registerChangeActionHandler(
       return;
     }
 
-    const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
-    if (stripped) {
-      await respond({ replace_original: true, ...stripped });
-    }
-
     const sessionInfo = await deps.restoreSession(sessionId);
     if (!sessionInfo) {
       logger.error(`Change action handler: could not restore session ${sessionId}`);
@@ -360,6 +360,23 @@ export function registerChangeActionHandler(
         text: t("errors.change_expired"),
       });
       return;
+    }
+
+    const repo = deps.findRepoByName(intent.repo, deps.getConfig());
+    if (!repo || !deps.canWriteRepo(role, repo)) {
+      await client.chat.postEphemeral({
+        channel: sessionInfo.channelId,
+        user: userId,
+        thread_ts: sessionInfo.threadTs,
+        text: t("errors.change_permission_denied"),
+      });
+      return;
+    }
+
+    // Stripped only once the click is allowed, so a refused click leaves the button for someone who may.
+    const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
+    if (stripped) {
+      await respond({ replace_original: true, ...stripped });
     }
 
     await triggerChangeWorkflow(

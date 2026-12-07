@@ -560,8 +560,9 @@ export async function executeDynamicJob(
 }
 
 /**
- * The job's creator with their current role, whose connection grant the run uses whoever
- * started it. A plugin-managed or system job (`createdBy: null`) has none.
+ * The user whose connection grant and role the run uses. A scheduled fire uses the job's
+ * creator with their current role; a run-now uses the clicker. A plugin-managed or system job
+ * (`createdBy: null`) has none, run-now included: it keeps its system actor.
  */
 async function resolveScheduledOwner(
   job: CronJob,
@@ -569,7 +570,8 @@ async function resolveScheduledOwner(
   override: { actor: RunNowActor } | undefined,
 ): Promise<ScheduledOwner | undefined> {
   if (job.createdBy === null || job.pluginManaged === true) return undefined;
-  if (!override && actor.kind === "user") return { userId: actor.userId, role: actor.role };
+  if (override) return { userId: override.actor.userId, role: override.actor.role };
+  if (actor.kind === "user") return { userId: actor.userId, role: actor.role };
   return { userId: job.createdBy, role: await getRole(job.createdBy) };
 }
 

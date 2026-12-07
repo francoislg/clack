@@ -1174,8 +1174,9 @@ export interface ClackSdkDeps {
    * Backs `sdk.startThreadConversation`. Bound at the `loadAndInstallPlugins` call
    * sites to a closure over core's `processMessage` (which isn't reachable at SDK
    * module-eval time without an import cycle). Absent → `startThreadConversation`
-   * is a logged no-op, mirroring `requestSoftRestart`. `pluginName` is the calling
-   * plugin, which the turn runs as; `userId` is the audience.
+   * is a logged no-op, mirroring `requestSoftRestart`. `userId` is the user the turn
+   * runs as (their role, requester access and connections); `pluginName` is the
+   * calling plugin.
    */
   startThreadConversation?: (params: {
     client: App["client"];

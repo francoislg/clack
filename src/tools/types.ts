@@ -394,6 +394,8 @@ export interface StagedListItemsDeleteIntent {
   type: "list_items_delete";
   listId: string;
   items: Array<{ id: string; label: string }>;
+  /** The user whose turn staged the deletion (optional: intents staged before the field carry none). */
+  requesterId?: string;
 }
 
 export interface StagedUpdateIntent {

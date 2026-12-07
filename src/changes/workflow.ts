@@ -558,7 +558,7 @@ async function runChangeWorkflowStart(
       return { success: false, error: adoption.error, refused: true };
     }
     if (adoption.kind === "adopted") {
-      return runAdoptedContinuation(plan, sessionId, deps, onEvent);
+      return runAdoptedContinuation(plan, sessionId, request.userId, deps, onEvent);
     }
   }
 
@@ -841,6 +841,7 @@ async function maybeAdoptChangeSession(
 async function runAdoptedContinuation(
   plan: ChangePlan,
   sessionId: string,
+  actorId: string,
   deps: WorkflowDeps,
   onEvent?: (event: StreamEvent) => void | Promise<void>,
 ): Promise<ChangeResult> {
@@ -854,7 +855,7 @@ async function runAdoptedContinuation(
     `Adopted change (status ${session.activeChange.status}) — running ${command}`,
     deps.executionLogRunId(sessionId),
   );
-  return handleFollowUp(session, command, plan.description, onEvent, deps);
+  return handleFollowUp(session, command, actorId, plan.description, onEvent, deps);
 }
 
 const TESTER_SERVICE_ERROR_KEYS: Record<
@@ -1455,6 +1456,23 @@ async function markChangeDone(
   return { success: true, summary: DONE_SUMMARY };
 }
 
+/** The ChangeRequest a follow-up run carries: the acting user on the session's thread. */
+function followUpRequest(
+  session: SessionContext,
+  actorId: string,
+  requesterRecord: Awaited<ReturnType<typeof getUserRecord>>,
+  message: string,
+): ChangeRequest {
+  return {
+    userId: actorId,
+    ...(requesterRecord?.displayName && { userDisplayName: requesterRecord.displayName }),
+    message,
+    triggerType: session.triggerType ?? "reactions",
+    channel: session.channelId,
+    messageTs: session.threadTs,
+  };
+}
+
 /**
  * Handle a follow-up command in a change thread.
  * Operates on the unified session's activeChange.
@@ -1462,6 +1480,8 @@ async function markChangeDone(
 export async function handleFollowUp(
   session: SessionContext,
   command: FollowUpCommand,
+  /** Who asked for this follow-up; the worker runs on their behalf. */
+  actorId: string,
   additionalInstructions?: string,
   onEvent?: (event: StreamEvent) => void | Promise<void>,
   deps: WorkflowDeps = defaultWorkflowDeps,
@@ -1512,7 +1532,7 @@ export async function handleFollowUp(
         deps,
         {
           resumeRemoteBranch,
-          requesterId: session.userId,
+          requesterId: actorId,
           onQueued: (position) => {
             activeChange.waiting = { since: new Date() };
             deps.appendExecutionLog(
@@ -1601,7 +1621,7 @@ export async function handleFollowUp(
   };
 
   // Build worker context for this command
-  const requesterRecord = await deps.getUserRecord(session.userId);
+  const requesterRecord = await deps.getUserRecord(actorId);
   const workerCtx = deps.buildWorkerContext({
     worktreePath: worktree.worktreePath,
     branchName: activeChange.branch,
@@ -1638,13 +1658,7 @@ export async function handleFollowUp(
             targetRepo: activeChange.repo,
           },
           worktree,
-          request: {
-            userId: session.userId,
-            message: reviewMessage,
-            triggerType: session.triggerType ?? "reactions",
-            channel: session.channelId,
-            messageTs: session.threadTs,
-          },
+          request: followUpRequest(session, actorId, requesterRecord, reviewMessage),
           sessionId: session.sessionId,
           onEvent,
           sdkSessionId: activeChange.sdkSessionId,
@@ -1688,13 +1702,12 @@ export async function handleFollowUp(
           description: additionalInstructions ?? activeChange.description,
           targetRepo: activeChange.repo,
         };
-        const updateRequest: ChangeRequest = {
-          userId: session.userId,
-          message: additionalInstructions ?? firstUserMessage(session).text,
-          triggerType: session.triggerType ?? "reactions",
-          channel: session.channelId,
-          messageTs: session.threadTs,
-        };
+        const updateRequest = followUpRequest(
+          session,
+          actorId,
+          requesterRecord,
+          additionalInstructions ?? firstUserMessage(session).text,
+        );
 
         // The worker resumes its prior SDK session and remembers its previous decisions.
         // Without seeing why the user is asking again, it tends to defend those decisions.
@@ -1888,13 +1901,12 @@ The instructions above were generated from the user's full Slack thread context 
             targetRepo: activeChange.repo,
           },
           worktree,
-          request: {
-            userId: session.userId,
-            message: firstUserMessage(session).text,
-            triggerType: session.triggerType ?? "reactions",
-            channel: session.channelId,
-            messageTs: session.threadTs,
-          },
+          request: followUpRequest(
+            session,
+            actorId,
+            requesterRecord,
+            firstUserMessage(session).text,
+          ),
           sessionId: session.sessionId,
           onEvent,
           sdkSessionId: activeChange.sdkSessionId,
@@ -1942,13 +1954,12 @@ The instructions above were generated from the user's full Slack thread context 
             targetRepo: activeChange.repo,
           },
           worktree,
-          request: {
-            userId: session.userId,
-            message: firstUserMessage(session).text,
-            triggerType: session.triggerType ?? "reactions",
-            channel: session.channelId,
-            messageTs: session.threadTs,
-          },
+          request: followUpRequest(
+            session,
+            actorId,
+            requesterRecord,
+            firstUserMessage(session).text,
+          ),
           sessionId: session.sessionId,
           onEvent,
           abortController,

@@ -50,7 +50,7 @@ A test run is a tester run on the channel's branch whose clips and screenshots p
 
 ## Helpers
 
-- A dev+ user with write access to the repository makes someone a helper of one code channel with `/helpers add @user` and removes them with `/helpers remove @user`; `/helpers` alone lists the helpers and who added each, privately, for anyone. Each add and remove posts a visible line in the channel. The target must lack dev access to the channel (below dev, or a dev below the repository's `write` threshold) and meet the repository's `read` threshold; Clack never invites them.
+- A dev+ user with write access to the repository makes someone a helper of one code channel with `/helpers add @user` and removes them with `/helpers remove @user`; `/helpers` alone lists the helpers and who added each, privately, for anyone. Each add and remove posts a visible line in the channel. The target must lack dev access to the channel (below dev, or a dev below the repository's `write` threshold) and meet the repository's `read` threshold. Clack never invites a helper; they join from the card on the origin.
 - A helper can forward work, `/rebase`, `/reviews`, `/test` (or ask Clack to test the change), run plan steps and ask for a merge or close. The merge and close confirm buttons, `/done`, recovery buttons and `/helpers add|remove` stay dev+.
 - Being a helper doesn't change the user's role: their turns keep their own instructions, MCP servers, plugin tools and repo visibility, and only the code-channel tools are added (`codeChannelAccess` on the tool context, resolved in the query setup).
 - Helpers are stored on the registry entry (`helpers: { userId, grantedBy, grantedAt }[]`). One counts only while the channel is open and whoever added them is still dev+ with write access: demoting that dev or raising the repository's `write` threshold ends their helpers. There is no expiry; archiving ends them all.
@@ -80,11 +80,11 @@ Plugins read code channels through `sdk.codeChannels` (`src/plugins-sdk/internal
 
 ## Privacy and membership
 
-`codeChannels.privacy` (fail-fast): `"origin"` (default) lets the channel follow the origin conversation's privacy; `"private"` makes every code channel private. Clack never invites anyone. The origin message's author is added by Slack, and others join from the card on the origin.
+`codeChannels.privacy` (fail-fast): `"origin"` (default) lets the channel follow the origin conversation's privacy; `"private"` makes every code channel private. When Clack opens the channel it invites the change's requester (`conversations.invite`; a plugin requester is not invited), and a failed invite is logged without blocking the channel. Slack also adds the origin message's author. Everyone else joins from the card on the origin.
 
 ## Manifest
 
-Enabling the feature declares `features.code_channels`, requests `code_channels:manage` and `canvases:write`, and subscribes to `message.session`. The manifest doesn't accept `code_channel_action` (named only in `@slack/web-api`'s types, absent from Slack's events reference), and Clack registers no listener for it. Turning it on requires re-uploading the regenerated manifest and reinstalling the app so the new scope is granted.
+Enabling the feature declares `features.code_channels`, requests `code_channels:manage`, `canvases:write`, `channels:manage` and `groups:write` (the last two let `conversations.invite` add the requester to a public or private code channel), and subscribes to `message.session`. The manifest doesn't accept `code_channel_action` (named only in `@slack/web-api`'s types, absent from Slack's events reference), and Clack registers no listener for it. Turning it on requires re-uploading the regenerated manifest and reinstalling the app so the new scopes are granted.
 
 ## Out of scope
 

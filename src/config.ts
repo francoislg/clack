@@ -535,7 +535,7 @@ export interface Config {
   investigations?: InvestigationsConfig;
   /**
    * Slack code channels. `enabled: true` declares the manifest's `code_channels` feature and
-   * requests `code_channels:manage` and `canvases:write`; enabling requires re-uploading the manifest AND reinstalling.
+   * requests `code_channels:manage`, `canvases:write`, `channels:manage` and `groups:write`; enabling requires re-uploading the manifest AND reinstalling.
    */
   codeChannels?: CodeChannelsConfig;
   /**

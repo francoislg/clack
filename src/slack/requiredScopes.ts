@@ -129,9 +129,10 @@ export function requiredBotScopes(features: ManifestFeatures): BotScope[] {
   }
 
   // agents.conversations.* (create, setProperties, setView, setCommands, canvases, archive),
-  // plus canvases.create for the plan canvas.
+  // plus canvases.create for the plan canvas. channels:manage and groups:write let
+  // conversations.invite add the requester to their public or private code channel.
   if (features.codeChannels) {
-    scopes.push("code_channels:manage", "canvases:write");
+    scopes.push("code_channels:manage", "canvases:write", "channels:manage", "groups:write");
   }
 
   // Always needed for DM delivery (per-user reaction preference)
