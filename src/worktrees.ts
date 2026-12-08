@@ -29,6 +29,14 @@ export interface WorktreeInfo {
 }
 
 /**
+ * A worktree folder holds its own `.git`. A folder without one (a release that failed partway)
+ * is not a worktree: git run there would resolve to whatever repository lies above it.
+ */
+export function isWorktreeFolder(path: string): boolean {
+  return existsSync(join(path, ".git"));
+}
+
+/**
  * Check if a worktree exists and return its info if so
  */
 export function getExistingWorktree(
@@ -39,7 +47,7 @@ export function getExistingWorktree(
   const repoWorktreesDir = resolve(worktreesDir, repo.name);
   const worktreePath = resolve(repoWorktreesDir, branchName.replace(/\//g, "-"));
 
-  if (existsSync(worktreePath)) {
+  if (isWorktreeFolder(worktreePath)) {
     try {
       const stats = statSync(worktreePath);
       return {
@@ -96,8 +104,12 @@ export async function createWorktree(
   const worktreePath = resolve(repoWorktreesDir, branchName.replace(/\//g, "-"));
 
   // Check if worktree already exists
-  if (existsSync(worktreePath)) {
+  if (isWorktreeFolder(worktreePath)) {
     throw new Error(`Worktree already exists at ${worktreePath}`);
+  }
+  if (existsSync(worktreePath)) {
+    logger.warn(`Removing ${worktreePath}: it has no .git, left over from a failed release`);
+    await removeWorktree(repo.name, worktreePath);
   }
 
   logger.debug(`Creating worktree for ${repo.name} at ${worktreePath}...`);

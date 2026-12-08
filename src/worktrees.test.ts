@@ -61,6 +61,12 @@ function makeRepo(overrides?: Partial<RepositoryConfig>): RepositoryConfig {
   };
 }
 
+/** A worktree folder: a directory holding the `.git` file git writes for a linked worktree. */
+function makeWorktreeFolder(path: string): void {
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, ".git"), "gitdir: /elsewhere\n");
+}
+
 // ---------------------------------------------------------------------------
 // getExistingWorktree
 // ---------------------------------------------------------------------------
@@ -90,7 +96,7 @@ describe("getExistingWorktree", () => {
     const repo = makeRepo();
     const repoWorktreesDir = join(tmpWorktreesDir, repo.name);
     const worktreePath = join(repoWorktreesDir, "my-branch");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "my-branch");
 
@@ -106,7 +112,7 @@ describe("getExistingWorktree", () => {
     const repoWorktreesDir = join(tmpWorktreesDir, repo.name);
     // Branch name "feature/add-login" should map to directory "feature-add-login"
     const worktreePath = join(repoWorktreesDir, "feature-add-login");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "feature/add-login");
 
@@ -120,7 +126,7 @@ describe("getExistingWorktree", () => {
     const repoWorktreesDir = join(tmpWorktreesDir, repo.name);
     // "feat/scope/thing" -> "feat-scope-thing"
     const worktreePath = join(repoWorktreesDir, "feat-scope-thing");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "feat/scope/thing");
 
@@ -140,7 +146,7 @@ describe("getExistingWorktree", () => {
   it("uses the repo name for the subdirectory", () => {
     const repo = makeRepo({ name: "my-special-repo" });
     const worktreePath = join(tmpWorktreesDir, "my-special-repo", "main");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "main");
 
@@ -153,16 +159,16 @@ describe("getExistingWorktree", () => {
     const repo = makeRepo();
     const repoWorktreesDir = join(tmpWorktreesDir, repo.name);
     mkdirSync(repoWorktreesDir, { recursive: true });
-    // Create a file instead of a directory — existsSync returns true,
-    // but statSync().birthtime is still valid for files, so it should
-    // actually return a result. This tests that it doesn't crash.
-    const filePath = join(repoWorktreesDir, "some-branch");
-    writeFileSync(filePath, "not a directory");
+    writeFileSync(join(repoWorktreesDir, "some-branch"), "not a directory");
 
-    const result = getExistingWorktree(repo, "some-branch");
-    // existsSync returns true for files too, so the function returns info
-    assert.notEqual(result, null);
-    assert.equal(result!.branchName, "some-branch");
+    assert.equal(getExistingWorktree(repo, "some-branch"), null);
+  });
+
+  it("returns null for a folder without .git, left by a release that failed partway", () => {
+    const repo = makeRepo();
+    mkdirSync(join(tmpWorktreesDir, repo.name, "half-removed", "backend"), { recursive: true });
+
+    assert.equal(getExistingWorktree(repo, "half-removed"), null);
   });
 });
 
@@ -187,7 +193,7 @@ describe("branch name to directory mapping", () => {
   it("branch with no slashes maps to itself", () => {
     const repo = makeRepo();
     const worktreePath = join(tmpWorktreesDir, repo.name, "simple-branch");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "simple-branch");
     assert.notEqual(result, null);
@@ -198,7 +204,7 @@ describe("branch name to directory mapping", () => {
     const repo = makeRepo();
     // "feature/" -> "feature-"
     const worktreePath = join(tmpWorktreesDir, repo.name, "feature-");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "feature/");
     assert.notEqual(result, null);
@@ -209,7 +215,7 @@ describe("branch name to directory mapping", () => {
     const repo = makeRepo();
     // "/feature" -> "-feature"
     const worktreePath = join(tmpWorktreesDir, repo.name, "-feature");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "/feature");
     assert.notEqual(result, null);
@@ -220,7 +226,7 @@ describe("branch name to directory mapping", () => {
     const repo = makeRepo();
     // "a//b" -> "a--b"
     const worktreePath = join(tmpWorktreesDir, repo.name, "a--b");
-    mkdirSync(worktreePath, { recursive: true });
+    makeWorktreeFolder(worktreePath);
 
     const result = getExistingWorktree(repo, "a//b");
     assert.notEqual(result, null);
@@ -309,6 +315,33 @@ describe("scoped authenticated git", () => {
     });
     expect(authGit.fetch).toHaveBeenCalledExactlyOnceWith(["--all"]);
     expect(setTokenFreeRemote).toHaveBeenCalledExactlyOnceWith(info.worktreePath, repo.url);
+  });
+
+  it("createWorktree removes a leftover folder without .git before adding the worktree", async () => {
+    const repo = makeRepo();
+    const leftover = join(tmpWorktreesDir, repo.name, "clack-feat-x");
+    mkdirSync(join(leftover, "backend"), { recursive: true });
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await createWorktree(repo, "clack/feat/x");
+
+    assert.ok(!existsSync(leftover), "the leftover folder is removed");
+    expect(localGit.raw).toHaveBeenCalledWith(["worktree", "prune"]);
+    expect(authGit.raw).toHaveBeenCalledWith([
+      "worktree",
+      "add",
+      "-b",
+      "clack/feat/x",
+      leftover,
+      "origin/main",
+    ]);
+  });
+
+  it("createWorktree refuses a folder that is already a worktree", async () => {
+    const repo = makeRepo();
+    makeWorktreeFolder(join(tmpWorktreesDir, repo.name, "clack-feat-x"));
+
+    await assert.rejects(createWorktree(repo, "clack/feat/x"), /Worktree already exists/);
   });
 
   it("deleteBranch pushes the remote deletion through scoped auth", async () => {

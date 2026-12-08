@@ -28,6 +28,7 @@ const mockGitFetch = vi.fn<(remote: string, branch: string) => Promise<void>>();
 const mockGitCheckout = vi.fn<(opts: string[]) => Promise<void>>();
 const mockGitReset = vi.fn<(opts: string[]) => Promise<void>>();
 const mockGitRemote = vi.fn<(opts: string[]) => Promise<void>>();
+const mockGitRevparse = vi.fn<(opts: string[]) => Promise<string>>();
 const mockGitEnv = vi.fn<(env: Record<string, string | undefined>) => unknown>();
 
 interface MockGitInstance {
@@ -36,6 +37,7 @@ interface MockGitInstance {
   checkout: typeof mockGitCheckout;
   reset: typeof mockGitReset;
   remote: typeof mockGitRemote;
+  revparse: typeof mockGitRevparse;
   env: typeof mockGitEnv;
 }
 
@@ -45,6 +47,7 @@ const mockGitInstance: MockGitInstance = {
   checkout: mockGitCheckout,
   reset: mockGitReset,
   remote: mockGitRemote,
+  revparse: mockGitRevparse,
   env: mockGitEnv,
 };
 
@@ -139,6 +142,7 @@ function resetAllMocks(): void {
   mockGitCheckout.mockClear();
   mockGitReset.mockClear();
   mockGitRemote.mockClear();
+  mockGitRevparse.mockClear();
   mockSimpleGit.mockClear();
   mockGetConfig.mockClear();
   mockGetRepositoriesDir.mockClear();
@@ -161,6 +165,8 @@ function resetAllMocks(): void {
   mockGitCheckout.mockImplementation(async () => {});
   mockGitReset.mockImplementation(async () => {});
   mockGitRemote.mockImplementation(async () => {});
+  // By default every instance's folder is its own repository root.
+  mockGitRevparse.mockImplementation(async () => `${mockSimpleGit.mock.lastCall?.[0]?.baseDir}\n`);
 
   resetRepositoriesDeps();
 }
@@ -206,6 +212,18 @@ describe("setTokenFreeRemote", () => {
       [["set-url", "origin", "https://github.com/org/test-repo.git"]],
     ]);
     assert.deepEqual(mockSimpleGit.mock.calls, [[{ baseDir: "/repo/path" }]]);
+  });
+
+  it("refuses a folder git resolves to a repository above it, leaving origin alone", async () => {
+    setRepositoriesDeps(makeDeps());
+    mockGitRevparse.mockResolvedValue("/clack\n");
+
+    await assert.rejects(
+      setTokenFreeRemote("/clack/data/worktrees/repo/branch", "https://github.com/org/repo.git"),
+      /is not a repository root \(git resolved it to \/clack\)/,
+    );
+    assert.deepEqual(mockGitRevparse.mock.calls, [[["--show-toplevel"]]]);
+    assert.equal(mockGitRemote.mock.calls.length, 0);
   });
 });
 

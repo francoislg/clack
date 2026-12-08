@@ -4,6 +4,7 @@ import type {
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { GIT_CEILING_ENV } from "../gitCeiling.js";
 import { logger } from "../logger.js";
 
 /**
@@ -21,6 +22,7 @@ export const AGENT_ENV_ALLOWLIST = [
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "ANTHROPIC_API_KEY",
+  GIT_CEILING_ENV,
 ] as const;
 
 /** The Claude Code CLI's own credentials; an MCP server started by Clack never gets them. */

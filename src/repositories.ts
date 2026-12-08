@@ -57,7 +57,24 @@ export function getGitInstance(baseDir?: string): SimpleGit {
  */
 export async function setTokenFreeRemote(repoPath: string, repoUrl: string): Promise<void> {
   const git = getGitInstance(repoPath);
+  await assertRepositoryRoot(git, repoPath);
   await git.remote(["set-url", "origin", deps.getTokenFreeCloneUrl(repoUrl)]);
+}
+
+/**
+ * Throws unless git resolves `repoPath` to a repository whose root is `repoPath` itself, so a
+ * folder that lost its `.git` never acts on a repository above it.
+ */
+export async function assertRepositoryRoot(git: SimpleGit, repoPath: string): Promise<void> {
+  const root = (await git.revparse(["--show-toplevel"])).trim();
+  if (!isSamePath(root, repoPath)) {
+    throw new Error(`${repoPath} is not a repository root (git resolved it to ${root})`);
+  }
+}
+
+function isSamePath(a: string, b: string): boolean {
+  const [left, right] = [resolve(a), resolve(b)];
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 /**

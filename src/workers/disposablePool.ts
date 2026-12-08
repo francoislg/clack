@@ -2,7 +2,12 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RepositoryConfig } from "../config.js";
 import { getWorktreesDir } from "../config.js";
-import { createWorktree, getExistingWorktree, removeWorktree } from "../worktrees.js";
+import {
+  createWorktree,
+  getExistingWorktree,
+  isWorktreeFolder,
+  removeWorktree,
+} from "../worktrees.js";
 import type { AcquireOptions, Worker, WorkerPool, ReleaseReason } from "./types.js";
 
 /**
@@ -39,7 +44,7 @@ export class DisposablePool implements WorkerPool {
   findByBranch(repo: string, branch: string): Worker | null {
     const worktreesDir = getWorktreesDir();
     const path = resolve(worktreesDir, repo, branch.replace(/\//g, "-"));
-    if (!existsSync(path)) return null;
+    if (!isWorktreeFolder(path)) return null;
     const stats = statSync(path);
     return {
       id: branchToWorkerId(branch),

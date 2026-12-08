@@ -9,7 +9,8 @@ import { reregisterOpenCodeChannelCommands } from "./codeChannels/commands.js";
 import { flushOwnerNotices } from "./slack/ownerDm.js";
 import { checkUserSkillSizes } from "./userSkillsSizeCheck.js";
 import { reconcileMemoryReviewCron } from "./memory/dailyReview.js";
-import { loadConfig, getConfig } from "./config.js";
+import { loadConfig, getConfig, getDataDir } from "./config.js";
+import { installGitCeiling } from "./gitCeiling.js";
 import { loadGitHubCredentials, validateGitHubApp, gitHubCredentialsExist } from "./github.js";
 import { logger } from "./logger.js";
 import { initializeRepositories, syncAllRepositories } from "./repositories.js";
@@ -111,6 +112,10 @@ if (process.env.ENABLE_TOOL_SEARCH === undefined) {
 }
 // eslint-disable-next-line no-console
 console.log(`[startup] ENABLE_TOOL_SEARCH=${process.env.ENABLE_TOOL_SEARCH}`);
+
+// Every git command Clack or an agent runs inherits this: git never climbs from a folder under
+// data/ into the checkout that holds data/.
+installGitCeiling(getDataDir());
 
 async function main(): Promise<void> {
   setMessageProcessor(processMessage);

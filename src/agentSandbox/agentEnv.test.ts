@@ -96,6 +96,7 @@ describe("buildMcpServerEnv", () => {
       TMPDIR: "v-TMPDIR",
       NODE_OPTIONS: "v-NODE_OPTIONS",
       CLAUDE_CONFIG_DIR: "v-CLAUDE_CONFIG_DIR",
+      GIT_CEILING_DIRECTORIES: "v-GIT_CEILING_DIRECTORIES",
     });
   });
 
