@@ -33,11 +33,18 @@ export function createMessagingSurface(
     | "loadRoles"
     | "openDmChannel"
     | "registerThreadSession"
+    | "setThreadCreationContext"
     | "startThreadConversation"
   >,
 ): Pick<
   ClackSdk,
-  "askClaude" | "dmOwner" | "dmUser" | "sendMessage" | "startThreadConversation" | "engageThread"
+  | "askClaude"
+  | "dmOwner"
+  | "dmUser"
+  | "sendMessage"
+  | "startThreadConversation"
+  | "engageThread"
+  | "setThreadContext"
 > {
   return {
     async askClaude(opts: AskClaudeOptions): Promise<AskClaudeResult> {
@@ -151,6 +158,15 @@ export function createMessagingSurface(
         origin: opts.origin,
         ...(opts.creationContext !== undefined && { creationContext: opts.creationContext }),
       });
+    },
+
+    async setThreadContext(
+      channel: string,
+      threadTs: string,
+      creationContext: string,
+    ): Promise<boolean> {
+      if (!deps.setThreadCreationContext) return false;
+      return deps.setThreadCreationContext(channel, threadTs, creationContext);
     },
 
     async sendMessage(opts: SendMessageOptions): Promise<SendMessageResult> {

@@ -7,7 +7,7 @@ Give every tester run of a repo ready-made data: core builds a shared baseline d
 
 ### Requirement: Repo baseline declaration
 
-A repo's `tester_services.json` MAY declare a `baseline` block, validated fail-fast with the rest of the file. The block holds:
+A repo's `tester_services.json` SHALL accept an optional `baseline` block, validated fail-fast with the rest of the file. The block holds:
 - the repo's setup commands: `prepare`, `build`, `check` and an optional `clone`;
 - `isolatedPaths` and `clonePaths` globs;
 - `resetAfterIdleMinutes`;

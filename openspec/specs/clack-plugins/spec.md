@@ -539,6 +539,21 @@ The plugin SDK (`ClackSdk`) SHALL expose an `engageThread(channel, threadTs, { a
 - **THEN** it does so only through `sdk.engageThread` (or a Claude-authored `deliver_to`/`post_to` field)
 - **AND** it does not import `src/sessions.ts` or any core module outside the plugin folder
 
+### Requirement: SDK setThreadContext Method
+
+The plugin SDK (`ClackSdk`) SHALL expose `setThreadContext(channel, threadTs, creationContext)`, which replaces the `creationContext` of the engaged session for `(channel, threadTs)` and resolves `true`, or resolves `false` when no session exists for that thread. The new context reaches the thread's next pre-analysis judge and answer turn.
+
+#### Scenario: Engaged thread gets the new context
+
+- **GIVEN** a thread `(C1, "1700000000.000400")` engaged with a `creationContext`
+- **WHEN** the plugin calls `sdk.setThreadContext("C1", "1700000000.000400", "…")`
+- **THEN** the session's `creationContext` is the new value and the call resolves `true`
+
+#### Scenario: Unknown thread is a no-op
+
+- **WHEN** the plugin calls `sdk.setThreadContext` for a thread with no session
+- **THEN** nothing is written and the call resolves `false`
+
 ### Requirement: ClackSdk Exposes User Registry Accessor
 
 The `ClackSdk` interface SHALL expose a `users` accessor giving plugins read access to centralized user identity and read/merge access to the plugin's own per-user namespace, without exposing population, persistence, or freshness concerns. The accessor SHALL provide exactly `get`, `list`, and `data(schema)`.

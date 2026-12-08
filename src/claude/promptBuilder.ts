@@ -311,11 +311,14 @@ function attachedFileTags(
 function formatThreadContext(
   messages: SessionContext["threadContext"],
   registry: Map<string, SlackRef> | undefined,
+  lastSeenThreadTs?: string,
 ): string {
   if (messages.length === 0) return "";
   return messages
     .map((msg) => {
-      let line = `${formatSpeaker(msg)}: ${msg.text}`;
+      const edited =
+        lastSeenThreadTs && msg.ts <= lastSeenThreadTs ? " (edited since your last response)" : "";
+      let line = `${formatSpeaker(msg)}${edited}: ${msg.text}`;
       if (msg.attachments?.length) {
         const parts = msg.attachments
           .map((a) => [a.pretext, a.title, a.text || a.fallback].filter(Boolean).join(" — "))
@@ -666,7 +669,8 @@ function codeChannelSection(codeChannel: NonNullable<SessionContext["codeChannel
 export function buildPrompt(session: SessionContext, options?: PromptOptions): string {
   const parts: string[] = [];
 
-  // Thread context — when resuming an SDK session, only inject messages Claude hasn't seen (delta).
+  // Thread context — when resuming an SDK session, only inject messages Claude hasn't seen (delta):
+  // those posted or edited since its last response.
   const resume = options?.conversationResume ?? {
     resumeId: session.sdkSessionId,
     lastSeenThreadTs: session.lastSeenThreadTs,
@@ -675,17 +679,26 @@ export function buildPrompt(session: SessionContext, options?: PromptOptions): s
   const isResuming = !!resume.resumeId && !!lastSeenThreadTs;
   const threadMessages =
     isResuming && lastSeenThreadTs
-      ? session.threadContext.filter((m) => m.ts > lastSeenThreadTs)
+      ? session.threadContext.filter(
+          (m) => m.ts > lastSeenThreadTs || (!!m.editedTs && m.editedTs > lastSeenThreadTs),
+        )
       : session.threadContext;
 
   if (threadMessages.length > 0) {
     const contextIntro = isResuming
-      ? `NEW THREAD MESSAGES (posted since your last response):\n`
+      ? `NEW THREAD MESSAGES (posted or edited since your last response):\n`
       : `THREAD CONTEXT (previous messages in the Slack thread, in chronological order):
 Messages may be attributed to specific users by name (e.g., [John Doe]) or as [User] if names are not available.
 Messages marked [Clack Bot] are previous answers from you (this bot).
 Use this context to understand the conversation flow and provide relevant answers.\n`;
-    parts.push(contextIntro + formatThreadContext(threadMessages, options?.availableRefs));
+    parts.push(
+      contextIntro +
+        formatThreadContext(
+          threadMessages,
+          options?.availableRefs,
+          isResuming ? lastSeenThreadTs : undefined,
+        ),
+    );
   }
 
   // Delivery context — derived from session state (triggerType, dmChannel, etc.)

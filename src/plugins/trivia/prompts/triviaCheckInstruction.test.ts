@@ -8,6 +8,7 @@ import {
   TRIVIA_CHECK_INSTRUCTION,
   TRIVIA_GAMES_ADMIN_INSTRUCTION,
   PENDING_QUESTION_CREATION_CONTEXT,
+  REVEALED_QUESTION_CREATION_CONTEXT,
   CLARIFICATION_ALLOWED_EXAMPLE,
   CLARIFICATION_CHEATING_EXAMPLE,
   DUPLICATE_INQUIRY_GUIDANCE,
@@ -190,9 +191,37 @@ describe("clarification carve-out (anti-cheat ⇄ creation context consistency)"
     assert.ok(PENDING_QUESTION_CREATION_CONTEXT.includes(CLARIFICATION_CHEATING_EXAMPLE));
   });
 
-  it("the creation context directs re-reading the original message and stopping after reveal", () => {
+  it("the creation context directs re-reading the original message and freeing it after reveal", () => {
     assert.match(PENDING_QUESTION_CREATION_CONTEXT, /RE-READ the original question message/);
-    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /REVEALED answer/);
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /REVEALED answer, nothing about it is secret/);
+  });
+});
+
+describe("pending-question context — tone", () => {
+  it("treats a correction of the question as a remark, not an answer attempt", () => {
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /correction about the question itself/);
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /It is not an answer attempt/);
+  });
+
+  it("declines a guess once, briefly, and keeps replies short", () => {
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /Decline it once/);
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /don't repeat that disclaimer/);
+    assert.match(PENDING_QUESTION_CREATION_CONTEXT, /No closing line about the reveal/);
+  });
+
+  it("mentions the reveal-time judge only when acceptance is asked", () => {
+    assert.match(
+      PENDING_QUESTION_CREATION_CONTEXT,
+      /Only when someone asks whether a particular wording would be accepted/,
+    );
+  });
+});
+
+describe("revealed-question context", () => {
+  it("frees the answer and carries the follow-up guidance", () => {
+    assert.match(REVEALED_QUESTION_CREATION_CONTEXT, /Nothing about it is secret any more/);
+    assert.match(REVEALED_QUESTION_CREATION_CONTEXT, /never decline on anti-cheating grounds/);
+    assert.ok(REVEALED_QUESTION_CREATION_CONTEXT.includes(FOLLOW_UP_GUIDANCE));
   });
 });
 

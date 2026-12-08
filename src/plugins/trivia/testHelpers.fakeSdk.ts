@@ -76,6 +76,7 @@ type MockedSdkKeys =
   | "dmUser"
   | "sendMessage"
   | "engageThread"
+  | "setThreadContext"
   | "getSlackClient"
   | "registerAction"
   | "registerView"
@@ -416,6 +417,9 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
       overrides.sendMessage ?? (async () => ({ ok: true, ts: "1", channel: "C" })),
     ),
     engageThread: vi.fn<ClackSdk["engageThread"]>(overrides.engageThread ?? (async () => {})),
+    setThreadContext: vi.fn<ClackSdk["setThreadContext"]>(
+      overrides.setThreadContext ?? (async () => true),
+    ),
     getSlackClient: vi.fn<ClackSdk["getSlackClient"]>(overrides.getSlackClient ?? (() => null)),
     registerAction: vi.fn<ClackSdk["registerAction"]>(overrides.registerAction ?? (() => {})),
     registerView: vi.fn<ClackSdk["registerView"]>(overrides.registerView ?? (() => {})),

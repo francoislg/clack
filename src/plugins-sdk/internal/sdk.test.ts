@@ -1082,6 +1082,23 @@ describe("ClackSdk", () => {
     });
   });
 
+  describe("setThreadContext", () => {
+    it("forwards to the core helper and returns its result", async () => {
+      const setThreadCreationContext = vi.fn<NonNullable<ClackSdkDeps["setThreadCreationContext"]>>(
+        async () => true,
+      );
+      const { sdk } = makeSdk("trivia", { setThreadCreationContext });
+
+      assert.equal(await sdk.setThreadContext("C1", "T", "revealed"), true);
+      expect(setThreadCreationContext).toHaveBeenCalledWith("C1", "T", "revealed");
+    });
+
+    it("resolves false when the core helper is not wired", async () => {
+      const { sdk } = makeSdk("trivia");
+      assert.equal(await sdk.setThreadContext("C1", "T", "revealed"), false);
+    });
+  });
+
   describe("sendMessage", () => {
     it("posts a top-level channel message and returns ts + channel", async () => {
       const client = new WebClient();

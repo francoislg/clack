@@ -133,7 +133,7 @@ The system SHALL pass previous conversation context to Claude Code for follow-up
 #### Scenario: Delta context on resumed session
 - **WHEN** a user replies in a thread (DM or channel)
 - **AND** the session has an `sdkSessionId` (resumed SDK session)
-- **THEN** the system fetches only thread messages newer than `lastSeenThreadTs`
+- **THEN** the system fetches only thread messages posted or edited after `lastSeenThreadTs`
 - **AND** injects only those messages as additional context in the prompt built by `buildPrompt()`
 - **AND** Claude relies on SDK session memory for all prior conversation context
 

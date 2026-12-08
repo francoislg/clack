@@ -16,6 +16,10 @@ import {
 } from "../../testHelpers.js";
 import { parseToolResult } from "../../../../plugins-sdk/testHelpers.js";
 import type { TriviaQuestion } from "../../core/types.js";
+import {
+  PENDING_QUESTION_CREATION_CONTEXT,
+  REVEALED_QUESTION_CREATION_CONTEXT,
+} from "../../prompts/triviaCheckInstruction.js";
 
 /**
  * Tests for `refresh_question_cards` — the deterministic projector that edits
@@ -122,6 +126,112 @@ describe("refresh_question_cards — deterministic card projection", () => {
     assert.ok(updates[0].blockIds.includes("reveal-results:q1"));
     assert.ok(updates[0].blockIds.includes("reveal-post-game-actions:q1"));
     assert.deepEqual(res.edited, ["q1"]);
+  });
+
+  it("switches a revealed card's thread to the revealed context", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    await data
+      .forGame(FIXTURE_GAME_NAME)
+      .saveQuestion(makeQuestion({ id: "q1", postedBlocks: postedBooleanBlocks("q1") }));
+
+    const { deps } = capturingSlackDeps();
+    await makeTool(data, sdk, deps).handler(
+      { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+      SESSION,
+    );
+
+    expect(sdk.setThreadContext).toHaveBeenCalledWith(
+      "C100000000",
+      "1700000000.000000",
+      REVEALED_QUESTION_CREATION_CONTEXT,
+    );
+  });
+
+  it("keeps a live card's thread on the pending context", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    await data
+      .forGame(FIXTURE_GAME_NAME)
+      .saveQuestion(
+        makeQuestion({ id: "q1", processedAt: undefined, postedBlocks: postedBooleanBlocks("q1") }),
+      );
+
+    const { deps } = capturingSlackDeps();
+    await makeTool(data, sdk, deps).handler(
+      { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+      SESSION,
+    );
+
+    expect(sdk.setThreadContext).toHaveBeenCalledWith(
+      "C100000000",
+      "1700000000.000000",
+      PENDING_QUESTION_CREATION_CONTEXT,
+    );
+  });
+
+  it("keeps an invalidated card's thread on the pending context", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    await data
+      .forGame(FIXTURE_GAME_NAME)
+      .saveQuestion(
+        makeQuestion({ id: "q1", invalidated: true, postedBlocks: postedBooleanBlocks("q1") }),
+      );
+
+    const { deps } = capturingSlackDeps();
+    await makeTool(data, sdk, deps).handler(
+      { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+      SESSION,
+    );
+
+    expect(sdk.setThreadContext).toHaveBeenCalledWith(
+      "C100000000",
+      "1700000000.000000",
+      PENDING_QUESTION_CREATION_CONTEXT,
+    );
+  });
+
+  it("leaves the thread context alone when the card edit fails", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    await data
+      .forGame(FIXTURE_GAME_NAME)
+      .saveQuestion(makeQuestion({ id: "q1", postedBlocks: postedBooleanBlocks("q1") }));
+
+    const deps = createFakeRevealSlackDeps();
+    deps.updateMessage.mockRejectedValue(new Error("message_not_found"));
+    await makeTool(data, sdk, deps).handler(
+      { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+      SESSION,
+    );
+
+    expect(sdk.setThreadContext).not.toHaveBeenCalled();
+  });
+
+  it("still reports the card edited when the thread context update fails", async () => {
+    const { sdk } = createFakeSdk();
+    primeTriviaConfig(sdk);
+    sdk.setThreadContext.mockRejectedValue(new Error("disk full"));
+    const { dataLayer: data } = createTriviaDataLayer(sdk);
+    await data
+      .forGame(FIXTURE_GAME_NAME)
+      .saveQuestion(makeQuestion({ id: "q1", postedBlocks: postedBooleanBlocks("q1") }));
+
+    const { deps } = capturingSlackDeps();
+    const res = parseToolResult(
+      await makeTool(data, sdk, deps).handler(
+        { game: FIXTURE_GAME_NAME, questionIds: ["q1"] },
+        SESSION,
+      ),
+    );
+
+    assert.deepEqual(res.edited, ["q1"]);
+    assert.equal(res.errors, undefined);
   });
 
   it("records an error and skips a question whose projection failed", async () => {

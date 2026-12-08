@@ -32,7 +32,7 @@ import { registerDelayedBootHandler } from "../../cronCatchUp.js";
 import { registerCronFireGate } from "../../cronFireGates.js";
 import { registerChangeOutcomeListener } from "../../changeOutcomeListeners.js";
 import { findOpenCodeChannel } from "../../codeChannels/registry.js";
-import { registerThreadSession } from "../../sessions.js";
+import { registerThreadSession, setThreadCreationContext } from "../../sessions.js";
 import { clackQuery as defaultClackQuery } from "../../claude/query.js";
 import { getConfig } from "../../config.js";
 import { createFile, reservePath } from "../../managedFiles/files.js";
@@ -138,6 +138,7 @@ export const defaultClackSdkDeps: ClackSdkDeps = {
   loadRoles,
   openDmChannel,
   registerThreadSession,
+  setThreadCreationContext,
   findByPluginOwner,
   createJob,
   updateJob,

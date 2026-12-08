@@ -1,6 +1,10 @@
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { resolveReactionUsernames, threadMessageToToolOutput } from "./messageBuilder.js";
+import {
+  buildThreadMessage,
+  resolveReactionUsernames,
+  threadMessageToToolOutput,
+} from "./messageBuilder.js";
 import type { MessageReaction, ThreadMessage } from "../sessions.js";
 import type { UserInfo } from "./userCache.js";
 
@@ -23,6 +27,22 @@ function makeThreadMessage(overrides: Partial<ThreadMessage>): ThreadMessage {
     ...overrides,
   };
 }
+
+describe("buildThreadMessage", () => {
+  it("records the latest edit's ts", () => {
+    const msg = buildThreadMessage(
+      { text: "hi", user: "U1", ts: "1.000100", edited: { user: "U1", ts: "1.000200" } },
+      "BOT",
+    );
+    assert.equal(msg?.editedTs, "1.000200");
+  });
+
+  it("leaves editedTs unset on a message never edited", () => {
+    const msg = buildThreadMessage({ text: "hi", user: "U1", ts: "1.000100" }, "BOT");
+    assert.ok(msg);
+    assert.equal("editedTs" in msg, false);
+  });
+});
 
 describe("resolveReactionUsernames", () => {
   it("populates usernames from UserInfo", () => {

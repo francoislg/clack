@@ -1033,6 +1033,52 @@ describe("buildPrompt", () => {
     assert.ok(!prompt.includes("also old"));
   });
 
+  it("re-sends a message edited since the last response, marked as edited", () => {
+    const session = makeSession({
+      sdkSessionId: "sdk-uuid-123",
+      lastSeenThreadTs: "1234567890.000200",
+      threadContext: [
+        {
+          userId: "U1",
+          text: "question card, now revealed",
+          isBot: true,
+          ts: "1234567890.000100",
+          editedTs: "1234567890.000250",
+        },
+        {
+          userId: "U2",
+          text: "edited before the last response",
+          isBot: false,
+          ts: "1234567890.000150",
+          editedTs: "1234567890.000180",
+        },
+        { userId: "U3", text: "new reply", isBot: false, ts: "1234567890.000300" },
+      ],
+    });
+    const prompt = buildPrompt(session);
+    assert.ok(prompt.includes("(edited since your last response): question card, now revealed"));
+    assert.ok(!prompt.includes("edited before the last response"));
+    assert.ok(prompt.includes("new reply"));
+    assert.ok(!prompt.includes("(edited since your last response): new reply"));
+  });
+
+  it("does not mark edits when the full thread context is sent", () => {
+    const session = makeSession({
+      threadContext: [
+        {
+          userId: "U1",
+          text: "edited root",
+          isBot: false,
+          ts: "1234567890.000100",
+          editedTs: "1234567890.000250",
+        },
+      ],
+    });
+    const prompt = buildPrompt(session);
+    assert.ok(prompt.includes("edited root"));
+    assert.ok(!prompt.includes("(edited since your last response)"));
+  });
+
   it("uses full thread context when sdkSessionId is set but lastSeenThreadTs is missing", () => {
     const session = makeSession({
       sdkSessionId: "sdk-uuid-123",

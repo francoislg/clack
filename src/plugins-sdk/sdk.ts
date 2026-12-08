@@ -58,7 +58,7 @@ import type {
   registerChangeOutcomeListener,
   PluginChangeOutcome,
 } from "../changeOutcomeListeners.js";
-import type { registerThreadSession } from "../sessions.js";
+import type { registerThreadSession, setThreadCreationContext } from "../sessions.js";
 import type {
   SettableAttentionLevel,
   AttentionLevel,
@@ -903,6 +903,12 @@ export interface ClackSdk {
     },
   ): Promise<void>;
   /**
+   * Replace the hidden `creationContext` of a thread engaged with {@link engageThread}, so later
+   * replies there follow the new background (e.g. once the plugin's posted message changes
+   * state). Resolves `false` when no session tracks the thread; nothing is created.
+   */
+  setThreadContext(channel: string, threadTs: string, creationContext: string): Promise<boolean>;
+  /**
    * Lazily resolves the Slack WebClient at call time. Returns `null` when Slack
    * hasn't connected yet (e.g. plugin tools created at plugin-load time, before
    * the bot's socket session is up). Plugin authors needing direct Slack API access
@@ -1143,6 +1149,8 @@ export interface ClackSdkDeps {
   openDmChannel: typeof openDmChannel;
   /** Backs `sdk.engageThread`. Optional so tests that don't exercise engagement can omit it. */
   registerThreadSession?: typeof registerThreadSession;
+  /** Backs `sdk.setThreadContext`. Optional so tests that don't exercise it can omit it. */
+  setThreadCreationContext?: typeof setThreadCreationContext;
   /** Cron job persistence — optional in tests that don't exercise reconcile. */
   findByPluginOwner?: typeof findByPluginOwner;
   createJob?: typeof createJob;

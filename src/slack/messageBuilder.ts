@@ -184,6 +184,7 @@ export function buildThreadMessage(msg: SlackMessage, botUserId: string): Thread
     userId: (msg.user || msg.bot_id) as string,
     isBot: msg.user === botUserId || msg.bot_id !== undefined,
     ts: msg.ts as string,
+    ...(msg.edited?.ts && { editedTs: msg.edited.ts }),
     ...(blocks?.length && { blocks }),
     ...(attachments && { attachments }),
     ...extractAttachments(msg.files),

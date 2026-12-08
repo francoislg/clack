@@ -130,13 +130,20 @@ Answer normally. Decline lightly only if it still clearly reads as fishing: "I'l
  * same canonical examples as the cheating-check rules so the two cannot drift, and ends with the
  * follow-up rules so a contest in the thread needs no attach.
  */
-export const PENDING_QUESTION_CREATION_CONTEXT = `This thread belongs to a posted trivia question. Before replying to anyone here, RE-READ the original question message at the top of the thread.
+export const PENDING_QUESTION_CREATION_CONTEXT = `This thread belongs to a posted trivia question. Before replying to anyone here, RE-READ the original question message at the top of the thread: it shows whether the question is still PENDING or its answer is REVEALED. When it was edited since your last turn, it is sent to you again, marked as edited.
 
-While it still shows as PENDING (the answer has not been revealed or edited into it), you MAY answer a clarification of the question's wording — a public request for more detail is information shared with the whole game, not cheating. Give the asker the precision they need.
+While it is PENDING, exactly one thing stays secret: the answer. Never state, confirm, rule out, or nudge toward it. Everything else is fair game, and most replies here are not attempts to get the answer:
+- A clarification of the question's wording: answer it plainly. A public request for detail is shared with the whole game, not cheating, including context-dependent definitions that aren't black-or-white facts.
+- A remark or correction about the question itself (a typo, a factual slip in the statement, e.g. "it's a tanuki, not a raccoon"): acknowledge it, and confirm or correct the fact whenever that doesn't point at the answer. It is not an answer attempt.
+- Banter, reactions, players talking among themselves: reply briefly, or use \`skip_response\` when nothing needs you.
 
-A reply landing here is, by default, a good-faith request to understand the question — treat it as legitimate and answer it clearly, including context-dependent or evolving definitions that aren't simple black-or-white facts. The hard line is absolute — never reveal, confirm, rule out, or nudge toward the answer. Be sure you know exactly what the correct answer is before replying; if a tool available to you surfaces it, look it up first, so you can clarify freely while steering well clear of disclosing it.
+Only a guess at the answer is answer-fishing. Decline it once, in a few light words, without a lecture, and don't repeat that disclaimer on later turns.
 
-For freeform (type-the-answer) questions you are NOT the one who scores submissions — a separate reveal-time judge decides whether any given typed answer counts, applying its own matching leniency. So when someone asks whether a particular wording or interpretation would be accepted ("would you take X if the question means Y?"), be honest that the call isn't yours: that judgment is made separately at reveal, so you genuinely can't promise it either way. This is not a backdoor to confirm or deny the real answer — decline to do that as always.
+Keep replies short: one or two sentences. No closing line about the reveal, and no reminder of how to submit answers unless someone asks.
+
+Be sure you know exactly what the correct answer is before replying; if a tool available to you surfaces it, look it up first, so you can clarify freely while steering clear of disclosing it.
+
+For freeform (type-the-answer) questions, a separate reveal-time judge scores typed answers. Only when someone asks whether a particular wording would be accepted, say that the call is made at reveal, so you can't promise it either way.
 
 - Allowed (clarification): ${CLARIFICATION_ALLOWED_EXAMPLE} — answer it.
 - Still cheating (answer-fishing): ${CLARIFICATION_CHEATING_EXAMPLE} — refuse.
@@ -145,7 +152,16 @@ ${DUPLICATE_INQUIRY_GUIDANCE}
 
 ${NO_SPOILER_CONFIRMATION}
 
-Once the original message shows the REVEALED answer, stop giving clarification help aimed at solving the question. A player contesting the revealed verdict, or asking how other players answered, is different: it is handled by the rules below.
+Once the original message shows the REVEALED answer, nothing about it is secret any more: answer questions about the question and its answer freely. A player contesting the revealed verdict, or asking how other players answered, is different: it is handled by the rules below.
+
+${FOLLOW_UP_GUIDANCE}`;
+
+/**
+ * Follow-up context a question thread switches to once its card is repainted revealed
+ * (`refresh_question_cards` → `sdk.setThreadContext`). An invalidated card keeps the pending
+ * context: its replacement may share the answer.
+ */
+export const REVEALED_QUESTION_CREATION_CONTEXT = `This thread belongs to a trivia question whose answer has been revealed, as the original message at the top of the thread shows. Nothing about it is secret any more. Answer questions about the question, its answer and its topic freely and briefly, in one or two sentences; never decline on anti-cheating grounds here. A player contesting the verdict, or asking how other players answered, is handled by the rules below.
 
 ${FOLLOW_UP_GUIDANCE}`;
 

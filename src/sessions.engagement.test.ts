@@ -9,6 +9,7 @@ import {
   createSession,
   getSession,
   isEngaged,
+  setThreadCreationContext,
 } from "./sessions.js";
 
 describe("registerThreadSession", () => {
@@ -119,6 +120,27 @@ describe("registerThreadSession", () => {
     assert.ok(reread);
     assert.equal(reread.attentionLevel, "medium");
     assert.equal(reread.additionalSystemPrompt, undefined);
+  });
+
+  describe("setThreadCreationContext", () => {
+    it("replaces the creationContext of the session tracking the thread", async () => {
+      const seeded = await registerThreadSession("C300", "1700000000.002000", {
+        attentionLevel: "high",
+        origin: "opened",
+        creationContext: "pending rules",
+      });
+      assert.ok(seeded);
+
+      assert.equal(await setThreadCreationContext("C300", "1700000000.002000", "revealed"), true);
+
+      const reread = await getSession(seeded.sessionId);
+      assert.equal(reread?.creationContext, "revealed");
+    });
+
+    it("returns false and creates nothing when no session tracks the thread", async () => {
+      assert.equal(await setThreadCreationContext("C301", "1700000000.002100", "ctx"), false);
+      assert.equal(await findSessionByThread("C301", "1700000000.002100"), null);
+    });
   });
 
   describe("joined-thread clamp", () => {

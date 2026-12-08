@@ -135,6 +135,8 @@ export interface ThreadMessage {
   userId: string;
   isBot: boolean;
   ts: string;
+  /** Slack ts of the message's latest edit, when it was edited */
+  editedTs?: string;
   username?: string;
   displayName?: string;
   /** Raw blocks from the Slack message (preserved for tool output) */
@@ -885,6 +887,20 @@ export async function registerThreadSession(
     creationContext: opts.creationContext,
     ...(opts.deliveryMode && { deliveryMode: opts.deliveryMode }),
   });
+}
+
+/**
+ * Replace the `creationContext` of the session tracking `(channel, threadRoot)`, so later turns
+ * there follow the new background. Returns false when no session tracks the thread.
+ */
+export async function setThreadCreationContext(
+  channel: string,
+  threadRoot: string,
+  creationContext: string,
+): Promise<boolean> {
+  const session = await findSessionByThread(channel, threadRoot);
+  if (!session) return false;
+  return (await updateSession(session.sessionId, { creationContext })) !== null;
 }
 
 export async function getSession(sessionId: string): Promise<SessionContext | null> {

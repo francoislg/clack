@@ -17,6 +17,11 @@ import {
   editInvalidatedIntoCard,
 } from "../../revealCards/editCard.js";
 import { resolveLiveOrLockedCard } from "../../freeform/roster.js";
+import {
+  PENDING_QUESTION_CREATION_CONTEXT,
+  REVEALED_QUESTION_CREATION_CONTEXT,
+} from "../../prompts/triviaCheckInstruction.js";
+import { parseChannelFromPermalink, parseTsFromPermalink } from "./slack.js";
 import { findCurrentSeason } from "../../core/seasonTimeline.js";
 import { resolveTeamsConfig } from "../../domain/teams/resolveTeamsConfig.js";
 import { groupVotersByTeam } from "./teamVoters.js";
@@ -41,9 +46,35 @@ Call this AFTER \`compute_answers\`, passing the question ids it revealed — \`
 
 \`questionIds\` is the set of cards to repaint, keyed by each question's own id. Every card is rebuilt INDEPENDENTLY, so name EXACTLY the cards you want changed and live siblings stay untouched: pass every \`reveals[].questionId\` for a normal full reveal, or a single id to repaint just one card (e.g. one invalidated mid-window, or one corrected by \`override_answer\`/\`settle_question\` — each mutator's \`refreshHint\` tells you the id to pass). A staged or legacy row with no \`postedBlocks\`/\`messageLink\` is listed in \`skipped\`. Duplicate ids are de-duplicated; ids matching no question are reported in \`notFound\`.`;
 
+/**
+ * Point the question thread's hidden context at the card's new state, so replies there follow
+ * the revealed rules once the answer is out (and the pending ones again after a reopen).
+ * Best-effort: a failure is logged and never fails the repaint.
+ */
+async function syncThreadContext(
+  sdk: Pick<ClackSdk, "setThreadContext">,
+  question: TriviaQuestion,
+  revealed: boolean,
+): Promise<void> {
+  const channel = question.messageLink ? parseChannelFromPermalink(question.messageLink) : null;
+  const ts = question.messageLink ? parseTsFromPermalink(question.messageLink) : null;
+  if (channel === null || ts === null) return;
+  try {
+    await sdk.setThreadContext(
+      channel,
+      ts,
+      revealed ? REVEALED_QUESTION_CREATION_CONTEXT : PENDING_QUESTION_CREATION_CONTEXT,
+    );
+  } catch (err) {
+    logger.warn(
+      `refresh_question_cards: thread context update failed for ${question.id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 export function createRefreshQuestionCardsTool(
   data: TriviaDataLayer,
-  sdk: Pick<ClackSdk, "getSlackClient" | "actionId">,
+  sdk: Pick<ClackSdk, "getSlackClient" | "actionId" | "setThreadContext">,
   getGamesFn: GetGamesFn = defaultGetGames,
   slackDeps: RevealSlackDeps = defaultRevealSlackDeps(sdk),
   getTriviaConfigFn: GetTriviaConfigFn = defaultGetTriviaConfig,
@@ -132,6 +163,7 @@ export function createRefreshQuestionCardsTool(
               question,
             });
             (status === "edited" ? edited : skipped).push(question.id);
+            if (status === "edited") await syncThreadContext(sdk, question, false);
             continue;
           }
           const handler = getAnswerTypeHandler(question.answersFormat);
@@ -155,6 +187,7 @@ export function createRefreshQuestionCardsTool(
               config,
             });
             (status === "edited" ? edited : skipped).push(question.id);
+            if (status === "edited") await syncThreadContext(sdk, question, true);
             continue;
           }
           // LIVE / LOCKED — returns null for a staged/legacy row with no
@@ -172,6 +205,7 @@ export function createRefreshQuestionCardsTool(
             });
           }
           edited.push(question.id);
+          await syncThreadContext(sdk, question, false);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           logger.warn(

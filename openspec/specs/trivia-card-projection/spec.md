@@ -296,3 +296,29 @@ On success the tool SHALL return `{ game, edited: string[], skipped?: string[], 
 - **GIVEN** a named question with no stored `postedBlocks` or no `messageLink`
 - **WHEN** `refresh_question_cards` runs
 - **THEN** no `chat.update` is made for it and it is listed in `skipped`, not in `edited`
+
+### Requirement: `refresh_question_cards` keeps the thread's creationContext in step with the card
+
+After each card that Slack accepts, `refresh_question_cards` SHALL replace the question thread's `creationContext` through `sdk.setThreadContext`, using the channel and timestamp of the card's `messageLink`: the revealed-question context for a REVEALED card, and the pending-question context for a LIVE, LOCKED or INVALIDATED card. A failure to set the context SHALL be logged and SHALL NOT remove the card from `edited`.
+
+#### Scenario: Revealed card switches the thread to the revealed context
+
+- **WHEN** `refresh_question_cards` paints a card as REVEALED and Slack accepts the edit
+- **THEN** it calls `sdk.setThreadContext(<channel>, <card ts>, <revealed-question context>)`
+
+#### Scenario: Live, locked and invalidated cards keep the pending context
+
+- **WHEN** `refresh_question_cards` paints a card as LIVE, LOCKED or INVALIDATED and Slack accepts the edit
+- **THEN** it sets the thread's context to the pending-question context
+- **AND** an invalidated question stays on the pending context because its replacement may share the answer
+
+#### Scenario: Context is untouched when the edit fails
+
+- **WHEN** a card's `chat.update` fails
+- **THEN** `sdk.setThreadContext` is not called for it
+
+#### Scenario: Context failure does not fail the card
+
+- **GIVEN** Slack accepts a card's edit
+- **WHEN** `sdk.setThreadContext` rejects
+- **THEN** the failure is logged and the card is still listed in `edited`

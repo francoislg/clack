@@ -970,11 +970,11 @@ When `post_questions` posts a question message, it SHALL engage that message's t
 - **THEN** Clack answers the clarification with the needed precision
 - **AND** does not flag it as cheating
 
-#### Scenario: Answered question thread stops helping
+#### Scenario: Revealed question thread answers freely
 
 - **GIVEN** the original question message now shows the revealed answer
-- **WHEN** a player replies asking for more detail
-- **THEN** Clack does not continue providing answer-revealing help (per the re-read-original-message instruction; the time-decay backstop also applies)
+- **WHEN** a player replies asking for more detail about the question or its answer
+- **THEN** Clack answers briefly and does not decline on anti-cheating grounds
 
 #### Scenario: Revealed verdict can be contested in the thread
 
@@ -990,7 +990,7 @@ When `post_questions` posts a question message, it SHALL engage that message's t
 
 ### Requirement: Question-thread creationContext guides replies by question state
 
-The question thread's `creationContext` SHALL instruct Clack, on each human reply in the thread, to re-read the ORIGINAL question message before responding and to answer according to whether that message still shows the question as pending or shows the revealed answer. It SHALL embed the follow-ups section defined by `trivia-verdict-contests`, which governs a revealed question.
+The question thread has two `creationContext`s, both embedding the follow-ups section defined by `trivia-verdict-contests`. The pending-question context, registered at posting, SHALL instruct Clack to re-read the ORIGINAL question message before responding, keep only the answer secret, and keep replies to one or two sentences. The revealed-question context, set by `refresh_question_cards` at reveal, SHALL state that nothing about the question is secret any more.
 
 #### Scenario: Pending question leans toward clarification
 
@@ -999,17 +999,30 @@ The question thread's `creationContext` SHALL instruct Clack, on each human repl
 - **THEN** the `creationContext` directs Clack to lean toward answering a clarification request with the extra precision the asker needs
 - **AND** to treat a PUBLIC request for more detail on a pending question as public information shared with the whole game — NOT cheating
 
-#### Scenario: Revealed question stops answer help but discusses contests
+#### Scenario: Correction of the question is not an answer attempt
 
-- **GIVEN** the original message shows the revealed answer
+- **GIVEN** a pending question thread
+- **WHEN** a player corrects a fact in the question itself (e.g. "it's a tanuki, not a raccoon")
+- **THEN** the pending context directs Clack to acknowledge the correction rather than decline it as answer-fishing
+
+#### Scenario: Answer-fishing is declined once, lightly
+
+- **GIVEN** a pending question thread
+- **WHEN** a player guesses at the answer
+- **THEN** the pending context directs Clack to decline in a few light words, once, without repeating the disclaimer on later turns
+
+#### Scenario: Revealed question is discussed freely, contests still apply
+
+- **GIVEN** the thread's context is the revealed-question context
 - **WHEN** a human replies in the thread
-- **THEN** the `creationContext` directs Clack to stop giving clarification help aimed at answering the question
+- **THEN** the context directs Clack to answer questions about the question, its answer and its topic briefly, never declining on anti-cheating grounds
 - **AND** to keep discussing and evaluating the revealed verdict when a player contests it, per the follow-ups section it embeds
 
 #### Scenario: Follow-ups section is embedded
 
 - **WHEN** `post_questions` engages a posted question's thread
 - **THEN** the `creationContext` it registers contains the follow-ups section text
+- **AND** the revealed-question context contains it too
 
 ### Requirement: Question-thread creationContext matches the cheating-detection carve-out
 

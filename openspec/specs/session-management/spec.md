@@ -137,8 +137,14 @@ The system SHALL track the last-seen thread timestamp per Claude conversation to
 #### Scenario: Delta thread context on resume
 
 - **WHEN** a follow-up query resumes an SDK session
-- **THEN** the system fetches only thread messages newer than that conversation's `lastSeenThreadTs`
+- **THEN** the system fetches only thread messages posted or edited after that conversation's `lastSeenThreadTs`
 - **AND** injects only those messages as additional context in the prompt
+
+#### Scenario: Message edited since the last response is re-sent
+
+- **GIVEN** a thread message posted before `lastSeenThreadTs` whose latest edit is after it (e.g. a question card edited at reveal)
+- **WHEN** a follow-up query resumes the SDK session
+- **THEN** the message's current text is injected, marked as edited since Clack's last response
 
 #### Scenario: Full thread context fallback
 
