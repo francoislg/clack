@@ -502,6 +502,11 @@ describe("buildPrompt", () => {
         "You are in the Slack code channel for the change on branch clack/fix/x in my-repo.",
       ),
     );
+    assert.ok(
+      prompt.includes(
+        "This message reached you because it mentions you or was judged to be meant for you",
+      ),
+    );
     assert.ok(prompt.includes("forward_to_worker"));
     assert.ok(prompt.includes("When the requester asks for work on this change"));
     assert.ok(prompt.includes("the channel's helpers"));

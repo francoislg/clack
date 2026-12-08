@@ -11,6 +11,7 @@ import type { processMessage } from "../slack/handlers/core.js";
 import { extractMessageText } from "../slack/messageBuilder.js";
 import { codeChannelPorts } from "./ports.js";
 import { findCodeChannelByChannel, isCodeChannel } from "./registry.js";
+import { runCodeChannelReplyGate } from "./replyGate.js";
 
 /** Block id of the origin-context block Slack seeds at the top of a new agent channel. */
 const SEED_BLOCK_ID = "agent_channel_origin_context";
@@ -26,6 +27,7 @@ export interface CodeChannelRouteDeps {
   canReadRepo: typeof canReadRepo;
   getBotIdentity: typeof getBotIdentity;
   processMessage: typeof processMessage;
+  replyGate: typeof runCodeChannelReplyGate;
 }
 
 export const defaultCodeChannelRouteDeps: CodeChannelRouteDeps = {
@@ -37,6 +39,7 @@ export const defaultCodeChannelRouteDeps: CodeChannelRouteDeps = {
   canReadRepo,
   getBotIdentity,
   processMessage: (params) => codeChannelPorts().processMessage(params),
+  replyGate: runCodeChannelReplyGate,
 };
 
 /** Per-channel turn chain: each code channel answers one message at a time, in arrival order. */
@@ -115,7 +118,7 @@ async function handleCodeChannelMessage(
   const rawFiles = "files" in event && Array.isArray(event.files) ? event.files : undefined;
 
   await enqueueForChannel(channel, async () => {
-    const { botUserId } = await deps.getBotIdentity(client);
+    const { botUserId, botId } = await deps.getBotIdentity(client);
     if (botUserId && user === botUserId) return;
 
     const entry = await deps.findCodeChannelByChannel(channel);
@@ -132,6 +135,20 @@ async function handleCodeChannelMessage(
       return;
     }
 
+    const turn = await deps.replyGate({
+      client,
+      entry,
+      messageTs: event.ts,
+      threadTs,
+      replyTs,
+      user,
+      rawText,
+      rawFiles,
+      botUserId,
+      botId,
+    });
+    if (!turn) return;
+
     const replyText = botUserId ? stripBotMention(rawText, botUserId) : rawText.trim();
     const parentBlock =
       threadTs !== undefined && threadTs !== event.ts
@@ -139,21 +156,26 @@ async function handleCodeChannelMessage(
         : null;
     const messageText = parentBlock ? `${parentBlock}\n\n${replyText}` : replyText;
 
-    await deps.processMessage({
-      client,
-      userId: user,
-      channelId: channel,
-      messageTs: event.ts,
-      messageText,
-      threadTs: replyTs,
-      triggerType: "mentions",
-      resumeSessionId: entry.frontSessionId,
-      ...extractAttachments(rawFiles),
-    });
+    try {
+      await deps.processMessage({
+        client,
+        userId: user,
+        channelId: channel,
+        messageTs: event.ts,
+        messageText,
+        threadTs: replyTs,
+        triggerType: "mentions",
+        resumeSessionId: entry.frontSessionId,
+        ...extractAttachments(rawFiles),
+        ...(turn.preAnalysis !== undefined && { preAnalysis: turn.preAnalysis }),
+      });
+    } finally {
+      turn.workingHold?.release();
+    }
   });
 }
 
-/** Routes every human message in an open code channel to the channel's front session. */
+/** Routes each human message in an open code channel through the reply gate to the channel's front session. */
 export function registerCodeChannelRoute(
   app: App,
   deps: CodeChannelRouteDeps = defaultCodeChannelRouteDeps,

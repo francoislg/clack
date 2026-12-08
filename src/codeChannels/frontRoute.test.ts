@@ -17,9 +17,11 @@ import { stub } from "../testStubs.js";
 import { registerCodeChannelRoute } from "./frontRoute.js";
 import { codeChannelPorts } from "./ports.js";
 import { findCodeChannelByChannel, isCodeChannel, type CodeChannelEntry } from "./registry.js";
+import { runCodeChannelReplyGate } from "./replyGate.js";
 
 vi.mock("./registry.js", () => ({ isCodeChannel: vi.fn(), findCodeChannelByChannel: vi.fn() }));
 vi.mock("../roles.js", () => ({ getRole: vi.fn() }));
+vi.mock("./replyGate.js", () => ({ runCodeChannelReplyGate: vi.fn() }));
 vi.mock("../config.js", () => ({ findRepoByName: vi.fn(), getConfig: vi.fn() }));
 vi.mock("../repoAccess.js", () => ({ canReadRepo: vi.fn() }));
 vi.mock("../slack/botIdentity.js", async (importOriginal) => ({
@@ -113,6 +115,7 @@ beforeEach(() => {
     teamId: "T_TEST",
   });
   vi.mocked(processMessage).mockResolvedValue({ success: true, answer: "ok" });
+  vi.mocked(runCodeChannelReplyGate).mockResolvedValue({});
 
   registerCodeChannelRoute(app);
 });
@@ -204,6 +207,7 @@ describe("registerCodeChannelRoute", () => {
       text: t("codeChannels.no_repo_access"),
     });
     expect(processMessage).not.toHaveBeenCalled();
+    expect(runCodeChannelReplyGate).not.toHaveBeenCalled();
   });
 
   it("refuses when the repository is not configured", async () => {
@@ -356,5 +360,80 @@ describe("registerCodeChannelRoute", () => {
     await handle(argsFor(humanMessage({ ts: "1.2", text: "second" })));
 
     expect(processMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays quiet when the reply gate declines the message", async () => {
+    vi.mocked(runCodeChannelReplyGate).mockResolvedValue(null);
+
+    await listener()(argsFor(humanMessage({ ts: "1.1" })));
+
+    expect(processMessage).not.toHaveBeenCalled();
+    expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("fetches no thread parent for a thread reply the gate declines", async () => {
+    vi.mocked(runCodeChannelReplyGate).mockResolvedValue(null);
+
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(runCodeChannelReplyGate).toHaveBeenCalled();
+    expect(client.conversations.replies).not.toHaveBeenCalled();
+  });
+
+  it("passes the gate the un-stripped text, the reply thread and the bot id", async () => {
+    await listener()(argsFor(humanMessage({ ts: "1.2", thread_ts: "1.0" })));
+
+    expect(runCodeChannelReplyGate).toHaveBeenCalledWith({
+      client,
+      entry: entry(),
+      messageTs: "1.2",
+      threadTs: "1.0",
+      replyTs: "1.0",
+      user: "U_HUMAN",
+      rawText: `<@${BOT_USER}> add a test`,
+      rawFiles: undefined,
+      botUserId: BOT_USER,
+      botId: "B_BOT",
+    });
+  });
+
+  it("records the gate's verdict and releases its hold once the turn ends", async () => {
+    const release = vi.fn();
+    const turn = deferred<Awaited<ReturnType<typeof processMessage>>>();
+    const started = deferred<void>();
+    vi.mocked(runCodeChannelReplyGate).mockResolvedValue({
+      preAnalysis: "respond",
+      workingHold: { release, stopRequested: false },
+    });
+    vi.mocked(processMessage).mockImplementation(async () => {
+      started.resolve();
+      return turn.promise;
+    });
+
+    const handled = listener()(argsFor(humanMessage({ ts: "1.1" })));
+    await started.promise;
+
+    expect(processMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ preAnalysis: "respond" }),
+    );
+    expect(release).not.toHaveBeenCalled();
+
+    turn.resolve({ success: true, answer: "ok" });
+    await handled;
+
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the gate's hold when the turn fails", async () => {
+    const release = vi.fn();
+    vi.mocked(runCodeChannelReplyGate).mockResolvedValue({
+      preAnalysis: "respond",
+      workingHold: { release, stopRequested: false },
+    });
+    vi.mocked(processMessage).mockRejectedValue(new Error("boom"));
+
+    await listener()(argsFor(humanMessage({ ts: "1.1" })));
+
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

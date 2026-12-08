@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
+  classifyThreadMessage,
   runPreAnalysis,
   runActiveRunPreAnalysis,
   runInvestigationPreAnalysis,
@@ -732,6 +733,76 @@ describe("runPreAnalysis", () => {
 
     const systemPrompt = capturedOptions!.systemPrompt!;
     assert.ok(systemPrompt.includes('elapsed time alone is never a reason to "skip" or "stop"'));
+  });
+
+  it("returns 'skip' when the stream ends without a result message (fail-closed)", async () => {
+    mockQuery.mockImplementation(() => asyncIterableOf([]));
+
+    const result = await runPreAnalysis(
+      "message",
+      "Alice",
+      "Clack",
+      "context",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      makeDeps(),
+    );
+    assert.equal(result, "skip");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// classifyThreadMessage — reports a failed classifier call as "failed"
+// ---------------------------------------------------------------------------
+describe("classifyThreadMessage", () => {
+  beforeEach(() => {
+    mockQuery = vi.fn<typeof clackQuery>();
+  });
+
+  function classify() {
+    return classifyThreadMessage(
+      {
+        messageText: "message",
+        messageAuthor: "Alice",
+        botName: "Clack",
+        preAnalysisContext: "context",
+      },
+      "low",
+      makeDeps(),
+    );
+  }
+
+  it("returns 'respond' when Claude responds with 'respond'", async () => {
+    mockQuery.mockImplementation(() =>
+      asyncIterableOf([{ type: "result", subtype: "success", result: "respond" }]),
+    );
+
+    assert.equal(await classify(), "respond");
+  });
+
+  it("returns 'failed' when the query throws", async () => {
+    mockQuery.mockImplementation(() => {
+      throw new Error("SDK failure");
+    });
+
+    assert.equal(await classify(), "failed");
+  });
+
+  it("returns 'failed' when the stream ends without a result message", async () => {
+    mockQuery.mockImplementation(() => asyncIterableOf([]));
+
+    assert.equal(await classify(), "failed");
+  });
+
+  it("returns 'failed' when result subtype is not success", async () => {
+    mockQuery.mockImplementation(() =>
+      asyncIterableOf([{ type: "result", subtype: "error", result: "respond" }]),
+    );
+
+    assert.equal(await classify(), "failed");
   });
 });
 

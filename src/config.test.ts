@@ -738,6 +738,29 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig(configPath, true), /codeChannels\.recordingDelivery/);
   });
 
+  it("leaves codeChannels.attention undefined when unset", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.attention, undefined);
+  });
+
+  it("accepts codeChannels.attention 'high'", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, attention: "high" } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.attention, "high");
+  });
+
+  it("throws on an unknown codeChannels.attention, naming the key", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, attention: "bogus" } }));
+
+    assert.throws(() => loadConfig(configPath, true), /codeChannels\.attention/);
+  });
+
   // ---- investigations ----
 
   it("treats absent investigations as undefined", () => {

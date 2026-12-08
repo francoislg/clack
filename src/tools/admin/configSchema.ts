@@ -6,6 +6,7 @@ import type {
 } from "../../config.js";
 import type { SchemaFor } from "./configSchemaTypes.js";
 import {
+  CODE_CHANNEL_ATTENTION,
   CODE_CHANNEL_PRIVACY,
   CODE_CHANNEL_RECORDING_DELIVERY,
   DEFAULT_SLACK_FILE_WRITE_ROLE,
@@ -901,6 +902,15 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
             'top-level in the code channel, "thread" posts them in the recording\'s start-message thread.',
           enum: [...CODE_CHANNEL_RECORDING_DELIVERY],
           default: "channel",
+        },
+        attention: {
+          type: "enum",
+          description:
+            'How readily Clack answers an unmentioned message in a code channel: "medium" answers anything ' +
+            'plausibly about the change and skips clear side-talk between people, "high" skips only unmistakable ' +
+            'side-talk, "always" answers every message. An @mention is always answered.',
+          enum: [...CODE_CHANNEL_ATTENTION],
+          default: "medium",
         },
       },
     },

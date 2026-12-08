@@ -57,6 +57,8 @@ export function formatRelativeAge(ts: string, now = Date.now()): string {
 
 export type PreAnalysisResult = "respond" | "skip" | "stop";
 
+export type ThreadClassification = PreAnalysisResult | "failed";
+
 function buildConversationContext(recentMessages?: PreAnalysisMessage[]): string {
   if (!recentMessages || recentMessages.length === 0) return "";
   const lines = recentMessages.map(
@@ -168,6 +170,56 @@ export async function runPreAnalysis(
   deps: PreAnalysisDeps = defaultPreAnalysisDeps,
   level: PreAnalysisLevel = "low",
 ): Promise<PreAnalysisResult> {
+  const verdict = await classifyThreadMessage(
+    {
+      messageText,
+      messageAuthor,
+      botName,
+      preAnalysisContext,
+      sharedContext,
+      recentMessages,
+      channelName,
+      slackLink,
+      secondsSinceLastBotMessage,
+    },
+    level,
+    deps,
+  );
+  return verdict === "failed" ? "skip" : verdict;
+}
+
+export interface ThreadClassificationInput {
+  messageText: string;
+  messageAuthor: string;
+  botName: string;
+  preAnalysisContext: string;
+  sharedContext?: string;
+  recentMessages?: PreAnalysisMessage[];
+  channelName?: string;
+  slackLink?: string;
+  secondsSinceLastBotMessage?: number;
+}
+
+/**
+ * Classify a thread message for a pre-analysis gate: "respond", "skip", "stop" (low level
+ * only), or "failed" when the classifier call fails, so the caller picks its own failure policy.
+ */
+export async function classifyThreadMessage(
+  input: ThreadClassificationInput,
+  level: PreAnalysisLevel = "low",
+  deps: PreAnalysisDeps = defaultPreAnalysisDeps,
+): Promise<ThreadClassification> {
+  const {
+    messageText,
+    messageAuthor,
+    botName,
+    preAnalysisContext,
+    sharedContext,
+    recentMessages,
+    channelName,
+    slackLink,
+    secondsSinceLastBotMessage,
+  } = input;
   const contextSection = sharedContext
     ? `${sharedContext}\n\nAdditional context: ${preAnalysisContext}`
     : preAnalysisContext;
@@ -215,7 +267,7 @@ OUTPUT FORMAT: The single word ${outputVerdicts}. Nothing else.`;
     logger.warn(
       `Pre-analysis: ${run.reason} (model=${run.model}) for "${truncate(messageText, 50)}"`,
     );
-    return "skip";
+    return "failed";
   }
 
   logger.info(
