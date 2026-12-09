@@ -17,6 +17,7 @@ export const CONTEXT_BAR_ACTION_KEYS = {
   reviews: "reviews",
   test: "test",
   start: "start",
+  untest: "untest",
 } as const;
 
 /** Slack caps a context bar item's label at this many characters. */
@@ -88,9 +89,33 @@ export function idleBar(
   ];
 }
 
-/** The bar while a worker run is going: the change and its PR link, no actions. */
-export function runningBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {
-  return [changeItem(repo, branch), ...(prUrl ? [prLinkItem(prUrl)] : [])];
+/**
+ * The bar while a worker run is going: the change and its PR link, plus with `testToggle` an
+ * action that queues (`"queue"`) or unqueues (`"unqueue"`) an automatic test run after it.
+ */
+export function runningBar(
+  repo: string,
+  branch: string,
+  prUrl?: string,
+  testToggle?: "queue" | "unqueue",
+): ContextBarItem[] {
+  const items = [changeItem(repo, branch), ...(prUrl ? [prLinkItem(prUrl)] : [])];
+  if (testToggle === "queue") {
+    items.push({
+      key: CONTEXT_BAR_ACTION_KEYS.test,
+      label: t("codeChannels.bar_queue_test"),
+      icon: "globe",
+      item_type: "action",
+    });
+  } else if (testToggle === "unqueue") {
+    items.push({
+      key: CONTEXT_BAR_ACTION_KEYS.untest,
+      label: t("codeChannels.bar_unqueue_test"),
+      icon: "globe",
+      item_type: "action",
+    });
+  }
+  return items;
 }
 
 export function archivedContextBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {

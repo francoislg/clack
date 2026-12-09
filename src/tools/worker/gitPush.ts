@@ -112,6 +112,7 @@ export function createGitPushTool(ctx: WorkerToolContext, deps: GitPushDeps = de
           await git.push(["-u", "origin", ctx.branchName]);
         }
 
+        ctx.pushState.pushed = true;
         deps.appendExecutionLog(
           ctx.branchName,
           args.force ? "git_push: force-pushed with lease" : "git_push: pushed successfully",

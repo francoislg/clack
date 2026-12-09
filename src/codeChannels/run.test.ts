@@ -39,12 +39,14 @@ import {
 } from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
 import {
+  clearPendingFocus,
   clearRecording,
   isRecording,
   markRecording,
   recordingSessionId,
-  takePendingRecording,
+  takePendingFocus,
 } from "./recordingState.js";
+import { isAutoTestOn } from "./autoTest.js";
 import {
   claimChannelLaunch,
   codeChannelWorkerState,
@@ -55,6 +57,8 @@ import {
   runCodeChannelRecording,
   runCodeChannelStart,
   postStartMessage,
+  refreshRunningBar,
+  runningTestToggle,
 } from "./run.js";
 
 vi.mock("./ports.js", () => {
@@ -101,12 +105,15 @@ vi.mock("./slackApi.js", () => ({
 }));
 vi.mock("./planSteps.js", () => ({ unresolvedPlanCommentLines: vi.fn() }));
 vi.mock("./recordingState.js", () => ({
+  clearPendingFocus: vi.fn(),
   clearRecording: vi.fn(),
   isRecording: vi.fn(),
   markRecording: vi.fn(),
   recordingSessionId: vi.fn(),
-  takePendingRecording: vi.fn(),
+  setPendingFocus: vi.fn(),
+  takePendingFocus: vi.fn(),
 }));
+vi.mock("./autoTest.js", () => ({ isAutoTestOn: vi.fn() }));
 
 const { startChangeWorkflow, handleFollowUp } = codeChannelPorts();
 
@@ -172,7 +179,8 @@ beforeEach(() => {
     stub<SlackStreamer>({ start: streamerStart, stop: streamerStop, handleEvent: streamerEvent }),
   );
   vi.mocked(isRecording).mockReturnValue(false);
-  vi.mocked(takePendingRecording).mockReturnValue(undefined);
+  vi.mocked(takePendingFocus).mockReturnValue(undefined);
+  vi.mocked(isAutoTestOn).mockReturnValue(false);
   vi.mocked(recordingSessionId).mockReturnValue("s1:record");
 });
 
@@ -546,7 +554,7 @@ describe("runInChannel context bar", () => {
 
     await runCodeChannelStart(client, entry, request, plan);
 
-    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined);
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined, undefined);
     expect(idleBar).toHaveBeenCalledWith("app", "fix-login", PR_URL, { startWork: true });
     expect(setContextBar).toHaveBeenNthCalledWith(1, client, "C_CODE", RUNNING_BAR);
     expect(setContextBar).toHaveBeenNthCalledWith(2, client, "C_CODE", IDLE_BAR);
@@ -560,7 +568,27 @@ describe("runInChannel context bar", () => {
 
     await runCodeChannelStart(client, { ...entry, prUrl: PR_URL }, request, plan);
 
-    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", PR_URL);
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", PR_URL, undefined);
+  });
+
+  it("passes the channel's test toggle to the running bar", async () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ repositories: [], tester: { enabled: true } }),
+    );
+    vi.mocked(isAutoTestOn).mockReturnValue(false);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined, "queue");
+  });
+
+  it("passes no test toggle to the running bar while the tester is off", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined, undefined);
   });
 
   it("sets the idle bar after a failed result", async () => {
@@ -1827,13 +1855,35 @@ describe("runCodeChannelRecording", () => {
     );
   });
 
-  it("skips the PR stage and the pending recording", async () => {
+  it("skips the PR stage and the pending focus", async () => {
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, prUrl: PR_URL });
 
     await runCodeChannelRecording(client, entry, "U2", "the login");
 
     expect(setPrStage).not.toHaveBeenCalled();
-    expect(takePendingRecording).not.toHaveBeenCalled();
+    expect(takePendingFocus).not.toHaveBeenCalled();
+  });
+
+  it("announces an automatic test run with auto_test_started", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2", "the login", { automatic: true });
+
+    expect(postedArgs()[0]).toEqual({
+      channel: "C_CODE",
+      text: t("codeChannels.auto_test_started", { who: "<@U2>", focus: "the login" }),
+    });
+  });
+
+  it("passes no test toggle to its running bar", async () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ repositories: [], tester: { enabled: true } }),
+    );
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2", "the login");
+
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined, undefined);
   });
 
   it("acks top-level in the channel", async () => {
@@ -1888,127 +1938,285 @@ describe("runCodeChannelRecording", () => {
   });
 });
 
-describe("pending recording after a front-session run", () => {
+describe("automatic test run after a channel run", () => {
   const followUpSession = (): SessionContext =>
     stub<SessionContext>({
       userId: "U1",
       codeChannel: { channelId: "C_CODE", repo: "app", branch: "fix-login" },
     });
 
-  it("starts the pending recording after a successful start run", async () => {
-    vi.mocked(takePendingRecording).mockReturnValue({ text: "the login", requesterId: "U2" });
-    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+  let testerConfig: Config;
+
+  beforeEach(() => {
+    testerConfig = stub<Config>({ repositories: [], tester: { enabled: true } });
+    vi.mocked(getConfig).mockReturnValue(testerConfig);
+    vi.mocked(isAutoTestOn).mockReturnValue(true);
+  });
+
+  function autoTestPost(focus: string, who = "<@U1>"): { channel: string; text: string } {
+    return { channel: "C_CODE", text: t("codeChannels.auto_test_started", { who, focus }) };
+  }
+
+  it("starts an automatic test run after a start run that pushed with a PR", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
 
     await runCodeChannelStart(client, entry, request, plan);
 
-    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
+    expect(isAutoTestOn).toHaveBeenCalledWith(entry, testerConfig);
+    expect(takePendingFocus).toHaveBeenCalledWith("C_CODE");
     const [label, work] = vi.mocked(trackShutdownWork).mock.calls[0];
     expect(label).toBe("code-channel-record:fix-login");
     await work;
-    expect(markRecording).toHaveBeenCalledWith("C_CODE");
+    expect(recordingSessionId).toHaveBeenCalledWith("s1");
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(2);
     expect(vi.mocked(startChangeWorkflow).mock.calls[1][2]).toBe("s1:record");
-    expect(vi.mocked(startChangeWorkflow).mock.calls[1][1].description).toBe("the login");
-    expect(vi.mocked(startChangeWorkflow).mock.calls[1][0].userId).toBe("U2");
+    expect(vi.mocked(startChangeWorkflow).mock.calls[1][0].userId).toBe("U1");
+    expect(postedArgs()).toContainEqual(autoTestPost("what fix-login changes"));
   });
 
-  it("starts the pending recording after a successful follow-up run", async () => {
-    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
-    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+  it("starts an automatic test run after a follow-up run that pushed, using the entry's PR", async () => {
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue({ ...entry, prUrl: PR_URL });
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true, pushed: true });
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
 
     await runCodeChannelFollowUp(client, followUpSession(), "update", "do it", undefined, {
-      requesterId: "U1",
+      requesterId: "U2",
     });
 
     const [label, work] = vi.mocked(trackShutdownWork).mock.calls[0];
     expect(label).toBe("code-channel-record:fix-login");
     await work;
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
     expect(vi.mocked(startChangeWorkflow).mock.calls[0][2]).toBe("s1:record");
+    expect(postedArgs()).toContainEqual(autoTestPost("what fix-login changes", "<@U2>"));
+  });
+
+  it("uses and consumes the pending focus as the test run's description", async () => {
+    const actual =
+      await vi.importActual<typeof import("./recordingState.js")>("./recordingState.js");
+    vi.mocked(takePendingFocus).mockImplementation(actual.takePendingFocus);
+    actual.setPendingFocus("C_CODE", "the login");
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
+
+    await runCodeChannelStart(client, entry, request, plan);
+    await vi.mocked(trackShutdownWork).mock.calls[0][1];
+
+    expect(vi.mocked(startChangeWorkflow).mock.calls[1][1].description).toBe("the login");
+    expect(postedArgs()).toContainEqual(autoTestPost("the login"));
+    expect(actual.takePendingFocus("C_CODE")).toBeUndefined();
   });
 
   it.each([
-    ["failed", { success: false, error: "tests broke" }],
-    ["cancelled", { success: false, cancelled: true }],
-  ])("posts record_dropped and starts nothing after a %s run", async (_label, result) => {
-    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+    ["a failed run", { success: false, error: "tests broke", pushed: true, prUrl: PR_URL }],
+    ["a cancelled run", { success: false, cancelled: true, pushed: true, prUrl: PR_URL }],
+    ["a run that did not push", { success: true, prUrl: PR_URL }],
+    ["a run with no PR anywhere", { success: true, pushed: true }],
+  ])("starts nothing after %s", async (_label, result) => {
     vi.mocked(startChangeWorkflow).mockResolvedValue(result);
 
     await runCodeChannelStart(client, entry, request, plan);
 
     expect(trackShutdownWork).not.toHaveBeenCalled();
     expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
-    expect(postedArgs().at(-1)).toEqual({
-      channel: "C_CODE",
-      text: t("codeChannels.record_dropped", { user: "U2" }),
-    });
+    expect(markRecording).not.toHaveBeenCalled();
   });
 
-  it("posts record_dropped when the channel was archived", async () => {
-    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
+  it("starts nothing when the channel was archived", async () => {
     vi.mocked(findCodeChannelByChannel).mockResolvedValue({
       ...entry,
       archivedAt: "2026-01-02T00:00:00.000Z",
     });
-    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
 
     await runCodeChannelStart(client, entry, request, plan);
 
     expect(trackShutdownWork).not.toHaveBeenCalled();
-    expect(postedArgs().at(-1)).toEqual({
-      channel: "C_CODE",
-      text: t("codeChannels.record_dropped", { user: "U2" }),
-    });
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it("drops the pending recording silently and archives after a successful merge", async () => {
-    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
-    const fresh = { ...entry, prUrl: PR_URL };
-    vi.mocked(findCodeChannelByChannel).mockResolvedValueOnce(entry).mockResolvedValue(fresh);
-    vi.mocked(handleFollowUp).mockResolvedValue({ success: true });
+  it("starts nothing for a plugin requester", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
+
+    await runCodeChannelStart(
+      client,
+      entry,
+      stub<ChangeRequest>({ userId: "plugin:idler" }),
+      plan,
+      "7.7",
+    );
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing while the tester is disabled", async () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ repositories: [], tester: { enabled: false } }),
+    );
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing while the channel's setting is off", async () => {
+    vi.mocked(isAutoTestOn).mockReturnValue(false);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(isAutoTestOn).toHaveBeenCalledWith(entry, testerConfig);
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(startChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a failed lookup and starts nothing", async () => {
+    vi.mocked(startChangeWorkflow).mockResolvedValue({
+      success: true,
+      pushed: true,
+      prUrl: PR_URL,
+    });
+    vi.mocked(findCodeChannelByChannel)
+      .mockResolvedValueOnce(entry)
+      .mockResolvedValueOnce(entry)
+      .mockResolvedValueOnce(entry)
+      .mockRejectedValueOnce(new Error("disk"));
+    vi.mocked(errorMessage).mockReturnValue("disk");
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(trackShutdownWork).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Code channel C_CODE automatic test lookup failed: disk",
+    );
+  });
+
+  it("clears the pending focus and starts nothing after an archiving follow-up", async () => {
+    vi.mocked(handleFollowUp).mockResolvedValue({ success: true, pushed: true, prUrl: PR_URL });
     vi.mocked(archiveCodeChannel).mockResolvedValue();
 
-    await runCodeChannelFollowUp(client, followUpSession(), "merge", undefined, undefined, {
+    await runCodeChannelFollowUp(client, followUpSession(), "done", undefined, undefined, {
       requesterId: "U1",
     });
 
-    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
+    expect(clearPendingFocus).toHaveBeenCalledWith("C_CODE");
+    expect(takePendingFocus).not.toHaveBeenCalled();
     expect(trackShutdownWork).not.toHaveBeenCalled();
     expect(startChangeWorkflow).not.toHaveBeenCalled();
-    expect(markRecording).not.toHaveBeenCalled();
-    expect(postedArgs()).not.toContainEqual({
-      channel: "C_CODE",
-      text: t("codeChannels.record_dropped", { user: "U2" }),
-    });
-    expect(archiveCodeChannel).toHaveBeenCalledWith(client, fresh, "merged");
+    expect(archiveCodeChannel).toHaveBeenCalledWith(client, entry, "done");
+  });
+});
+
+describe("runningTestToggle", () => {
+  it("is none while the tester is off", () => {
+    vi.mocked(isAutoTestOn).mockReturnValue(true);
+
+    expect(runningTestToggle(entry)).toBeUndefined();
+    expect(isAutoTestOn).not.toHaveBeenCalled();
   });
 
-  it("posts record_dropped after a failed merge with a pending recording", async () => {
-    vi.mocked(takePendingRecording).mockReturnValue({ requesterId: "U2" });
-    vi.mocked(handleFollowUp).mockResolvedValue({ success: false, error: "conflict" });
+  it("is unqueue while the channel's setting is on", () => {
+    const testerConfig = stub<Config>({ repositories: [], tester: { enabled: true } });
+    vi.mocked(getConfig).mockReturnValue(testerConfig);
+    vi.mocked(isAutoTestOn).mockReturnValue(true);
 
-    await runCodeChannelFollowUp(client, followUpSession(), "merge", undefined, undefined, {
-      requesterId: "U1",
-    });
-
-    expect(takePendingRecording).toHaveBeenCalledWith("C_CODE");
-    expect(trackShutdownWork).not.toHaveBeenCalled();
-    expect(archiveCodeChannel).not.toHaveBeenCalled();
-    expect(postedArgs().at(-1)).toEqual({
-      channel: "C_CODE",
-      text: t("codeChannels.record_dropped", { user: "U2" }),
-    });
+    expect(runningTestToggle(entry)).toBe("unqueue");
+    expect(isAutoTestOn).toHaveBeenCalledWith(entry, testerConfig);
   });
 
-  it("does nothing more without a pending recording", async () => {
-    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true, summary: "Fixed it" });
+  it("is queue while the channel's setting is off", () => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ repositories: [], tester: { enabled: true } }),
+    );
+    vi.mocked(isAutoTestOn).mockReturnValue(false);
 
-    await runCodeChannelStart(client, entry, request, plan);
+    expect(runningTestToggle(entry)).toBe("queue");
+  });
+});
 
-    expect(trackShutdownWork).not.toHaveBeenCalled();
-    expect(markRecording).not.toHaveBeenCalled();
-    expect(postedArgs()).toEqual([
-      startPost(),
-      { channel: "C_CODE", text: t("codeChannels.run_succeeded", { summary: "Fixed it" }) },
-    ]);
+describe("refreshRunningBar", () => {
+  beforeEach(() => {
+    vi.mocked(getConfig).mockReturnValue(
+      stub<Config>({ repositories: [], tester: { enabled: true } }),
+    );
+    vi.mocked(isAutoTestOn).mockReturnValue(true);
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue({ ...entry, prUrl: PR_URL });
+  });
+
+  it("sets the running bar with the toggle while the worker is busy", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "executing" }));
+
+    await refreshRunningBar(client, "C_CODE");
+
+    expect(findCodeChannelByChannel).toHaveBeenCalledWith("C_CODE");
+    expect(runningBar).toHaveBeenCalledWith("app", "fix-login", PR_URL, "unqueue");
+    expect(setContextBar).toHaveBeenCalledWith(client, "C_CODE", RUNNING_BAR);
+  });
+
+  it("sets nothing while the worker is idle", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+
+    await refreshRunningBar(client, "C_CODE");
+
+    expect(setContextBar).not.toHaveBeenCalled();
+  });
+
+  it("sets nothing while a recording runs", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "executing" }));
+    vi.mocked(isRecording).mockReturnValue(true);
+
+    await refreshRunningBar(client, "C_CODE");
+
+    expect(setContextBar).not.toHaveBeenCalled();
+  });
+
+  it("sets nothing for a missing or archived channel", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "executing" }));
+    vi.mocked(findCodeChannelByChannel)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...entry, archivedAt: "2026-01-02T00:00:00.000Z" });
+
+    await refreshRunningBar(client, "C_CODE");
+    await refreshRunningBar(client, "C_CODE");
+
+    expect(setContextBar).not.toHaveBeenCalled();
+  });
+
+  it("logs a failing bar update", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "executing" }));
+    vi.mocked(setContextBar).mockRejectedValue(new Error("slack down"));
+    vi.mocked(errorMessage).mockReturnValue("slack down");
+
+    await refreshRunningBar(client, "C_CODE");
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Code channel C_CODE context bar update failed: slack down",
+    );
   });
 });

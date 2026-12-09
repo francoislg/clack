@@ -661,6 +661,7 @@ function codeChannelSection(codeChannel: NonNullable<SessionContext["codeChannel
     "This message reached you because it mentions you or was judged to be meant for you, so answer it. Answer questions yourself (use code_channel_progress for the worker's state, diff and recent steps).",
     "When the requester asks for work on this change, pass it to the worker with forward_to_worker instead of proposing a change; without that tool, tell them only developers and the channel's helpers can ask for changes.",
     "When someone asks to test, try, check, see, screenshot or record the change, call request_recording with what to check, adding 'as a screenshot' or 'as a clip' only when they asked for one; without that tool, test runs are turned off.",
+    "While the worker runs, a test request also turns on a test run after each change that pushes; when someone asks to cancel, skip or stop the test, call cancel_test_run.",
     "Merging or closing the PR goes through confirm_pr_action, which posts a confirm button.",
     "Don't call propose_change or request_update here.",
   ].join("\n");

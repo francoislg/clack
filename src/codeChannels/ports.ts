@@ -4,7 +4,7 @@
 import type { handleFollowUp, startChangeWorkflow } from "../changes/workflow.js";
 import type { processMessage } from "../slack/handlers/core.js";
 import type { provisionSpinoffSiblings } from "../slack/handlers/spinoffSiblings.js";
-import type { requestRecording } from "./record.js";
+import type { cancelAutoTest, requestRecording } from "./record.js";
 import type {
   codeChannelWorkerState,
   forwardToCodeChannelWorker,
@@ -22,6 +22,7 @@ export interface CodeChannelPorts {
   runCodeChannelStart: typeof runCodeChannelStart;
   runCodeChannelRecording: typeof runCodeChannelRecording;
   requestRecording: typeof requestRecording;
+  cancelAutoTest: typeof cancelAutoTest;
   codeChannelWorkerState: typeof codeChannelWorkerState;
 }
 

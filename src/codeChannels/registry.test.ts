@@ -24,6 +24,8 @@ import {
   listArchivedCodeChannels,
   mergeCodeChannelPluginData,
   removeCodeChannelHelper,
+  setCodeChannelAutoTest,
+  findCodeChannelByChannel,
 } from "./registry.js";
 
 const base = {
@@ -181,6 +183,41 @@ describe("code channel helpers", () => {
     persisted = [{ ...base, helpers: [helper] }];
 
     await expect(removeCodeChannelHelper("C1", "U9")).resolves.toBe(false);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("setCodeChannelAutoTest", () => {
+  let persisted: CodeChannelEntry[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    persisted = [{ ...base }];
+    store.load.mockImplementation(async () => persisted);
+    store.save.mockImplementation(async (items) => {
+      persisted = items;
+      return true;
+    });
+  });
+
+  it("stores true then false on an open channel", async () => {
+    await expect(setCodeChannelAutoTest("C1", true)).resolves.toBe(true);
+    expect((await findCodeChannelByChannel("C1"))?.autoTest).toBe(true);
+
+    await expect(setCodeChannelAutoTest("C1", false)).resolves.toBe(true);
+    expect((await findCodeChannelByChannel("C1"))?.autoTest).toBe(false);
+    expect(store.save).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns false and does not save for an unknown channel", async () => {
+    await expect(setCodeChannelAutoTest("C9", true)).resolves.toBe(false);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it("returns false and does not save for an archived channel", async () => {
+    persisted = [{ ...base, archivedAt: "2026-01-03T00:00:00.000Z" }];
+
+    await expect(setCodeChannelAutoTest("C1", true)).resolves.toBe(false);
     expect(store.save).not.toHaveBeenCalled();
   });
 });

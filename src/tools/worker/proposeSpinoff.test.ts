@@ -19,6 +19,7 @@ function makeCtx(overrides?: Partial<WorkerToolContext>): WorkerToolContext {
     threadTs: "1.0",
     sessionId: "sess-1",
     config: testConfig,
+    pushState: { pushed: false },
     ...overrides,
   };
 }

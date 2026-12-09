@@ -122,6 +122,8 @@ export interface ChangeResult {
   spinoffs?: SpinoffIntentData[];
   /** The worker answered instead of changing anything; this text is the run's result. */
   reply?: string;
+  /** The run pushed to the change's branch. */
+  pushed?: boolean;
 }
 
 export type FollowUpCommand =
@@ -219,4 +221,6 @@ export interface ExecutionResult {
   stagedSpinoffs?: SpinoffIntentData[];
   /** The answer the worker gave with reply_without_changes. */
   reply?: string;
+  /** The run pushed to the branch. */
+  pushed?: boolean;
 }

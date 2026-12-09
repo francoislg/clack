@@ -67,7 +67,7 @@ import {
   runCodeChannelRecording,
   runCodeChannelStart,
 } from "./codeChannels/run.js";
-import { requestRecording } from "./codeChannels/record.js";
+import { cancelAutoTest, requestRecording } from "./codeChannels/record.js";
 import { registerArgEnricher } from "./streaming/toolMappingLoader.js";
 import { coreToolFullName } from "./tools/coreToolGroups.js";
 import { forwardTargetCountEnricher } from "./tools/actions/forwardToCodeChannel.js";
@@ -86,6 +86,7 @@ export function installCodeChannelPorts(): void {
     runCodeChannelStart,
     runCodeChannelRecording,
     requestRecording,
+    cancelAutoTest,
     codeChannelWorkerState,
   });
   registerArgEnricher(coreToolFullName("forward_to_code_channel"), forwardTargetCountEnricher);

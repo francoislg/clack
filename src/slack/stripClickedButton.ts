@@ -30,7 +30,8 @@ const inboundMessageSchema = z.object({
 });
 
 /**
- * Remove the clicked button from its host message's blocks.
+ * Remove the clicked button (or every button in a list of action_ids) from its host
+ * message's blocks.
  *
  * @returns the rewritten `{ blocks, text }`, or `null` when there is nothing to
  *   rewrite (no parseable blocks, or no clicked `action_id`) — callers MUST
@@ -38,9 +39,13 @@ const inboundMessageSchema = z.object({
  */
 export function stripClickedButton(
   message: unknown,
-  clickedActionId: string | undefined,
+  clickedActionId: string | readonly string[] | undefined,
 ): StripClickedButtonResult | null {
-  if (!clickedActionId) {
+  const clickedIds = new Set(
+    typeof clickedActionId === "string" ? [clickedActionId] : (clickedActionId ?? []),
+  );
+  clickedIds.delete("");
+  if (clickedIds.size === 0) {
     return null;
   }
 
@@ -65,7 +70,11 @@ export function stripClickedButton(
 
     const remaining = asActions.data.elements.filter((element) => {
       const button = buttonElementSchema.safeParse(element);
-      return !(button.success && button.data.action_id === clickedActionId);
+      return !(
+        button.success &&
+        button.data.action_id !== undefined &&
+        clickedIds.has(button.data.action_id)
+      );
     });
 
     if (remaining.length === 0) {

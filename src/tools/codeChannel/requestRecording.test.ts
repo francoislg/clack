@@ -62,7 +62,14 @@ describe("request_recording", () => {
 
   it.each([
     ["started", "The test run started; its clips or screenshots post in this channel."],
-    ["queued", "The worker is running; the test run starts when it finishes."],
+    [
+      "queued",
+      "The worker is running; testing after each change that pushes is now on, so a test run starts when it finishes.",
+    ],
+    [
+      "already_set",
+      "A test run after each change is already set; what to check, when given, replaces the earlier focus.",
+    ],
     ["recording", "A test run is already going."],
     ["refused_role", "Only dev+ can request a test run."],
     ["tester_disabled", "The tester is turned off, so test runs aren't available."],

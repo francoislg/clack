@@ -32,7 +32,7 @@ import { CODE_CHANNEL_COMMANDS, registerCodeChannelCommandListener } from "./com
 import { registerCodeChannelRoute } from "./frontRoute.js";
 import { codeChannelSessionId } from "./naming.js";
 import { setCodeChannelPorts, type CodeChannelPorts } from "./ports.js";
-import { requestRecording } from "./record.js";
+import { cancelAutoTest, requestRecording } from "./record.js";
 import {
   _resetCodeChannelIndexForTesting,
   findCodeChannelByChannel,
@@ -177,6 +177,7 @@ beforeEach(async () => {
       .mockResolvedValue({ success: true }),
     runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
     requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
+    cancelAutoTest: vi.fn<CodeChannelPorts["cancelAutoTest"]>(),
     codeChannelWorkerState: vi.fn<CodeChannelPorts["codeChannelWorkerState"]>(),
   };
   setCodeChannelPorts(ports);
@@ -548,6 +549,7 @@ describe("recording", () => {
         return RECORD_RESULT;
       });
     ports.requestRecording.mockImplementation(requestRecording);
+    ports.cancelAutoTest.mockImplementation(cancelAutoTest);
 
     const frontRun = runCodeChannelStart(
       client,
@@ -599,7 +601,7 @@ describe("recording", () => {
     vi.useRealTimers();
   });
 
-  it("queues /test behind the front run and starts it when the run succeeds", async () => {
+  it("turns the setting on with /test during the front run and tests when the run pushes", async () => {
     const { entry, finish } = await startHeldFrontRun();
 
     const args = await runCommand("/test the signup flow", DEV);
@@ -609,11 +611,14 @@ describe("recording", () => {
       channel: CODE_CHANNEL,
       text: t("codeChannels.record_queued", { user: DEV }),
     });
+    await expect(findCodeChannelByChannel(CODE_CHANNEL)).resolves.toMatchObject({
+      autoTest: true,
+    });
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
     const frontChange = getActiveChange(entry.frontSessionId);
     const frontSnapshot = { ...frontChange };
 
-    await finish({ success: true, summary: "done" });
+    await finish({ success: true, summary: "done", pushed: true });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
     expect(ports.startChangeWorkflow).toHaveBeenNthCalledWith(
@@ -633,21 +638,21 @@ describe("recording", () => {
     );
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
-      text: t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
+      text: t("codeChannels.auto_test_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
     });
     const after = getActiveChange(entry.frontSessionId);
     expect(after).toBe(frontChange);
     expect({ ...after }).toEqual(frontSnapshot);
   });
 
-  it("hides the context bar's actions during runs and shows them once the runs end", async () => {
+  it("shows the test toggle during runs and the full bar once the runs end", async () => {
     const { finish } = await startHeldFrontRun();
 
-    expect(actionKeys(lastContextBar())).toEqual([]);
+    expect(actionKeys(lastContextBar())).toEqual([CONTEXT_BAR_ACTION_KEYS.test]);
     await runCommand("/test the signup flow", DEV);
-    expect(actionKeys(lastContextBar())).toEqual([]);
+    expect(actionKeys(lastContextBar())).toEqual([CONTEXT_BAR_ACTION_KEYS.untest]);
 
-    await finish({ success: true, summary: "done" });
+    await finish({ success: true, summary: "done", pushed: true });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
     expect(lastContextBar()).toEqual(idleBar(REPO, BRANCH, PR_URL));
@@ -658,21 +663,48 @@ describe("recording", () => {
     ]);
   });
 
-  it("drops a pending /test when the front run fails", async () => {
+  it("keeps the setting and starts nothing when the front run fails", async () => {
     const { finish } = await startHeldFrontRun();
     await runCommand("/test the signup flow", DEV);
 
     await finish({ success: false, error: "boom" });
 
-    expect(client.chat.postMessage).toHaveBeenCalledWith({
-      channel: CODE_CHANNEL,
-      text: t("codeChannels.record_dropped", { user: DEV }),
-    });
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
     expect(client.chat.postMessage).not.toHaveBeenCalledWith({
       channel: CODE_CHANNEL,
-      text: t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
+      text: t("codeChannels.auto_test_started", { who: `<@${DEV}>`, focus: "the signup flow" }),
     });
+    await expect(findCodeChannelByChannel(CODE_CHANNEL)).resolves.toMatchObject({
+      autoTest: true,
+    });
+  });
+
+  it("starts nothing when the run pushed nothing", async () => {
+    const { finish } = await startHeldFrontRun();
+    await runCommand("/test the signup flow", DEV);
+
+    await finish({ success: true, summary: "done" });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns the setting off with /untest", async () => {
+    const { finish } = await startHeldFrontRun();
+    await runCommand("/test the signup flow", DEV);
+
+    await runCommand("/untest", DEV);
+
+    await expect(findCodeChannelByChannel(CODE_CHANNEL)).resolves.toMatchObject({
+      autoTest: false,
+    });
+    expect(client.chat.postMessage).toHaveBeenCalledWith({
+      channel: CODE_CHANNEL,
+      text: t("codeChannels.auto_test_off", { user: DEV }),
+    });
+
+    await finish({ success: true, summary: "done", pushed: true });
+
+    expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(1);
   });
 
   /** Has the recording's start message resolve with `START_TS`; every other post keeps the kickoff's ts. */
@@ -683,7 +715,7 @@ describe("recording", () => {
       ts:
         "text" in args &&
         args.text ===
-          t("codeChannels.record_started", { who: `<@${DEV}>`, focus: "the signup flow" })
+          t("codeChannels.auto_test_started", { who: `<@${DEV}>`, focus: "the signup flow" })
           ? START_TS
           : KICKOFF_TS,
     }));
@@ -700,7 +732,7 @@ describe("recording", () => {
     programRecordStartTs();
 
     await runCommand("/test the signup flow", DEV);
-    await finish({ success: true, summary: "done" });
+    await finish({ success: true, summary: "done", pushed: true });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
     const request = ports.startChangeWorkflow.mock.calls[1]?.[0];
@@ -732,7 +764,7 @@ describe("recording", () => {
     programRecordStartTs();
 
     await runCommand("/test the signup flow", DEV);
-    await finish({ success: true, summary: "done" });
+    await finish({ success: true, summary: "done", pushed: true });
 
     expect(ports.startChangeWorkflow).toHaveBeenCalledTimes(2);
     const request = ports.startChangeWorkflow.mock.calls[1]?.[0];

@@ -34,6 +34,7 @@ type CodeChannelCommandName =
   | "rebase"
   | "reviews"
   | "test"
+  | "untest"
   | "merge"
   | "close-pr"
   | "done"
@@ -52,6 +53,7 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
   { name: "reviews", description: () => t("codeChannels.cmd_reviews_desc") },
   { name: "test", description: () => t("codeChannels.cmd_record_desc") },
+  { name: "untest", description: () => t("codeChannels.cmd_untest_desc") },
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
   { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
   { name: "done", description: () => t("codeChannels.cmd_done_desc") },
@@ -65,7 +67,7 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
 ];
 
 const COMMAND_PATTERN =
-  /^\/(progress|start|rebase|reviews|test|record|merge|close-pr|done|release|helpers)$/;
+  /^\/(progress|start|rebase|reviews|test|untest|record|merge|close-pr|done|release|helpers)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
@@ -137,6 +139,7 @@ export async function reregisterOpenCodeChannelCommands(
 const RECORD_NOTICES = {
   started: undefined,
   queued: undefined,
+  already_set: "codeChannels.record_already_set",
   recording: "codeChannels.recording_running",
   tester_disabled: "codeChannels.record_disabled",
   no_pr: "codeChannels.record_no_pr",
@@ -154,6 +157,7 @@ export interface CodeChannelCommandDeps {
   stageAndPostPrConfirm: typeof stageAndPostPrConfirm;
   postDoneConfirm: typeof postDoneConfirm;
   requestRecording: CodeChannelPorts["requestRecording"];
+  cancelAutoTest: CodeChannelPorts["cancelAutoTest"];
   recentCodeChannelSteps: typeof recentCodeChannelSteps;
   handleHelpersCommand: typeof handleHelpersCommand;
   resolveChannelChange: typeof resolveChannelChange;
@@ -172,6 +176,7 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   stageAndPostPrConfirm,
   postDoneConfirm,
   requestRecording: (...args) => codeChannelPorts().requestRecording(...args),
+  cancelAutoTest: (...args) => codeChannelPorts().cancelAutoTest(...args),
   recentCodeChannelSteps,
   handleHelpersCommand,
   resolveChannelChange,
@@ -205,15 +210,17 @@ function progressRecording(
 }
 
 /**
- * Answers a code channel's `/progress`, `/start`, `/rebase`, `/reviews`, `/test`, `/merge`,
- * `/close-pr`, `/done`, `/release` and `/helpers`. Every command but `/progress` needs a dev with
- * write access or one of the channel's helpers; `/done` and `/release` need a dev. `/start`,
- * `/rebase`, `/reviews`, `/merge`, `/close-pr`, `/done` and `/release` are refused while a
+ * Answers a code channel's `/progress`, `/start`, `/rebase`, `/reviews`, `/test`, `/untest`,
+ * `/merge`, `/close-pr`, `/done`, `/release` and `/helpers`. Every command but `/progress` needs a
+ * dev with write access or one of the channel's helpers; `/done` and `/release` need a dev.
+ * `/start`, `/rebase`, `/reviews`, `/merge`, `/close-pr`, `/done` and `/release` are refused while a
  * recording runs, and `/merge` and `/close-pr` are refused when the channel has no PR. `/start`
  * hands its text, or the plan canvas's work when it has none, to the channel's worker, and is
- * refused while a work session is open. `/release` ends the work session and frees its workspace. `/test` answers ephemerally only when no recording starts or queues; a
- * started or queued recording posts in the channel. `/helpers` checks its own access (listing is
- * for anyone).
+ * refused while a work session is open. `/release` ends the work session and frees its workspace.
+ * `/test` answers ephemerally only when no recording starts or queues; a started or queued
+ * recording posts in the channel. `/untest` turns the channel's test-after-each-change setting off,
+ * which posts in the channel, and answers ephemerally when the setting was not on. `/helpers`
+ * checks its own access (listing is for anyone).
  */
 export function registerCodeChannelCommandListener(
   app: App,
@@ -266,14 +273,27 @@ export function registerCodeChannelCommandListener(
       }
 
       if (name === "test") {
-        const outcome = await deps.requestRecording(
-          client,
-          entry,
-          body.user_id,
-          body.text?.trim() || undefined,
-        );
+        const text = body.text?.trim() || undefined;
+        const outcome = await deps.requestRecording(client, entry, body.user_id, text);
+        if (outcome === "already_set" && text) {
+          await respond({
+            response_type: "ephemeral",
+            text: t("codeChannels.record_already_set_focus", { focus: text }),
+          });
+          return;
+        }
         const notice = RECORD_NOTICES[outcome];
         if (notice) await respond({ response_type: "ephemeral", text: t(notice) });
+        return;
+      }
+
+      if (name === "untest") {
+        const outcome = await deps.cancelAutoTest(client, entry, body.user_id);
+        if (outcome === "not_set") {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.auto_test_not_set") });
+        } else if (outcome === "refused_role") {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.dev_only") });
+        }
         return;
       }
 

@@ -2084,6 +2084,7 @@ function setPorts(): void {
     runCodeChannelStart: vi.fn<CodeChannelPorts["runCodeChannelStart"]>(),
     runCodeChannelRecording: vi.fn<CodeChannelPorts["runCodeChannelRecording"]>(),
     requestRecording: vi.fn<CodeChannelPorts["requestRecording"]>(),
+    cancelAutoTest: vi.fn<CodeChannelPorts["cancelAutoTest"]>(),
     codeChannelWorkerState: vi.fn<CodeChannelPorts["codeChannelWorkerState"]>(),
   });
 }
@@ -2487,6 +2488,55 @@ describe("buildClackTools — code-channel tools", () => {
       ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: true, inCodeChannel: false }),
     ).toolNames;
     expect(names).not.toContain("request_recording");
+  });
+
+  it("registers cancel_test_run for a dev in a code channel when the tester is enabled", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: true }),
+    ).toolNames;
+    expect(names).toContain("cancel_test_run");
+  });
+
+  it("does not register cancel_test_run when the tester is disabled", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: false }),
+    ).toolNames;
+    expect(names).toContain("forward_to_worker");
+    expect(names).not.toContain("cancel_test_run");
+  });
+
+  it("does not register cancel_test_run for a member", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "member", codeChannelAccess: "none", testerEnabled: true }),
+    ).toolNames;
+    expect(names).not.toContain("cancel_test_run");
+  });
+
+  it("does not register cancel_test_run outside a code channel", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "dev", testerEnabled: true, inCodeChannel: false }),
+    ).toolNames;
+    expect(names).not.toContain("cancel_test_run");
+  });
+
+  it("registers cancel_test_run for a member helper of the channel when the tester is enabled", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "member", codeChannelAccess: "helper", testerEnabled: true }),
+    ).toolNames;
+    expect(names).toContain("cancel_test_run");
+  });
+
+  it("does not register cancel_test_run for a dev without access to the channel", () => {
+    setPorts();
+    const names = buildClackTools(
+      ctxFor({ role: "dev", codeChannelAccess: "none", testerEnabled: true }),
+    ).toolNames;
+    expect(names).not.toContain("cancel_test_run");
   });
 
   it("drops propose_change and request_update in a code channel", () => {

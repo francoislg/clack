@@ -30,7 +30,8 @@ Code-channel tools (inline, loaded only in a code channel's front turns while `c
 
 - `code_channel_progress` — every role. Reads the channel's change: the worker's state (running, waiting, idle or failed, plus its status), the PR, the last 3 `report_status` milestones and recent step labels (`src/codeChannels/sink.ts`), and `git diff --stat` against the repository's base branch
 - `forward_to_worker` — dev+. Passes a request to the channel's worker through `forwardToCodeChannelWorker` (`src/codeChannels/run.ts`): a live run gets it as an update, an idle worker starts an `update` follow-up
-- `request_recording` — dev+, only while `tester.enabled` is on. Makes a test request through `requestRecording` (`src/codeChannels/record.ts`), under the same rules as `/test`: starts a test run when the worker is idle, queues it when the worker runs
+- `request_recording` — dev+, only while `tester.enabled` is on. Makes a test request through `requestRecording` (`src/codeChannels/record.ts`), under the same rules as `/test`: starts a test run when the worker is idle; while the worker runs it turns on the channel's test-after-each-change setting (`autoTest` on the channel's record)
+- `cancel_test_run` — dev+ or the channel's helpers, only while `tester.enabled` is on. Turns that setting off through `cancelAutoTest` (`src/codeChannels/record.ts`), the same as `/untest`, and also stops a test run that is going.
 - `confirm_pr_action` — dev+. Stages a `merge` or `close` intent and posts its confirm button (`clack_merge_0` / `clack_close_0`) in the turn's reply thread; the action runs only on the click
 
 Code-channel overview tools (`clack:history` group, registered while `codeChannels.enabled` is on and a Slack client is present, every role; each refuses a plugin or system requester):

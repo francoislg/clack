@@ -113,9 +113,13 @@ vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
   isCodeChannel: vi.fn(() => false),
 }));
-// Boundary mock: the worktree HEAD is the same before and after the run (no new commits).
+// Boundary mock: the worktree HEAD is the same before and after the run (no new commits)
+// unless a test programs `mockRevparse` otherwise.
+const { mockRevparse } = vi.hoisted(() => ({
+  mockRevparse: vi.fn(async (_args: string[]) => "abc123\n"),
+}));
 vi.mock("simple-git", () => ({
-  simpleGit: () => ({ revparse: async () => "abc123\n" }),
+  simpleGit: () => ({ revparse: mockRevparse }),
 }));
 
 // ============================================================================
@@ -751,6 +755,101 @@ describe("executeChange — reply without changes", () => {
 
     const params = vi.mocked(clackSession).mock.lastCall![0];
     expect(String(params.options.systemPrompt)).toContain("call reply_without_changes");
+  });
+});
+
+// ============================================================================
+// executeChange — push reporting
+// ============================================================================
+
+describe("executeChange — push reporting", () => {
+  const worktree: WorktreeInfo = {
+    repoName: "my-repo",
+    branchName: "clack/fix/pushed",
+    worktreePath: "/tmp/worktrees/my-repo/w3",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+  };
+
+  let actualBuildClackTools: typeof buildClackTools;
+
+  /** The worker's tools stage `intents` and, when `pushed`, record a push on the run's context. */
+  function workerRun(opts: { intents: StagedIntent[]; pushed: boolean }): void {
+    vi.mocked(buildClackTools).mockImplementation((ctx) => {
+      if (opts.pushed && ctx.mode === "worker") ctx.pushState.pushed = true;
+      return {
+        ...actualBuildClackTools(ctx),
+        getStagedIntents: () => new Map(opts.intents.map((intent, i) => [`ref-${i}`, intent])),
+      };
+    });
+  }
+
+  beforeEach(async () => {
+    actualBuildClackTools = (
+      await vi.importActual<typeof import("../tools/server.js")>("../tools/server.js")
+    ).buildClackTools;
+    vi.mocked(getConfig).mockReturnValue(makeConfig());
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+    vi.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(resolveInstructionFile).mockReturnValue(null);
+    vi.mocked(loadSetupNotes).mockResolvedValue(null);
+    vi.mocked(clackSession).mockImplementation(() =>
+      makeRunFromMessages([resultSuccessWithUsage("done", {} as SDKResultSuccess["usage"])]),
+    );
+  });
+
+  function run() {
+    return executeChange({
+      plan: { branchName: worktree.branchName, description: "Fix it", targetRepo: "my-repo" },
+      worktree,
+      request: {
+        userId: "U001",
+        message: "fix it",
+        triggerType: "mentions",
+        channel: "C001",
+        messageTs: "1.0",
+      },
+      sessionId: "s1",
+    });
+  }
+
+  function commitDuringRun(): void {
+    mockRevparse.mockResolvedValueOnce("abc123\n").mockResolvedValueOnce("def456\n");
+  }
+
+  it("reports a push on a run that committed and pushed", async () => {
+    commitDuringRun();
+    workerRun({ intents: [], pushed: true });
+
+    const result = await run();
+
+    expect(result).toMatchObject({ success: true, pushed: true });
+  });
+
+  it("reports no push on a run that committed without pushing", async () => {
+    commitDuringRun();
+    workerRun({ intents: [], pushed: false });
+
+    const result = await run();
+
+    expect(result.success).toBe(true);
+    expect(result).not.toHaveProperty("pushed");
+  });
+
+  it("reports a push on a reply-only run that pushed", async () => {
+    workerRun({ intents: [{ type: "worker_reply", message: "Done." }], pushed: true });
+
+    const result = await run();
+
+    expect(result).toMatchObject({ success: true, reply: "Done.", pushed: true });
+  });
+
+  it("reports no push on a reply-only run that did not push", async () => {
+    workerRun({ intents: [{ type: "worker_reply", message: "Done." }], pushed: false });
+
+    const result = await run();
+
+    expect(result).toMatchObject({ success: true, reply: "Done." });
+    expect(result).not.toHaveProperty("pushed");
   });
 });
 

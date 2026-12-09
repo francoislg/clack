@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  clearPendingFocus,
   clearRecording,
-  hasPendingRecording,
   isRecording,
   markRecording,
   recordingSessionId,
-  setPendingRecording,
-  takePendingRecording,
+  setPendingFocus,
+  takePendingFocus,
 } from "./recordingState.js";
 
 afterEach(() => {
   clearRecording("C1");
   clearRecording("C2");
-  takePendingRecording("C1");
-  takePendingRecording("C2");
+  clearPendingFocus("C1");
+  clearPendingFocus("C2");
 });
 
 describe("recordingSessionId", () => {
@@ -42,31 +42,36 @@ describe("recording mark", () => {
   });
 });
 
-describe("pending recording", () => {
+describe("pending focus", () => {
   it("has none by default", () => {
-    expect(hasPendingRecording("C1")).toBe(false);
-    expect(takePendingRecording("C1")).toBeUndefined();
+    expect(takePendingFocus("C1")).toBeUndefined();
   });
 
-  it("stores a pending recording for that channel only", () => {
-    setPendingRecording("C1", { text: "the login", requesterId: "U1" });
+  it("stores a focus for that channel only", () => {
+    setPendingFocus("C1", "the login");
 
-    expect(hasPendingRecording("C1")).toBe(true);
-    expect(hasPendingRecording("C2")).toBe(false);
+    expect(takePendingFocus("C2")).toBeUndefined();
+    expect(takePendingFocus("C1")).toBe("the login");
   });
 
-  it("replaces an earlier pending recording", () => {
-    setPendingRecording("C1", { text: "first", requesterId: "U1" });
-    setPendingRecording("C1", { requesterId: "U2" });
+  it("replaces an earlier focus", () => {
+    setPendingFocus("C1", "first");
+    setPendingFocus("C1", "second");
 
-    expect(takePendingRecording("C1")).toEqual({ requesterId: "U2" });
+    expect(takePendingFocus("C1")).toBe("second");
   });
 
-  it("returns and removes the pending recording on take", () => {
-    setPendingRecording("C1", { text: "the login", requesterId: "U1" });
+  it("returns and removes the focus on take", () => {
+    setPendingFocus("C1", "the login");
 
-    expect(takePendingRecording("C1")).toEqual({ text: "the login", requesterId: "U1" });
-    expect(hasPendingRecording("C1")).toBe(false);
-    expect(takePendingRecording("C1")).toBeUndefined();
+    expect(takePendingFocus("C1")).toBe("the login");
+    expect(takePendingFocus("C1")).toBeUndefined();
+  });
+
+  it("removes the focus on clear", () => {
+    setPendingFocus("C1", "the login");
+    clearPendingFocus("C1");
+
+    expect(takePendingFocus("C1")).toBeUndefined();
   });
 });

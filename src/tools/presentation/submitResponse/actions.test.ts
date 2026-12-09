@@ -1,6 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
-import type { Action, PostToAction, ResponseSnapshot } from "../../types.js";
-import { persistPostToSnapshots, collectActionErrors } from "./actions.js";
+import type { Action, ChangeAction, PostToAction, ResponseSnapshot } from "../../types.js";
+import type { Config } from "../../../config.js";
+import { stub } from "../../../testStubs.js";
+import {
+  persistPostToSnapshots,
+  collectActionErrors,
+  stampChangeAutoTestOffers,
+  walkBatchActions,
+} from "./actions.js";
 import { createIntentStore } from "../../server.js";
 
 function postTo(overrides: Partial<PostToAction>): PostToAction {
@@ -262,5 +269,54 @@ describe("collectActionErrors - list_items_delete", () => {
 
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(`You staged a "list_items_delete" intent (ref: ${ref})`);
+  });
+});
+
+describe("stampChangeAutoTestOffers", () => {
+  function autoTestConfig(overrides: {
+    autoTest?: "off" | "ask" | "always";
+    codeChannelsEnabled?: boolean;
+    testerEnabled?: boolean;
+  }): Config {
+    return stub<Config>({
+      codeChannels: {
+        enabled: overrides.codeChannelsEnabled ?? true,
+        ...(overrides.autoTest && { autoTest: overrides.autoTest }),
+      },
+      tester: { enabled: overrides.testerEnabled ?? true },
+    });
+  }
+
+  function stampOne(config: Config, kind?: "test" | "implement"): ChangeAction {
+    const intentStore = createIntentStore();
+    const ref = intentStore.stage({
+      type: "change",
+      branch: "feat/x",
+      description: "Do x",
+      repo: "repo",
+      ...(kind && { kind }),
+    });
+    const action: ChangeAction = { type: "change", ref };
+    stampChangeAutoTestOffers(walkBatchActions({ actions: [action] }), intentStore, config);
+    return action;
+  }
+
+  it("stamps an implement change in ask mode", () => {
+    expect(stampOne(autoTestConfig({ autoTest: "ask" }))._offerAutoTest).toBe(true);
+    expect(stampOne(autoTestConfig({ autoTest: "ask" }), "implement")._offerAutoTest).toBe(true);
+  });
+
+  it("does not stamp a test-kind change", () => {
+    expect(stampOne(autoTestConfig({ autoTest: "ask" }), "test")._offerAutoTest).toBeUndefined();
+  });
+
+  it.each([
+    ["off mode", { autoTest: "off" as const }],
+    ["always mode", { autoTest: "always" as const }],
+    ["unset mode", {}],
+    ["code channels off", { autoTest: "ask" as const, codeChannelsEnabled: false }],
+    ["tester off", { autoTest: "ask" as const, testerEnabled: false }],
+  ])("stamps nothing with %s", (_name, overrides) => {
+    expect(stampOne(autoTestConfig(overrides))._offerAutoTest).toBeUndefined();
   });
 });

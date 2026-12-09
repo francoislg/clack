@@ -118,5 +118,5 @@ export interface BuildWorkerContextParams {
 }
 
 export function buildWorkerContext(params: BuildWorkerContextParams): WorkerToolContext {
-  return { mode: "worker", ...params };
+  return { mode: "worker", ...params, pushState: { pushed: false } };
 }

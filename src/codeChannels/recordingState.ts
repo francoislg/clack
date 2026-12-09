@@ -21,27 +21,21 @@ export function clearRecording(channelId: string): void {
   recording.delete(channelId);
 }
 
-/** A recording requested while the worker was busy, started when its run finishes. */
-export interface PendingRecording {
-  text?: string;
-  requesterId: string;
+const pendingFocus = new Map<string, string>();
+
+/** Stores what the channel's next automatic test run checks, replacing any earlier focus. */
+export function setPendingFocus(channelId: string, text: string): void {
+  pendingFocus.set(channelId, text);
 }
 
-const pending = new Map<string, PendingRecording>();
-
-/** Stores the channel's pending recording, replacing any earlier one. */
-export function setPendingRecording(channelId: string, next: PendingRecording): void {
-  pending.set(channelId, next);
-}
-
-/** Returns and removes the channel's pending recording. */
-export function takePendingRecording(channelId: string): PendingRecording | undefined {
-  const found = pending.get(channelId);
-  pending.delete(channelId);
+/** Returns and removes the channel's pending focus. */
+export function takePendingFocus(channelId: string): string | undefined {
+  const found = pendingFocus.get(channelId);
+  pendingFocus.delete(channelId);
   return found;
 }
 
-/** Whether the channel has a pending recording. */
-export function hasPendingRecording(channelId: string): boolean {
-  return pending.has(channelId);
+/** Removes the channel's pending focus. */
+export function clearPendingFocus(channelId: string): void {
+  pendingFocus.delete(channelId);
 }

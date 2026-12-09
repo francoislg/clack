@@ -44,7 +44,11 @@ import {
 export interface ChangeActionDeps {
   getRole: (userId: string) => Promise<UserRole>;
   canRequestChanges: (role: UserRole) => boolean;
-  decodeActionValue: (value: string) => { sessionId: string; ref?: string };
+  decodeActionValue: (value: string) => {
+    sessionId: string;
+    ref?: string;
+    withAutoTest?: boolean;
+  };
   restoreSession: (sessionId: string) => Promise<SessionInfo | undefined>;
   getStagedIntent: (sessionId: string, ref: string) => Promise<StagedIntent | null>;
   findSessionByThread: (channelId: string, threadTs: string) => Promise<SessionContext | null>;
@@ -122,6 +126,8 @@ export interface SlackDeliveryContext {
    * change still executes and opens a PR. See the `silent-change-execution` capability.
    */
   silent?: boolean;
+  /** When true, the change was accepted with "Start Change and test": its code channel auto-tests. */
+  withAutoTest?: boolean;
 }
 
 /**
@@ -355,11 +361,11 @@ export function registerChangeActionHandler(
   app: App,
   deps: ChangeActionDeps = defaultChangeActionDeps,
 ): void {
-  app.action<BlockAction>(/^clack_change_\d+$/, async ({ ack, body, client, respond }) => {
+  app.action<BlockAction>(/^clack_change_\d+(_test)?$/, async ({ ack, body, client, respond }) => {
     await ack();
 
     const rawValue = (body.actions[0] as { value: string }).value;
-    const { sessionId, ref } = deps.decodeActionValue(rawValue);
+    const { sessionId, ref, withAutoTest } = deps.decodeActionValue(rawValue);
     const userId = body.user.id;
 
     // Defense-in-depth: verify the user has dev+ role
@@ -409,7 +415,10 @@ export function registerChangeActionHandler(
     }
 
     // Stripped only once the click is allowed, so a refused click leaves the button for someone who may.
-    const stripped = stripClickedButton(body.message, body.actions[0]?.action_id);
+    // A change offering auto-test renders as a pair of buttons; either click removes both.
+    const clickedId = body.actions[0]?.action_id;
+    const baseId = clickedId?.replace(/_test$/, "");
+    const stripped = stripClickedButton(body.message, baseId && [baseId, `${baseId}_test`]);
     if (stripped) {
       await respond({ replace_original: true, ...stripped });
     }
@@ -423,6 +432,7 @@ export function registerChangeActionHandler(
         client,
         triggerType: sessionInfo.triggerType,
         ...(body.message?.ts && { originMessageTs: body.message.ts }),
+        ...(withAutoTest && { withAutoTest: true }),
       },
       deps,
     );

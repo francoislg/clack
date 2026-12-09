@@ -327,6 +327,8 @@ export interface WorkerToolContext {
    * user is unmapped. Used by `ensure_pr` to exclude the PR author from the reviewer request.
    */
   requestingUserGithubUsername?: string | null;
+  /** Set by `git_push` after a successful push during this run. */
+  pushState: { pushed: boolean };
 }
 
 /** Discriminated union — the tool server accepts either context */
@@ -637,6 +639,10 @@ export interface ChangeAction {
   ref: string;
   label?: string;
   auto?: boolean;
+  /** Internal: stamped by submit_response to also render a "Start Change and test" button (not from Claude) */
+  _offerAutoTest?: boolean;
+  /** Internal: set only on the rendered "Start Change and test" button's action (not from Claude) */
+  _withAutoTest?: boolean;
 }
 
 export interface ConfigUpdateAction {

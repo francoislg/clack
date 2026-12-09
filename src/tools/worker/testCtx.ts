@@ -33,6 +33,7 @@ export function makeWorkerCtx(overrides?: Partial<WorkerToolContext>): WorkerToo
     threadTs: "1.0",
     sessionId: "sess-1",
     config: makeWorkerConfig(),
+    pushState: { pushed: false },
     ...overrides,
   };
 }

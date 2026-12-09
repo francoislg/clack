@@ -174,4 +174,42 @@ describe("gitPush tool", () => {
     assert.ok(pushArgs.some((arg) => arg.startsWith("--force-with-lease=")));
     assert.ok(!pushArgs.includes("--force"));
   });
+
+  describe("pushState", () => {
+    it("records a push after a plain push succeeds", async () => {
+      const { deps } = makeDeps();
+      const ctx = makeWorkerCtx();
+      await createGitPushTool(ctx, deps).handler({ force: undefined }, { sessionId: "t" });
+
+      assert.equal(ctx.pushState.pushed, true);
+    });
+
+    it("records a push after a force push succeeds", async () => {
+      const { deps } = makeDeps();
+      const ctx = makeWorkerCtx();
+      await createGitPushTool(ctx, deps).handler({ force: true }, { sessionId: "t" });
+
+      assert.equal(ctx.pushState.pushed, true);
+    });
+
+    it("records no push when the push is refused for a protected branch", async () => {
+      const { deps } = makeDeps();
+      const ctx = makeWorkerCtx({ branchName: "master" });
+      await createGitPushTool(ctx, deps).handler({ force: undefined }, { sessionId: "t" });
+
+      assert.equal(ctx.pushState.pushed, false);
+    });
+
+    it("records no push when the push fails", async () => {
+      const { deps } = makeDeps({
+        pushImpl: async () => {
+          throw new Error("! [rejected] (non-fast-forward)");
+        },
+      });
+      const ctx = makeWorkerCtx();
+      await createGitPushTool(ctx, deps).handler({ force: undefined }, { sessionId: "t" });
+
+      assert.equal(ctx.pushState.pushed, false);
+    });
+  });
 });

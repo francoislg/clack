@@ -761,6 +761,29 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig(configPath, true), /codeChannels\.attention/);
   });
 
+  it("leaves codeChannels.autoTest undefined when unset", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.autoTest, undefined);
+  });
+
+  it("accepts codeChannels.autoTest 'always'", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, autoTest: "always" } }));
+
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.codeChannels?.autoTest, "always");
+  });
+
+  it("throws on an unknown codeChannels.autoTest, naming the key", () => {
+    writeSlackAuth();
+    writeConfig(minimalConfig({ codeChannels: { enabled: true, autoTest: "bogus" } }));
+
+    assert.throws(() => loadConfig(configPath, true), /codeChannels\.autoTest/);
+  });
+
   // ---- investigations ----
 
   it("treats absent investigations as undefined", () => {

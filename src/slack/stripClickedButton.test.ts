@@ -98,11 +98,50 @@ describe("stripClickedButton", () => {
     assert.deepEqual(ids, ["clack_skill_action_0"]);
   });
 
+  it("removes every button whose action_id is in the list", () => {
+    const message = {
+      blocks: [
+        { type: "divider" },
+        {
+          type: "actions",
+          elements: [
+            button("clack_followup_0", "More"),
+            button("clack_change_1", "Accept"),
+            button("clack_change_1_test", "Accept and test"),
+          ],
+        },
+      ],
+    };
+
+    const result = stripClickedButton(message, ["clack_change_1", "clack_change_1_test"]);
+
+    assert.ok(result);
+    const actions = result.blocks[1] as ActionsBlock;
+    const ids = actions.elements.map((e) => ("action_id" in e ? e.action_id : undefined));
+    assert.deepEqual(ids, ["clack_followup_0"]);
+  });
+
+  it("removes listed buttons split across actions blocks", () => {
+    const message = {
+      blocks: [
+        { type: "divider" },
+        { type: "actions", elements: [button("clack_change_4", "Accept")] },
+        { type: "actions", elements: [button("clack_change_4_test", "Accept and test")] },
+      ],
+    };
+
+    const result = stripClickedButton(message, ["clack_change_4", "clack_change_4_test"]);
+
+    assert.ok(result);
+    assert.deepEqual(result.blocks, []);
+  });
+
   it("returns null when there is no clicked action_id", () => {
     const message = {
       blocks: [{ type: "actions", elements: [button("clack_change_0", "Accept")] }],
     };
     assert.equal(stripClickedButton(message, undefined), null);
+    assert.equal(stripClickedButton(message, []), null);
   });
 
   it("returns null when the message has no blocks", () => {

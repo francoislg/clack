@@ -515,6 +515,11 @@ describe("buildPrompt", () => {
         "When someone asks to test, try, check, see, screenshot or record the change, call request_recording with what to check, adding 'as a screenshot' or 'as a clip' only when they asked for one; without that tool, test runs are turned off.",
       ),
     );
+    assert.ok(
+      prompt.includes(
+        "While the worker runs, a test request also turns on a test run after each change that pushes; when someone asks to cancel, skip or stop the test, call cancel_test_run.",
+      ),
+    );
     assert.ok(prompt.includes("confirm_pr_action"));
     assert.ok(prompt.includes("Don't call propose_change or request_update here."));
   });

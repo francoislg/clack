@@ -76,7 +76,7 @@ describe("registerCodeChannelCommands", () => {
     client = createSlackClientMock();
   });
 
-  it("registers the ten commands with their descriptions", async () => {
+  it("registers the eleven commands with their descriptions", async () => {
     vi.mocked(setCodeChannelCommands).mockResolvedValue({ ok: true });
     await registerCodeChannelCommands(client, "C_CODE");
     expect(setCodeChannelCommands).toHaveBeenCalledWith(client, "C_CODE", [
@@ -85,6 +85,7 @@ describe("registerCodeChannelCommands", () => {
       { name: "rebase", description: t("codeChannels.cmd_rebase_desc") },
       { name: "reviews", description: t("codeChannels.cmd_reviews_desc") },
       { name: "test", description: t("codeChannels.cmd_record_desc") },
+      { name: "untest", description: t("codeChannels.cmd_untest_desc") },
       { name: "merge", description: t("codeChannels.cmd_merge_desc") },
       { name: "close-pr", description: t("codeChannels.cmd_close_desc") },
       { name: "done", description: t("codeChannels.cmd_done_desc") },
@@ -102,6 +103,7 @@ describe("registerCodeChannelCommands", () => {
       "rebase",
       "reviews",
       "test",
+      "untest",
       "merge",
       "close-pr",
       "done",
@@ -237,6 +239,7 @@ describe("registerCodeChannelCommandListener", () => {
   let client: MockSlackClient;
   let requestRecording: Mock<CodeChannelPorts["requestRecording"]>;
   let forwardToCodeChannelWorker: Mock<CodeChannelPorts["forwardToCodeChannelWorker"]>;
+  let cancelAutoTest: Mock<CodeChannelPorts["cancelAutoTest"]>;
 
   async function invoke(command: string, userId = "U_DEV", channelId = "C_CODE", text?: string) {
     const [pattern, listener] = app.command.mock.calls[0] ?? [];
@@ -264,14 +267,15 @@ describe("registerCodeChannelCommandListener", () => {
     vi.mocked(isRecording).mockReturnValue(false);
     requestRecording = vi.fn<CodeChannelPorts["requestRecording"]>();
     forwardToCodeChannelWorker = vi.fn<CodeChannelPorts["forwardToCodeChannelWorker"]>();
+    cancelAutoTest = vi.fn<CodeChannelPorts["cancelAutoTest"]>();
     vi.mocked(codeChannelPorts).mockReturnValue(
-      stub<CodeChannelPorts>({ requestRecording, forwardToCodeChannelWorker }),
+      stub<CodeChannelPorts>({ requestRecording, forwardToCodeChannelWorker, cancelAutoTest }),
     );
     vi.mocked(resolveChannelChange).mockResolvedValue(null);
     registerCodeChannelCommandListener(app);
   });
 
-  it("matches the ten commands by name", () => {
+  it("matches the eleven commands by name", () => {
     const [pattern] = app.command.mock.calls[0] ?? [];
     if (!(pattern instanceof RegExp)) throw new Error("no pattern");
     for (const name of [
@@ -280,6 +284,7 @@ describe("registerCodeChannelCommandListener", () => {
       "rebase",
       "reviews",
       "test",
+      "untest",
       "merge",
       "close-pr",
       "done",
@@ -447,6 +452,49 @@ describe("registerCodeChannelCommandListener", () => {
       expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: t(key) });
     },
   );
+
+  it("answers an already_set /test without text with the plain notice", async () => {
+    requestRecording.mockResolvedValue("already_set");
+    const args = await invoke("/test");
+    expect(args.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.record_already_set"),
+    });
+  });
+
+  it("answers an already_set /test with text with the new focus", async () => {
+    requestRecording.mockResolvedValue("already_set");
+    const args = await invoke("/test", "U_DEV", "C_CODE", " the signup ");
+    expect(requestRecording).toHaveBeenCalledWith(client, ENTRY, "U_DEV", "the signup");
+    expect(args.respond).toHaveBeenCalledWith({
+      response_type: "ephemeral",
+      text: t("codeChannels.record_already_set_focus", { focus: "the signup" }),
+    });
+  });
+
+  it("cancels the test setting on /untest without answering", async () => {
+    cancelAutoTest.mockResolvedValue("cancelled");
+    const args = await invoke("/untest");
+    expect(cancelAutoTest).toHaveBeenCalledWith(client, ENTRY, "U_DEV");
+    expect(args.respond).not.toHaveBeenCalled();
+  });
+
+  it("cancels on /untest even while a recording runs", async () => {
+    vi.mocked(isRecording).mockReturnValue(true);
+    cancelAutoTest.mockResolvedValue("cancelled");
+    const args = await invoke("/untest");
+    expect(cancelAutoTest).toHaveBeenCalledWith(client, ENTRY, "U_DEV");
+    expect(args.respond).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not_set", "codeChannels.auto_test_not_set"],
+    ["refused_role", "codeChannels.dev_only"],
+  ] as const)("answers a %s /untest outcome ephemerally", async (outcome, key) => {
+    cancelAutoTest.mockResolvedValue(outcome);
+    const args = await invoke("/untest");
+    expect(args.respond).toHaveBeenCalledWith({ response_type: "ephemeral", text: t(key) });
+  });
 
   it.each([
     ["/merge", "merge" as const],

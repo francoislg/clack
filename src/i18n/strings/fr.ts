@@ -450,6 +450,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "blocks.action_label_followup": "Continuer",
   "blocks.action_label_post_to": "Publier dans le fil",
   "blocks.action_label_change": "Démarrer le changement",
+  "blocks.action_label_change_and_test": "Démarrer et tester",
   "blocks.action_label_config_update": "Appliquer la modification",
   "blocks.action_label_config_revert": "Retirer la personnalisation",
   "blocks.action_label_config_delete": "Supprimer le fichier",
@@ -841,9 +842,17 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.test_focus_pr": "ce que {pr} modifie",
   "codeChannels.run_started_command": "{who} a lancé *{command}*",
   "codeChannels.record_queued":
-    "<@{user}> a demandé un test. Il commencera quand le travail en cours sera terminé.",
-  "codeChannels.record_dropped":
-    "L'exécution ne s'est pas terminée, donc le test demandé par <@{user}> a été annulé. Utilisez Tester de nouveau quand le travail sera terminé.",
+    "<@{user}> a prévu un test après chaque changement poussé. Le prochain commencera quand le travail en cours sera terminé. `/untest` le désactive.",
+  "codeChannels.record_already_set": "Un test est déjà prévu à la fin du travail.",
+  "codeChannels.record_already_set_focus":
+    "Un test est déjà prévu à la fin du travail. Il vérifiera : {focus}",
+  "codeChannels.auto_test_started": "Test automatique après le changement de {who} : {focus}",
+  "codeChannels.auto_test_off": "<@{user}> a désactivé le test après chaque changement.",
+  "codeChannels.auto_test_not_set": "Aucun test n'est prévu dans ce canal.",
+  "codeChannels.test_cancel_reason": "le test a été annulé depuis le canal de code",
+  "codeChannels.cmd_untest_desc": "Ne plus tester le changement après chaque exécution",
+  "codeChannels.bar_queue_test": "Prévoir un test",
+  "codeChannels.bar_unqueue_test": "Annuler le test prévu",
   "codeChannels.recording_running": "Un test est en cours. Réessayez quand il sera terminé.",
   "codeChannels.worker_busy":
     "Le worker est occupé par une autre opération. Réessayez quand elle sera terminée.",

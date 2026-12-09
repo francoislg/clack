@@ -432,6 +432,7 @@ export const en = {
   "blocks.action_label_followup": "Continue",
   "blocks.action_label_post_to": "Post to thread",
   "blocks.action_label_change": "Start Change",
+  "blocks.action_label_change_and_test": "Start Change and test",
   "blocks.action_label_config_update": "Apply Update",
   "blocks.action_label_config_revert": "Remove Override",
   "blocks.action_label_config_delete": "Delete File",
@@ -808,9 +809,17 @@ export const en = {
   "codeChannels.test_focus_pr": "what {pr} changes",
   "codeChannels.run_started_command": "{who} started *{command}*",
   "codeChannels.record_queued":
-    "<@{user}> asked for a test run. It starts when the current work finishes.",
-  "codeChannels.record_dropped":
-    "The run didn't finish, so the test run <@{user}> asked for was dropped. Use Test again when the work is done.",
+    "<@{user}> set up a test run after each change that pushes. The next one starts when the current work finishes. `/untest` turns it off.",
+  "codeChannels.record_already_set": "A test is already set up to run when the work finishes.",
+  "codeChannels.record_already_set_focus":
+    "A test is already set up to run when the work finishes. It will check: {focus}",
+  "codeChannels.auto_test_started": "Automatic test run after {who}'s change: {focus}",
+  "codeChannels.auto_test_off": "<@{user}> turned off the test run after each change.",
+  "codeChannels.auto_test_not_set": "No test is set up in this channel.",
+  "codeChannels.test_cancel_reason": "the test run was cancelled from the code channel",
+  "codeChannels.cmd_untest_desc": "Stop testing the change after each run",
+  "codeChannels.bar_queue_test": "Queue test",
+  "codeChannels.bar_unqueue_test": "Unqueue test",
   "codeChannels.recording_running": "A test run is going. Try again when it finishes.",
   "codeChannels.worker_busy":
     "The worker is busy with another operation. Try again when it finishes.",

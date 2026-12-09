@@ -143,6 +143,35 @@ describe("context bars", () => {
     expect(bar.some((item) => item.item_type === "action")).toBe(false);
   });
 
+  it("runningBar without a test toggle has no test action", () => {
+    expect(runningBar("app", "fix-login", PR_URL, undefined)).toEqual([changeItem, prItem]);
+  });
+
+  it("runningBar with the queue toggle appends the queue-test action", () => {
+    expect(runningBar("app", "fix-login", PR_URL, "queue")).toEqual([
+      changeItem,
+      prItem,
+      {
+        key: CONTEXT_BAR_ACTION_KEYS.test,
+        label: t("codeChannels.bar_queue_test"),
+        icon: "globe",
+        item_type: "action",
+      },
+    ]);
+  });
+
+  it("runningBar with the unqueue toggle appends the unqueue-test action", () => {
+    expect(runningBar("app", "fix-login", undefined, "unqueue")).toEqual([
+      changeItem,
+      {
+        key: CONTEXT_BAR_ACTION_KEYS.untest,
+        label: t("codeChannels.bar_unqueue_test"),
+        icon: "globe",
+        item_type: "action",
+      },
+    ]);
+  });
+
   it("archivedContextBar keeps the PR link and drops the actions", () => {
     expect(archivedContextBar("app", "fix-login", PR_URL)).toEqual([changeItem, prItem]);
   });

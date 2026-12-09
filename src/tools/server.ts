@@ -116,6 +116,7 @@ import { createConfirmPrActionTool } from "./codeChannel/confirmPrAction.js";
 import { createCodeChannelProgressTool } from "./codeChannel/codeChannelProgress.js";
 import { createForwardToWorkerTool } from "./codeChannel/forwardToWorker.js";
 import { createRequestRecordingTool } from "./codeChannel/requestRecording.js";
+import { createCancelTestRunTool } from "./codeChannel/cancelTestRun.js";
 import { codeChannelPorts, hasCodeChannelPorts } from "../codeChannels/ports.js";
 import { filterVisibleCodeChannels, visibleCodeChannels } from "../codeChannels/visible.js";
 import { readClosedChannelPr } from "../codeChannels/closedPr.js";
@@ -833,6 +834,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
         tools.push(createForwardToWorkerTool(ctx, codeChannelPorts().forwardToCodeChannelWorker));
         if (ctx.config.tester?.enabled) {
           tools.push(createRequestRecordingTool(ctx, codeChannelPorts().requestRecording));
+          tools.push(createCancelTestRunTool(ctx, codeChannelPorts().cancelAutoTest));
         }
       }
     }
@@ -1155,6 +1157,7 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
   const deliveryChannelId = ctx.channelReply?.channelId ?? ctx.session.channelId;
   tools.push(
     createSubmitResponseTool({
+      config: ctx.config,
       intentStore,
       responseCapture,
       recorder,

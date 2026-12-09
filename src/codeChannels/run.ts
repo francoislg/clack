@@ -35,12 +35,14 @@ import { getPlanCanvas, setContextBar, setSummaryMessage } from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
 import { codeChannelPrUrl } from "./prUrl.js";
 import {
+  clearPendingFocus,
   clearRecording,
   isRecording,
   markRecording,
   recordingSessionId,
-  takePendingRecording,
+  takePendingFocus,
 } from "./recordingState.js";
+import { isAutoTestOn } from "./autoTest.js";
 
 type OnEvent = (event: StreamEvent) => void;
 
@@ -143,6 +145,29 @@ export async function setIdleBar(client: WebClient, entry: CodeChannelEntry): Pr
   }
 }
 
+/** The running bar's test toggle: none while the tester is off, else from the channel's setting. */
+export function runningTestToggle(entry: CodeChannelEntry): "queue" | "unqueue" | undefined {
+  const config = getConfig();
+  if (!config.tester?.enabled) return undefined;
+  return isAutoTestOn(entry, config) ? "unqueue" : "queue";
+}
+
+/** Re-sets the running bar after the channel's setting changed, when a worker run is going. */
+export async function refreshRunningBar(client: WebClient, channelId: string): Promise<void> {
+  try {
+    const fresh = await findCodeChannelByChannel(channelId);
+    if (!fresh || fresh.archivedAt !== undefined) return;
+    if (!isWorkerBusy(fresh) || isRecording(channelId)) return;
+    await setContextBar(
+      client,
+      channelId,
+      runningBar(fresh.repo, fresh.branch, fresh.prUrl, runningTestToggle(fresh)),
+    );
+  } catch (err) {
+    logBarFailure(channelId, err);
+  }
+}
+
 /** Posts a run's top-level start message; its ts anchors the run's task card. */
 export async function postStartMessage(
   client: WebClient,
@@ -208,7 +233,12 @@ async function runInChannel(
       await setContextBar(
         client,
         entry.channelId,
-        runningBar(entry.repo, entry.branch, entry.prUrl),
+        runningBar(
+          entry.repo,
+          entry.branch,
+          entry.prUrl,
+          options.recording ? undefined : runningTestToggle(entry),
+        ),
       );
     } catch (err) {
       logBarFailure(entry.channelId, err);
@@ -264,40 +294,33 @@ async function runInChannel(
   }
 }
 
-/** Starts the recording queued during a front-session run, or drops it when the run didn't finish. */
-async function handlePendingRecording(
+/** Starts an automatic test run after a channel run that pushed, when the channel's setting is on. */
+async function afterChannelRun(
   client: WebClient,
   entry: CodeChannelEntry,
   result: ChangeResult,
+  requesterId: string,
 ): Promise<void> {
-  const pending = takePendingRecording(entry.channelId);
-  if (!pending) return;
+  if (!result.success || result.cancelled || !result.pushed) return;
+  if (isPluginRequester(requesterId) || !getConfig().tester?.enabled) return;
   try {
-    const fresh =
-      result.success && !result.cancelled ? await findCodeChannelByChannel(entry.channelId) : null;
-    if (fresh && fresh.archivedAt === undefined) {
-      trackShutdownWork(
-        `code-channel-record:${entry.branch}`,
-        runCodeChannelRecording(client, fresh, pending.requesterId, pending.text),
-      ).catch((err: unknown) => {
-        logger.warn(
-          `Code channel ${entry.channelId} queued recording failed: ${errorMessage(err)}`,
-        );
-      });
-      return;
-    }
-  } catch (err) {
-    logger.warn(
-      `Code channel ${entry.channelId} pending recording lookup failed: ${errorMessage(err)}`,
-    );
-  }
-  try {
-    await client.chat.postMessage({
-      channel: entry.channelId,
-      text: t("codeChannels.record_dropped", { user: pending.requesterId }),
+    const fresh = await findCodeChannelByChannel(entry.channelId);
+    if (!fresh || fresh.archivedAt !== undefined) return;
+    if (!(result.prUrl ?? fresh.prUrl) || !isAutoTestOn(fresh, getConfig())) return;
+    trackShutdownWork(
+      `code-channel-record:${entry.branch}`,
+      runCodeChannelRecording(client, fresh, requesterId, takePendingFocus(entry.channelId), {
+        automatic: true,
+      }),
+    ).catch((err: unknown) => {
+      logger.warn(
+        `Code channel ${entry.channelId} automatic test run failed: ${errorMessage(err)}`,
+      );
     });
   } catch (err) {
-    logger.warn(`Code channel ${entry.channelId} record_dropped post failed: ${errorMessage(err)}`);
+    logger.warn(
+      `Code channel ${entry.channelId} automatic test lookup failed: ${errorMessage(err)}`,
+    );
   }
 }
 
@@ -344,16 +367,21 @@ export async function runCodeChannelStart(
       thinkingTitle: t("streamer.working_on", { branch: entry.branch }),
     },
   );
-  await handlePendingRecording(client, entry, result);
+  await afterChannelRun(client, entry, result, request.userId);
   return result;
 }
 
-/** Runs a tester recording of the channel's branch under its own session, borrowing the front session's worker. */
+/**
+ * Runs a tester recording of the channel's branch under its own session, borrowing the front
+ * session's worker. With `options.automatic`, its start message announces an automatic test run
+ * after the requester's change.
+ */
 export async function runCodeChannelRecording(
   client: WebClient,
   entry: CodeChannelEntry,
   requesterId: string,
   text?: string,
+  options: { automatic?: boolean } = {},
 ): Promise<ChangeResult> {
   markRecording(entry.channelId);
   try {
@@ -371,7 +399,7 @@ export async function runCodeChannelRecording(
     const startTs = await postStartMessage(
       client,
       entry.channelId,
-      t("codeChannels.record_started", {
+      t(options.automatic ? "codeChannels.auto_test_started" : "codeChannels.record_started", {
         who: requesterLabel(requesterId),
         focus: plan.description,
       }),
@@ -509,10 +537,10 @@ export async function runCodeChannelFollowUp(
   );
   const outcome = ARCHIVE_OUTCOMES[command];
   if (!result.success || !outcome) {
-    await handlePendingRecording(client, entry, result);
+    await afterChannelRun(client, entry, result, requester);
   } else {
-    // The change ended, so a recording queued during the run has nothing left to record.
-    takePendingRecording(entry.channelId);
+    // The channel is closing, so the pending test focus is dropped.
+    clearPendingFocus(entry.channelId);
     const fresh = await findCodeChannelByChannel(entry.channelId);
     await archiveCodeChannel(client, fresh ?? entry, outcome);
   }

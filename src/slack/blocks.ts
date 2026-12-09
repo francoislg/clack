@@ -107,6 +107,9 @@ function encodeActionValue(sessionId: string, action: Action): string {
     case "followup":
       return JSON.stringify({ s: sessionId, p: action.prompt });
     case "change":
+      return action._withAutoTest
+        ? JSON.stringify({ s: sessionId, r: action.ref, at: true })
+        : encodeIntentRefValue(sessionId, action.ref);
     case "config_update":
     case "update":
     case "skill_create":
@@ -132,6 +135,7 @@ const encodedActionValueZod = z.object({
   c: z.string().optional(),
   t: z.string().optional(),
   sn: z.string().optional(),
+  at: z.boolean().optional(),
 });
 
 type EncodedActionValue = z.infer<typeof encodedActionValueZod>;
@@ -158,6 +162,7 @@ export function decodeActionValue(value: string): {
   targetChannel?: string;
   targetThreadTs?: string;
   snapshotId?: string;
+  withAutoTest?: true;
 } {
   const obj = tryParseEncodedActionValue(value);
   if (obj && typeof obj.s === "string") {
@@ -171,6 +176,7 @@ export function decodeActionValue(value: string): {
       targetChannel: typeof obj.c === "string" ? obj.c : undefined,
       targetThreadTs: typeof obj.t === "string" ? obj.t : undefined,
       snapshotId: typeof obj.sn === "string" ? obj.sn : undefined,
+      ...(obj.at === true && { withAutoTest: true as const }),
     };
   }
   return { sessionId: value };
@@ -178,8 +184,11 @@ export function decodeActionValue(value: string): {
 
 /** Map an Action to a Slack button element */
 function actionToButton(action: Action, sessionId: string, index: number): Button {
-  const label = ("label" in action && action.label) || defaultActionLabel(action.type);
-  const style = ACTION_STYLES[action.type];
+  const withAutoTest = action.type === "change" && action._withAutoTest === true;
+  const label = withAutoTest
+    ? t("blocks.action_label_change_and_test")
+    : ("label" in action && action.label) || defaultActionLabel(action.type);
+  const style = withAutoTest ? undefined : ACTION_STYLES[action.type];
 
   // Append index to action_id to guarantee uniqueness within a message.
   // Handlers use regex matching (e.g. /^clack_followup/) to route all variants.
@@ -190,7 +199,7 @@ function actionToButton(action: Action, sessionId: string, index: number): Butto
       text: label,
       emoji: true,
     },
-    action_id: `${getActionId(action)}_${index}`,
+    action_id: `${getActionId(action)}_${index}${withAutoTest ? "_test" : ""}`,
     value: encodeActionValue(sessionId, action),
   };
 
@@ -225,17 +234,22 @@ export function getResponseActionBlocks(actions: Action[], sessionId: string): A
     return [];
   }
 
-  // Slack allows max 5 buttons per actions block — split if needed
-  const actionChunks: Action[][] = [];
-  for (let i = 0; i < buttonActions.length; i += 5) {
-    actionChunks.push(buttonActions.slice(i, i + 5));
-  }
+  // A change offering auto-test renders as two adjacent buttons sharing its index.
+  const buttons = buttonActions.flatMap((action, i): Button[] =>
+    action.type === "change" && action._offerAutoTest
+      ? [
+          actionToButton(action, sessionId, i),
+          actionToButton({ ...action, _withAutoTest: true }, sessionId, i),
+        ]
+      : [actionToButton(action, sessionId, i)],
+  );
 
-  let globalIndex = 0;
-  return actionChunks.map((chunk): ActionsBlock => ({
-    type: "actions",
-    elements: chunk.map((action) => actionToButton(action, sessionId, globalIndex++)),
-  }));
+  // Slack allows max 5 buttons per actions block — split if needed
+  const blocks: ActionsBlock[] = [];
+  for (let i = 0; i < buttons.length; i += 5) {
+    blocks.push({ type: "actions", elements: buttons.slice(i, i + 5) });
+  }
+  return blocks;
 }
 
 // ============================================================================

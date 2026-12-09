@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IntentStore } from "../../server.js";
 import type { Action, MessagePayload, ResponseSnapshot, StagedIntent } from "../../types.js";
+import type { Config } from "../../../config.js";
 import { readInstructionFile as _readInstructionFile } from "../../../configurationFiles.js";
 import { t } from "../../../i18n/t.js";
 import {
@@ -147,6 +148,27 @@ export function stampConfigUpdateLabels(
       default_content !== null
         ? t("blocks.action_label_config_revert")
         : t("blocks.action_label_config_delete");
+  }
+}
+
+/** Marks each implement `change` action to also offer "Start Change and test" when `codeChannels.autoTest` is "ask". */
+export function stampChangeAutoTestOffers(
+  flat: FlatAction[],
+  intentStore: IntentStore,
+  config: Config,
+): void {
+  if (
+    !config.codeChannels?.enabled ||
+    config.codeChannels.autoTest !== "ask" ||
+    !config.tester?.enabled
+  ) {
+    return;
+  }
+  for (const { action } of flat) {
+    if (action.type !== "change") continue;
+    const intent = intentStore.resolve(action.ref);
+    if (!intent || intent.type !== "change" || intent.kind === "test") continue;
+    action._offerAutoTest = true;
   }
 }
 

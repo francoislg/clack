@@ -60,6 +60,19 @@ describe("decodeActionValue", () => {
     assert.equal(result.snapshotId, "snapshot-1");
   });
 
+  it("round-trips withAutoTest from a rendered Start Change and test button", () => {
+    const [block] = getResponseActionBlocks(
+      [{ type: "change", ref: "ref-1", _offerAutoTest: true }],
+      "s1",
+    );
+    const [plain, withTest] = block.elements as Button[];
+    const decoded = decodeActionValue(withTest.value ?? "");
+    assert.equal(decoded.sessionId, "s1");
+    assert.equal(decoded.ref, "ref-1");
+    assert.equal(decoded.withAutoTest, true);
+    assert.equal("withAutoTest" in decodeActionValue(plain.value ?? ""), false);
+  });
+
   it("falls back to plain string as sessionId for non-JSON", () => {
     const result = decodeActionValue("plain-session-id");
     assert.equal(result.sessionId, "plain-session-id");
@@ -125,6 +138,54 @@ describe("getResponseActionBlocks", () => {
     assert.equal(button.style, "danger");
     assert.equal(button.action_id, "clack_list_items_delete_0");
     assert.deepEqual(JSON.parse(button.value ?? ""), { s: "s1", r: "ref-9" });
+  });
+
+  it("renders a change offering auto-test as two adjacent buttons", () => {
+    const actions: Action[] = [
+      { type: "followup", label: "A", prompt: "a" },
+      { type: "change", ref: "ref-1", label: "Do it", _offerAutoTest: true },
+    ];
+    const [block] = getResponseActionBlocks(actions, "s1");
+    const buttons = block.elements as Button[];
+    assert.deepEqual(
+      buttons.map((b) => b.action_id),
+      ["clack_followup_0", "clack_change_1", "clack_change_1_test"],
+    );
+    assert.equal(buttons[1].text.text, "Do it");
+    assert.equal(buttons[1].style, "primary");
+    assert.deepEqual(JSON.parse(buttons[1].value ?? ""), { s: "s1", r: "ref-1" });
+    assert.equal(buttons[2].text.text, "Start Change and test");
+    assert.equal(buttons[2].style, undefined);
+    assert.deepEqual(JSON.parse(buttons[2].value ?? ""), { s: "s1", r: "ref-1", at: true });
+  });
+
+  it("renders a single button for a change without the auto-test offer", () => {
+    const [block] = getResponseActionBlocks([{ type: "change", ref: "ref-1" }], "s1");
+    const buttons = block.elements as Button[];
+    assert.deepEqual(
+      buttons.map((b) => b.action_id),
+      ["clack_change_0"],
+    );
+    assert.deepEqual(JSON.parse(buttons[0].value ?? ""), { s: "s1", r: "ref-1" });
+  });
+
+  it("chunks the expanded button list five per actions block", () => {
+    const actions: Action[] = [
+      ...Array.from({ length: 4 }, (_, i): Action => ({
+        type: "followup",
+        label: `Option ${i + 1}`,
+        prompt: `p${i}`,
+      })),
+      { type: "change", ref: "ref-1", _offerAutoTest: true },
+    ];
+    const blocks = getResponseActionBlocks(actions, "s1");
+    assert.equal(blocks.length, 2);
+    assert.equal(blocks[0].elements.length, 5);
+    assert.equal((blocks[0].elements[4] as Button).action_id, "clack_change_4");
+    assert.deepEqual(
+      blocks[1].elements.map((el) => (el as Button).action_id),
+      ["clack_change_4_test"],
+    );
   });
 });
 

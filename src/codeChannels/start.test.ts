@@ -11,7 +11,8 @@ import { findOpenPrForBranch } from "./existingPr.js";
 import { openCodeChannel } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
-import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+import { findOpenCodeChannel, setCodeChannelAutoTest, type CodeChannelEntry } from "./registry.js";
+import { logger } from "../logger.js";
 import { openCodeChannelOnly, startInCodeChannel } from "./start.js";
 import { setContextBar } from "./slackApi.js";
 import { idleBar, setPrStage } from "./views.js";
@@ -32,7 +33,7 @@ vi.mock("./ports.js", () => {
   return { codeChannelPorts: () => ports };
 });
 vi.mock("./open.js", () => ({ openCodeChannel: vi.fn() }));
-vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn() }));
+vi.mock("./registry.js", () => ({ findOpenCodeChannel: vi.fn(), setCodeChannelAutoTest: vi.fn() }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn() }));
 vi.mock("../changeOutcomeListeners.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../changeOutcomeListeners.js")>()),
@@ -81,6 +82,7 @@ beforeEach(() => {
   vi.mocked(forwardToCodeChannelWorker).mockResolvedValue("joined_live_run");
   vi.mocked(provisionSpinoffSiblings).mockResolvedValue();
   vi.mocked(isRecording).mockReturnValue(false);
+  vi.mocked(setCodeChannelAutoTest).mockResolvedValue(true);
 });
 
 function withoutOriginTs(): SlackDeliveryContext {
@@ -468,6 +470,76 @@ describe("startInCodeChannel", () => {
     expect(runCodeChannelStart).not.toHaveBeenCalled();
     expect(provisionSpinoffSiblings).not.toHaveBeenCalled();
     expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  describe("withAutoTest", () => {
+    it("turns auto-test on for the open channel before forwarding", async () => {
+      vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+
+      await startInCodeChannel(intent, { ...slack, withAutoTest: true });
+
+      expect(setCodeChannelAutoTest).toHaveBeenCalledWith("C_CODE", true);
+      expect(vi.mocked(setCodeChannelAutoTest).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(forwardToCodeChannelWorker).mock.invocationCallOrder[0],
+      );
+    });
+
+    it("turns auto-test on for a new channel and starts it with the toggle on", async () => {
+      await startInCodeChannel(intent, { ...slack, withAutoTest: true });
+
+      expect(setCodeChannelAutoTest).toHaveBeenCalledWith("C_CODE", true);
+      expect(runCodeChannelStart).toHaveBeenCalledWith(
+        client,
+        { ...entry, autoTest: true },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("logs and still starts the change when turning auto-test on fails", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      vi.mocked(setCodeChannelAutoTest).mockRejectedValue(new Error("disk full"));
+
+      const handled = await startInCodeChannel(intent, { ...slack, withAutoTest: true });
+
+      expect(handled).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+      expect(runCodeChannelStart).toHaveBeenCalledTimes(1);
+      expect(runCodeChannelStart).toHaveBeenCalledWith(
+        client,
+        entry,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("starts a new channel without the toggle when the auto-test write is not applied", async () => {
+      vi.mocked(setCodeChannelAutoTest).mockResolvedValue(false);
+
+      await startInCodeChannel(intent, { ...slack, withAutoTest: true });
+
+      expect(setCodeChannelAutoTest).toHaveBeenCalledWith("C_CODE", true);
+      expect(runCodeChannelStart).toHaveBeenCalledWith(
+        client,
+        entry,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("leaves auto-test alone without withAutoTest", async () => {
+      await startInCodeChannel(intent, slack);
+      vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+      await startInCodeChannel(intent, slack);
+
+      expect(setCodeChannelAutoTest).not.toHaveBeenCalled();
+      expect(runCodeChannelStart).toHaveBeenCalledWith(
+        client,
+        entry,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
   });
 });
 

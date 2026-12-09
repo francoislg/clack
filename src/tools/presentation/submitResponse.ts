@@ -11,7 +11,7 @@ import type {
   StagedIntent,
   SubmitResponsePayload,
 } from "../types.js";
-import { DEFAULT_MAX_ADDITIONAL_MESSAGES } from "../../config.js";
+import { DEFAULT_MAX_ADDITIONAL_MESSAGES, type Config } from "../../config.js";
 import { logger } from "../../logger.js";
 import { scrubDeep } from "../../secretRedaction.js";
 import { appendStagedIntents as _appendStagedIntents } from "../../sessions.js";
@@ -43,6 +43,7 @@ import {
   collectActionErrors,
   persistPostToSnapshots,
   persistReferencedIntents,
+  stampChangeAutoTestOffers,
   stampConfigUpdateLabels,
   validateNestedPostToButtonLabels,
 } from "./submitResponse/actions.js";
@@ -508,6 +509,8 @@ const SKIP_ACKNOWLEDGMENT =
   "I acknowledge that responding to this would serve no purpose, so I am skipping it.";
 
 export interface SubmitResponseDeps {
+  /** The turn's config; gates the "Start Change and test" offer (`codeChannels.autoTest`). */
+  config?: Config;
   intentStore: IntentStore;
   responseCapture: ResponseCapture;
   recorder: ToolCallRecorder;
@@ -1178,6 +1181,7 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
     getResponseActionBlocks = _getResponseActionBlocks,
     appendStagedIntents = _appendStagedIntents,
     readInstructionFile = _readInstructionFile,
+    config,
   } = deps;
 
   // Both "skipped" and "optional-post-to" omit the `message` field from the schema, so a bare
@@ -1515,6 +1519,7 @@ export function createSubmitResponseTool(deps: SubmitResponseDeps) {
       // Runs after validation (every ref is known to resolve) and before any rendering or
       // persistence (so snapshots and rendered blocks see the final label).
       stampConfigUpdateLabels(flatActions, intentStore, readInstructionFile);
+      if (config) stampChangeAutoTestOffers(flatActions, intentStore, config);
 
       const message = "message" in args ? args.message : undefined;
       // Scrubbed once, before rendering, persistence and delivery: every posted message,

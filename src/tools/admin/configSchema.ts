@@ -7,6 +7,7 @@ import type {
 import type { SchemaFor } from "./configSchemaTypes.js";
 import {
   CODE_CHANNEL_ATTENTION,
+  CODE_CHANNEL_AUTO_TEST,
   CODE_CHANNEL_PRIVACY,
   CODE_CHANNEL_RECORDING_DELIVERY,
   DEFAULT_SLACK_FILE_WRITE_ROLE,
@@ -911,6 +912,15 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
             'side-talk, "always" answers every message. An @mention is always answered.',
           enum: [...CODE_CHANNEL_ATTENTION],
           default: "medium",
+        },
+        autoTest: {
+          type: "enum",
+          description:
+            'Whether a code channel starts a test run after each worker run that pushes: "off" only when ' +
+            'someone turns it on in the channel, "ask" also offers "Start Change and test" on a proposed ' +
+            'change, "always" turns it on in every channel. /untest turns it off in one channel.',
+          enum: [...CODE_CHANNEL_AUTO_TEST],
+          default: "off",
         },
       },
     },

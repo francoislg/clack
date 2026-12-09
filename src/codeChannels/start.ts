@@ -16,7 +16,7 @@ import { findOpenPrForBranch } from "./existingPr.js";
 import { openCodeChannel, type CodeChannelOrigin } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
-import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
+import { findOpenCodeChannel, setCodeChannelAutoTest, type CodeChannelEntry } from "./registry.js";
 import type { ForwardOutcome } from "./run.js";
 import { setContextBar } from "./slackApi.js";
 import { idleBar, setPrStage } from "./views.js";
@@ -128,6 +128,16 @@ async function forwardToOpenChannel(
   }
 }
 
+/** Turns the channel's auto-test on and returns whether it did; a failure is logged and never stops the change. */
+async function enableAutoTest(channelId: string): Promise<boolean> {
+  try {
+    return await setCodeChannelAutoTest(channelId, true);
+  } catch (err) {
+    logger.warn(`Code channel ${channelId} auto-test enable failed: ${errorMessage(err)}`);
+    return false;
+  }
+}
+
 /** The Slack message the code channel points back to, or undefined when there is none. */
 function originOf(slack: SlackDeliveryContext): CodeChannelOrigin | undefined {
   const messageTs = slack.originMessageTs || slack.threadTs;
@@ -168,9 +178,14 @@ export async function startInCodeChannel(
       return { opened };
     },
   );
-  if ("existing" in found) return forwardToOpenChannel(slack, found.existing, intent.description);
-  const entry = found.opened;
-  if (!entry) return false;
+  if ("existing" in found) {
+    if (slack.withAutoTest) await enableAutoTest(found.existing.channelId);
+    return forwardToOpenChannel(slack, found.existing, intent.description);
+  }
+  const opened = found.opened;
+  if (!opened) return false;
+  const autoTestOn = slack.withAutoTest ? await enableAutoTest(opened.channelId) : false;
+  const entry: CodeChannelEntry = autoTestOn ? { ...opened, autoTest: true } : opened;
 
   const request: ChangeRequest = {
     userId,

@@ -659,6 +659,7 @@ Follow the workflow steps in the system prompt. Report your final status using t
         summary: reply,
         sdkSessionId: capturedSdkSessionId,
         ...(stagedSpinoffs.length > 0 && { stagedSpinoffs }),
+        ...(workerCtx.pushState.pushed && { pushed: true }),
       };
     }
     // With the branch's PR already open, a run can rightly end without commits: it was asked
@@ -684,6 +685,7 @@ Follow the workflow steps in the system prompt. Report your final status using t
     ...(reply !== undefined && { reply }),
     sdkSessionId: capturedSdkSessionId,
     ...(stagedSpinoffs.length > 0 && { stagedSpinoffs }),
+    ...(workerCtx.pushState.pushed && { pushed: true }),
   };
 }
 

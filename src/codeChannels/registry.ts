@@ -34,6 +34,8 @@ export const codeChannelEntryZod = z.object({
   requesterId: z.string().optional(),
   isPrivate: z.boolean().optional(),
   helpers: z.array(codeChannelHelperZod).optional(),
+  /** Whether runs in this channel start a test run when they push; absent follows `codeChannels.autoTest`. */
+  autoTest: z.boolean().optional(),
   /** Each plugin's own data on this channel, keyed by plugin name. */
   pluginData: z.record(z.string(), z.unknown()).optional(),
 });
@@ -170,6 +172,15 @@ export async function removeCodeChannelHelper(channelId: string, userId: string)
     channelId,
     (entry) => entry.helpers?.some((h) => h.userId === userId) ?? false,
     (entry) => ({ helpers: (entry.helpers ?? []).filter((h) => h.userId !== userId) }),
+  );
+}
+
+/** Sets an open code channel's auto-test setting; false when unknown or archived. */
+export async function setCodeChannelAutoTest(channelId: string, on: boolean): Promise<boolean> {
+  return patchOpenEntry(
+    channelId,
+    () => true,
+    () => ({ autoTest: on }),
   );
 }
 

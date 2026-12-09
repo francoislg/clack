@@ -1123,11 +1123,15 @@ export const CODE_CHANNEL_PRIVACY = ["origin", "private"] as const;
 export type CodeChannelPrivacy = (typeof CODE_CHANNEL_PRIVACY)[number];
 export const CODE_CHANNEL_RECORDING_DELIVERY = ["channel", "thread"] as const;
 export const CODE_CHANNEL_ATTENTION = ["always", "high", "medium"] as const;
+export const CODE_CHANNEL_AUTO_TEST = ["off", "ask", "always"] as const;
 
 /**
  * Slack code channels. `enabled` on: the manifest declares the `code_channels` feature, requests
  * `code_channels:manage`, `canvases:write`, `channels:manage` and `groups:write`, and subscribes to the code-channel events. `privacy` decides a new
  * channel's privacy: `"origin"` follows the origin conversation, `"private"` always private.
+ * `autoTest` sets whether code channels test a change after each run that pushes: `"off"` (default),
+ * `"ask"` (a proposed change also offers "Start Change and test"), `"always"` (every channel starts
+ * with it on).
  */
 export const codeChannelsZod = z
   .object(
@@ -1146,6 +1150,11 @@ export const codeChannelsZod = z
       attention: z
         .enum(CODE_CHANNEL_ATTENTION, {
           error: `Config 'codeChannels.attention' must be one of: ${CODE_CHANNEL_ATTENTION.join(", ")}`,
+        })
+        .optional(),
+      autoTest: z
+        .enum(CODE_CHANNEL_AUTO_TEST, {
+          error: `Config 'codeChannels.autoTest' must be one of: ${CODE_CHANNEL_AUTO_TEST.join(", ")}`,
         })
         .optional(),
     },

@@ -918,6 +918,168 @@ describe("startChangeWorkflow", () => {
     expect(mockUpdateActiveChangeStatus).toHaveBeenLastCalledWith("session-123", "failed");
   });
 
+  describe("push reporting", () => {
+    function withPr(): void {
+      mockGetSession.mockImplementation(async () =>
+        makeSessionContext({
+          activeChange: makeActiveChangeState({ prUrl: "https://github.com/org/my-repo/pull/42" }),
+        }),
+      );
+    }
+
+    it("reports the push of a run that opened a PR", async () => {
+      withPr();
+      mockExecuteChange.mockImplementation(async () => ({
+        success: true,
+        summary: "Done",
+        pushed: true,
+      }));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result).toMatchObject({
+        success: true,
+        prUrl: "https://github.com/org/my-repo/pull/42",
+        pushed: true,
+      });
+    });
+
+    it("reports no push for a run that opened a PR without pushing", async () => {
+      withPr();
+      mockExecuteChange.mockImplementation(async () => ({ success: true, summary: "Done" }));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result.success).toBe(true);
+      expect(result).not.toHaveProperty("pushed");
+    });
+
+    it("reports the push of a run that replied", async () => {
+      mockExecuteChange.mockImplementation(async () => ({
+        success: true,
+        reply: "X already ships.",
+        summary: "X already ships.",
+        pushed: true,
+      }));
+
+      const result = await startChangeWorkflow(
+        makeRequest(),
+        makePlan(),
+        "session-123",
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result).toMatchObject({ success: true, reply: "X already ships.", pushed: true });
+    });
+
+    it("reports the push of a review run", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockImplementation(async () => ({
+        success: true,
+        summary: "Done",
+        pushed: true,
+      }));
+
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result).toMatchObject({ success: true, pushed: true });
+    });
+
+    it("reports no push for a review run that did not push", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockImplementation(async () => ({ success: true, summary: "Done" }));
+
+      const result = await handleFollowUp(
+        session,
+        "review",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result.success).toBe(true);
+      expect(result).not.toHaveProperty("pushed");
+    });
+
+    it.each(["continue", "restart"] as const)(
+      "reports the push of a %s run that opened a PR",
+      async (command) => {
+        withPr();
+        mockExecuteChange.mockImplementation(async () => ({
+          success: true,
+          summary: "Done",
+          pushed: true,
+        }));
+        const session = makeSessionContext({
+          activeChange: makeActiveChangeState({ status: "failed", prUrl: undefined }),
+        });
+
+        const result = await handleFollowUp(
+          session,
+          command,
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
+
+        expect(result).toMatchObject({
+          success: true,
+          prUrl: "https://github.com/org/my-repo/pull/42",
+          pushed: true,
+        });
+      },
+    );
+
+    it.each(["continue", "restart"] as const)(
+      "reports no push for a %s run that did not push",
+      async (command) => {
+        withPr();
+        mockExecuteChange.mockImplementation(async () => ({ success: true, summary: "Done" }));
+        const session = makeSessionContext({
+          activeChange: makeActiveChangeState({ status: "failed", prUrl: undefined }),
+        });
+
+        const result = await handleFollowUp(
+          session,
+          command,
+          "U001",
+          undefined,
+          undefined,
+          makeDeps(),
+        );
+
+        expect(result.success).toBe(true);
+        expect(result).not.toHaveProperty("pushed");
+      },
+    );
+  });
+
   it("reports a change run the shutdown drain stopped as interrupted and failed", async () => {
     mockExecuteChange.mockImplementation(async (opts) => {
       const handle = createRunHandle({ push: vi.fn(), closeInput: vi.fn() });
@@ -2044,6 +2206,47 @@ describe("handleFollowUp", () => {
       expect(result.success).toBe(true);
       expect(result.reply).toBe("Nothing to change.");
       expect(result.summary).toBe("Nothing to change.");
+    });
+
+    it("reports the push of a successful update", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockImplementation(async () => ({
+        success: true,
+        summary: "Pushed",
+        pushed: true,
+      }));
+
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result).toMatchObject({ success: true, pushed: true });
+    });
+
+    it("reports no push for a successful update that did not push", async () => {
+      const session = makeSessionContext({
+        activeChange: makeActiveChangeState({ status: "pr_created" }),
+      });
+      mockExecuteChange.mockImplementation(async () => ({ success: true, summary: "Done" }));
+
+      const result = await handleFollowUp(
+        session,
+        "update",
+        "U001",
+        undefined,
+        undefined,
+        makeDeps(),
+      );
+
+      expect(result.success).toBe(true);
+      expect(result).not.toHaveProperty("pushed");
     });
 
     it("reverts status to pr_created on update failure", async () => {

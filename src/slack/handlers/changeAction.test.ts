@@ -16,6 +16,7 @@ import { maybeOfferRecovery } from "./changeThreadActions.js";
 import { deferred } from "../../testDeferred.js";
 import { logger } from "../../logger.js";
 import { stub } from "../../testStubs.js";
+import { createSlackAppMock } from "../testBoltApp.js";
 import type { Config, RepositoryConfig } from "../../config.js";
 import { t } from "../../i18n/t.js";
 import type { CodeChannelEntry } from "../../codeChannels/registry.js";
@@ -585,6 +586,105 @@ describe("registerChangeActionHandler — code channels", () => {
       }),
       "Alice",
     );
+  });
+
+  function makePairedProposalMessage() {
+    return {
+      text: "Proposal",
+      blocks: [
+        PROPOSAL_SECTION,
+        { type: "divider" },
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              action_id: "clack_change_0",
+              text: { type: "plain_text", text: "Start Change" },
+            },
+            {
+              type: "button",
+              action_id: "clack_change_0_test",
+              text: { type: "plain_text", text: "Start Change and test" },
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  const pairedIntent: StagedChangeIntent = {
+    type: "change",
+    branch: "feat/new-thing",
+    description: "Add new thing",
+    repo: "org/repo",
+  };
+
+  it("passes withAutoTest to the code channel when the _test button is clicked", async () => {
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
+    mockStartInCodeChannel.mockResolvedValue(true);
+    mockDecodeActionValue.mockImplementation(() => ({
+      sessionId: "session-1",
+      ref: "r1",
+      withAutoTest: true,
+    }));
+    mockGetStagedIntent.mockImplementation(async () => pairedIntent);
+
+    const args = makeHandlerArgs({
+      body: {
+        user: { id: "U001" },
+        channel: { id: "C001" },
+        actions: [{ value: "encoded-value", action_id: "clack_change_0_test" }],
+        message: makePairedProposalMessage(),
+      },
+    });
+    await capturedHandler(args);
+
+    expect(mockStartInCodeChannel).toHaveBeenCalledWith(
+      pairedIntent,
+      expect.objectContaining({ withAutoTest: true }),
+      "Alice",
+    );
+  });
+
+  it("leaves withAutoTest out when the plain button is clicked", async () => {
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
+    mockStartInCodeChannel.mockResolvedValue(true);
+    mockGetStagedIntent.mockImplementation(async () => pairedIntent);
+
+    await capturedHandler(makeHandlerArgs());
+
+    expect(mockStartInCodeChannel.mock.calls[0]?.[1]).not.toHaveProperty("withAutoTest");
+  });
+
+  it.each(["clack_change_0", "clack_change_0_test"])(
+    "strips both paired buttons when %s is clicked",
+    async (actionId) => {
+      mockGetStagedIntent.mockImplementation(async () => pairedIntent);
+
+      const args = makeHandlerArgs({
+        body: {
+          user: { id: "U001" },
+          channel: { id: "C001" },
+          actions: [{ value: "encoded-value", action_id: actionId }],
+          message: makePairedProposalMessage(),
+        },
+      });
+      await capturedHandler(args);
+
+      const respondArg = args.respond.mock.calls[0][0] as RespondArg;
+      assert.deepEqual(respondArg.blocks, [PROPOSAL_SECTION]);
+    },
+  );
+
+  it("routes both the plain and the _test button ids to the handler", () => {
+    const app = createSlackAppMock();
+    registerChangeActionHandler(app, makeDeps());
+    const pattern = app.action.mock.calls[0]?.[0];
+    assert.ok(pattern instanceof RegExp);
+    assert.ok(pattern.test("clack_change_3"));
+    assert.ok(pattern.test("clack_change_3_test"));
+    assert.ok(!pattern.test("clack_change_3_other"));
   });
 });
 

@@ -15,7 +15,7 @@ import {
   runCodeChannelRecording,
   runCodeChannelStart,
 } from "./codeChannels/run.js";
-import { requestRecording } from "./codeChannels/record.js";
+import { cancelAutoTest, requestRecording } from "./codeChannels/record.js";
 import { handleFollowUp, startChangeWorkflow } from "./changes/workflow.js";
 import { processMessage } from "./slack/handlers/core.js";
 import { provisionSpinoffSiblings } from "./slack/handlers/spinoffSiblings.js";
@@ -279,6 +279,7 @@ describe("installCodeChannelPorts", () => {
       runCodeChannelStart,
       runCodeChannelRecording,
       requestRecording,
+      cancelAutoTest,
       codeChannelWorkerState,
     });
     expect(registerArgEnricher).toHaveBeenCalledWith(

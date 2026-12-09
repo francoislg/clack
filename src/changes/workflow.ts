@@ -349,6 +349,7 @@ async function settleRecoveryResult(
       success: true,
       prUrl: updatedSession.activeChange.prUrl,
       summary: result.summary,
+      ...(result.pushed && { pushed: true }),
     };
   }
 
@@ -1400,6 +1401,7 @@ async function runAcquiredChangeWorkflow(
       summary: execResult.summary,
       ...(execResult.stagedSpinoffs &&
         execResult.stagedSpinoffs.length > 0 && { spinoffs: execResult.stagedSpinoffs }),
+      ...(execResult.pushed && { pushed: true }),
     };
   }
 
@@ -1413,6 +1415,7 @@ async function runAcquiredChangeWorkflow(
       summary: execResult.reply,
       ...(execResult.stagedSpinoffs &&
         execResult.stagedSpinoffs.length > 0 && { spinoffs: execResult.stagedSpinoffs }),
+      ...(execResult.pushed && { pushed: true }),
     };
   }
 
@@ -1686,6 +1689,7 @@ export async function handleFollowUp(
             prUrl: activeChange.prUrl,
             summary: result.summary ?? "Review feedback addressed",
             ...(result.reply && { reply: result.reply }),
+            ...(result.pushed && { pushed: true }),
           };
         }
         if (isShutdownInterrupted(result.success, activeChange, lastHandle)) {
@@ -1777,6 +1781,7 @@ The instructions above were generated from the user's full Slack thread context 
           ...(updateResult.reply && { reply: updateResult.reply }),
           ...(updateResult.stagedSpinoffs &&
             updateResult.stagedSpinoffs.length > 0 && { spinoffs: updateResult.stagedSpinoffs }),
+          ...(updateResult.pushed && { pushed: true }),
         };
       }
 
