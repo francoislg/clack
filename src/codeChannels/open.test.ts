@@ -155,6 +155,49 @@ describe("openCodeChannel", () => {
     expectNothingPostedToOrigin();
   });
 
+  describe("opened with no work (openOnly)", () => {
+    it("posts the open kickoff, says no work is running and offers Start work", async () => {
+      await openCodeChannel(client, baseParams({ openOnly: true }));
+
+      expect(client.chat.postMessage).toHaveBeenCalledWith({
+        channel: "C_CODE",
+        text: t("codeChannels.kickoff_open", {
+          branch: "clack/fix-login",
+          repo: "app",
+          who: "<@U1>",
+          description: "Fix login",
+          originLink: LINK,
+        }),
+      });
+      expect(createSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          creationContext:
+            "Slack code channel for branch clack/fix-login in app, opened with no work running. Purpose: Fix login" +
+            `\nOriginal conversation: ${LINK}`,
+        }),
+      );
+      expect(setContextBar).toHaveBeenCalledWith(
+        client,
+        "C_CODE",
+        idleBar("app", "clack/fix-login", undefined, { startWork: true }),
+      );
+    });
+
+    it("posts the open kickoff without a link when there is no origin", async () => {
+      await openCodeChannel(client, baseParams({ openOnly: true, origin: undefined }));
+
+      expect(client.chat.postMessage).toHaveBeenCalledWith({
+        channel: "C_CODE",
+        text: t("codeChannels.kickoff_open_no_link", {
+          branch: "clack/fix-login",
+          repo: "app",
+          who: "<@U1>",
+          description: "Fix login",
+        }),
+      });
+    });
+  });
+
   it("invites a user requester to the channel", async () => {
     await openCodeChannel(client, baseParams());
 

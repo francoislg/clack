@@ -112,6 +112,27 @@ describe("context bars", () => {
     ]);
   });
 
+  it("idleBar with startWork and no PR adds the Start work action", () => {
+    expect(idleBar("app", "fix-login", undefined, { startWork: true })).toEqual([
+      changeItem,
+      {
+        key: CONTEXT_BAR_ACTION_KEYS.start,
+        label: t("codeChannels.bar_start"),
+        icon: "terminal",
+        item_type: "action",
+      },
+    ]);
+  });
+
+  it("idleBar with startWork and a PR shows the usual PR bar", () => {
+    expect(idleBar("app", "fix-login", PR_URL, { startWork: true })).toEqual(
+      idleBar("app", "fix-login", PR_URL),
+    );
+    expect(
+      idleBar("app", "fix-login", PR_URL, { startWork: true }).map((item) => item.key),
+    ).toEqual(["change", "pr", "rebase", "reviews", "test"]);
+  });
+
   it("runningBar without a PR shows only the change", () => {
     expect(runningBar("app", "fix-login")).toEqual([changeItem]);
   });

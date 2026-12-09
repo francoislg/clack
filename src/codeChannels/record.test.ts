@@ -9,6 +9,7 @@ import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 import { isRecording, setPendingRecording } from "./recordingState.js";
 import type { CodeChannelEntry } from "./registry.js";
+import type { ActiveChangeState } from "../changes/activeState.js";
 import { requestRecording, type RecordDeps } from "./record.js";
 
 vi.mock("../config.js", () => ({ getConfig: vi.fn() }));
@@ -21,6 +22,7 @@ vi.mock("../logger.js", () => ({
 }));
 vi.mock("./recordingState.js", () => ({ isRecording: vi.fn(), setPendingRecording: vi.fn() }));
 vi.mock("./run.js", () => ({ isWorkerBusy: vi.fn(), runCodeChannelRecording: vi.fn() }));
+vi.mock("../changes/activeState.js", () => ({ getActiveChange: vi.fn() }));
 
 const PR_URL = "https://github.com/org/app/pull/7";
 
@@ -32,6 +34,7 @@ let deps: {
   resolveCodeChannelAccess: ReturnType<typeof vi.fn<RecordDeps["resolveCodeChannelAccess"]>>;
   isWorkerBusy: ReturnType<typeof vi.fn<RecordDeps["isWorkerBusy"]>>;
   runCodeChannelRecording: ReturnType<typeof vi.fn<RecordDeps["runCodeChannelRecording"]>>;
+  getActiveChange: ReturnType<typeof vi.fn<RecordDeps["getActiveChange"]>>;
 };
 
 beforeEach(() => {
@@ -59,6 +62,7 @@ beforeEach(() => {
     runCodeChannelRecording: vi
       .fn<RecordDeps["runCodeChannelRecording"]>()
       .mockResolvedValue({ success: true }),
+    getActiveChange: vi.fn<RecordDeps["getActiveChange"]>().mockReturnValue(undefined),
   };
   vi.mocked(isRecording).mockReturnValue(false);
   vi.mocked(trackShutdownWork).mockImplementation((_label, work) => work);
@@ -133,7 +137,23 @@ describe("requestRecording", () => {
     );
 
     expect(outcome).toBe("no_pr");
+    expect(deps.getActiveChange).toHaveBeenCalledWith("s1");
     expect(deps.runCodeChannelRecording).not.toHaveBeenCalled();
+  });
+
+  it("starts when only the active change has the PR", async () => {
+    deps.getActiveChange.mockReturnValue(stub<ActiveChangeState>({ prUrl: PR_URL }));
+
+    const outcome = await requestRecording(
+      client,
+      { ...entry, prUrl: undefined },
+      "U1",
+      undefined,
+      deps,
+    );
+
+    expect(outcome).toBe("started");
+    expect(deps.getActiveChange).toHaveBeenCalledWith("s1");
   });
 
   it("reports recording while a recording runs", async () => {

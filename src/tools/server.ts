@@ -102,6 +102,7 @@ import { createChannelsCache } from "../slack/channelsCache.js";
 
 // Action tools
 import { createProposeChangeTool } from "./actions/proposeChange.js";
+import { createOpenCodeChannelTool } from "./actions/openCodeChannel.js";
 import { createRunTestTool } from "./actions/runTest.js";
 import { createUpdateUserTool } from "./actions/updateUser.js";
 import { createProposeConfigUpdateTool } from "./actions/proposeConfigUpdate.js";
@@ -813,6 +814,9 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
     if (!inCodeChannel) {
       tools.push(createProposeChangeTool(ctx, intentStore));
       tools.push(createRequestUpdateTool(ctx, intentStore));
+      if (ctx.config.codeChannels?.enabled) {
+        tools.push(createOpenCodeChannelTool(ctx, intentStore));
+      }
     }
     tools.push(createCancelWorkerRunTool(ctx));
     if (ctx.config.tester?.enabled) {

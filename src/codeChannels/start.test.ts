@@ -12,13 +12,17 @@ import { openCodeChannel } from "./open.js";
 import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
-import { startInCodeChannel } from "./start.js";
-import { setPrStage } from "./views.js";
+import { openCodeChannelOnly, startInCodeChannel } from "./start.js";
+import { setContextBar } from "./slackApi.js";
+import { idleBar, setPrStage } from "./views.js";
+import { setChannelReleaseStatus } from "../slack/agentSessionStatus.js";
 import { notifyChangeOutcome } from "../changeOutcomeListeners.js";
 
 vi.mock("../config.js", () => ({ getConfig: vi.fn(), findRepoByName: vi.fn() }));
 vi.mock("./existingPr.js", () => ({ findOpenPrForBranch: vi.fn() }));
-vi.mock("./views.js", () => ({ setPrStage: vi.fn() }));
+vi.mock("./views.js", () => ({ setPrStage: vi.fn(), idleBar: vi.fn() }));
+vi.mock("./slackApi.js", () => ({ setContextBar: vi.fn() }));
+vi.mock("../slack/agentSessionStatus.js", () => ({ setChannelReleaseStatus: vi.fn() }));
 vi.mock("./ports.js", () => {
   const ports = {
     provisionSpinoffSiblings: vi.fn(),
@@ -464,5 +468,97 @@ describe("startInCodeChannel", () => {
     expect(runCodeChannelStart).not.toHaveBeenCalled();
     expect(provisionSpinoffSiblings).not.toHaveBeenCalled();
     expect(client.chat.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("openCodeChannelOnly", () => {
+  it("opens the channel with openOnly and starts no run", async () => {
+    const outcome = await openCodeChannelOnly(intent, slack);
+
+    expect(outcome).toEqual({ opened: entry });
+    expect(openCodeChannel).toHaveBeenCalledWith(client, {
+      repo: "app",
+      branch: "fix-login",
+      description: "Fix login",
+      plan: "1. do it",
+      requesterId: "U1",
+      origin: { channelId: "C_ORIGIN", messageTs: "1.5", threadTs: "1.0" },
+      privacy: "private",
+      openOnly: true,
+    });
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+    expect(notifyChangeOutcome).not.toHaveBeenCalled();
+    expect(forwardToCodeChannelWorker).not.toHaveBeenCalled();
+  });
+
+  it("sets the channel's status to active", async () => {
+    await openCodeChannelOnly(intent, slack);
+
+    expect(setChannelReleaseStatus).toHaveBeenCalledWith(client, "C_CODE", "active");
+  });
+
+  it("returns the branch's open channel as existing and opens nothing", async () => {
+    vi.mocked(findOpenCodeChannel).mockResolvedValue(entry);
+
+    const outcome = await openCodeChannelOnly(intent, slack);
+
+    expect(outcome).toEqual({ existing: entry });
+    expect(openCodeChannel).not.toHaveBeenCalled();
+    expect(forwardToCodeChannelWorker).not.toHaveBeenCalled();
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the channel cannot be opened", async () => {
+    vi.mocked(openCodeChannel).mockResolvedValue(null);
+
+    await expect(openCodeChannelOnly(intent, slack)).resolves.toBeNull();
+    expect(setChannelReleaseStatus).not.toHaveBeenCalled();
+    expect(runCodeChannelStart).not.toHaveBeenCalled();
+  });
+
+  describe("a branch that continues its remote head", () => {
+    let repo: RepositoryConfig;
+    let config: Config;
+
+    beforeEach(() => {
+      intent = { ...intent, resumeRemoteBranch: true };
+      repo = { name: "app", url: "https://github.com/org/app.git", description: "" };
+      config = stub<Config>({ codeChannels: { privacy: "private" } });
+      vi.mocked(getConfig).mockReturnValue(config);
+      vi.mocked(findRepoByName).mockReturnValue(repo);
+      vi.mocked(setPrStage).mockResolvedValue();
+    });
+
+    it("stages the branch's open PR and sets the PR bar", async () => {
+      const bar = [{ key: "change", label: "app · fix-login" }];
+      vi.mocked(idleBar).mockReturnValue(bar);
+      vi.mocked(findOpenPrForBranch).mockResolvedValue({
+        url: "https://github.com/org/app/pull/7",
+        title: "Fix login",
+      });
+
+      await openCodeChannelOnly(intent, slack);
+
+      expect(findOpenPrForBranch).toHaveBeenCalledWith(repo, "fix-login");
+      expect(setPrStage).toHaveBeenCalledWith(
+        client,
+        entry,
+        "https://github.com/org/app/pull/7",
+        "Fix login",
+      );
+      expect(idleBar).toHaveBeenCalledWith("app", "fix-login", "https://github.com/org/app/pull/7");
+      expect(setContextBar).toHaveBeenCalledWith(client, "C_CODE", bar);
+      expect(runCodeChannelStart).not.toHaveBeenCalled();
+    });
+
+    it("stages nothing and sets no bar when the branch has no PR", async () => {
+      vi.mocked(findOpenPrForBranch).mockResolvedValue(undefined);
+
+      await openCodeChannelOnly(intent, slack);
+
+      expect(setPrStage).not.toHaveBeenCalled();
+      expect(setContextBar).not.toHaveBeenCalled();
+      expect(setChannelReleaseStatus).toHaveBeenCalledWith(client, "C_CODE", "active");
+    });
   });
 });

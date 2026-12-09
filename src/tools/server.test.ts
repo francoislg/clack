@@ -2118,6 +2118,7 @@ describe("buildClackTools — core tool groups", () => {
     "find_recent_interactions",
     "update_user",
     "unshare_connection_resource",
+    "open_code_channel",
     "propose_change",
     "request_update",
     "cancel_worker_run",

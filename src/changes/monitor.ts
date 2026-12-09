@@ -9,12 +9,14 @@ import {
   updateActiveChangeStatus,
   clearActiveChange,
   detachActiveChangeWorktree,
+  getActiveChange,
 } from "./activeState.js";
 import { lazyDefaultPool } from "../workers/index.js";
 import { poolWorkerForChange } from "./poolWorker.js";
 import type { ReleaseReason, WorkerPool } from "../workers/types.js";
 import { getSlackClient } from "../slack/slackClient.js";
 import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
+import { listOpenCodeChannels } from "../codeChannels/registry.js";
 import { drainTesterQueue } from "../tester/concurrency.js";
 import {
   defaultGetReusablePool,
@@ -45,6 +47,9 @@ export interface MonitorDeps {
   detachActiveChangeWorktree: typeof detachActiveChangeWorktree;
   getSlackClient: typeof getSlackClient;
   drainTesterQueue: typeof drainTesterQueue;
+  listOpenCodeChannels: typeof listOpenCodeChannels;
+  getActiveChange: typeof getActiveChange;
+  archiveCodeChannelForBranch: typeof archiveCodeChannelForBranch;
 }
 
 export const defaultMonitorDeps: MonitorDeps = {
@@ -59,6 +64,9 @@ export const defaultMonitorDeps: MonitorDeps = {
   detachActiveChangeWorktree,
   getSlackClient,
   drainTesterQueue,
+  listOpenCodeChannels,
+  getActiveChange,
+  archiveCodeChannelForBranch,
 };
 
 let deps: MonitorDeps = defaultMonitorDeps;
@@ -161,7 +169,7 @@ async function archiveCodeChannel(
   const client = deps.getSlackClient();
   if (!client) return;
   try {
-    await archiveCodeChannelForBranch(client, activeChange.repo, activeChange.branch, action);
+    await deps.archiveCodeChannelForBranch(client, activeChange.repo, activeChange.branch, action);
   } catch (error) {
     logger.warn(`Failed to archive code channel for session ${sessionId}: ${errorMessage(error)}`);
   }
@@ -259,6 +267,41 @@ export async function runCompletionCheck(): Promise<void> {
 
   if (checked > 0) {
     logger.debug(`Completion check: ${checked} sessions checked, ${cleaned} cleaned up`);
+  }
+
+  await checkSessionlessCodeChannels();
+}
+
+/** Archives open code channels with no work session whose recorded PR was merged or closed. */
+async function checkSessionlessCodeChannels(): Promise<void> {
+  if (!deps.getConfig().codeChannels?.enabled) return;
+  const client = deps.getSlackClient();
+  if (!client) return;
+
+  let entries: Awaited<ReturnType<typeof listOpenCodeChannels>>;
+  try {
+    entries = await deps.listOpenCodeChannels();
+  } catch (err) {
+    logger.warn(`Open code channels PR check failed: ${errorMessage(err)}`);
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.prUrl) continue;
+    const activeChange = deps.getActiveChange(entry.frontSessionId);
+    if (activeChange && activeChange.status !== "completed") continue;
+    try {
+      const status = await deps.getPRStatus(entry.prUrl);
+      if (!status || (status.state !== "MERGED" && status.state !== "CLOSED")) continue;
+      await deps.archiveCodeChannelForBranch(
+        client,
+        entry.repo,
+        entry.branch,
+        status.state === "MERGED" ? "merged" : "closed",
+      );
+    } catch (err) {
+      logger.warn(`Code channel ${entry.channelId} PR check failed: ${errorMessage(err)}`);
+    }
   }
 }
 

@@ -5,7 +5,9 @@ import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { getRole } from "../roles.js";
 import { trackShutdownWork } from "../shutdown.js";
+import { getActiveChange } from "../changes/activeState.js";
 import { resolveCodeChannelAccess } from "./access.js";
+import { codeChannelPrUrl } from "./prUrl.js";
 import { isRecording, setPendingRecording } from "./recordingState.js";
 import type { CodeChannelEntry } from "./registry.js";
 import { isWorkerBusy, runCodeChannelRecording } from "./run.js";
@@ -24,6 +26,7 @@ export interface RecordDeps {
   resolveCodeChannelAccess: typeof resolveCodeChannelAccess;
   isWorkerBusy: typeof isWorkerBusy;
   runCodeChannelRecording: typeof runCodeChannelRecording;
+  getActiveChange: typeof getActiveChange;
 }
 
 const defaultRecordDeps: RecordDeps = {
@@ -32,6 +35,7 @@ const defaultRecordDeps: RecordDeps = {
   resolveCodeChannelAccess,
   isWorkerBusy,
   runCodeChannelRecording,
+  getActiveChange,
 };
 
 /** Starts a recording of the channel's change, or queues it behind the worker's current run. */
@@ -48,7 +52,7 @@ export async function requestRecording(
   );
   if (access === "none") return "refused_role";
   if (!deps.getConfig().tester?.enabled) return "tester_disabled";
-  if (!entry.prUrl) return "no_pr";
+  if (!codeChannelPrUrl(entry, deps.getActiveChange(entry.frontSessionId))) return "no_pr";
   if (isRecording(entry.channelId)) return "recording";
   if (deps.isWorkerBusy(entry)) {
     setPendingRecording(entry.channelId, { text, requesterId });

@@ -2,9 +2,7 @@
 
 ## Purpose
 The Changes Workflow lets dev+ users request code changes from Slack: Claude implements them in a git worktree acquired from the worker pool, pushes a branch, and opens or continues a pull request. It covers configuration and availability per trigger and context, change detection and state, thread follow-up commands (review, update, merge, close, recovery), PR operations, worker visibility and queueing, and localized status messages.
-
 ## Requirements
-
 ### Requirement: Changes Workflow Configuration
 
 The system SHALL support a top-level configuration section for the change request workflow.
@@ -823,3 +821,19 @@ When a change cannot get a workspace (worker pool error, branch switch or setup 
 - **GIVEN** a recording run that borrows the code channel's worker under the channel's claim
 - **WHEN** its workspace setup fails
 - **THEN** the borrowed worker is not released, and the channel's change keeps it
+
+### Requirement: A successful run settles the change's status
+
+When a worker run succeeds and the change has a PR, the system SHALL set the change's status to `pr_created`, whether the run opened the PR or it existed before the run. A successful run SHALL NOT leave the change in `executing`, `reviewing` or `merging`.
+
+#### Scenario: Run on an existing PR without a new push
+
+- **GIVEN** a change that started with an existing PR
+- **WHEN** its worker run succeeds without calling `ensure_pr`
+- **THEN** the change's status is `pr_created` and its worker is no longer reported busy
+
+#### Scenario: Run that opens the PR
+
+- **WHEN** a worker run opens the change's PR and succeeds
+- **THEN** the change's status is `pr_created`
+

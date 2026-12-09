@@ -16,6 +16,7 @@ export const CONTEXT_BAR_ACTION_KEYS = {
   rebase: "rebase",
   reviews: "reviews",
   test: "test",
+  start: "start",
 } as const;
 
 /** Slack caps a context bar item's label at this many characters. */
@@ -41,8 +42,27 @@ function prLinkItem(prUrl: string): ContextBarItem {
   return { key: "pr", label: t("codeChannels.bar_pr"), icon: "link", url: prUrl };
 }
 
-/** The bar while no worker run is going: the change, and with a PR its link and actions. */
-export function idleBar(repo: string, branch: string, prUrl?: string): ContextBarItem[] {
+/**
+ * The bar while no worker run is going: the change, and with a PR its link and actions. A
+ * channel with no work session and no PR (`startWork`) also gets a Start work action.
+ */
+export function idleBar(
+  repo: string,
+  branch: string,
+  prUrl?: string,
+  options: { startWork?: boolean } = {},
+): ContextBarItem[] {
+  if (!prUrl && options.startWork) {
+    return [
+      changeItem(repo, branch),
+      {
+        key: CONTEXT_BAR_ACTION_KEYS.start,
+        label: t("codeChannels.bar_start"),
+        icon: "terminal",
+        item_type: "action",
+      },
+    ];
+  }
   if (!prUrl) return [changeItem(repo, branch)];
   return [
     changeItem(repo, branch),

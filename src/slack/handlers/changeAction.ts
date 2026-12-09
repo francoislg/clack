@@ -35,7 +35,11 @@ import { trackShutdownWork } from "../../shutdown.js";
 import { notifyChangeOutcome } from "../../changeOutcomeListeners.js";
 import { findRepoByName, getConfig } from "../../config.js";
 import { canWriteRepo } from "../../repoAccess.js";
-import { startInCodeChannel } from "../../codeChannels/start.js";
+import {
+  openCodeChannelOnly,
+  startInCodeChannel,
+  type OpenOnlyOutcome,
+} from "../../codeChannels/start.js";
 
 export interface ChangeActionDeps {
   getRole: (userId: string) => Promise<UserRole>;
@@ -77,6 +81,7 @@ export interface ChangeActionDeps {
   findRepoByName: typeof findRepoByName;
   canWriteRepo: typeof canWriteRepo;
   startInCodeChannel: typeof startInCodeChannel;
+  openCodeChannelOnly: typeof openCodeChannelOnly;
 }
 
 export const defaultChangeActionDeps: ChangeActionDeps = {
@@ -97,6 +102,7 @@ export const defaultChangeActionDeps: ChangeActionDeps = {
   findRepoByName,
   canWriteRepo,
   startInCodeChannel,
+  openCodeChannelOnly,
 };
 
 /** Slack delivery context shared by change workflow triggers. */
@@ -172,11 +178,40 @@ async function runChangeWorkflow(
   const userInfo = await getUserInfo(client, userId);
   const userDisplayName = userInfo?.displayName || userInfo?.username;
 
-  // With code channels on, an implement change runs in its own channel instead of this thread.
   const silent = slack.silent ?? false;
   const streamChannel = slack.streamChannel ?? channelId;
   const streamThreadTs = slack.streamThreadTs ?? threadTs;
+  const postInThread = async (text: string): Promise<void> => {
+    if (silent) return;
+    await client.chat.postMessage({ channel: streamChannel, thread_ts: streamThreadTs, text });
+  };
 
+  // An open-only intent opens its code channel with no work and never runs in this thread.
+  if (intent.openOnly) {
+    if (!deps.getConfig().codeChannels?.enabled) {
+      await postInThread(t("codeChannels.open_disabled"));
+      return;
+    }
+    let outcome: OpenOnlyOutcome = null;
+    try {
+      outcome = await deps.openCodeChannelOnly(intent, slack);
+    } catch (error) {
+      logger.error("Code channel open failed:", error);
+    }
+    if (!outcome) {
+      await postInThread(t("codeChannels.open_failed", { branch: intent.branch }));
+    } else if ("existing" in outcome) {
+      await postInThread(
+        t("codeChannels.open_existing", {
+          branch: intent.branch,
+          channel: outcome.existing.channelId,
+        }),
+      );
+    }
+    return;
+  }
+
+  // With code channels on, an implement change runs in its own channel instead of this thread.
   if (deps.getConfig().codeChannels?.enabled && intent.kind !== "test") {
     try {
       if (await deps.startInCodeChannel(intent, slack, userDisplayName)) return;

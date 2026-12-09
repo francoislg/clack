@@ -18,3 +18,22 @@ export async function findOpenPrForBranch(
     return undefined;
   }
 }
+
+/** Whether `branch` exists on the repository's remote; undefined when GitHub can't tell. */
+export async function remoteBranchExists(
+  repo: RepositoryConfig,
+  branch: string,
+): Promise<boolean | undefined> {
+  try {
+    const { owner, repo: repoName } = parseRepoUrl(repo.url);
+    const octokit = await getOctokit({ repoUrl: repo.url });
+    await octokit.repos.getBranch({ owner, repo: repoName, branch });
+    return true;
+  } catch (err) {
+    if (typeof err === "object" && err !== null && "status" in err && err.status === 404) {
+      return false;
+    }
+    logger.warn(`Branch lookup for ${repo.name}/${branch} failed: ${errorMessage(err)}`);
+    return undefined;
+  }
+}

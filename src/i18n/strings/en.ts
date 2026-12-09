@@ -824,7 +824,7 @@ export const en = {
   "codeChannels.progress_worker_waiting": "The worker is waiting for capacity.",
   "codeChannels.progress_worker_failed": "The worker's last run failed.",
   "codeChannels.progress_worker_idle": "The worker is idle.",
-  "codeChannels.progress_worker_none": "No worker is tracked for this channel.",
+  "codeChannels.progress_worker_none": "No work session is attached to this channel.",
   "codeChannels.progress_recording": "A test run is going ({minutes} min): {focus}",
   "codeChannels.progress_recording_steps": "Recent steps:",
   "codeChannels.progress_recording_starting": "A test run is starting.",
@@ -848,6 +848,31 @@ export const en = {
   "codeChannels.helpers_added":
     "<@{dev}> made <@{user}> a helper of this channel: they can ask for changes, rebase, read reviews, test, run plan steps and ask for a merge or close.",
   "codeChannels.helpers_removed": "<@{dev}> removed <@{user}> as a helper of this channel.",
+  "codeChannels.kickoff_open":
+    "*Channel for `{branch}`* in `{repo}`, opened by {who}.\n{description}\n<{originLink}|Original conversation>\nNo work is running yet. Ask me anything here; developers and this channel's helpers can ask for work, test the PR once there is one, or click Start work.",
+  "codeChannels.kickoff_open_no_link":
+    "*Channel for `{branch}`* in `{repo}`, opened by {who}.\n{description}\nNo work is running yet. Ask me anything here; developers and this channel's helpers can ask for work, test the PR once there is one, or click Start work.",
+  "codeChannels.bar_start": "Start work",
+  "codeChannels.cmd_start_desc":
+    "Start work on the branch (say what to do; the plan is used otherwise)",
+  "codeChannels.cmd_release_desc":
+    "End the work session and free its workspace; the channel stays open",
+  "codeChannels.start_needs_task":
+    "Say what to work on with `/start <task>`, or add a plan to this channel first.",
+  "codeChannels.start_has_session":
+    "This channel already has a work session. Post your request here and I'll pass it to the worker.",
+  "codeChannels.start_plan_request": "Start the work described in the plan.",
+  "codeChannels.release_done":
+    "{who} ended the work session and freed its workspace. Ask for work to start a new one.",
+  "codeChannels.release_no_session": "This channel has no work session to end.",
+  "codeChannels.release_dirty":
+    "The workspace has uncommitted changes ({files}). Commit and push them, or discard them, before ending the session.",
+  "codeChannels.release_unpushed":
+    "The branch has commits that aren't pushed yet. Push them before ending the session.",
+  "codeChannels.release_failed": "I couldn't free the workspace: {error}",
+  "codeChannels.open_failed": "I couldn't open a code channel for `{branch}`.",
+  "codeChannels.open_disabled": "Code channels are turned off, so I can't open one.",
+  "codeChannels.open_existing": "`{branch}` already has a code channel: <#{channel}>",
 
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":

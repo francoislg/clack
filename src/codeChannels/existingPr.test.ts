@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Octokit } from "@octokit/rest";
 import type { RepositoryConfig } from "../config.js";
 import { getOctokit, listBranchPrs, parseRepoUrl } from "../github.js";
 import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
-import { findOpenPrForBranch } from "./existingPr.js";
+import { findOpenPrForBranch, remoteBranchExists } from "./existingPr.js";
 
 vi.mock("../github.js", () => ({
   getOctokit: vi.fn(),
@@ -58,5 +58,38 @@ describe("findOpenPrForBranch", () => {
 
     await expect(findOpenPrForBranch(repo, "fix-login")).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("boom"));
+  });
+});
+
+describe("remoteBranchExists", () => {
+  let getBranch: Mock<Octokit["repos"]["getBranch"]>;
+
+  beforeEach(() => {
+    getBranch = vi.fn<Octokit["repos"]["getBranch"]>();
+    octokit = stub<Octokit>({ repos: { getBranch } });
+    vi.mocked(getOctokit).mockResolvedValue(octokit);
+  });
+
+  it("resolves true when the branch is on the remote", async () => {
+    getBranch.mockResolvedValue(stub<Awaited<ReturnType<Octokit["repos"]["getBranch"]>>>({}));
+
+    await expect(remoteBranchExists(repo, "fix-login")).resolves.toBe(true);
+    expect(parseRepoUrl).toHaveBeenCalledWith("https://github.com/org/app.git");
+    expect(getOctokit).toHaveBeenCalledWith({ repoUrl: "https://github.com/org/app.git" });
+    expect(getBranch).toHaveBeenCalledWith({ owner: "org", repo: "app", branch: "fix-login" });
+  });
+
+  it("resolves false when GitHub answers 404", async () => {
+    getBranch.mockRejectedValue(Object.assign(new Error("Not Found"), { status: 404 }));
+
+    await expect(remoteBranchExists(repo, "fix-login")).resolves.toBe(false);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("logs and resolves undefined on any other failure", async () => {
+    getBranch.mockRejectedValue(Object.assign(new Error("boom"), { status: 500 }));
+
+    await expect(remoteBranchExists(repo, "fix-login")).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith("Branch lookup for app/fix-login failed: boom");
   });
 });

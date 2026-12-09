@@ -6,6 +6,7 @@ import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
 import { getRole } from "../roles.js";
 import { resolveCodeChannelAccess } from "./access.js";
+import { resolveChannelChange } from "./channelChange.js";
 import { forwardContextAction } from "./contextActions.js";
 import { postDoneConfirm, stageAndPostPrConfirm } from "./confirm.js";
 import { handleHelpersCommand } from "./helpersCommand.js";
@@ -13,6 +14,7 @@ import { codeChannelPorts, type CodeChannelPorts } from "./ports.js";
 import { codeChannelPrUrl } from "./prUrl.js";
 import { progressText, type ProgressRecording } from "./progressText.js";
 import type { RecordRequestOutcome } from "./record.js";
+import { releaseWorkSession, type ReleaseOutcome } from "./release.js";
 import { isRecording, recordingSessionId } from "./recordingState.js";
 import {
   findCodeChannelByChannel,
@@ -28,12 +30,14 @@ import { CONTEXT_BAR_ACTION_KEYS } from "./views.js";
 // `close` is a reserved Slack command (`setCommands` returns `colliding_with_builtin`).
 type CodeChannelCommandName =
   | "progress"
+  | "start"
   | "rebase"
   | "reviews"
   | "test"
   | "merge"
   | "close-pr"
   | "done"
+  | "release"
   | "helpers";
 
 /** The commands every code channel registers, with their user-facing descriptions. */
@@ -44,12 +48,14 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   shouldEscape?: true;
 }> = [
   { name: "progress", description: () => t("codeChannels.cmd_progress_desc") },
+  { name: "start", description: () => t("codeChannels.cmd_start_desc") },
   { name: "rebase", description: () => t("codeChannels.cmd_rebase_desc") },
   { name: "reviews", description: () => t("codeChannels.cmd_reviews_desc") },
   { name: "test", description: () => t("codeChannels.cmd_record_desc") },
   { name: "merge", description: () => t("codeChannels.cmd_merge_desc") },
   { name: "close-pr", description: () => t("codeChannels.cmd_close_desc") },
   { name: "done", description: () => t("codeChannels.cmd_done_desc") },
+  { name: "release", description: () => t("codeChannels.cmd_release_desc") },
   {
     name: "helpers",
     description: () => t("codeChannels.cmd_helpers_desc"),
@@ -58,7 +64,8 @@ export const CODE_CHANNEL_COMMANDS: ReadonlyArray<{
   },
 ];
 
-const COMMAND_PATTERN = /^\/(progress|rebase|reviews|test|record|merge|close-pr|done|helpers)$/;
+const COMMAND_PATTERN =
+  /^\/(progress|start|rebase|reviews|test|record|merge|close-pr|done|release|helpers)$/;
 
 /** Registers the code channel's commands. A failure is logged; the channel works without them. */
 export async function registerCodeChannelCommands(
@@ -149,6 +156,9 @@ export interface CodeChannelCommandDeps {
   requestRecording: CodeChannelPorts["requestRecording"];
   recentCodeChannelSteps: typeof recentCodeChannelSteps;
   handleHelpersCommand: typeof handleHelpersCommand;
+  resolveChannelChange: typeof resolveChannelChange;
+  forwardToCodeChannelWorker: CodeChannelPorts["forwardToCodeChannelWorker"];
+  releaseWorkSession: typeof releaseWorkSession;
 }
 
 export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
@@ -164,7 +174,21 @@ export const defaultCodeChannelCommandDeps: CodeChannelCommandDeps = {
   requestRecording: (...args) => codeChannelPorts().requestRecording(...args),
   recentCodeChannelSteps,
   handleHelpersCommand,
+  resolveChannelChange,
+  forwardToCodeChannelWorker: (...args) => codeChannelPorts().forwardToCodeChannelWorker(...args),
+  releaseWorkSession,
 };
+
+/** The ephemeral reply to each `/release` outcome; a released session posts in the channel. */
+function releaseReply(outcome: ReleaseOutcome): string | undefined {
+  if (outcome === "released") return undefined;
+  if (outcome === "no_session") return t("codeChannels.release_no_session");
+  if (outcome === "busy") return t("codeChannels.worker_busy");
+  if (outcome === "unpushed") return t("codeChannels.release_unpushed");
+  if ("dirty" in outcome)
+    return t("codeChannels.release_dirty", { files: outcome.dirty.join(", ") });
+  return t("codeChannels.release_failed", { error: outcome.failed });
+}
 
 /** The running recording `/progress` reports, or `"starting"` before its run is tracked. */
 function progressRecording(
@@ -181,10 +205,13 @@ function progressRecording(
 }
 
 /**
- * Answers a code channel's `/progress`, `/rebase`, `/reviews`, `/test`, `/merge`, `/close-pr`,
- * `/done` and `/helpers`. Every command but `/progress` needs a dev with write access or one of the channel's helpers; `/done` needs a dev. `/rebase`, `/reviews`, `/merge`,
- * `/close-pr` and `/done` are refused while a recording runs, and `/merge` and `/close-pr` are
- * refused when the channel has no PR. `/test` answers ephemerally only when no recording starts or queues; a
+ * Answers a code channel's `/progress`, `/start`, `/rebase`, `/reviews`, `/test`, `/merge`,
+ * `/close-pr`, `/done`, `/release` and `/helpers`. Every command but `/progress` needs a dev with
+ * write access or one of the channel's helpers; `/done` and `/release` need a dev. `/start`,
+ * `/rebase`, `/reviews`, `/merge`, `/close-pr`, `/done` and `/release` are refused while a
+ * recording runs, and `/merge` and `/close-pr` are refused when the channel has no PR. `/start`
+ * hands its text, or the plan canvas's work when it has none, to the channel's worker, and is
+ * refused while a work session is open. `/release` ends the work session and frees its workspace. `/test` answers ephemerally only when no recording starts or queues; a
  * started or queued recording posts in the channel. `/helpers` checks its own access (listing is
  * for anyone).
  */
@@ -233,7 +260,7 @@ export function registerCodeChannelCommandListener(
         { userId: body.user_id, role: await deps.getRole(body.user_id) },
         entry,
       );
-      if (access === "none" || (name === "done" && access !== "dev")) {
+      if (access === "none" || ((name === "done" || name === "release") && access !== "dev")) {
         await respond({ response_type: "ephemeral", text: t("codeChannels.dev_only") });
         return;
       }
@@ -252,6 +279,33 @@ export function registerCodeChannelCommandListener(
 
       if (isRecording(entry.channelId)) {
         await respond({ response_type: "ephemeral", text: t("codeChannels.recording_running") });
+        return;
+      }
+
+      if (name === "start") {
+        const resolved = await deps.resolveChannelChange(entry);
+        if (resolved && ("heldElsewhere" in resolved || resolved.change.status !== "completed")) {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.start_has_session") });
+          return;
+        }
+        const text =
+          body.text?.trim() || (entry.planCanvasId ? t("codeChannels.start_plan_request") : "");
+        if (!text) {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.start_needs_task") });
+          return;
+        }
+        const outcome = await deps.forwardToCodeChannelWorker(client, entry, text, body.user_id);
+        if (outcome === "busy") {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.worker_busy") });
+        } else if (outcome === "recording") {
+          await respond({ response_type: "ephemeral", text: t("codeChannels.recording_running") });
+        }
+        return;
+      }
+
+      if (name === "release") {
+        const reply = releaseReply(await deps.releaseWorkSession(client, entry, body.user_id));
+        if (reply) await respond({ response_type: "ephemeral", text: reply });
         return;
       }
 

@@ -51,9 +51,13 @@ function buildCreationContext(params: {
   description: string;
   plan?: string;
   link?: string;
+  openOnly?: boolean;
 }): string {
+  const lead = params.openOnly
+    ? `Slack code channel for branch ${params.branch} in ${params.repo}, opened with no work running. Purpose: ${params.description}`
+    : `Slack code channel for the change on branch ${params.branch} in ${params.repo}. Requested change: ${params.description}`;
   return (
-    `Slack code channel for the change on branch ${params.branch} in ${params.repo}. Requested change: ${params.description}` +
+    lead +
     (params.plan ? `\nPlan:\n${params.plan}` : "") +
     (params.link ? `\nOriginal conversation: ${params.link}` : "")
   );
@@ -105,9 +109,10 @@ export async function openCodeChannel(
     requesterId: string;
     origin?: CodeChannelOrigin;
     privacy: CodeChannelPrivacy;
+    openOnly?: boolean;
   },
 ): Promise<CodeChannelEntry | null> {
-  const { repo, branch, description, plan, requesterId, origin, privacy } = params;
+  const { repo, branch, description, plan, requesterId, origin, privacy, openOnly } = params;
   let channelId: string;
   const isPrivate = origin !== undefined && privacy === "private";
   try {
@@ -134,14 +139,14 @@ export async function openCodeChannel(
   let kickoffTs: string;
   try {
     const text = link
-      ? t("codeChannels.kickoff", {
+      ? t(openOnly ? "codeChannels.kickoff_open" : "codeChannels.kickoff", {
           branch,
           repo,
           who: requesterLabel(requesterId),
           description,
           originLink: link,
         })
-      : t("codeChannels.kickoff_no_link", {
+      : t(openOnly ? "codeChannels.kickoff_open_no_link" : "codeChannels.kickoff_no_link", {
           branch,
           repo,
           who: requesterLabel(requesterId),
@@ -173,7 +178,7 @@ export async function openCodeChannel(
         messageTs: kickoffTs,
         messageText: description,
       },
-      creationContext: buildCreationContext({ repo, branch, description, plan, link }),
+      creationContext: buildCreationContext({ repo, branch, description, plan, link, openOnly }),
     });
     await updateSession(session.sessionId, { codeChannel: { channelId, repo, branch } });
     frontSessionId = session.sessionId;
@@ -181,7 +186,11 @@ export async function openCodeChannel(
     return await abandon(client, channelId, err);
   }
 
-  await setContextBar(client, channelId, idleBar(repo, branch));
+  await setContextBar(
+    client,
+    channelId,
+    openOnly ? idleBar(repo, branch, undefined, { startWork: true }) : idleBar(repo, branch),
+  );
   const planCanvasId = plan ? await attachPlan(client, channelId, branch, plan) : undefined;
 
   const entry: CodeChannelEntry = {

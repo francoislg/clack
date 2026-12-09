@@ -34,6 +34,8 @@ import type { StagedIntent } from "../tools/types.js";
 import type { WorktreeInfo } from "../worktrees.js";
 import { buildWorkerContext } from "../tools/context.js";
 import { isCodeChannel } from "../codeChannels/registry.js";
+import { getActiveChange, type ActiveChangeState } from "./activeState.js";
+import { stub } from "../testStubs.js";
 
 vi.mock("node:fs", async (importActual) => {
   const actual = await importActual<typeof import("node:fs")>();
@@ -102,6 +104,10 @@ vi.mock("../tools/server.js", async (importOriginal) => {
 vi.mock("../tools/context.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../tools/context.js")>();
   return { ...actual, buildWorkerContext: vi.fn(actual.buildWorkerContext) };
+});
+vi.mock("./activeState.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./activeState.js")>();
+  return { ...actual, getActiveChange: vi.fn(actual.getActiveChange) };
 });
 vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
@@ -721,6 +727,21 @@ describe("executeChange — reply without changes", () => {
     expect(result.success).toBe(false);
     expect(result.reply).toBeUndefined();
     expect(result.error).toContain("Worker completed without making any commits");
+  });
+
+  it("succeeds when the worker made no commits and the branch's PR is already open", async () => {
+    stageIntents([]);
+    const prUrl = "https://github.com/org/my-repo/pull/7";
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ prUrl }));
+
+    const result = await run();
+
+    expect(getActiveChange).toHaveBeenCalledWith("s1");
+    expect(result).toMatchObject({ success: true, summary: "Changes implemented" });
+    expect(appendExecutionLog).toHaveBeenCalledWith(
+      worktree.branchName,
+      `Worker finished without changes; PR open: ${prUrl}`,
+    );
   });
 
   it("tells the worker about reply_without_changes in its system prompt", async () => {

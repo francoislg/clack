@@ -23,6 +23,7 @@ Query tools (role-gated):
 Action tools:
 
 - `propose_change`, `request_update` — dev+ with Changes Workflow enabled
+- `open_code_channel` — dev+ with Changes Workflow and code channels enabled; stages opening a code channel with no work
 - `propose_config_update` — admin+ only
 
 Code-channel tools (inline, loaded only in a code channel's front turns while `codeChannels.enabled` is on and a Slack client is present; absent from every other turn):

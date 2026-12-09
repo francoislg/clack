@@ -581,6 +581,44 @@ describe("startChangeWorkflow", () => {
     expect(mockSetActiveChange.mock.calls[0][1]).not.toHaveProperty("prUrl");
   });
 
+  it("settles a successful run on an existing PR as pr_created", async () => {
+    const prUrl = "https://github.com/org/my-repo/pull/7";
+    mockGetSession.mockImplementation(async () =>
+      makeSessionContext({ activeChange: makeActiveChangeState({ prUrl }) }),
+    );
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan({ existingPrUrl: prUrl }),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.prUrl).toBe(prUrl);
+    expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith("session-123", "pr_created");
+  });
+
+  it("settles a run that opened the PR as pr_created", async () => {
+    const prUrl = "https://github.com/org/my-repo/pull/42";
+    mockGetSession.mockImplementation(async () =>
+      makeSessionContext({ activeChange: makeActiveChangeState({ prUrl }) }),
+    );
+
+    const result = await startChangeWorkflow(
+      makeRequest(),
+      makePlan(),
+      "session-123",
+      undefined,
+      makeDeps(),
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.prUrl).toBe(prUrl);
+    expect(mockUpdateActiveChangeStatus).toHaveBeenCalledWith("session-123", "pr_created");
+  });
+
   it("creates a new worktree when none exists", async () => {
     mockGetSession.mockImplementation(async () =>
       makeSessionContext({

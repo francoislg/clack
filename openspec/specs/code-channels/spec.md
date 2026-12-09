@@ -2,9 +2,7 @@
 
 ## Purpose
 Runs each Changes Workflow branch in its own Slack code channel as one worker, where people talk to the change directly, from acceptance until the PR merges or closes.
-
 ## Requirements
-
 ### Requirement: Code channels configuration
 
 The system SHALL read `codeChannels` from the boot config through a fail-fast schema with `enabled` (boolean, default `false`) and `privacy` (`"origin"` or `"private"`, default `"origin"`). With `enabled` off, no change creates or uses a code channel.
@@ -35,7 +33,7 @@ When `codeChannels.enabled` is `true`, the generated manifest SHALL declare the 
 
 ### Requirement: One code channel per change branch
 
-With code channels enabled, accepting an implement change SHALL open a code channel for its `(repo, branch)` before the worker starts, unless one is already open for it. Each `(repo, branch)` SHALL have at most one open code channel. Tester runs SHALL NOT open or use a code channel.
+With code channels enabled, accepting an implement change SHALL open a code channel for its `(repo, branch)` before the worker starts, unless one is already open for it, and accepting an open-channel request SHALL open one with no work session. Each `(repo, branch)` SHALL have at most one open code channel. Tester runs SHALL NOT open or use a code channel.
 
 #### Scenario: Change accepted
 
@@ -46,6 +44,11 @@ With code channels enabled, accepting an implement change SHALL open a code chan
 
 - **WHEN** a change is accepted on a branch whose code channel is open
 - **THEN** no new channel is created and the request is forwarded to that channel's worker
+
+#### Scenario: Open-channel request accepted
+
+- **WHEN** a user accepts an open-channel request on a branch with no open code channel
+- **THEN** a code channel is created and recorded for the branch, and no worker run starts
 
 #### Scenario: Retried creation
 
@@ -101,17 +104,22 @@ When creating a code channel fails for any reason, the system SHALL run the chan
 
 ### Requirement: One worker per code channel
 
-A code channel's branch SHALL have one worker session for the channel's lifetime: every run in the channel resumes the same worker conversation. When the worker's worktree was released while idle, the next run SHALL re-acquire it on the branch.
+A code channel's work session SHALL have one worker session for its lifetime: every run in the session resumes the same worker conversation. When the worker's worktree was released while idle, the next run SHALL re-acquire it on the branch. A work session started after a release SHALL begin a new worker conversation.
 
 #### Scenario: Second run resumes the worker
 
-- **WHEN** a run starts in a code channel whose worker ran before
+- **WHEN** a run starts in a code channel whose worker ran before in the same work session
 - **THEN** the worker resumes its earlier conversation
 
 #### Scenario: Worktree released while idle
 
 - **WHEN** a run starts in a code channel whose worker was detached by the idle release
 - **THEN** the worktree is re-acquired on the branch's remote head and the run proceeds
+
+#### Scenario: New session after a release
+
+- **WHEN** work starts in a code channel whose previous work session was released
+- **THEN** the run starts a new worker conversation on the branch's remote head
 
 ### Requirement: Every human message is a turn for Clack
 
@@ -279,7 +287,7 @@ Each worker run or recording in a code channel SHALL post a top-level start mess
 
 ### Requirement: Code channel status follows the change
 
-The system SHALL set the code channel's agent session status at channel level: `processing` while a worker run or a Clack turn runs, `active` while the change waits on people, `suspended` when the change has failed, and `closed` when the PR is merged or closed. Status calls SHALL be best-effort and never fail the change.
+The system SHALL set the code channel's agent session status at channel level: `processing` while a worker run or a Clack turn runs, `active` while the change waits on people or the channel has no work session, `suspended` when the change has failed, and `closed` when the PR is merged or closed. Status calls SHALL be best-effort and never fail the change.
 
 #### Scenario: Worker running
 
@@ -296,14 +304,29 @@ The system SHALL set the code channel's agent session status at channel level: `
 - **WHEN** a run ends with the change `failed`
 - **THEN** the status is `suspended`
 
+#### Scenario: Channel opened without work
+
+- **WHEN** a code channel opens with no work session
+- **THEN** the status is `active`
+
 ### Requirement: Code channel context bar
 
-The system SHALL keep the code channel's context bar showing the change as one `repo · branch` item, its label capped at 128 characters. Once the PR exists, it SHALL also show a link to the PR and the **Rebase**, **Read reviews** and **Test** actions, except while the worker or a test run runs: the bar then SHALL show no action. When the channel is archived, the actions SHALL be removed.
+The system SHALL keep the code channel's context bar showing the change as one `repo · branch` item, its label capped at 128 characters. Once the PR exists, it SHALL also show a link to the PR and the **Rebase**, **Read reviews** and **Test** actions. A channel with no work session and no PR SHALL show **Start work**. While the worker or a test run runs, the bar SHALL show no action. When the channel is archived, the actions SHALL be removed.
 
 #### Scenario: Before the PR exists
 
-- **WHEN** the code channel is created
+- **WHEN** the code channel is created for an accepted change
 - **THEN** its context bar shows the `repo · branch` item and no action
+
+#### Scenario: No work session and no PR
+
+- **WHEN** a code channel has no work session and no PR
+- **THEN** its context bar shows the `repo · branch` item and the Start work action
+
+#### Scenario: No work session with a PR
+
+- **WHEN** a code channel has no work session and a PR
+- **THEN** its context bar shows the `repo · branch` item, the PR link, and the Rebase, Read reviews and Test actions
 
 #### Scenario: PR opened
 
@@ -452,7 +475,7 @@ In a code channel, Slack's Stop button SHALL stop the channel's live worker run 
 
 ### Requirement: Summary message and PR resource
 
-The code channel SHALL point its summary message at the latest run result. Once the branch has an open PR, it SHALL set the PR as the channel's agent resource and record it on the channel. A channel opened for an existing branch SHALL look up that branch's open PR when it opens.
+The code channel SHALL point its summary message at the latest run result. Once the branch has an open PR, it SHALL set the PR as the channel's agent resource and record it on the channel, including when the run that opened it failed. A channel opened for an existing branch SHALL look up that branch's open PR when it opens.
 
 #### Scenario: Run result becomes the summary
 
@@ -464,10 +487,15 @@ The code channel SHALL point its summary message at the latest run result. Once 
 - **WHEN** the worker opens the PR
 - **THEN** the channel's agent resource is the PR, with its URL and title
 
+#### Scenario: Run fails after opening the PR
+
+- **WHEN** a worker run opens the PR and then fails
+- **THEN** the PR is the channel's resource and recorded on the channel, and `/test` accepts it
+
 #### Scenario: Channel opened on an existing PR
 
-- **WHEN** a code channel opens for a change that continues an existing branch with an open PR
-- **THEN** the PR becomes the channel's resource and the change's PR before the first worker run ends
+- **WHEN** a code channel opens for an existing branch with an open PR, with or without a work session
+- **THEN** the PR becomes the channel's resource when the channel opens
 - **AND** `/test` and the PR link work at once
 
 #### Scenario: Existing branch with no open PR
@@ -477,12 +505,17 @@ The code channel SHALL point its summary message at the latest run result. Once 
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `rebase`, `reviews`, `test`, `merge`, `close-pr` (Slack reserves `close`), `done` and `helpers`. `progress` SHALL answer privately; `rebase` and `reviews` SHALL be forwarded like the bar actions; `test` SHALL make a test request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` a helper. Boot SHALL register them again for every open channel.
+Each code channel SHALL register the agent commands `progress`, `start`, `rebase`, `reviews`, `test`, `merge`, `close-pr` (Slack reserves `close`), `done`, `release` and `helpers`. `progress` SHALL answer privately; `start` SHALL start work; `rebase` and `reviews` SHALL be forwarded like the bar actions; `test` SHALL make a test request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` and `release` a helper. Boot SHALL register them again for every open channel.
 
 #### Scenario: Progress command
 
 - **WHEN** a user runs `/progress` in a code channel
 - **THEN** they get a private reply with the worker's state, recent milestones and the PR link
+
+#### Scenario: Progress with no work session
+
+- **WHEN** a user runs `/progress` in a code channel with no work session
+- **THEN** they get a private reply that no work session is attached, with the PR link when there is one
 
 #### Scenario: Merge command by a member
 
@@ -501,8 +534,8 @@ Each code channel SHALL register the agent commands `progress`, `rebase`, `revie
 
 #### Scenario: Channel opened before the command existed
 
-- **WHEN** the process boots with an open code channel whose commands lack `helpers` or `test`
-- **THEN** the channel's commands are registered again, include `helpers` and `test`, and no longer include `record`
+- **WHEN** the process boots with an open code channel whose commands lack `start`, `release`, `helpers` or `test`
+- **THEN** the channel's commands are registered again with the full set, and no longer include `record`
 
 #### Scenario: Registration fails for one channel
 
@@ -655,3 +688,4 @@ When an accepted change targets a branch whose code channel is open, the request
 - **GIVEN** a branch whose code channel is open and whose change failed before it started
 - **WHEN** a dev+ user accepts the same change again from the origin thread
 - **THEN** a run starts in the code channel with the request, and the origin thread does not run it
+

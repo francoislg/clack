@@ -17,6 +17,7 @@ import { reclaimIdleWorker, tryDetachIdleWorker, type IdleSweepPool } from "./id
 import type { ReleaseReason, Worker, WorkerPool } from "../workers/types.js";
 import type { Config, RepositoryConfig } from "../config.js";
 import { archiveCodeChannelForBranch } from "../codeChannels/archive.js";
+import type { CodeChannelEntry } from "../codeChannels/registry.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { logger } from "../logger.js";
 
@@ -113,6 +114,9 @@ function makeDeps(overrides: Partial<MonitorDeps> = {}): MonitorDeps {
     getReusablePool: () => null,
     getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => null),
     drainTesterQueue: vi.fn<MonitorDeps["drainTesterQueue"]>(),
+    listOpenCodeChannels: vi.fn<MonitorDeps["listOpenCodeChannels"]>(async () => []),
+    getActiveChange: vi.fn<MonitorDeps["getActiveChange"]>(() => undefined),
+    archiveCodeChannelForBranch,
     ...overrides,
   };
 }
@@ -577,6 +581,141 @@ describe("runCompletionCheck code channel archive", () => {
       "Failed to archive code channel for session sess-cc: archive boom",
     );
     expect(info).toHaveBeenCalledWith("Session sess-cc cleaned up (action: merged)");
+  });
+});
+
+describe("runCompletionCheck sessionless code channels", () => {
+  function makeEntry(overrides: Partial<CodeChannelEntry> = {}): CodeChannelEntry {
+    return {
+      repo: "org/repo",
+      branch: "feat/cc",
+      channelId: "C_CC",
+      frontSessionId: "sess-front",
+      kickoffTs: "1700000000.000100",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      prUrl: "https://github.com/org/repo/pull/7",
+      ...overrides,
+    };
+  }
+
+  function setup(overrides: Partial<MonitorDeps> = {}) {
+    const client = createSlackClientMock();
+    const deps = makeDeps({
+      getConfig: vi.fn(() => fakeConfig({ enabled: true }, { enabled: true })),
+      getSlackClient: vi.fn<MonitorDeps["getSlackClient"]>(() => client),
+      ...overrides,
+    });
+    setMonitorDeps(deps);
+    return { client, deps };
+  }
+
+  it("archives with 'merged' when the recorded PR merged", async () => {
+    const { client, deps } = setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry()]),
+      getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "MERGED" })),
+    });
+    await runCompletionCheck();
+    expect(deps.getPRStatus).toHaveBeenCalledWith("https://github.com/org/repo/pull/7");
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/cc",
+      "merged",
+    );
+  });
+
+  it("archives with 'closed' when the recorded PR closed", async () => {
+    const { client } = setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry()]),
+      getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "CLOSED" })),
+    });
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/cc",
+      "closed",
+    );
+  });
+
+  it("does not archive while the PR is still open", async () => {
+    setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry()]),
+      getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "OPEN" })),
+    });
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).not.toHaveBeenCalled();
+  });
+
+  it("does not check a channel without a recorded PR", async () => {
+    const { deps } = setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry({ prUrl: undefined })]),
+    });
+    await runCompletionCheck();
+    expect(deps.getPRStatus).not.toHaveBeenCalled();
+    expect(archiveCodeChannelForBranch).not.toHaveBeenCalled();
+  });
+
+  it("does not check a channel whose front session has a live change", async () => {
+    const { deps } = setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry()]),
+      getActiveChange: vi.fn<MonitorDeps["getActiveChange"]>(() =>
+        makeActiveChange({ status: "pr_created" }),
+      ),
+      getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "MERGED" })),
+    });
+    await runCompletionCheck();
+    expect(deps.getActiveChange).toHaveBeenCalledWith("sess-front");
+    expect(deps.getPRStatus).not.toHaveBeenCalled();
+    expect(archiveCodeChannelForBranch).not.toHaveBeenCalled();
+  });
+
+  it("checks and archives a channel whose front session's change is completed", async () => {
+    const { client } = setup({
+      listOpenCodeChannels: vi.fn(async () => [makeEntry()]),
+      getActiveChange: vi.fn<MonitorDeps["getActiveChange"]>(() =>
+        makeActiveChange({ status: "completed" }),
+      ),
+      getPRStatus: vi.fn<MonitorDeps["getPRStatus"]>(async () => ({ state: "MERGED" })),
+    });
+    await runCompletionCheck();
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/cc",
+      "merged",
+    );
+  });
+
+  it("does not list code channels when code channels are disabled", async () => {
+    const { deps } = setup({
+      getConfig: vi.fn(() => fakeConfig({ enabled: true }, { enabled: false })),
+    });
+    await runCompletionCheck();
+    expect(deps.listOpenCodeChannels).not.toHaveBeenCalled();
+  });
+
+  it("still archives the next channel when one PR check fails", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const { client } = setup({
+      listOpenCodeChannels: vi.fn(async () => [
+        makeEntry({ channelId: "C_BAD", branch: "feat/bad", prUrl: "https://x/pull/1" }),
+        makeEntry({ channelId: "C_OK", branch: "feat/ok", prUrl: "https://x/pull/2" }),
+      ]),
+      getPRStatus: vi
+        .fn<MonitorDeps["getPRStatus"]>()
+        .mockRejectedValueOnce(new Error("gh boom"))
+        .mockResolvedValueOnce({ state: "MERGED" }),
+    });
+    await runCompletionCheck();
+    expect(warn).toHaveBeenCalledWith("Code channel C_BAD PR check failed: gh boom");
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledTimes(1);
+    expect(archiveCodeChannelForBranch).toHaveBeenCalledWith(
+      client,
+      "org/repo",
+      "feat/ok",
+      "merged",
+    );
   });
 });
 

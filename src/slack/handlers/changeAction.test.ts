@@ -18,6 +18,7 @@ import { logger } from "../../logger.js";
 import { stub } from "../../testStubs.js";
 import type { Config, RepositoryConfig } from "../../config.js";
 import { t } from "../../i18n/t.js";
+import type { CodeChannelEntry } from "../../codeChannels/registry.js";
 
 vi.mock("../../shutdown.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shutdown.js")>()),
@@ -84,6 +85,7 @@ const mockFindRepoByName = vi.fn<ChangeActionDeps["findRepoByName"]>();
 const mockCanWriteRepo = vi.fn<ChangeActionDeps["canWriteRepo"]>();
 const REPO = stub<RepositoryConfig>({ name: "org/repo" });
 const mockStartInCodeChannel = vi.fn<ChangeActionDeps["startInCodeChannel"]>(async () => false);
+const mockOpenCodeChannelOnly = vi.fn<ChangeActionDeps["openCodeChannelOnly"]>(async () => null);
 const mockPostEphemeralFn = vi.fn<
   (args: { channel: string; user: string; text: string }) => Promise<{ ok: boolean }>
 >(async () => ({ ok: true }));
@@ -110,6 +112,7 @@ function makeDeps(): ChangeActionDeps {
     findRepoByName: mockFindRepoByName,
     canWriteRepo: mockCanWriteRepo,
     startInCodeChannel: mockStartInCodeChannel,
+    openCodeChannelOnly: mockOpenCodeChannelOnly,
   };
 }
 
@@ -271,6 +274,7 @@ beforeEach(() => {
   mockFindRepoByName.mockReset().mockReturnValue(REPO);
   mockCanWriteRepo.mockReset().mockReturnValue(true);
   mockStartInCodeChannel.mockReset().mockResolvedValue(false);
+  mockOpenCodeChannelOnly.mockReset().mockResolvedValue(null);
   vi.mocked(trackShutdownWork)
     .mockReset()
     .mockImplementation((_label, work) => work);
@@ -654,6 +658,109 @@ describe("triggerChangeWorkflow — code channels", () => {
 
     expect(mockStartInCodeChannel).not.toHaveBeenCalled();
     expect(mockStartChangeWorkflow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("triggerChangeWorkflow — open-only code channels", () => {
+  const intent: StagedChangeIntent = {
+    type: "change",
+    branch: "feat/x",
+    description: "desc",
+    repo: "org/repo",
+    openOnly: true,
+  };
+  const entry: CodeChannelEntry = {
+    repo: "org/repo",
+    branch: "feat/x",
+    channelId: "C_CODE",
+    frontSessionId: "s1",
+    kickoffTs: "5.5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const slackCtx = (): Parameters<typeof triggerChangeWorkflow>[1] => ({
+    channelId: "C001",
+    threadTs: "1700000000.000001",
+    userId: "U001",
+    client: makeClient(),
+  });
+
+  beforeEach(() => {
+    mockGetConfig.mockReturnValue(stub<Config>({ codeChannels: { enabled: true } }));
+  });
+
+  it("opens the code channel with no run and posts nothing", async () => {
+    mockOpenCodeChannelOnly.mockResolvedValue({ opened: entry });
+    const slack = slackCtx();
+
+    await triggerChangeWorkflow(intent, slack, makeDeps());
+
+    expect(mockOpenCodeChannelOnly).toHaveBeenCalledWith(intent, slack);
+    expect(mockStartInCodeChannel).not.toHaveBeenCalled();
+    expect(mockCreateStreamer).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+    expect(mockPostMessageFn).not.toHaveBeenCalled();
+  });
+
+  it("points to the branch's open code channel", async () => {
+    mockOpenCodeChannelOnly.mockResolvedValue({ existing: entry });
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockPostMessageFn).toHaveBeenCalledWith({
+      channel: "C001",
+      thread_ts: "1700000000.000001",
+      text: t("codeChannels.open_existing", { branch: "feat/x", channel: "C_CODE" }),
+    });
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("posts the open failure when no channel could be opened", async () => {
+    mockOpenCodeChannelOnly.mockResolvedValue(null);
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockPostMessageFn).toHaveBeenCalledWith({
+      channel: "C001",
+      thread_ts: "1700000000.000001",
+      text: t("codeChannels.open_failed", { branch: "feat/x" }),
+    });
+    expect(mockCreateStreamer).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("posts the open failure when opening throws", async () => {
+    mockOpenCodeChannelOnly.mockRejectedValue(new Error("boom"));
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockPostMessageFn).toHaveBeenCalledWith({
+      channel: "C001",
+      thread_ts: "1700000000.000001",
+      text: t("codeChannels.open_failed", { branch: "feat/x" }),
+    });
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing when the run is silent", async () => {
+    mockOpenCodeChannelOnly.mockResolvedValue(null);
+
+    await triggerChangeWorkflow(intent, { ...slackCtx(), silent: true }, makeDeps());
+
+    expect(mockPostMessageFn).not.toHaveBeenCalled();
+  });
+
+  it("posts the disabled notice and opens nothing when code channels are off", async () => {
+    mockGetConfig.mockReturnValue(stub<Config>({}));
+
+    await triggerChangeWorkflow(intent, slackCtx(), makeDeps());
+
+    expect(mockPostMessageFn).toHaveBeenCalledWith({
+      channel: "C001",
+      thread_ts: "1700000000.000001",
+      text: t("codeChannels.open_disabled"),
+    });
+    expect(mockOpenCodeChannelOnly).not.toHaveBeenCalled();
+    expect(mockStartChangeWorkflow).not.toHaveBeenCalled();
   });
 });
 

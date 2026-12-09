@@ -282,6 +282,20 @@ describe("runCodeChannelStart", () => {
     expect(setPrStage).toHaveBeenCalledWith(client, fresh, PR_URL);
   });
 
+  it("moves the channel to the PR stage when a failed run already opened the PR", async () => {
+    const fresh = { ...entry, diffHash: "abc" };
+    vi.mocked(findCodeChannelByChannel).mockResolvedValue(fresh);
+    vi.mocked(getActiveChange).mockReturnValue(
+      stub<ActiveChangeState>({ status: "failed", prUrl: PR_URL }),
+    );
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: false, error: "timed out" });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(getActiveChange).toHaveBeenCalledWith("s1");
+    expect(setPrStage).toHaveBeenCalledWith(client, fresh, PR_URL);
+  });
+
   it("posts run_failed with recovery blocks and releases suspended when the change failed", async () => {
     vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "failed" }));
     const recovery = [{ type: "actions" as const, elements: [] }];
@@ -530,7 +544,7 @@ describe("runInChannel context bar", () => {
     await runCodeChannelStart(client, entry, request, plan);
 
     expect(runningBar).toHaveBeenCalledWith("app", "fix-login", undefined);
-    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", PR_URL);
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", PR_URL, { startWork: true });
     expect(setContextBar).toHaveBeenNthCalledWith(1, client, "C_CODE", RUNNING_BAR);
     expect(setContextBar).toHaveBeenNthCalledWith(2, client, "C_CODE", IDLE_BAR);
     expect(vi.mocked(setContextBar).mock.invocationCallOrder[1]).toBeLessThan(
@@ -568,7 +582,7 @@ describe("runInChannel context bar", () => {
 
     await runCodeChannelStart(client, entry, request, plan);
 
-    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined);
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined, { startWork: true });
     expect(barCalls()).toEqual([RUNNING_BAR, IDLE_BAR]);
   });
 
@@ -587,6 +601,34 @@ describe("runInChannel context bar", () => {
     expect(vi.mocked(logger.warn).mock.calls).toHaveLength(2);
     expect(setChannelReleaseStatus).toHaveBeenCalledWith(client, "C_CODE", "active");
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Start work on the idle bar when no change is left", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(undefined);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(getActiveChange).toHaveBeenCalledWith(entry.frontSessionId);
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined, { startWork: true });
+  });
+
+  it("offers Start work on the idle bar when the change completed", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "completed" }));
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined, { startWork: true });
+  });
+
+  it("does not offer Start work while a change is still open", async () => {
+    vi.mocked(getActiveChange).mockReturnValue(stub<ActiveChangeState>({ status: "pr_created" }));
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelStart(client, entry, request, plan);
+
+    expect(idleBar).toHaveBeenCalledWith("app", "fix-login", undefined, { startWork: false });
   });
 
   it("sets no idle bar when the fresh entry is archived", async () => {

@@ -125,11 +125,18 @@ function logBarFailure(channelId: string, err: unknown): void {
   logger.warn(`Code channel ${channelId} context bar update failed: ${errorMessage(err)}`);
 }
 
-async function setIdleBar(client: WebClient, entry: CodeChannelEntry): Promise<void> {
+/** Sets the channel's idle context bar, offering Start work when no change is left to resume. */
+export async function setIdleBar(client: WebClient, entry: CodeChannelEntry): Promise<void> {
   try {
     const fresh = (await findCodeChannelByChannel(entry.channelId)) ?? entry;
     if (fresh.archivedAt !== undefined) return;
-    await setContextBar(client, entry.channelId, idleBar(fresh.repo, fresh.branch, fresh.prUrl));
+    const active = getActiveChange(entry.frontSessionId);
+    const startWork = !active || active.status === "completed";
+    await setContextBar(
+      client,
+      entry.channelId,
+      idleBar(fresh.repo, fresh.branch, fresh.prUrl, { startWork }),
+    );
   } catch (err) {
     logBarFailure(entry.channelId, err);
   }
@@ -232,10 +239,13 @@ async function runInChannel(
 
     await postResult(client, entry, result, options.resultThreadTs);
 
-    if (result.prUrl && !options.recording) {
+    // A run can open the PR and still fail (a timeout while waiting on CI): `ensure_pr` already
+    // recorded it on the active change, so the channel takes it from there too.
+    const prUrl = result.prUrl ?? getActiveChange(entry.frontSessionId)?.prUrl;
+    if (prUrl && !options.recording) {
       try {
         const fresh = await findCodeChannelByChannel(entry.channelId);
-        if (fresh) await setPrStage(client, fresh, result.prUrl);
+        if (fresh) await setPrStage(client, fresh, prUrl);
       } catch (err) {
         logger.warn(`Code channel ${entry.channelId} PR stage failed: ${errorMessage(err)}`);
       }
@@ -521,7 +531,7 @@ export type ForwardOutcome =
   | "no_change"
   | "recording";
 
-const BUSY_STATUSES = new Set(["executing", "reviewing", "merging"]);
+export const BUSY_STATUSES: ReadonlySet<string> = new Set(["executing", "reviewing", "merging"]);
 
 /** Whether the channel's front-session worker is running or mid-operation. */
 export function isWorkerBusy(entry: CodeChannelEntry): boolean {

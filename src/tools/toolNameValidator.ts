@@ -73,6 +73,7 @@ export const CLACK_CORE_TOOL_NAMES: readonly string[] = [
   "prune_archive",
   // Action tools
   "propose_change",
+  "open_code_channel",
   "request_update",
   "cancel_worker_run",
   "run_test",

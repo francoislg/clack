@@ -858,7 +858,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.progress_worker_waiting": "Le worker attend de la capacité.",
   "codeChannels.progress_worker_failed": "La dernière exécution du worker a échoué.",
   "codeChannels.progress_worker_idle": "Le worker est inactif.",
-  "codeChannels.progress_worker_none": "Aucun worker n'est suivi pour ce canal.",
+  "codeChannels.progress_worker_none": "Aucune session de travail n'est rattachée à ce canal.",
   "codeChannels.progress_recording": "Un test est en cours ({minutes} min) : {focus}",
   "codeChannels.progress_recording_steps": "Étapes récentes :",
   "codeChannels.progress_recording_starting": "Un test démarre.",
@@ -883,6 +883,32 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.helpers_added":
     "<@{dev}> a fait de <@{user}> un aide de ce canal : il peut demander des changements, faire un rebase, lire les revues, tester, exécuter les étapes du plan et demander une fusion ou une fermeture.",
   "codeChannels.helpers_removed": "<@{dev}> a retiré <@{user}> des aides de ce canal.",
+  "codeChannels.kickoff_open":
+    "*Canal pour `{branch}`* dans `{repo}`, ouvert par {who}.\n{description}\n<{originLink}|Conversation d'origine>\nAucun travail n'est en cours pour l'instant. Posez-moi vos questions ici; les développeurs et les aides de ce canal peuvent demander du travail, tester la PR une fois qu'elle existe, ou cliquer sur Lancer le travail.",
+  "codeChannels.kickoff_open_no_link":
+    "*Canal pour `{branch}`* dans `{repo}`, ouvert par {who}.\n{description}\nAucun travail n'est en cours pour l'instant. Posez-moi vos questions ici; les développeurs et les aides de ce canal peuvent demander du travail, tester la PR une fois qu'elle existe, ou cliquer sur Lancer le travail.",
+  "codeChannels.bar_start": "Lancer le travail",
+  "codeChannels.cmd_start_desc":
+    "Lancer le travail sur la branche (précisez quoi faire; sinon, le plan est utilisé)",
+  "codeChannels.cmd_release_desc":
+    "Terminer la session de travail et libérer son espace de travail; le canal reste ouvert",
+  "codeChannels.start_needs_task":
+    "Précisez sur quoi travailler avec `/start <tâche>`, ou ajoutez d'abord un plan à ce canal.",
+  "codeChannels.start_has_session":
+    "Ce canal a déjà une session de travail. Publiez votre demande ici et je la transmettrai au worker.",
+  "codeChannels.start_plan_request": "Lancez le travail décrit dans le plan.",
+  "codeChannels.release_done":
+    "{who} a terminé la session de travail et libéré son espace de travail. Demandez du travail pour en lancer une nouvelle.",
+  "codeChannels.release_no_session": "Ce canal n'a aucune session de travail à terminer.",
+  "codeChannels.release_dirty":
+    "L'espace de travail contient des modifications non commitées ({files}). Commitez-les et poussez-les, ou abandonnez-les, avant de terminer la session.",
+  "codeChannels.release_unpushed":
+    "La branche contient des commits qui ne sont pas encore poussés. Poussez-les avant de terminer la session.",
+  "codeChannels.release_failed": "Je n'ai pas pu libérer l'espace de travail : {error}",
+  "codeChannels.open_failed": "Je n'ai pas pu ouvrir de canal de code pour `{branch}`.",
+  "codeChannels.open_disabled":
+    "Les canaux de code sont désactivés, je ne peux donc pas en ouvrir un.",
+  "codeChannels.open_existing": "`{branch}` a déjà un canal de code : <#{channel}>",
 
   // ─── Migration-failure admin DM ────────────────────────────────────
   "migrations.admin_dm":

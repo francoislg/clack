@@ -661,16 +661,21 @@ Follow the workflow steps in the system prompt. Report your final status using t
         ...(stagedSpinoffs.length > 0 && { stagedSpinoffs }),
       };
     }
-    appendExecutionLog(
-      plan.branchName,
-      "Worker reported success but no new commits or PR were made — treating as no-op",
-    );
-    return {
-      success: false,
-      error:
-        "Worker completed without making any commits or creating a PR. See its status messages above for what it decided. Reply in the thread to ask it to actually implement the change.",
-      sdkSessionId: capturedSdkSessionId,
-    };
+    // With the branch's PR already open, a run can rightly end without commits: it was asked
+    // to check something, or it finished an earlier run that pushed and then stopped.
+    if (!prUrlAfter) {
+      appendExecutionLog(
+        plan.branchName,
+        "Worker reported success but no new commits or PR were made — treating as no-op",
+      );
+      return {
+        success: false,
+        error:
+          "Worker completed without making any commits or creating a PR. See its status messages above for what it decided. Reply in the thread to ask it to actually implement the change.",
+        sdkSessionId: capturedSdkSessionId,
+      };
+    }
+    appendExecutionLog(plan.branchName, `Worker finished without changes; PR open: ${prUrlAfter}`);
   }
 
   return {

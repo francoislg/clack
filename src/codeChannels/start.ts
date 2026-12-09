@@ -9,6 +9,7 @@ import { findRepoByName, getConfig } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { t } from "../i18n/t.js";
 import { logger } from "../logger.js";
+import { setChannelReleaseStatus } from "../slack/agentSessionStatus.js";
 import type { SlackDeliveryContext } from "../slack/handlers/changeAction.js";
 import type { StagedChangeIntent } from "../tools/types.js";
 import { findOpenPrForBranch } from "./existingPr.js";
@@ -17,7 +18,8 @@ import { codeChannelPorts } from "./ports.js";
 import { isRecording } from "./recordingState.js";
 import { findOpenCodeChannel, type CodeChannelEntry } from "./registry.js";
 import type { ForwardOutcome } from "./run.js";
-import { setPrStage } from "./views.js";
+import { setContextBar } from "./slackApi.js";
+import { idleBar, setPrStage } from "./views.js";
 
 /** Tail of each repo+branch's find-or-open chain, so two starts never both open a channel. */
 const branchChains = new Map<string, Promise<void>>();
@@ -222,4 +224,53 @@ export async function startInCodeChannel(
     });
   }
   return true;
+}
+
+export type OpenOnlyOutcome = { opened: CodeChannelEntry } | { existing: CodeChannelEntry } | null;
+
+/** Opens the intent's code channel with no work session; an open channel is returned as `existing`. */
+export async function openCodeChannelOnly(
+  intent: StagedChangeIntent,
+  slack: SlackDeliveryContext,
+): Promise<OpenOnlyOutcome> {
+  const { client, userId } = slack;
+  const planText = typeof intent.plan === "string" ? intent.plan : undefined;
+  const found = await serializeForBranch(
+    `${intent.repo}\u0000${intent.branch}`,
+    async (): Promise<FindOrOpen> => {
+      const existing = await findOpenCodeChannel(intent.repo, intent.branch);
+      if (existing) return { existing };
+      const origin = originOf(slack);
+      const opened = await openCodeChannel(client, {
+        repo: intent.repo,
+        branch: intent.branch,
+        description: intent.description,
+        ...(planText && { plan: planText }),
+        requesterId: userId,
+        ...(origin && { origin }),
+        privacy: getConfig().codeChannels?.privacy ?? "origin",
+        openOnly: true,
+      });
+      return { opened };
+    },
+  );
+  if ("existing" in found) return { existing: found.existing };
+  const entry = found.opened;
+  if (!entry) return null;
+
+  if (intent.resumeRemoteBranch) {
+    const repo = findRepoByName(intent.repo, getConfig());
+    const pr = repo && (await findOpenPrForBranch(repo, intent.branch));
+    if (pr) {
+      try {
+        await setPrStage(client, entry, pr.url, pr.title);
+        await setContextBar(client, entry.channelId, idleBar(entry.repo, entry.branch, pr.url));
+      } catch (err) {
+        logger.warn(`Code channel ${entry.channelId} PR stage failed: ${errorMessage(err)}`);
+      }
+    }
+  }
+
+  setChannelReleaseStatus(client, entry.channelId, "active");
+  return { opened: entry };
 }

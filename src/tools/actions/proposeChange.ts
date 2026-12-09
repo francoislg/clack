@@ -57,7 +57,7 @@ export function createProposeChangeTool(
 ) {
   return tool(
     "propose_change",
-    "Propose a code change. Validates branch name, repo, and checks for existing worktrees. Returns a ref ID to use in submit_response.",
+    "Propose a code change. Validates branch name, repo, and checks for existing worktrees. Returns a ref ID to use in submit_response. With code channels on, use open_code_channel instead when the user wants a channel for a PR, branch or idea and no code written yet.",
     {
       branch: z
         .string()

@@ -1390,8 +1390,10 @@ async function runAcquiredChangeWorkflow(
   }
 
   // Read the session to check if PR was created (ensure_pr updates activeChange state).
+  // The status is settled here: a run on an existing PR may never call ensure_pr.
   const updatedSession = await deps.getSession(sessionId);
   if (updatedSession?.activeChange?.prUrl) {
+    deps.updateActiveChangeStatus(sessionId, "pr_created");
     return {
       success: true,
       prUrl: updatedSession.activeChange.prUrl,
