@@ -7,12 +7,16 @@ import { forceResetBranch, switchBranch, switchToDefault } from "./branchSwitch.
 import { getAuthenticatedGit } from "../repositories.js";
 
 // Per-test knobs for the fake git boundary: which remote branches exist, the captured
-// `checkout -B <branch> <base>` base, and an optional error the targeted fetch throws.
+// `checkout -B <branch> <base>` base, an optional error the targeted fetch throws, an
+// optional error `checkout -B` throws, and what `rev-parse --abbrev-ref HEAD` returns.
 const gitState = vi.hoisted(() => ({
   remotes: [] as string[],
   checkoutBase: "",
   fetchError: null as Error | null,
+  checkoutError: null as Error | null,
+  head: "HEAD",
   fetch: vi.fn<(args: string[]) => Promise<string>>(),
+  raw: vi.fn<(args: string[]) => Promise<void>>(),
 }));
 
 vi.mock("../repositories.js", () => {
@@ -31,10 +35,12 @@ vi.mock("../repositories.js", () => {
       return { all: [] as string[] };
     },
     raw: async (args: string[]) => {
+      await gitState.raw(args);
       if (args[0] === "checkout" && args[1] === "-B") {
         gitState.checkoutBase = args[3];
+        if (gitState.checkoutError) throw gitState.checkoutError;
       }
-      if (args[0] === "diff") return "";
+      if (args[0] === "rev-parse") return `${gitState.head}\n`;
       return "";
     },
   });
@@ -48,6 +54,12 @@ vi.mock("./quarantine.js", () => ({
   getDirtyTrackedFiles: async () => [],
   writeQuarantineRecord: () => {},
 }));
+
+beforeEach(() => {
+  gitState.checkoutError = null;
+  gitState.head = "HEAD";
+  gitState.raw = vi.fn<(args: string[]) => Promise<void>>().mockResolvedValue();
+});
 
 function makeWorker(): Worker {
   return {
@@ -132,6 +144,58 @@ describe("switchBranch resume-from-remote-branch", () => {
       RemoteBranchUnreachable,
     );
     assert.equal(gitState.checkoutBase, "");
+  });
+});
+
+describe("switchBranch after a failed checkout", () => {
+  const hookFailure = new Error("post-checkout hook exited with status 1");
+
+  beforeEach(() => {
+    gitState.remotes = [];
+    gitState.checkoutBase = "";
+    gitState.fetchError = null;
+    gitState.checkoutError = hookFailure;
+    gitState.fetch = vi.fn<(args: string[]) => Promise<string>>().mockResolvedValue("");
+  });
+
+  it("rethrows the checkout error", async () => {
+    await assert.rejects(() => switchBranch(makeWorker(), repo, "clack/feat/new"), hookFailure);
+  });
+
+  it("puts the folder back on origin/<default> and deletes the half-made branch", async () => {
+    await assert.rejects(() => switchBranch(makeWorker(), repo, "clack/feat/new"));
+    const calls = gitState.raw.mock.calls.map(([args]) => args);
+    const failedAt = calls.findIndex((args) => args[0] === "checkout" && args[1] === "-B");
+    assert.deepEqual(calls.slice(failedAt + 1), [
+      ["checkout", "--detach", "origin/main"],
+      ["branch", "-D", "clack/feat/new"],
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+    ]);
+  });
+
+  it("leaves currentBranch null when the folder ends detached", async () => {
+    const worker = makeWorker();
+    await assert.rejects(() => switchBranch(worker, repo, "clack/feat/new"));
+    assert.equal(worker.currentBranch, null);
+  });
+
+  it("records the branch still on disk when the restore fails too", async () => {
+    gitState.raw.mockImplementation(async (args) => {
+      if (args[0] === "checkout" && args[1] === "--detach") throw hookFailure;
+    });
+    gitState.head = "clack/feat/new";
+    const worker = makeWorker();
+    await assert.rejects(() => switchBranch(worker, repo, "clack/feat/new"), hookFailure);
+    assert.equal(worker.currentBranch, "clack/feat/new");
+  });
+
+  it("leaves currentBranch null when HEAD cannot be read", async () => {
+    gitState.raw.mockImplementation(async (args) => {
+      if (args[0] === "rev-parse") throw new Error("not a git repository");
+    });
+    const worker = makeWorker();
+    await assert.rejects(() => switchBranch(worker, repo, "clack/feat/new"), hookFailure);
+    assert.equal(worker.currentBranch, null);
   });
 });
 

@@ -65,7 +65,12 @@ export async function switchBranch(
   const base = resumeRemoteBranch
     ? await resolveRemoteBase(git, repo.name, newBranch, defaultBranch)
     : `origin/${defaultBranch}`;
-  await git.raw(["checkout", "-B", newBranch, base]);
+  try {
+    await git.raw(["checkout", "-B", newBranch, base]);
+  } catch (err) {
+    await restoreAfterFailedSwitch(worker, git, newBranch, defaultBranch);
+    throw err;
+  }
   worker.currentBranch = newBranch;
   const seconds = (from: number, to: number) => `${((to - from) / 1000).toFixed(1)}s`;
   const doneAt = Date.now();
@@ -75,6 +80,40 @@ export async function switchBranch(
   logger.info(
     `Switched ${worker.id} to ${newBranch}: dirty check ${seconds(startedAt, fetchStartedAt)}, ${fetchPhase}`,
   );
+}
+
+/**
+ * `checkout -B` can move HEAD and still fail: a post-checkout hook's exit status becomes
+ * checkout's. Put the folder back on `origin/<defaultBranch>` and drop the half-made branch,
+ * which holds no work (the dirty check passed and it was just created from its base).
+ * Otherwise a restart adopts the branch from disk and a retry reuses it with a stale base.
+ * `currentBranch` is read back from disk, since the restore can fail the same way.
+ */
+async function restoreAfterFailedSwitch(
+  worker: Worker,
+  git: ReturnType<typeof getGitInstance>,
+  branch: string,
+  defaultBranch: string,
+): Promise<void> {
+  try {
+    await git.raw(["checkout", "--detach", `origin/${defaultBranch}`]);
+  } catch (err) {
+    logger.warn(
+      `restoring ${worker.worktreePath} to origin/${defaultBranch} failed: ${errorMessage(err)}`,
+    );
+  }
+  try {
+    await git.raw(["branch", "-D", branch]);
+  } catch (err) {
+    logger.debug(`branch -D ${branch} after failed switch skipped: ${errorMessage(err)}`);
+  }
+  try {
+    const head = (await git.raw(["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+    worker.currentBranch = head === "HEAD" ? null : head;
+  } catch (err) {
+    logger.warn(`could not read HEAD in ${worker.worktreePath}: ${errorMessage(err)}`);
+    worker.currentBranch = null;
+  }
 }
 
 /**
