@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SCANNED_DIRS = ["src", "scripts"];
@@ -46,7 +46,7 @@ function* walk(dir: string): Generator<string> {
 
 function scannedFiles(): string[] {
   return SCANNED_DIRS.flatMap((dir) => [...walk(join(ROOT, dir))]).map((file) =>
-    relative(ROOT, file),
+    relative(ROOT, file).split(sep).join("/"),
   );
 }
 

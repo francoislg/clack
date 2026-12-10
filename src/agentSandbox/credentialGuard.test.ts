@@ -1,4 +1,5 @@
 import type { HookCallback, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+import { resolve, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
 import type { ContainmentDeps } from "../pathContainment.js";
@@ -71,15 +72,15 @@ const ALLOWED = { continue: true };
 
 beforeEach(() => {
   const symlinks = new Map([
-    [`${REPOS}/my-repo/link`, `${SECURE}/auth`],
-    [`${OWN_RESULTS}/escape.txt`, `${CLAUDE_DIR}/.credentials.json`],
-    [`${WORKTREE}/link-state`, `${DATA}/state`],
+    [resolve(`${REPOS}/my-repo/link`), resolve(`${SECURE}/auth`)],
+    [resolve(`${OWN_RESULTS}/escape.txt`), resolve(`${CLAUDE_DIR}/.credentials.json`)],
+    [resolve(`${WORKTREE}/link-state`), resolve(`${DATA}/state`)],
   ]);
-  const missing = new Set([`${SECURE}/auth/newfile`]);
+  const missing = new Set([resolve(`${SECURE}/auth/newfile`)]);
   realpath = vi.fn<ContainmentDeps["realpath"]>(async (p) => {
     if (missing.has(p)) throw enoent();
     for (const [link, target] of symlinks) {
-      if (p === link || p.startsWith(`${link}/`)) return target + p.slice(link.length);
+      if (p === link || p.startsWith(`${link}${sep}`)) return target + p.slice(link.length);
     }
     return p;
   });
@@ -115,8 +116,8 @@ describe("createCredentialGuard", () => {
     expect(await run("Write", { file_path: `${SECURE}/auth/newfile`, content: "x" })).toEqual(
       DENIED,
     );
-    expect(realpath).toHaveBeenCalledWith(`${SECURE}/auth/newfile`);
-    expect(realpath).toHaveBeenCalledWith(`${SECURE}/auth`);
+    expect(realpath).toHaveBeenCalledWith(resolve(`${SECURE}/auth/newfile`));
+    expect(realpath).toHaveBeenCalledWith(resolve(`${SECURE}/auth`));
   });
 
   it("denies editing a credential", async () => {
@@ -167,6 +168,15 @@ describe("createCredentialGuard", () => {
 
   it("denies Glob whose pattern targets .git/config", async () => {
     expect(await run("Glob", { pattern: "*/.git/config" })).toEqual(DENIED);
+  });
+
+  it("denies a .git/config whose segments differ in case", async () => {
+    expect(await run("Read", { file_path: "my-repo/.GIT/CONFIG" })).toEqual(DENIED);
+    expect(await run("Glob", { pattern: "my-repo/.Git/**" })).toEqual(DENIED);
+  });
+
+  it("denies Glob with an absolute pattern under a protected root", async () => {
+    expect(await run("Glob", { pattern: `${CLAUDE_DIR}/*` })).toEqual(DENIED);
   });
 
   it("denies Grep from the filesystem root", async () => {
@@ -445,6 +455,45 @@ describe("createCredentialGuard: Clack's data directory", () => {
     access = migrationAccess();
     expect(await run("Write", { file_path: `${DATA}/config.json`, content: "{}" })).toEqual(
       ALLOWED,
+    );
+  });
+
+  describe("on Windows", () => {
+    const WIN_DATA = "E:\\Clack\\data";
+    const WIN_CREDENTIALS = `${WIN_DATA}\\credentials`;
+    let winHook: HookCallback;
+
+    beforeEach(() => {
+      winHook = createCredentialGuard({
+        protectedRoots: [WIN_CREDENTIALS],
+        dataDir: WIN_DATA,
+        access: () => access,
+        deps: { realpath },
+      }).hooks[0];
+    });
+
+    async function runWin(toolName: string, toolInput: unknown) {
+      return winHook(inputFor(toolName, toolInput, `${WIN_DATA}\\repositories`), "u", {
+        signal: new AbortController().signal,
+      });
+    }
+
+    it.runIf(process.platform === "win32")(
+      "denies a forward-slash Glob pattern into a protected root",
+      async () => {
+        expect(await runWin("Glob", { pattern: "E:/Clack/data/credentials/*" })).toEqual(DENIED);
+      },
+    );
+
+    it.runIf(process.platform === "win32")(
+      "denies editing config.json spelled in another case when it is not writable",
+      async () => {
+        access = { ...workerAccess(), writable: [WIN_DATA], confineWrites: false };
+        const edit = { old_string: "a", new_string: "b" };
+        expect(await runWin("Edit", { file_path: `${WIN_DATA}\\CONFIG.JSON`, ...edit })).toEqual(
+          DATA_DENIED,
+        );
+      },
     );
   });
 

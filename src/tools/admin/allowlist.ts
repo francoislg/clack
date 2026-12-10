@@ -1,4 +1,5 @@
-import { resolve, sep } from "node:path";
+import { resolve } from "node:path";
+import { isWithinOrEqual } from "../../pathContainment.js";
 import { z } from "zod";
 import {
   existsSync as _existsSync,
@@ -67,7 +68,7 @@ export function resolveDataPath(
   const dataDir = deps.getDataDir();
   const absolute = resolve(dataDir, relativePath);
   // Safety: ensure resolved path is inside data directory
-  if (!absolute.startsWith(dataDir + sep) && absolute !== dataDir) {
+  if (!isWithinOrEqual(absolute, dataDir)) {
     throw new Error("Path traversal not allowed");
   }
   return absolute;

@@ -813,7 +813,9 @@ function unsafeBackupFolderReason(folder: string): string | null {
   const norm = posix.normalize(folder.replaceAll("\\", "/")).replace(/\/+$/, "");
   if (norm === "" || norm === ".") return "must be a non-empty relative path";
   if (norm === ".." || norm.startsWith("../")) return "must not escape the data directory";
-  if (norm.split("/")[0] === "backups") return "must not target the backups directory";
+  if (norm.split("/")[0].toLowerCase() === "backups") {
+    return "must not target the backups directory";
+  }
   return null;
 }
 

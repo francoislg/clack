@@ -13,7 +13,7 @@
  * hook, the stripped Bash environment and the scoped git credentials.
  */
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import type {
   HookCallbackMatcher,
   HookInput,
@@ -23,6 +23,7 @@ import {
   canonicalizeSync,
   defaultSyncContainmentDeps,
   isWithinOrEqual,
+  samePath,
 } from "../pathContainment.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
@@ -98,16 +99,25 @@ function escapeRegExp(text: string): string {
 
 /** The textual forms a directory can take in a command: absolute and home-relative. */
 function directoryForms(dir: string, home: string): string[] {
-  const trimmed = dir.replace(/\/+$/, "");
+  const trimmed = dir.replace(/[/\\]+$/, "");
   const forms = [trimmed];
-  if (home && trimmed.startsWith(`${home}/`)) {
-    const rest = trimmed.slice(home.length);
+  const forward = trimmed.replace(/\\/g, "/");
+  forms.push(forward);
+  const drive = /^([A-Za-z]):\//.exec(forward);
+  if (drive) forms.push(`/${drive[1].toLowerCase()}${forward.slice(2)}`);
+  if (home && isWithinOrEqual(trimmed, home) && !samePath(trimmed, home)) {
+    const rest = `/${relative(home, trimmed).replace(/\\/g, "/")}`;
     forms.push(`~${rest}`, `$HOME${rest}`, `\${HOME}${rest}`);
   }
   return forms;
 }
 
-function directoryPatterns(paths: BashGuardPaths, home: string): RegExp[] {
+function directoryPatterns(
+  paths: BashGuardPaths,
+  home: string,
+  platform: NodeJS.Platform,
+): RegExp[] {
+  const flags = platform === "win32" ? "i" : "";
   const forms = [
     ...directoryForms(paths.credentialsDir, home),
     ...directoryForms(paths.claudeConfigDir, home),
@@ -117,19 +127,55 @@ function directoryPatterns(paths: BashGuardPaths, home: string): RegExp[] {
   ];
   return [...new Set(forms)]
     .filter((form) => form.length > 1)
-    .map((form) => new RegExp(PATH_START + escapeRegExp(form) + PATH_END));
+    .map(
+      (form) =>
+        new RegExp(
+          PATH_START + escapeRegExp(form).replace(/\\\\|\//g, "[\\\\/]") + PATH_END,
+          flags,
+        ),
+    );
 }
 
 const ENV_DUMP_SEGMENT_SPLIT = /&&|\|\||\$\(|[;|\n&(){}`]/;
 const QUOTES_AND_BACKSLASHES = /['"\\]/g;
 const WRAPPER_HEADS = new Set(["command", "builtin", "exec", "nohup", "xargs", "sudo"]);
 
+function normalizedBase(token: string): string {
+  return token
+    .slice(token.lastIndexOf("/") + 1)
+    .toLowerCase()
+    .replace(/\.exe$/, "");
+}
+
+function isEnvBase(base: string): boolean {
+  return base === "env" || base === "printenv";
+}
+
+interface TokenForms {
+  /** Quotes and backslashes removed, as a POSIX shell reads the token. */
+  stripped: string;
+  /** Quotes removed and backslashes read as `/`, as a Windows path. */
+  slashed: string;
+}
+
+function tokenForms(raw: string): TokenForms {
+  return {
+    stripped: raw.replace(QUOTES_AND_BACKSLASHES, ""),
+    slashed: raw.replace(/['"]/g, "").replace(/\\+/g, "/"),
+  };
+}
+
+function isEnvToken(token: TokenForms): boolean {
+  return isEnvBase(normalizedBase(token.stripped)) || isEnvBase(normalizedBase(token.slashed));
+}
+
 function isEnvDumpSegment(segment: string): boolean {
-  const tokens = segment
+  const variants = segment
     .trim()
     .split(/\s+/)
-    .map((token) => token.replace(QUOTES_AND_BACKSLASHES, ""))
-    .filter(Boolean);
+    .map(tokenForms)
+    .filter((token) => token.stripped);
+  const tokens = variants.map((token) => token.stripped);
   let i = 0;
   let skippedWrapper = false;
   while (i < tokens.length && WRAPPER_HEADS.has(tokens[i])) {
@@ -137,23 +183,15 @@ function isEnvDumpSegment(segment: string): boolean {
     i++;
     while (i < tokens.length && tokens[i].startsWith("-")) i++;
   }
-  if (
-    skippedWrapper &&
-    tokens.slice(i).some((token) => {
-      const base = token.slice(token.lastIndexOf("/") + 1);
-      return base === "env" || base === "printenv";
-    })
-  ) {
+  if (skippedWrapper && variants.slice(i).some(isEnvToken)) {
     return true;
   }
-  const raw = tokens[i];
+  const raw = variants[i];
   if (raw === undefined) return false;
-  const head = raw.slice(raw.lastIndexOf("/") + 1);
+  if (isEnvToken(raw)) return true;
+  const head = normalizedBase(raw.stripped);
   const args = tokens.slice(i + 1);
   switch (head) {
-    case "env":
-    case "printenv":
-      return true;
     case "set":
       return args.length === 0;
     case "export":
@@ -175,6 +213,8 @@ function isEnvDumpSegment(segment: string): boolean {
  * `declare -p` / `declare -x` / `typeset -p` / `typeset -x`, including absolute paths such as `/usr/bin/env`.
  * After a wrapper, an `env` or `printenv` token anywhere in the segment counts, so a
  * wrapper flag's argument (`sudo -u root env`, `xargs -n1 env`) cannot hide it.
+ * `env` and `printenv` match case-insensitively, with an optional `.exe` suffix and
+ * behind a Windows path such as `C:\Windows\env.exe`.
  */
 export function isEnvDumpCommand(command: string): boolean {
   return command.split(ENV_DUMP_SEGMENT_SPLIT).some(isEnvDumpSegment);
@@ -184,18 +224,20 @@ export function isEnvDumpCommand(command: string): boolean {
  * Whether a shell command references credentials: the credentials directory or
  * the Claude config directory (absolute, `~/…`, or `$HOME/…` forms), a
  * `/proc/{self,thread-self,<pid>}` path, a `/proc/<anything>/{environ,cmdline,root,cwd,fd,mem}`
- * path, `/dev/fd`, or any `.git/config`.
+ * path, `/dev/fd`, or any `.git/config`. Directory forms match with either slash, as
+ * forward-slash and MSYS `/x/…` drive paths, and case-insensitively on Windows.
  */
 export function isCredentialPathCommand(
   command: string,
   paths: BashGuardPaths,
   home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (PROC_PATTERN.test(command)) return true;
   if (PROC_GENERIC_PATTERN.test(command)) return true;
   if (DEV_FD_PATTERN.test(command)) return true;
   if (GIT_CONFIG_PATTERN.test(command)) return true;
-  return directoryPatterns(paths, home).some((pattern) => pattern.test(command));
+  return directoryPatterns(paths, home, platform).some((pattern) => pattern.test(command));
 }
 
 const PATH_TOKEN_SPLIT = /[\s;&|()<>`=]+/;
@@ -204,14 +246,19 @@ const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
 export interface DeniedPathTokenDeps {
   realpath?: (p: string) => string;
   home?: string;
+  platform?: NodeJS.Platform;
 }
+
+const MSYS_DRIVE = /^\/(?:cygdrive\/)?([A-Za-z])(?:\/|$)/;
 
 /**
  * The first path token of a shell command that resolves, against `cwd` and through
  * symlinks, into the credentials directory, the Claude config directory, or Clack's data
  * directory outside the run's allowed paths; null when there is none. A token is a path
  * when it contains `/`, is `..`, or starts with `~`; a leading `~`, `$HOME` or `${HOME}`
- * is expanded, and tokens still holding `$` and URLs are skipped.
+ * is expanded, and tokens still holding `$` and URLs are skipped. Each token is also
+ * read with backslashes as `/`, a leading drive letter (`E:`) marks a path, and on
+ * Windows an MSYS `/e/…` or `/cygdrive/e/…` path is read as `E:/…`.
  */
 export function deniedPathToken(
   command: string,
@@ -221,6 +268,7 @@ export function deniedPathToken(
 ): string | null {
   const realpathSync = deps.realpath ?? defaultSyncContainmentDeps.realpathSync;
   const home = deps.home ?? homedir();
+  const platform = deps.platform ?? process.platform;
   const canonical = (p: string): string => canonicalizeSync(p, { realpathSync });
   const forms = (p: string): string[] => [resolve(p), canonical(p)];
   const credentialRoots = [paths.credentialsDir, paths.claudeConfigDir].flatMap(forms);
@@ -233,14 +281,27 @@ export function deniedPathToken(
     return !allowedRoots.some((root) => isWithinOrEqual(p, root));
   };
 
-  for (const raw of command.split(PATH_TOKEN_SPLIT)) {
-    const token = raw.replace(QUOTES_AND_BACKSLASHES, "");
-    if (!token) continue;
-    if (!token.includes("/") && token !== ".." && !token.startsWith("~")) continue;
-    const expanded = token.replace(HOME_PREFIX, () => home);
-    if (expanded.includes("$") || expanded.includes("://")) continue;
+  const tokenOffends = (token: string): boolean => {
+    if (!token) return false;
+    const isPath =
+      token.includes("/") || token === ".." || token.startsWith("~") || /^[A-Za-z]:/.test(token);
+    if (!isPath) return false;
+    let expanded = token.replace(HOME_PREFIX, () => home);
+    if (expanded.includes("$") || expanded.includes("://")) return false;
+    if (platform === "win32") {
+      expanded = expanded.replace(
+        MSYS_DRIVE,
+        (_match, drive: string) => `${drive.toUpperCase()}:/`,
+      );
+    }
     const lexical = resolve(cwd, expanded);
-    if (offending(lexical) || offending(canonical(lexical))) return token;
+    return offending(lexical) || offending(canonical(lexical));
+  };
+
+  for (const raw of command.split(PATH_TOKEN_SPLIT)) {
+    const { stripped, slashed } = tokenForms(raw);
+    if (tokenOffends(stripped)) return stripped;
+    if (tokenOffends(slashed)) return slashed;
   }
   return null;
 }

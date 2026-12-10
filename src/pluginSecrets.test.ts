@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearPluginSecretsCache,
@@ -7,9 +8,9 @@ import {
 } from "./pluginSecrets.js";
 import { enoent } from "./secureDir.testHelpers.js";
 
-const SECURE = "/secure";
-const BASE = "/secure/plugins";
-const GOOGLE_ENV = "/secure/plugins/google/.env";
+const SECURE = resolve("/secure");
+const BASE = join(SECURE, "plugins");
+const GOOGLE_ENV = join(BASE, "google", ".env");
 
 function createDeps() {
   return {
@@ -56,7 +57,7 @@ describe("readPluginSecret", () => {
 
   it("does not return another plugin's key", () => {
     expect(readPluginSecret("other", "CLIENT_SECRET", deps)).toBeUndefined();
-    expect(deps.fs.statSync).toHaveBeenCalledWith("/secure/plugins/other/.env");
+    expect(deps.fs.statSync).toHaveBeenCalledWith(join(BASE, "other", ".env"));
     expect(deps.fs.readFileSync).not.toHaveBeenCalled();
     expect(deps.registerSecret).not.toHaveBeenCalled();
   });
@@ -84,7 +85,9 @@ describe("readPluginSecret", () => {
   });
 
   it("throws when the plugin folder resolves outside <secure>/plugins and reads nothing", () => {
-    deps.fs.realpathSync.mockImplementation((p) => p.replace(`${BASE}/google`, `${SECURE}/auth`));
+    deps.fs.realpathSync.mockImplementation((p) =>
+      p.replace(join(BASE, "google"), join(SECURE, "auth")),
+    );
     expect(() => readPluginSecret("google", "CLIENT_SECRET", deps)).toThrow(/outside/);
     expect(deps.fs.readFileSync).not.toHaveBeenCalled();
   });

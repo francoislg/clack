@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   resolveLocalPluginFolder,
   scanLocalPluginFolder,
   type LocalPluginScanDeps,
 } from "./localPluginScan.js";
 
-const ROOT = "/plugins/mine";
+const ROOT = resolve("/plugins/mine");
+const OUTSIDE = resolve("/etc/x.js");
 const CHILD_PROCESS_CALL = 'require("child_process").exec("ls");\n';
 
 /**
@@ -17,13 +18,14 @@ function fsDeps(
   files: Record<string, string>,
   links: Record<string, string> = {},
 ): LocalPluginScanDeps {
-  const isDir = (path: string): boolean => Object.keys(files).some((f) => f.startsWith(`${path}/`));
+  const isDir = (path: string): boolean =>
+    Object.keys(files).some((f) => f.startsWith(`${path}${sep}`));
   const isLink = (path: string): boolean => path in links;
   return {
     readdir: vi.fn<LocalPluginScanDeps["readdir"]>((path) => {
       const names = new Set<string>();
       for (const f of [...Object.keys(files), ...Object.keys(links)]) {
-        if (f.startsWith(`${path}/`)) names.add(f.slice(path.length + 1).split("/")[0] ?? "");
+        if (f.startsWith(`${path}${sep}`)) names.add(f.slice(path.length + 1).split(sep)[0] ?? "");
       }
       return [...names];
     }),
@@ -86,12 +88,12 @@ describe("scanLocalPluginFolder", () => {
   it("flags a symlink resolving outside the folder", () => {
     const link = join(ROOT, "secrets.js");
     const deps = fsDeps(
-      { [join(ROOT, "index.js")]: "export const plugin = () => {};\n", "/etc/x.js": "" },
-      { [link]: "/etc/x.js" },
+      { [join(ROOT, "index.js")]: "export const plugin = () => {};\n", [OUTSIDE]: "" },
+      { [link]: OUTSIDE },
     );
 
     expect(scanLocalPluginFolder(ROOT, deps)).toEqual([
-      { file: link, line: 0, rule: "relative-escape", detail: "symlink secrets.js -> /etc/x.js" },
+      { file: link, line: 0, rule: "relative-escape", detail: `symlink secrets.js -> ${OUTSIDE}` },
     ]);
   });
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { isPathEntry, loadPlugins, synthesizeErrorResult } from "./registry.js";
 import type { OwnerNoticeDeps } from "../slack/ownerDm.js";
@@ -40,12 +40,15 @@ vi.mock("./localPluginScan.js", () => ({
 vi.mock("../slack/ownerDm.js", () => ({ defaultOwnerNoticeDeps: {} }));
 
 describe("isPathEntry", () => {
-  it.each(["data/plugins/acme/index.js", "my-plugin.js", "my-plugin.mjs", "my-plugin.cjs"])(
-    "treats %s as a path entry",
-    (entry) => {
-      expect(isPathEntry(entry)).toBe(true);
-    },
-  );
+  it.each([
+    "data/plugins/acme/index.js",
+    "data\\plugins\\acme",
+    "my-plugin.js",
+    "my-plugin.mjs",
+    "my-plugin.cjs",
+  ])("treats %s as a path entry", (entry) => {
+    expect(isPathEntry(entry)).toBe(true);
+  });
 
   it("treats a bare name as a built-in", () => {
     expect(isPathEntry("trivia")).toBe(false);
@@ -178,7 +181,7 @@ describe("loadPlugins duplicate names", () => {
         entryKey: "plugins.refused.dm_entry",
         footerKey: "plugins.refused.dm_footer",
       },
-      { plugin: "bad", file: "lib/run.js", line: 3, rule: "builtin" },
+      { plugin: "bad", file: join("lib", "run.js"), line: 3, rule: "builtin" },
       "bad",
     );
     expect(noticeDeps.flushOwnerNotices).toHaveBeenCalledTimes(1);

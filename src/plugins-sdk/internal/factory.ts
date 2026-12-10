@@ -7,7 +7,7 @@
 
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync, mkdirSync, watch as fsWatch, type FSWatcher } from "node:fs";
-import { join, normalize, isAbsolute } from "node:path";
+import { basename, join, normalize, isAbsolute } from "node:path";
 import {
   createSdkMcpServer,
   type SdkMcpToolDefinition,
@@ -473,7 +473,7 @@ export function createClackSdk(
         watcher = fsWatch(fullPath, debounced);
       } else {
         const parentDir = join(fullPath, "..");
-        const base = path.split("/").pop() ?? "";
+        const base = basename(fullPath);
         if (existsSync(parentDir)) {
           watcher = fsWatch(parentDir, (_event, filename) => {
             if (filename === base) debounced();

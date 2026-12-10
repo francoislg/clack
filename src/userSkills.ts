@@ -162,7 +162,7 @@ function assertBodyWithinCap(body: string, maxChars: number): void {
 export function parseFrontmatter(body: string): { name?: string; description?: string } {
   const match = body.match(/^---\s*\n([\s\S]*?)\n---/);
   if (!match) return {};
-  const lines = match[1].split("\n");
+  const lines = match[1].split(/\r?\n/).map((line) => line.replace(/\r$/, ""));
   const result: { name?: string; description?: string } = {};
 
   let currentKey: "name" | "description" | null = null;

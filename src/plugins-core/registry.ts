@@ -57,13 +57,13 @@ export const BUILTIN_PLUGINS: { [key: string]: ClackPlugin } = {
 /**
  * A `plugins` config entry is either a built-in plugin name (e.g. `"giphy"`)
  * or a path to a local plugin module (e.g. `"data/plugins/my-gifs/index.js"`).
- * Path entries are detected by a `/` or a JS-family extension and loaded through
+ * Path entries are detected by a `/` or `\` or a JS-family extension and loaded through
  * a dynamic `import()` versioned by the entry file's content, so the local plugin
  * can be a plain ESM `.js` file. The plugin's namespace name is derived from the
  * parent directory.
  */
 export function isPathEntry(entry: string): boolean {
-  return entry.includes("/") || /\.(m|c)?js$/.test(entry);
+  return /[\\/]/.test(entry) || /\.(m|c)?js$/.test(entry);
 }
 
 function deriveLocalPluginName(absPath: string): string {

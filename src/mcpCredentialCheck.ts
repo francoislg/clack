@@ -12,7 +12,7 @@ import {
 } from "./config.js";
 import { errorMessage } from "./errors.js";
 import { logger } from "./logger.js";
-import { canonicalizeSync, isWithinOrEqual } from "./pathContainment.js";
+import { canonicalizeSync, isWithinOrEqual, looksLikePath } from "./pathContainment.js";
 import { getSecureDirSync } from "./secureDir.js";
 import {
   defaultOwnerNoticeDeps,
@@ -78,14 +78,17 @@ export function getProtectedRoots(): ProtectedRoot[] {
 
 const ENV_REFERENCE = /\$\{(\w+)\}|\$(\w+)/g;
 
-/** `${VAR}` / `$VAR` from the environment (unset ones kept literally), then a leading `~`. */
+/**
+ * `${VAR}` / `$VAR` from the environment (unset ones kept literally), then a leading `~`
+ * (alone, or followed by `/` or `\`).
+ */
 function expand(raw: string, deps: CredentialCheckDeps): string {
   const substituted = raw.replace(
     ENV_REFERENCE,
     (match: string, braced: string | undefined, bare: string | undefined): string =>
       deps.env[braced ?? bare ?? ""] ?? match,
   );
-  if (substituted === "~" || substituted.startsWith("~/")) {
+  if (substituted === "~" || substituted.startsWith("~/") || substituted.startsWith("~\\")) {
     return join(deps.homedir(), substituted.slice(1));
   }
   return substituted;
@@ -120,35 +123,53 @@ function argPath(arg: string): string | null {
 
 /** A bare command name is a PATH lookup, not a path. */
 function commandPath(command: string): string | null {
-  return command.includes("/") || command.startsWith("~") || command.startsWith(".")
-    ? command
-    : null;
+  return looksLikePath(command) ? command : null;
 }
 
 function envPath(value: string): string | null {
   if (value === "" || isUrl(value)) return null;
-  return value.startsWith("~") || value.startsWith(".") || value.includes("/") ? value : null;
+  return looksLikePath(value) ? value : null;
 }
 
 const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/\S*/gi;
 const FRAGMENT_SEPARATORS = /[\s=,:;'"`()[\]{}<>|]+/;
+/** Where a Windows path may start: a fragment boundary, or right after a short flag (`-vE:\x`). */
+const WINDOWS_PATH_START = String.raw`(?:(?<=(?:^|\s)-[A-Za-z])|(?<![\w.~/\\-]))`;
+const WINDOWS_PATH_REST = String.raw`[^\s=,:;'"\x60()[\]{}<>|]`;
+const WINDOWS_DRIVE_PATH = new RegExp(
+  String.raw`${WINDOWS_PATH_START}[A-Za-z]:[\\/]${WINDOWS_PATH_REST}*`,
+  "g",
+);
+const UNC_PATH = new RegExp(String.raw`${WINDOWS_PATH_START}\\\\${WINDOWS_PATH_REST}+`, "g");
 
 /**
- * The path-like pieces embedded in `value` (inline code, `-v src:dst`, `--mount src=...`):
- * the pieces between separators that start with `/`, `~` or `.`, never `.`/`..` alone and
- * never anything inside a URL.
+ * The path-like pieces embedded in `value` (inline code, `-v src:dst`, `--mount src=...`),
+ * never anything inside a URL: Windows drive paths (`E:\x`, `E:/x`) and UNC paths
+ * (`\\host\share`) wherever they appear, then the pieces between separators that start
+ * with `/`, `\`, `~` or `.`, never `.`/`..` alone.
  */
 function pathFragments(value: string): string[] {
-  return value
+  const fragments: string[] = [];
+  const collect = (match: string): string => {
+    fragments.push(match);
+    return " ";
+  };
+  const rest = value
     .replace(URL_PATTERN, " ")
-    .split(FRAGMENT_SEPARATORS)
-    .filter(
-      (piece) =>
-        piece !== "" &&
-        piece !== "." &&
-        piece !== ".." &&
-        (piece.startsWith("/") || piece.startsWith("~") || piece.startsWith(".")),
-    );
+    .replace(WINDOWS_DRIVE_PATH, collect)
+    .replace(UNC_PATH, collect);
+  for (const piece of rest.split(FRAGMENT_SEPARATORS)) {
+    if (piece === "" || piece === "." || piece === "..") continue;
+    if (
+      piece.startsWith("/") ||
+      piece.startsWith("\\") ||
+      piece.startsWith("~") ||
+      piece.startsWith(".")
+    ) {
+      fragments.push(piece);
+    }
+  }
+  return fragments;
 }
 
 function canonicalRoots(

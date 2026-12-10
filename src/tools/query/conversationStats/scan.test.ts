@@ -1,5 +1,6 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { computeConversationStats, type ConversationStatsDeps } from "./scan.js";
 
 interface FakeSession {
@@ -8,10 +9,9 @@ interface FakeSession {
 }
 
 function makeDeps(sessions: FakeSession[], over: Partial<ConversationStatsDeps> = {}) {
-  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const byPath = new Map(sessions.map((s) => [resolve("/sessions", s.id, "context.json"), s]));
   const readFile = vi.fn(async (path: string) => {
-    const id = path.split("/").at(-2);
-    const session = id ? byId.get(id) : undefined;
+    const session = byPath.get(path);
     if (!session) throw new Error("ENOENT");
     return typeof session.body === "string" ? session.body : JSON.stringify(session.body);
   });
@@ -80,8 +80,8 @@ describe("computeConversationStats scan", () => {
     const bundle = await computeConversationStats({ from: 4000, to: 8000 }, deps);
 
     assert.equal(bundle.totals.sessions, 1);
-    const readIds = readFile.mock.calls.map((c) => (c[0] as string).split("/").at(-2));
-    assert.deepEqual(readIds, ["C2-1-1-U2-5000"]);
+    const readPaths = readFile.mock.calls.map((c) => c[0]);
+    assert.deepEqual(readPaths, [resolve("/sessions", "C2-1-1-U2-5000", "context.json")]);
   });
 
   it("applies a half-open window: from is inclusive, to is exclusive", async () => {

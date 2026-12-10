@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { scrub } from "../secretRedaction.js";
@@ -12,6 +13,10 @@ import {
 vi.mock("../secretRedaction.js", () => ({ scrub: vi.fn() }));
 
 const scrubMock = vi.mocked(scrub);
+
+const SECURE = resolve("/secure");
+const AUTH_DIR = join(SECURE, "auth");
+const AUTH_ENV = join(AUTH_DIR, ".env");
 
 beforeEach(() => {
   scrubMock.mockImplementation((text) => text);
@@ -75,8 +80,8 @@ function makeSandboxFixture(): SandboxFixture {
   };
   const deps: SandboxCheckDeps = {
     createCredentialGuard,
-    getSecureDirSync: () => "/secure",
-    getAuthDirSync: () => "/secure/auth",
+    getSecureDirSync: () => SECURE,
+    getAuthDirSync: () => AUTH_DIR,
     getClaudeConfigDir: () => "/home/claude/.claude",
     getDataDir: () => "/app/data",
     loadMcpServers,
@@ -110,7 +115,7 @@ describe("checkCredentialGuardDeniesEnv", () => {
     expect(await checkCredentialGuardDeniesEnv(fx.deps)).toBeNull();
 
     expect(fx.createCredentialGuard).toHaveBeenCalledWith({
-      protectedRoots: ["/secure", "/home/claude/.claude"],
+      protectedRoots: [SECURE, "/home/claude/.claude"],
       dataDir: "/app/data",
       access: defaultDataAccess,
     });
@@ -118,7 +123,7 @@ describe("checkCredentialGuardDeniesEnv", () => {
       expect.objectContaining({
         hook_event_name: "PreToolUse",
         tool_name: "Read",
-        tool_input: { file_path: "/secure/auth/.env" },
+        tool_input: { file_path: AUTH_ENV },
       }),
       "sandbox-check",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -127,9 +132,7 @@ describe("checkCredentialGuardDeniesEnv", () => {
 
   it("reports the read as allowed when the hook does not deny", async () => {
     fx.hook.mockResolvedValue({ continue: true });
-    expect(await checkCredentialGuardDeniesEnv(fx.deps)).toBe(
-      "a Read of /secure/auth/.env was allowed",
-    );
+    expect(await checkCredentialGuardDeniesEnv(fx.deps)).toBe(`a Read of ${AUTH_ENV} was allowed`);
   });
 
   it("reports a matcher that does not cover Read", async () => {
@@ -230,7 +233,7 @@ describe("runSandboxChecks", () => {
 
     await runSandboxChecks(fx.deps);
 
-    const reason = "a Read of /secure/auth/.env was allowed";
+    const reason = `a Read of ${AUTH_ENV} was allowed`;
     expect(fx.logger.error).toHaveBeenCalledWith(`sandbox.credential_guard.failed: ${reason}`);
     expect(fx.queueOwnerNotice).toHaveBeenCalledWith(GUARD_KEYS, { reason }, "credential-guard");
     expect(fx.flushOwnerNotices).toHaveBeenCalledOnce();
@@ -277,7 +280,7 @@ describe("runSandboxChecks", () => {
     expect(fx.logger.warn).toHaveBeenCalledWith("sandbox.mcp.check_failed error=bad mcp.json");
     expect(fx.queueOwnerNotice).toHaveBeenCalledWith(
       GUARD_KEYS,
-      { reason: "a Read of /secure/auth/.env was allowed" },
+      { reason: `a Read of ${AUTH_ENV} was allowed` },
       "credential-guard",
     );
   });

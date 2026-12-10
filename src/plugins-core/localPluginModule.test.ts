@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { localPluginEntryFile, localPluginModuleUrl } from "./localPluginModule.js";
 
@@ -10,9 +11,8 @@ describe("localPluginEntryFile", () => {
   });
 
   it("maps a folder path to its index.js", () => {
-    expect(localPluginEntryFile("/srv/data/plugins/acme-notes")).toBe(
-      "/srv/data/plugins/acme-notes/index.js",
-    );
+    const folder = resolve("/srv/data/plugins/acme-notes");
+    expect(localPluginEntryFile(folder)).toBe(join(folder, "index.js"));
   });
 });
 

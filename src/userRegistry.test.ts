@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import {
   loadRegistry,
   getUserRecord,
@@ -17,6 +18,8 @@ import {
   resetUserRegistryDeps,
   type UserRecord,
 } from "./userRegistry.js";
+
+const USERS_PATH = resolve(process.cwd(), "data", "state", "users.json");
 
 // In-memory backing store so tests never touch real disk.
 let store: Map<string, string>;
@@ -136,7 +139,7 @@ describe("userRegistry — github", () => {
 
   it("tolerates a malformed github field, dropping it but keeping the record", async () => {
     installStore({
-      [`${process.cwd()}/data/state/users.json`]: JSON.stringify({
+      [USERS_PATH]: JSON.stringify({
         U1: { userId: "U1", displayName: "Alice", lastFetched: 1, github: "not-an-object" },
       }),
     });
@@ -190,7 +193,7 @@ describe("userRegistry — otherNames", () => {
     await mergeUserOtherNames("U1", { remove: ["LIZ"] });
     const record = await getUserRecord("U1");
     assert.equal(record?.otherNames, undefined);
-    const serialized = store.get(`${process.cwd()}/data/state/users.json`) ?? "{}";
+    const serialized = store.get(USERS_PATH) ?? "{}";
     assert.equal(serialized.includes("otherNames"), false);
   });
 
@@ -240,7 +243,7 @@ describe("userRegistry — otherNames", () => {
 
   it("tolerates a malformed otherNames field, dropping it but keeping the record", async () => {
     installStore({
-      [`${process.cwd()}/data/state/users.json`]: JSON.stringify({
+      [USERS_PATH]: JSON.stringify({
         U1: { userId: "U1", displayName: "Alice", lastFetched: 1, otherNames: "not-an-array" },
       }),
     });
@@ -284,7 +287,7 @@ describe("userRegistry — roster upsert", () => {
 describe("userRegistry — new field tolerance", () => {
   it("loads a legacy record without username/avatarUrl/otherNames unchanged", async () => {
     installStore({
-      [`${process.cwd()}/data/state/users.json`]: JSON.stringify({
+      [USERS_PATH]: JSON.stringify({
         U1: { userId: "U1", displayName: "Alice", lastFetched: 1 },
       }),
     });
@@ -297,7 +300,7 @@ describe("userRegistry — new field tolerance", () => {
 
   it("drops a malformed username/avatarUrl but keeps the record", async () => {
     installStore({
-      [`${process.cwd()}/data/state/users.json`]: JSON.stringify({
+      [USERS_PATH]: JSON.stringify({
         U1: { userId: "U1", displayName: "Alice", lastFetched: 1, username: 42, avatarUrl: true },
       }),
     });
@@ -310,7 +313,7 @@ describe("userRegistry — new field tolerance", () => {
 
 describe("userRegistry — resilience & concurrency", () => {
   it("treats a malformed file as empty without throwing", async () => {
-    installStore({ [`${process.cwd()}/data/state/users.json`]: "{ not json" });
+    installStore({ [USERS_PATH]: "{ not json" });
     const map = await loadRegistry();
     assert.deepEqual(map, {});
   });

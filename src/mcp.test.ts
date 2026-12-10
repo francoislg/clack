@@ -65,7 +65,7 @@ function mcpConfigPath(): string {
 
 /** Build the expected GitHub auth path based on cwd */
 function githubAuthPath(): string {
-  return "/secure/auth/github.json";
+  return join("/secure/auth", "github.json");
 }
 
 /**

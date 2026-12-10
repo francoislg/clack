@@ -747,6 +747,12 @@ describe("parseFrontmatter / extractBody (shared parsers)", () => {
     assert.deepEqual(Object.keys(fm).sort(), ["description", "name"]);
   });
 
+  it("reads CRLF frontmatter", () => {
+    const fm = parseFrontmatter(md.replaceAll("\n", "\r\n"));
+    assert.equal(fm.name, "rebase");
+    assert.equal(fm.description, "Rebase the branch");
+  });
+
   it("strips the frontmatter block from the body", () => {
     const body = extractBody(md);
     assert.ok(body.startsWith("Body line one."));

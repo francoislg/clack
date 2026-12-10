@@ -25,6 +25,14 @@ describe("readErrorReport — path traversal guard", () => {
     assert.equal(parsed.error, "Invalid filename");
   });
 
+  it.each(["C:\\Users\\x\\report.json", "\\\\host\\share\\report.json", "sub\\report.json"])(
+    "rejects the Windows path %s",
+    async (filename) => {
+      const parsed = parseToolResult(await callHandler(filename));
+      assert.equal(parsed.error, "Invalid filename");
+    },
+  );
+
   it("rejects filenames combining both", async () => {
     const result = await callHandler("../../secrets.json");
     const parsed = parseToolResult(result);

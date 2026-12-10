@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyFileSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 
 import { serializeBaseline, withAgreement } from "./baseline.js";
 import { applyPush, runPull } from "./cli.js";
@@ -206,9 +207,10 @@ describe("runPull", () => {
     ).rejects.toThrow("ssh exited with code 255");
 
     expect(copyFileSync).toHaveBeenCalledTimes(1);
-    expect(copyFileSync).toHaveBeenCalledWith(
-      "/p/data/a.md",
-      expect.stringMatching(/^\/p\/data\/\.gce-sync-backups\/pull-\d{8}-\d{6}\/data\/a\.md$/),
+    const [source, backup] = vi.mocked(copyFileSync).mock.calls[0];
+    expect(source).toBe(join("/p", "data", "a.md"));
+    expect(String(backup).split(sep).join("/")).toMatch(
+      /^\/p\/data\/\.gce-sync-backups\/pull-\d{8}-\d{6}\/data\/a\.md$/,
     );
     expect(console.log).toHaveBeenCalledWith(
       expect.stringContaining("Local copies backed up to data/.gce-sync-backups/pull-"),

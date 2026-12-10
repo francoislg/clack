@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../config.js", () => ({
@@ -28,8 +29,10 @@ import type { ManagedRoot } from "./roots.js";
 
 const NOW = new Date("2026-10-05T12:00:00.000Z");
 const MTIME = new Date("2026-10-01T08:00:00.000Z");
-const downloads: ManagedRoot = { name: "downloads", dir: "/data/downloads" };
-const recordings: ManagedRoot = { name: "recordings", dir: "/rec", fixedOwner: "tester" };
+const DL = resolve("/data/downloads");
+const REC = resolve("/rec");
+const downloads: ManagedRoot = { name: "downloads", dir: DL };
+const recordings: ManagedRoot = { name: "recordings", dir: REC, fixedOwner: "tester" };
 
 interface Harness {
   deps: { [K in keyof FilesDeps]: ReturnType<typeof vi.fn<FilesDeps[K]>> };
@@ -56,15 +59,13 @@ function createHarness(initial: FileLedgerEntry[] = [], existing: string[] = [])
 
 describe("ownerFolder / ensureOwnerFolder", () => {
   it("joins the root dir and owner", () => {
-    expect(ownerFolder(downloads, "sess")).toBe("/data/downloads/sess");
+    expect(ownerFolder(downloads, "sess")).toBe(join(DL, "sess"));
   });
 
   it("creates the owner folder recursively", async () => {
     const h = createHarness();
-    await expect(ensureOwnerFolder("downloads", "sess", h.deps)).resolves.toBe(
-      "/data/downloads/sess",
-    );
-    expect(h.deps.mkdir).toHaveBeenCalledWith("/data/downloads/sess", { recursive: true });
+    await expect(ensureOwnerFolder("downloads", "sess", h.deps)).resolves.toBe(join(DL, "sess"));
+    expect(h.deps.mkdir).toHaveBeenCalledWith(join(DL, "sess"), { recursive: true });
   });
 
   it("throws on an unregistered root", async () => {
@@ -85,8 +86,8 @@ describe("ownerFolder / ensureOwnerFolder", () => {
 
   it("ensureSystemDownloadsDir creates the _system downloads folder", async () => {
     const h = createHarness();
-    await expect(ensureSystemDownloadsDir(h.deps)).resolves.toBe("/data/downloads/_system");
-    expect(h.deps.mkdir).toHaveBeenCalledWith("/data/downloads/_system", { recursive: true });
+    await expect(ensureSystemDownloadsDir(h.deps)).resolves.toBe(join(DL, "_system"));
+    expect(h.deps.mkdir).toHaveBeenCalledWith(join(DL, "_system"), { recursive: true });
   });
 });
 
@@ -97,8 +98,8 @@ describe("createFile", () => {
       { root: "downloads", owner: "sess", name: "out.csv", data: "a,b" },
       h.deps,
     );
-    expect(path).toBe("/data/downloads/sess/out.csv");
-    expect(h.deps.writeFile).toHaveBeenCalledWith("/data/downloads/sess/out.csv", "a,b");
+    expect(path).toBe(join(DL, "sess/out.csv"));
+    expect(h.deps.writeFile).toHaveBeenCalledWith(join(DL, "sess/out.csv"), "a,b");
     expect(h.deps.writeFile.mock.invocationCallOrder[0]).toBeLessThan(
       h.deps.updateLedger.mock.invocationCallOrder[0] ?? 0,
     );
@@ -122,7 +123,7 @@ describe("createFile", () => {
       { root: "downloads", owner: "sess", name: "../../state/roles.json", data: "{}" },
       h.deps,
     );
-    expect(path).toBe("/data/downloads/sess/roles.json");
+    expect(path).toBe(join(DL, "sess/roles.json"));
   });
 
   it("rejects a name that is empty after basename", async () => {
@@ -134,12 +135,12 @@ describe("createFile", () => {
   });
 
   it("suffixes the name on collision", async () => {
-    const h = createHarness([], ["/data/downloads/sess/out.csv", "/data/downloads/sess/out-1.csv"]);
+    const h = createHarness([], [join(DL, "sess/out.csv"), join(DL, "sess/out-1.csv")]);
     const path = await createFile(
       { root: "downloads", owner: "sess", name: "out.csv", data: "x" },
       h.deps,
     );
-    expect(path).toBe("/data/downloads/sess/out-2.csv");
+    expect(path).toBe(join(DL, "sess/out-2.csv"));
     expect(h.ledger()[0]?.path).toBe("sess/out-2.csv");
   });
 });
@@ -151,7 +152,7 @@ describe("reservePath", () => {
       { root: "recordings", owner: "tester", name: "run.mp4" },
       h.deps,
     );
-    expect(path).toBe("/rec/tester/run.mp4");
+    expect(path).toBe(join(REC, "tester/run.mp4"));
     expect(h.deps.writeFile).not.toHaveBeenCalled();
     expect(h.ledger()).toEqual([
       { root: "recordings", path: "tester/run.mp4", owner: "tester", createdAt: NOW.toISOString() },
@@ -172,7 +173,7 @@ describe("resolveOwnedFile", () => {
   it("rejects a sibling-prefix absolute path", async () => {
     const h = createHarness();
     const result = await resolveOwnedFile(
-      { owner: "sess", path: "/data/downloads/sess-x/a.txt" },
+      { owner: "sess", path: join(DL, "sess-x/a.txt") },
       h.deps,
     );
     expect(result.ok).toBe(false);
@@ -181,7 +182,7 @@ describe("resolveOwnedFile", () => {
   it("rejects a symlink escaping the owner folder", async () => {
     const h = createHarness();
     h.deps.realpath.mockImplementation(async (p) =>
-      p === "/data/downloads/sess/link" ? "/data/state/roles.json" : p,
+      p === join(DL, "sess/link") ? resolve("/data/state/roles.json") : p,
     );
     const result = await resolveOwnedFile({ owner: "sess", path: "link" }, h.deps);
     expect(result.ok).toBe(false);
@@ -197,8 +198,8 @@ describe("resolveOwnedFile", () => {
   it("tags an untagged file with its mtime", async () => {
     const h = createHarness();
     const result = await resolveOwnedFile({ owner: "sess", path: "a.txt" }, h.deps);
-    expect(result).toEqual({ ok: true, path: "/data/downloads/sess/a.txt" });
-    expect(h.deps.stat).toHaveBeenCalledWith("/data/downloads/sess/a.txt");
+    expect(result).toEqual({ ok: true, path: join(DL, "sess/a.txt") });
+    expect(h.deps.stat).toHaveBeenCalledWith(join(DL, "sess/a.txt"));
     expect(h.ledger()).toEqual([
       { root: "downloads", path: "sess/a.txt", owner: "sess", createdAt: MTIME.toISOString() },
     ]);
@@ -236,13 +237,13 @@ describe("markUploaded", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
     const h = createHarness([existing]);
-    await markUploaded("/data/downloads/sess/a.txt", info, h.deps);
+    await markUploaded(join(DL, "sess/a.txt"), info, h.deps);
     expect(h.ledger()).toEqual([{ ...existing, ...info, uploadedAt: NOW.toISOString() }]);
   });
 
   it("creates a discovered entry when missing", async () => {
     const h = createHarness();
-    await markUploaded("/rec/x/run.mp4", info, h.deps);
+    await markUploaded(join(REC, "x/run.mp4"), info, h.deps);
     expect(h.ledger()).toEqual([
       {
         root: "recordings",
@@ -257,7 +258,7 @@ describe("markUploaded", () => {
 
   it("warns and skips a file outside every root", async () => {
     const h = createHarness();
-    await markUploaded("/tmp/elsewhere.txt", info, h.deps);
+    await markUploaded(resolve("/tmp/elsewhere.txt"), info, h.deps);
     expect(h.deps.updateLedger).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });

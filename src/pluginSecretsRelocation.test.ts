@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "dotenv";
 import {
@@ -6,8 +7,12 @@ import {
   type PluginSecretsRelocationDeps,
 } from "./pluginSecretsRelocation.js";
 
-const AUTH_ENV = "/secure/auth/.env";
-const BRAVE_ENV = "/secure/plugins/brave-image-search/.env";
+const AUTH_ENV = join("/secure/auth", ".env");
+const BRAVE_ENV = pluginEnv("brave-image-search");
+
+function pluginEnv(plugin: string): string {
+  return join("/secure/plugins", plugin, ".env");
+}
 
 interface Mocks {
   readFile: ReturnType<typeof vi.fn<PluginSecretsRelocationFs["readFile"]>>;
@@ -69,7 +74,7 @@ describe("relocatePluginSecrets", () => {
   it("removes an export-prefixed source line", async () => {
     files.set(AUTH_ENV, "export GIPHY_API_KEY=test-key-123\nOTHER=1\n");
     await relocatePluginSecrets(deps);
-    expect(parse(files.get("/secure/plugins/giphy/.env") ?? "")).toEqual({
+    expect(parse(files.get(pluginEnv("giphy")) ?? "")).toEqual({
       GIPHY_API_KEY: "test-key-123",
     });
     expect(files.get(AUTH_ENV)).toBe("OTHER=1\n");
@@ -128,7 +133,7 @@ describe("relocatePluginSecrets", () => {
     expect(warning).toContain(AUTH_ENV);
     expect(warning).not.toContain("test-key-123");
     expect(files.get(AUTH_ENV)).toBe("BRAVE_API_KEY=test-key-123\nOTHER=1\n");
-    expect(parse(files.get("/secure/plugins/giphy/.env") ?? "")).toEqual({
+    expect(parse(files.get(pluginEnv("giphy")) ?? "")).toEqual({
       GIPHY_API_KEY: "test-key-456",
     });
   });
@@ -148,7 +153,7 @@ describe("relocatePluginSecrets", () => {
     const value = 'test-key-123"a\\b=c';
     files.set(AUTH_ENV, `GEMINI_API_KEY='${value}'\n`);
     await relocatePluginSecrets(deps);
-    expect(parse(files.get("/secure/plugins/gemini-image/.env") ?? "").GEMINI_API_KEY).toBe(value);
+    expect(parse(files.get(pluginEnv("gemini-image")) ?? "").GEMINI_API_KEY).toBe(value);
     expect(files.get(AUTH_ENV)).toBe("");
   });
 
@@ -156,7 +161,7 @@ describe("relocatePluginSecrets", () => {
     const value = `test-key-123'"\\=`;
     files.set(AUTH_ENV, `GEMINI_API_KEY=\`${value}\`\n`);
     await relocatePluginSecrets(deps);
-    expect(parse(files.get("/secure/plugins/gemini-image/.env") ?? "").GEMINI_API_KEY).toBe(value);
+    expect(parse(files.get(pluginEnv("gemini-image")) ?? "").GEMINI_API_KEY).toBe(value);
   });
 
   it("leaves a multi-line definition in both files and warns", async () => {

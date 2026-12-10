@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSecureDirSync, getSidecarSecretsDir } from "../../src/secureDir.js";
@@ -18,6 +18,8 @@ vi.mock("../../src/secureDir.js", () => ({
 }));
 
 const TOKEN = "a".repeat(32);
+const SECURE = resolve("/secure");
+const SC = resolve("/sc");
 
 const iapSidecars: SidecarsFile = {
   metabase: {
@@ -96,8 +98,8 @@ function indexOfCall(docker: Harness["docker"], prefix: string[]): number {
 describe("runLocalSidecars", () => {
   beforeEach(() => {
     vi.mocked(getSidecarsPath).mockReturnValue("/data/sidecars.json");
-    vi.mocked(getSecureDirSync).mockReturnValue("/secure");
-    vi.mocked(getSidecarSecretsDir).mockReturnValue("/sc");
+    vi.mocked(getSecureDirSync).mockReturnValue(SECURE);
+    vi.mocked(getSidecarSecretsDir).mockReturnValue(SC);
   });
 
   it("starts a fresh googleIap sidecar", async () => {
@@ -114,12 +116,12 @@ describe("runLocalSidecars", () => {
     expect(build?.[5]).toBe(".");
 
     expect(h.writeFile).toHaveBeenCalledWith(
-      "/secure/sidecar-tokens/metabase",
+      join(SECURE, "sidecar-tokens", "metabase"),
       `${TOKEN}\n`,
       0o600,
     );
     expect(h.writeFile).toHaveBeenCalledWith(
-      "/sc/.entries/metabase.json",
+      join(SC, ".entries", "metabase.json"),
       JSON.stringify({ name: "metabase", entry: iapSidecars.metabase }),
       0o644,
     );
@@ -149,8 +151,8 @@ describe("runLocalSidecars", () => {
 
     expect(await runLocalSidecars(h.deps)).toBe(1);
 
-    expect(h.deps.sha256File).toHaveBeenCalledWith("/sc/metabase/sa.json");
-    expect(h.log).toHaveBeenCalledWith("Missing credential files under /sc: metabase/sa.json");
+    expect(h.deps.sha256File).toHaveBeenCalledWith(join(SC, "metabase", "sa.json"));
+    expect(h.log).toHaveBeenCalledWith(`Missing credential files under ${SC}: metabase/sa.json`);
     expect(indexOfCall(h.docker, ["run"])).toBe(-1);
     expect(h.writeFile).not.toHaveBeenCalled();
   });
@@ -176,7 +178,7 @@ describe("runLocalSidecars", () => {
 
     expect(await runLocalSidecars(h.deps)).toBe(0);
 
-    expect(h.deps.readFile).toHaveBeenCalledWith("/secure/sidecar-tokens/web");
+    expect(h.deps.readFile).toHaveBeenCalledWith(join(SECURE, "sidecar-tokens", "web"));
     expect(indexOfCall(h.docker, ["run"])).toBe(-1);
     expect(indexOfCall(h.docker, ["build"])).toBe(-1);
     expect(h.writeFile).not.toHaveBeenCalled();
@@ -272,20 +274,22 @@ describe("runLocalSidecars", () => {
       expect(h.docker).not.toHaveBeenCalled();
     });
 
+    const secure = resolve("/x/secure");
+
     it.each([
-      ["equals", "/x/secure"],
-      ["lies inside", "/x/secure/sidecars"],
-      ["contains", "/x"],
+      ["equals", secure],
+      ["lies inside", resolve(secure, "sidecars")],
+      ["contains", resolve("/x")],
     ])("refuses a secrets dir that %s the credentials directory", async (_relation, secretsDir) => {
       vi.mocked(loadSidecars).mockReturnValue(iapSidecars);
-      vi.mocked(getSecureDirSync).mockReturnValue("/x/secure");
+      vi.mocked(getSecureDirSync).mockReturnValue(secure);
       vi.mocked(getSidecarSecretsDir).mockReturnValue(secretsDir);
       const h = createHarness();
 
       expect(await runLocalSidecars(h.deps)).toBe(1);
 
       expect(h.log).toHaveBeenCalledWith(
-        `CLACK_SIDECAR_SECRETS_DIR (${secretsDir}) must not equal, lie inside, or contain the credentials directory (/x/secure)`,
+        `CLACK_SIDECAR_SECRETS_DIR (${secretsDir}) must not equal, lie inside, or contain the credentials directory (${secure})`,
       );
       expect(h.docker).not.toHaveBeenCalled();
     });

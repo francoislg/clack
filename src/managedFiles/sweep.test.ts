@@ -1,3 +1,4 @@
+import { join, resolve, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../config.js", () => ({
@@ -29,8 +30,10 @@ import type { ManagedRoot } from "./roots.js";
 import { defaultSweepDeps, sweepManagedFiles, type SweepDeps } from "./sweep.js";
 
 const NOW = new Date("2026-10-05T12:00:00.000Z");
-const downloads: ManagedRoot = { name: "downloads", dir: "/data/downloads" };
-const recordings: ManagedRoot = { name: "recordings", dir: "/rec", fixedOwner: "tester" };
+const DL = resolve("/data/downloads");
+const REC = resolve("/rec");
+const downloads: ManagedRoot = { name: "downloads", dir: DL };
+const recordings: ManagedRoot = { name: "recordings", dir: REC, fixedOwner: "tester" };
 
 function hoursAgo(h: number): string {
   return new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -58,7 +61,7 @@ function createHarness(opts: HarnessOptions = {}) {
     now: vi.fn<SweepDeps["now"]>(() => NOW),
     isOwnerLive: vi.fn<SweepDeps["isOwnerLive"]>().mockResolvedValue(false),
     listFiles: vi.fn<SweepDeps["listFiles"]>(async (dir) =>
-      files.filter((f) => f.startsWith(`${dir}/`)),
+      files.filter((f) => f.startsWith(`${dir}${sep}`)),
     ),
     stat: vi.fn<SweepDeps["stat"]>().mockResolvedValue({ mtime: new Date(hoursAgo(1)) }),
     unlink: vi.fn<SweepDeps["unlink"]>().mockResolvedValue(undefined),
@@ -89,10 +92,10 @@ function entry(overrides: Partial<FileLedgerEntry> & { path: string }): FileLedg
 describe("sweepManagedFiles", () => {
   it("skips an untagged file it can't stat and tags the rest", async () => {
     const h = createHarness({
-      files: ["/data/downloads/s1/gone.txt", "/data/downloads/s1/b.txt"],
+      files: [join(DL, "s1/gone.txt"), join(DL, "s1/b.txt")],
     });
     h.deps.stat.mockImplementation(async (p) => {
-      if (p === "/data/downloads/s1/gone.txt") throw new Error("ENOENT");
+      if (p === join(DL, "s1/gone.txt")) throw new Error("ENOENT");
       return { mtime: new Date(hoursAgo(1)) };
     });
 
@@ -101,7 +104,7 @@ describe("sweepManagedFiles", () => {
     expect(result.tagged).toBe(1);
     expect(h.ledger().map((e) => e.path)).toEqual(["s1/b.txt"]);
     expect(h.deps.logger.warn).toHaveBeenCalledWith(
-      "managed-files: skipping /data/downloads/s1/gone.txt: ENOENT",
+      `managed-files: skipping ${join(DL, "s1/gone.txt")}: ENOENT`,
     );
   });
 
@@ -112,10 +115,10 @@ describe("sweepManagedFiles", () => {
       path: "old.mp4",
       createdAt: hoursAgo(100),
     });
-    const h = createHarness({ ledger: [e], files: ["/rec/old.mp4"] });
+    const h = createHarness({ ledger: [e], files: [join(REC, "old.mp4")] });
     h.deps.listFiles.mockImplementation(async (dir) => {
-      if (dir === "/data/downloads") throw new Error("EACCES");
-      return dir === "/rec" ? ["/rec/old.mp4"] : [];
+      if (dir === DL) throw new Error("EACCES");
+      return dir === REC ? [join(REC, "old.mp4")] : [];
     });
 
     const result = await sweepManagedFiles(h.deps);
@@ -128,22 +131,22 @@ describe("sweepManagedFiles", () => {
 
   it("deletes an uploaded file past keepUploadedHours", async () => {
     const e = entry({ path: "s1/a.txt", createdAt: hoursAgo(200), uploadedAt: hoursAgo(170) });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/a.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/a.txt")] });
 
     const result = await sweepManagedFiles(h.deps);
 
-    expect(h.deps.unlink).toHaveBeenCalledWith("/data/downloads/s1/a.txt");
+    expect(h.deps.unlink).toHaveBeenCalledWith(join(DL, "s1/a.txt"));
     expect(result.deleted).toEqual(["downloads/s1/a.txt"]);
     expect(h.ledger()).toEqual([]);
     expect(h.deps.logger.info).toHaveBeenCalledWith(
       "managed-files: deleted downloads/s1/a.txt (uploaded, older than 168h)",
     );
-    expect(h.deps.removeEmptyDirs).toHaveBeenCalledWith("/data/downloads");
+    expect(h.deps.removeEmptyDirs).toHaveBeenCalledWith(DL);
   });
 
   it("keeps an uploaded file within keepUploadedHours", async () => {
     const e = entry({ path: "s1/a.txt", createdAt: hoursAgo(200), uploadedAt: hoursAgo(100) });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/a.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/a.txt")] });
 
     const result = await sweepManagedFiles(h.deps);
 
@@ -154,18 +157,18 @@ describe("sweepManagedFiles", () => {
 
   it("deletes a never-uploaded file older than keepUnuploadedHours", async () => {
     const e = entry({ path: "s1/a.txt", createdAt: hoursAgo(30) });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/a.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/a.txt")] });
 
     const result = await sweepManagedFiles(h.deps);
 
-    expect(h.deps.unlink).toHaveBeenCalledWith("/data/downloads/s1/a.txt");
+    expect(h.deps.unlink).toHaveBeenCalledWith(join(DL, "s1/a.txt"));
     expect(result.deleted).toEqual(["downloads/s1/a.txt"]);
     expect(h.ledger()).toEqual([]);
   });
 
   it("keeps an entry whose dates are unparseable", async () => {
     const e = entry({ path: "s1/a.txt", createdAt: "not-a-date" });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/a.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/a.txt")] });
 
     await sweepManagedFiles(h.deps);
 
@@ -181,11 +184,7 @@ describe("sweepManagedFiles", () => {
     ];
     const h = createHarness({
       ledger,
-      files: [
-        "/data/downloads/live/a.txt",
-        "/data/downloads/live/b.txt",
-        "/data/downloads/dead/c.txt",
-      ],
+      files: [join(DL, "live/a.txt"), join(DL, "live/b.txt"), join(DL, "dead/c.txt")],
     });
     h.deps.isOwnerLive.mockImplementation(async (_root, owner) => owner === "live");
 
@@ -201,7 +200,7 @@ describe("sweepManagedFiles", () => {
   it("tags untracked files with their mtime and owner, in one ledger update per root", async () => {
     const mtime = new Date(hoursAgo(2));
     const h = createHarness({
-      files: ["/data/downloads/sess/a.txt", "/data/downloads/sess/b.txt", "/rec/vid.mp4"],
+      files: [join(DL, "sess/a.txt"), join(DL, "sess/b.txt"), join(REC, "vid.mp4")],
     });
     h.deps.stat.mockResolvedValue({ mtime });
 
@@ -231,9 +230,9 @@ describe("sweepManagedFiles", () => {
 
   it("never unlinks a path that resolves outside the root", async () => {
     const e = entry({ path: "s1/link.txt", createdAt: hoursAgo(30) });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/link.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/link.txt")] });
     h.deps.realpath.mockImplementation(async (p) =>
-      p === "/data/downloads/s1/link.txt" ? "/etc/passwd" : p,
+      p === join(DL, "s1/link.txt") ? resolve("/etc/passwd") : p,
     );
 
     const result = await sweepManagedFiles(h.deps);
@@ -249,7 +248,7 @@ describe("sweepManagedFiles", () => {
 
   it("keeps the entry and warns when unlink fails", async () => {
     const e = entry({ path: "s1/a.txt", createdAt: hoursAgo(30) });
-    const h = createHarness({ ledger: [e], files: ["/data/downloads/s1/a.txt"] });
+    const h = createHarness({ ledger: [e], files: [join(DL, "s1/a.txt")] });
     h.deps.unlink.mockRejectedValue(new Error("EACCES"));
 
     const result = await sweepManagedFiles(h.deps);
@@ -263,12 +262,12 @@ describe("sweepManagedFiles", () => {
 
   it("skips a root whose dir does not exist", async () => {
     const e = entry({ path: "s1/old.txt", createdAt: hoursAgo(30) });
-    const h = createHarness({ ledger: [e], rootDirs: ["/rec"] });
+    const h = createHarness({ ledger: [e], rootDirs: [REC] });
 
     const result = await sweepManagedFiles(h.deps);
 
-    expect(h.deps.listFiles).not.toHaveBeenCalledWith("/data/downloads");
-    expect(h.deps.removeEmptyDirs).not.toHaveBeenCalledWith("/data/downloads");
+    expect(h.deps.listFiles).not.toHaveBeenCalledWith(DL);
+    expect(h.deps.removeEmptyDirs).not.toHaveBeenCalledWith(DL);
     expect(result.dropped).toBe(0);
     expect(h.ledger()).toEqual([e]);
   });
@@ -290,7 +289,7 @@ describe("sweepManagedFiles", () => {
     });
     const h = createHarness({
       ledger: [dl, recUploaded, recFresh],
-      files: ["/data/downloads/s1/a.txt", "/rec/up.mp4", "/rec/fresh.mp4"],
+      files: [join(DL, "s1/a.txt"), join(REC, "up.mp4"), join(REC, "fresh.mp4")],
     });
 
     const result = await sweepManagedFiles(h.deps);

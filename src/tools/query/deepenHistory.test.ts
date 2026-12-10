@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { createDeepenHistoryTool, type DeepenHistoryDeps } from "./deepenHistory.js";
 import { parseToolResult } from "../testToolResult.js";
 import type { QueryToolContext } from "../types.js";
@@ -254,7 +255,7 @@ describe("deepenHistory tool", () => {
     );
 
     assert.deepEqual(getAuthenticatedGit.mock.calls, [
-      ["/data/repositories/my-repo", "https://github.com/org/my-repo.git"],
+      [resolve("/data/repositories/my-repo"), "https://github.com/org/my-repo.git"],
     ]);
     assert.deepEqual(authRaw.mock.calls, [[["fetch", "--deepen=100"]]]);
     assert.ok(!mockGitRaw.mock.calls.some(([args]) => (args as string[]).includes("fetch")));

@@ -4,12 +4,14 @@ import type {
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import {
   canonicalize,
   defaultContainmentDeps,
   isWithinOrEqual,
+  pathSegments,
+  samePath,
   type ContainmentDeps,
 } from "../pathContainment.js";
 import {
@@ -92,29 +94,30 @@ function ownToolResultsDir(input: HookInput): string | null {
   return join(dirname(transcript), sessionId, "tool-results");
 }
 
-function segments(path: string): string[] {
-  return path.split(/[\\/]+/).filter(Boolean);
-}
-
 function hasGitSegment(path: string): boolean {
-  return segments(path).includes(".git");
+  return pathSegments(path).some((part) => part.toLowerCase() === ".git");
 }
 
 function isGitConfig(path: string): boolean {
-  const parts = segments(path);
+  const parts = pathSegments(path).map((part) => part.toLowerCase());
   return parts.length >= 2 && parts.at(-2) === ".git" && parts.at(-1) === "config";
 }
 
 /** Leading glob-free segments of a pattern (`..` included). */
 function globFreeSegments(pattern: string): string[] {
-  const parts = segments(pattern);
+  const parts = pathSegments(pattern);
   const end = parts.findIndex((part) => GLOB_CHARS.test(part));
   return end === -1 ? parts : parts.slice(0, end);
 }
 
-/** Leading glob-free segments of an absolute pattern, as a directory. */
+/** Leading glob-free segments of an absolute pattern, as a directory under the pattern's own root. */
 function staticPrefix(pattern: string): string {
-  return sep + globFreeSegments(pattern).join(sep);
+  const parts = pattern.split(/[\\/]/);
+  const end = parts.findIndex((part) => GLOB_CHARS.test(part));
+  const kept = (end === -1 ? parts : parts.slice(0, end)).join("/");
+  if (kept === "") return resolve("/");
+  if (/^[A-Za-z]:$/.test(kept)) return resolve(kept + "/");
+  return resolve(kept);
 }
 
 function extractTarget(toolName: string, toolInput: unknown, cwd: string): Target {
@@ -332,8 +335,10 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
     if (anyWithin(candidates, pluginRoots)) return true;
     const writableEntries = await Promise.all(access.writable.map(forms));
     const configForms = dataRoots.map((root) => join(root, "config.json"));
-    if (candidates.some((c) => configForms.includes(c))) {
-      const listed = writableEntries.some((entry) => entry.some((f) => configForms.includes(f)));
+    if (candidates.some((c) => configForms.some((form) => samePath(c, form)))) {
+      const listed = writableEntries.some((entry) =>
+        entry.some((f) => configForms.some((form) => samePath(f, form))),
+      );
       if (!listed) return true;
     }
     if (!access.confineWrites && !inData) return false;

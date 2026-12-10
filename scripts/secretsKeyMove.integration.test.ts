@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-const deploy = readFileSync(new URL("./gce-deploy.sh", import.meta.url), "utf8");
+const deploy = readFileSync(new URL("./gce-deploy.sh", import.meta.url), "utf8").replaceAll(
+  "\r\n",
+  "\n",
+);
 
 const extractScript = (): string => {
   const start = "cat <<'KEYMOVE'\n";
@@ -25,6 +28,14 @@ const extractScript = (): string => {
 
 const script = extractScript();
 const KEY = "abc123def456";
+// Windows reports every writable file as 0o666: it has no POSIX permission bits.
+const KEY_FILE_MODE = process.platform === "win32" ? 0o666 : 0o600;
+// Node has no uid/gid on Windows; ask the bash that runs the script for its own ids.
+const OWNER =
+  process.getuid && process.getgid
+    ? `${process.getuid()}:${process.getgid()}`
+    : spawnSync("bash", ["-c", 'printf "%s:%s" "$(id -u)" "$(id -g)"'], { encoding: "utf8" })
+        .stdout;
 
 describe("secrets key move script", () => {
   let root: string;
@@ -45,7 +56,7 @@ describe("secrets key move script", () => {
   });
 
   const run = (mode: "check" | "apply") =>
-    spawnSync("bash", ["-s", "--", mode, auth, `${process.getuid?.()}:${process.getgid?.()}`], {
+    spawnSync("bash", ["-s", "--", mode, auth, OWNER], {
       input: script,
       encoding: "utf8",
     });
@@ -68,7 +79,7 @@ describe("secrets key move script", () => {
     const result = run("apply");
     expect(result.status).toBe(0);
     expect(readFileSync(keyFile, "utf8")).toBe(`${KEY}\n`);
-    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    expect(statSync(keyFile).mode & 0o777).toBe(KEY_FILE_MODE);
     expect(readFileSync(envFile, "utf8")).toBe(OTHER_LINES);
   });
 

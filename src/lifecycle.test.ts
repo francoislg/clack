@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   initCodeChannelsIfEnabled,
   installCodeChannelPorts,
@@ -341,7 +341,7 @@ describe("restartAll", () => {
 
     assert.equal(mocks.mockRelocateLegacyCredentials.mock.calls.length, 1);
     assert.deepEqual(mocks.mockDotenvConfig.mock.calls, [
-      [{ path: "/secure/auth/.env", override: true }],
+      [{ path: join("/secure/auth", ".env"), override: true }],
     ]);
     assert.ok(
       mocks.mockRelocateLegacyCredentials.mock.invocationCallOrder[0] <

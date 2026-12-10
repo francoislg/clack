@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseToolResult } from "../testToolResult.js";
 import assert from "node:assert/strict";
@@ -371,7 +372,37 @@ describe("get_session_trace", () => {
     await callTool(makeCtx(), deps, { sessionId: "test-session" });
 
     expect(readFile).toHaveBeenCalledWith(
-      "/app/data/.claude/projects/-repos/sdk-uuid-dir.jsonl",
+      resolve("/app/data/.claude/projects/-repos/sdk-uuid-dir.jsonl"),
+      "utf-8",
+    );
+  });
+
+  it("names the project folder of a Windows cwd the way the SDK does", async () => {
+    const readFile = vi.fn<GetSessionTraceDeps["readFile"]>(async () => "");
+    const deps = makeDeps({
+      getSession: async () => ({
+        sessionId: "test-session",
+        sdkSessionId: "sdk-uuid-win",
+        channelId: "C1",
+        messageTs: "1.0",
+        threadTs: "1.0",
+        userId: "U1",
+        trigger: { type: "mentions" as const, userId: "U1", messageTs: "1.0", messageText: "q" },
+        messages: [],
+        threadContext: [],
+        errors: [],
+        lastActivity: Date.now(),
+        createdAt: Date.now(),
+      }),
+      readFile,
+      getClaudeConfigDir: () => "/cfg",
+      getRepositoriesDir: () => "E:\\Clack\\data\\repositories",
+    });
+
+    await callTool(makeCtx(), deps, { sessionId: "test-session" });
+
+    expect(readFile).toHaveBeenCalledWith(
+      resolve("/cfg", "projects", "E--Clack-data-repositories", "sdk-uuid-win.jsonl"),
       "utf-8",
     );
   });

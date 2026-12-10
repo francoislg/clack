@@ -23,7 +23,7 @@ export function createReadErrorReportTool(
     },
     async ({ filename }) => {
       // Prevent path traversal
-      if (filename.includes("..") || filename.includes("/")) {
+      if (filename.includes("..") || /[\\/:]/.test(filename)) {
         return textResult({ error: "Invalid filename" });
       }
 

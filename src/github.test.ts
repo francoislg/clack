@@ -1,7 +1,7 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import type { Octokit } from "@octokit/rest";
 import {
@@ -22,8 +22,12 @@ import { stub } from "./testStubs.js";
 vi.mock("node:fs", () => ({ existsSync: vi.fn(), readFileSync: vi.fn() }));
 vi.mock(import("./secureDir.js"), async (importOriginal) => ({
   ...(await importOriginal()),
-  getAuthDirSync: () => "/secure/auth",
+  getAuthDirSync: () => AUTH_DIR,
 }));
+
+const AUTH_DIR = resolve("/secure/auth");
+const GITHUB_JSON = join(AUTH_DIR, "github.json");
+const APP_PEM = join(AUTH_DIR, "github-app.pem");
 vi.mock("./secretRedaction.js", () => ({ registerSecret: vi.fn() }));
 vi.mock("@octokit/auth-app", () => ({ createAppAuth: vi.fn() }));
 
@@ -34,10 +38,10 @@ function withFiles(files: Record<string, string>): void {
 
 describe("gitHubCredentialsExist", () => {
   it("checks github.json in the credentials directory", () => {
-    withFiles({ "/secure/auth/github.json": "{}" });
+    withFiles({ [GITHUB_JSON]: "{}" });
 
     assert.equal(gitHubCredentialsExist(), true);
-    assert.deepEqual(vi.mocked(existsSync).mock.calls, [["/secure/auth/github.json"]]);
+    assert.deepEqual(vi.mocked(existsSync).mock.calls, [[GITHUB_JSON]]);
   });
 
   it("is false when the credentials directory has no github.json", () => {
@@ -52,17 +56,17 @@ describe("loadGitHubCredentials", () => {
 
   it("defaults the private key to github-app.pem in the credentials directory", () => {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify(auth),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify(auth),
+      [APP_PEM]: "pem",
     });
 
-    assert.equal(loadGitHubCredentials().privateKeyPath, "/secure/auth/github-app.pem");
+    assert.equal(loadGitHubCredentials().privateKeyPath, APP_PEM);
   });
 
   it("resolves a relative configured private key path against the working directory", () => {
     const keyPath = resolve(process.cwd(), "keys/app.pem");
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ ...auth, privateKeyPath: "keys/app.pem" }),
+      [GITHUB_JSON]: JSON.stringify({ ...auth, privateKeyPath: "keys/app.pem" }),
       [keyPath]: "pem",
     });
 
@@ -71,11 +75,11 @@ describe("loadGitHubCredentials", () => {
 
   it("defaults the private key when the configured path is not a string", () => {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ ...auth, privateKeyPath: 42 }),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify({ ...auth, privateKeyPath: 42 }),
+      [APP_PEM]: "pem",
     });
 
-    assert.equal(loadGitHubCredentials().privateKeyPath, "/secure/auth/github-app.pem");
+    assert.equal(loadGitHubCredentials().privateKeyPath, APP_PEM);
   });
 
   it("names the credentials directory when github.json is missing", () => {
@@ -84,7 +88,7 @@ describe("loadGitHubCredentials", () => {
     assert.throws(
       () => loadGitHubCredentials(),
       (error: Error) =>
-        error.message.includes("/secure/auth/github.json") &&
+        error.message.includes(GITHUB_JSON) &&
         error.message.includes("<CLACK_SECURE_DIR>/auth") &&
         !error.message.includes("data/auth"),
     );
@@ -94,8 +98,8 @@ describe("loadGitHubCredentials", () => {
 describe("getInstallationToken", () => {
   it("registers the minted token as a secret", async () => {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify({ appId: "1", installationId: "2" }),
+      [APP_PEM]: "pem",
     });
     loadGitHubCredentials();
     clearGitHubTokenCache();
@@ -144,8 +148,8 @@ describe("getRepoScopedToken", () => {
 
   function programAuth(expiresAt = "2099-01-01T00:00:00Z") {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify({ appId: "1", installationId: "2" }),
+      [APP_PEM]: "pem",
     });
     loadGitHubCredentials();
     clearGitHubTokenCache();
@@ -279,8 +283,8 @@ describe("getGitAuthEnv", () => {
 
   it("carries the repo-scoped token when scoped, the installation token otherwise", async () => {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify({ appId: "1", installationId: "2" }),
+      [APP_PEM]: "pem",
     });
     loadGitHubCredentials();
     clearGitHubTokenCache();
@@ -297,8 +301,8 @@ describe("getGitAuthEnv", () => {
 
   it("registers the base64 header credential as a secret", async () => {
     withFiles({
-      "/secure/auth/github.json": JSON.stringify({ appId: "1", installationId: "2" }),
-      "/secure/auth/github-app.pem": "pem",
+      [GITHUB_JSON]: JSON.stringify({ appId: "1", installationId: "2" }),
+      [APP_PEM]: "pem",
     });
     loadGitHubCredentials();
     clearGitHubTokenCache();

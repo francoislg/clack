@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi, type Mocked } from "vitest";
+import { resolve } from "node:path";
 import { getDataDir } from "../config.js";
 import { getSidecarsPath, loadSidecars, type SidecarsLoaderDeps } from "./config.js";
 
@@ -65,6 +66,6 @@ describe("loadSidecars", () => {
 describe("getSidecarsPath", () => {
   it("resolves sidecars.json under the data dir", () => {
     vi.mocked(getDataDir).mockReturnValue("/srv/data");
-    expect(getSidecarsPath()).toBe("/srv/data/sidecars.json");
+    expect(getSidecarsPath()).toBe(resolve("/srv/data", "sidecars.json"));
   });
 });

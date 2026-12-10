@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { isValidEnvKey, listEnvKeys, setEnvVar } from "./envFile.js";
 
 vi.mock("node:fs", () => ({
@@ -11,7 +12,8 @@ vi.mock("node:fs", () => ({
 }));
 vi.mock("../../secureDir.js", () => ({ getAuthDirSync: () => "/secure/auth" }));
 
-const ENV_PATH = "/secure/auth/.env";
+const AUTH_DIR = join("/secure/auth");
+const ENV_PATH = join(AUTH_DIR, ".env");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -20,7 +22,7 @@ beforeEach(() => {
 /** Programs the mocked fs: the auth dir exists, and `.env` holds `content` (absent when null). */
 function givenEnvFile(content: string | null): void {
   vi.mocked(existsSync).mockImplementation((p) =>
-    String(p) === ENV_PATH ? content !== null : String(p) === "/secure/auth",
+    String(p) === ENV_PATH ? content !== null : String(p) === AUTH_DIR,
   );
   vi.mocked(readFileSync).mockReturnValue(content ?? "");
 }
@@ -109,7 +111,7 @@ describe("setEnvVar", () => {
     vi.mocked(existsSync).mockReturnValue(false);
     setEnvVar("FRESH_KEY", "fresh_value");
     assert.deepEqual(vi.mocked(mkdirSync).mock.calls, [
-      ["/secure/auth", { recursive: true, mode: 0o700 }],
+      [AUTH_DIR, { recursive: true, mode: 0o700 }],
     ]);
   });
 

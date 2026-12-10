@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getStateDir } from "../config.js";
 import { logger } from "../logger.js";
@@ -49,7 +50,7 @@ describe("feature children store", () => {
     // corrupt-file snapshot (written with node:fs) must never land in the repository.
     testIndex += 1;
     const stateDir = `/nonexistent-clack-feature-children-test/state-${testIndex}`;
-    path = `${stateDir}/connection-feature-children.json`;
+    path = resolve(stateDir, "connection-feature-children.json");
     vi.mocked(getStateDir).mockReturnValue(stateDir);
     readFile = vi.fn<ResilientStoreDeps["readFile"]>();
     writeFile = vi.fn<ResilientStoreDeps["writeFile"]>().mockResolvedValue();

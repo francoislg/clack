@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path: string): string =>
+  readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
 const common = read("./gce-common.sh");
 const provision = read("./lib/gce-provision.sh");

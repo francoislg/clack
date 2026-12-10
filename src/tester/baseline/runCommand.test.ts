@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CheckRunResult, runShellCommand } from "../../changes/verification/runner.js";
 import { summarizeFailure } from "./failureSummary.js";
@@ -117,7 +118,7 @@ describe("runBaselineCommand", () => {
       { name: "seed", command: "npm run seed", cwd: "/wt", timeoutSeconds: 60, env: { DB: "x" } },
       deps.shellDeps,
     );
-    expect(deps.readTextFile).toHaveBeenCalledWith("/wt/.worktree/results.tsv");
+    expect(deps.readTextFile).toHaveBeenCalledWith(resolve("/wt/.worktree/results.tsv"));
   });
 
   it("logs each non-empty results.tsv line", async () => {

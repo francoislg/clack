@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   setMemoryRegistryDeps,
@@ -39,7 +40,7 @@ function inMemoryDeps(now: () => Date): { deps: MemoryRegistryDeps; files: Map<s
   return { deps, files };
 }
 
-const ARCHIVE_PATH = `${process.cwd()}/data/state/memory-archive.json`;
+const ARCHIVE_PATH = resolve(process.cwd(), "data", "state", "memory-archive.json");
 
 let currentNow = new Date("2026-06-16T12:00:00.000Z");
 

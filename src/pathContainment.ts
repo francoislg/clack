@@ -16,6 +16,34 @@ export function isWithinOrEqual(child: string, parent: string): boolean {
   return rel === "" || isContainedRelative(rel);
 }
 
+/** Both forms name the same location, compared the way the platform does (case-insensitive on Windows). */
+export function samePath(a: string, b: string): boolean {
+  return relative(a, b) === "";
+}
+
+const PATH_SEPARATOR = /[\\/]/;
+const DRIVE_PREFIX = /^[A-Za-z]:/;
+
+/** Whether `value` holds a `/` or `\` separator, whatever the host platform. */
+export function hasPathSeparator(value: string): boolean {
+  return PATH_SEPARATOR.test(value);
+}
+
+/** The non-empty segments of a POSIX or Windows path. */
+export function pathSegments(path: string): string[] {
+  return path.split(/[\\/]+/).filter(Boolean);
+}
+
+/** Whether a config or command value names a path rather than a bare name: `~`, `.`, a separator or a drive. */
+export function looksLikePath(value: string): boolean {
+  return (
+    value.startsWith("~") ||
+    value.startsWith(".") ||
+    hasPathSeparator(value) ||
+    DRIVE_PREFIX.test(value)
+  );
+}
+
 export interface ContainmentDeps {
   realpath: (p: string) => Promise<string>;
 }

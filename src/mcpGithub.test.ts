@@ -31,7 +31,7 @@ function mcpConfigPath(): string {
   return join(process.cwd(), "data", "mcp.json");
 }
 function githubAuthPath(): string {
-  return "/secure/auth/github.json";
+  return join("/secure/auth", "github.json");
 }
 
 function makeDeps(): McpDeps {

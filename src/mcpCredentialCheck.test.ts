@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkRemoteServer,
@@ -12,48 +13,66 @@ import {
 import type { OwnerNoticeDeps } from "./slack/ownerDm.js";
 import { logger } from "./logger.js";
 
+// The mocked getters run only inside tests, after these constants are initialized.
 vi.mock(import("./secureDir.js"), async (importOriginal) => ({
   ...(await importOriginal()),
-  getSecureDirSync: () => "/project/secure",
+  getSecureDirSync: () => SECURE,
 }));
 vi.mock(import("./config.js"), async (importOriginal) => ({
   ...(await importOriginal()),
-  getRepositoriesDir: () => "/project/data/repositories",
-  getClaudeConfigDir: () => "/home/u/.claude",
-  getSessionsDir: () => "/project/data/sessions",
-  getWorktreeSessionsDir: () => "/project/data/worktree-sessions",
-  getStateDir: () => "/project/data/state",
-  getBackupsDir: () => "/project/data/backups",
-  getDataDir: () => "/project/data",
+  getRepositoriesDir: () => REPOSITORIES,
+  getClaudeConfigDir: () => CLAUDE,
+  getSessionsDir: () => SESSIONS,
+  getWorktreeSessionsDir: () => WORKTREE_SESSIONS,
+  getStateDir: () => STATE,
+  getBackupsDir: () => BACKUPS,
+  getDataDir: () => DATA,
 }));
 
+const HOME = resolve("/home/u");
+const CLAUDE = join(HOME, ".claude");
+const OPT_MCP = resolve("/opt/mcp");
+const MCP_INDEX = join(OPT_MCP, "index.js");
+const PROJECT = resolve("/project");
+const SECURE = join(PROJECT, "secure");
+const AUTH = join(SECURE, "auth");
+const SA_JSON = join(AUTH, "sa.json");
+const DATA = join(PROJECT, "data");
+const REPOSITORIES = join(DATA, "repositories");
+const SESSIONS = join(DATA, "sessions");
+const WORKTREE_SESSIONS = join(DATA, "worktree-sessions");
+const STATE = join(DATA, "state");
+const BACKUPS = join(DATA, "backups");
+const DOWNLOADS = join(DATA, "downloads");
+const LINK = resolve("/link");
+
 const DIRECTORIES = [
-  "/",
-  "/home",
-  "/home/u",
-  "/home/u/.claude",
-  "/opt",
-  "/opt/mcp",
-  "/project",
-  "/project/secure",
-  "/project/secure/auth",
-  "/project/data",
-  "/project/data/repositories",
-  "/project/data/sessions",
-  "/project/data/downloads",
+  resolve("/"),
+  resolve("/home"),
+  HOME,
+  CLAUDE,
+  resolve("/opt"),
+  OPT_MCP,
+  PROJECT,
+  SECURE,
+  AUTH,
+  DATA,
+  REPOSITORIES,
+  SESSIONS,
+  DOWNLOADS,
 ];
-const FILES = ["/project/secure/auth/sa.json", "/opt/mcp/index.js"];
-const SYMLINKS: Record<string, string> = { "/link": "/project" };
+const FILES = [SA_JSON, MCP_INDEX];
+const SYMLINKS: Record<string, string> = { [LINK]: PROJECT };
 
 const ROOTS: ProtectedRoot[] = [
-  { label: "credentials directory", path: "/project/secure" },
-  { label: "Claude config directory", path: "/home/u/.claude" },
-  { label: "repositories directory", path: "/project/data/repositories" },
-  { label: "sessions directory", path: "/project/data/sessions" },
-  { label: "worktree sessions directory", path: "/project/data/worktree-sessions" },
-  { label: "state directory", path: "/project/data/state" },
-  { label: "backups directory", path: "/project/data/backups" },
-  { label: "plugin data directory", path: "/project/data/plugins" },
+  { label: "credentials directory", path: SECURE },
+  { label: "Claude config directory", path: CLAUDE },
+  { label: "repositories directory", path: REPOSITORIES },
+  { label: "sessions directory", path: SESSIONS },
+  { label: "worktree sessions directory", path: WORKTREE_SESSIONS },
+  { label: "state directory", path: STATE },
+  { label: "backups directory", path: BACKUPS },
+  { label: "plugin data directory", path: join(DATA, "plugins") },
 ];
 
 function missing(path: string): Error {
@@ -71,9 +90,9 @@ beforeEach(() => {
       throw missing(path);
     }),
     isDirectory: vi.fn<CredentialCheckDeps["isDirectory"]>((path) => DIRECTORIES.includes(path)),
-    homedir: vi.fn(() => "/home/u"),
-    cwd: vi.fn(() => "/project"),
-    env: { SECURE: "/project/secure" },
+    homedir: vi.fn(() => HOME),
+    cwd: vi.fn(() => PROJECT),
+    env: { SECURE },
   };
 });
 
@@ -83,11 +102,11 @@ function check(server: Parameters<typeof checkStdioServer>[0]) {
 
 describe("checkStdioServer", () => {
   it("refuses a filesystem server rooted above the credentials directory", () => {
-    const result = check({ command: "npx", args: ["@mcp/server-filesystem", "/project"] });
+    const result = check({ command: "npx", args: ["@mcp/server-filesystem", PROJECT] });
 
     expect(result).toEqual({
       refused: true,
-      reason: 'arg "/project" (/project) contains the credentials directory (/project/secure)',
+      reason: `arg "${PROJECT}" (${PROJECT}) contains the credentials directory (${SECURE})`,
     });
   });
 
@@ -99,11 +118,11 @@ describe("checkStdioServer", () => {
   });
 
   it("refuses an arg inside or equal to a protected root", () => {
-    expect(check({ command: "x", args: ["/project/secure/auth"] })).toMatchObject({
+    expect(check({ command: "x", args: [AUTH] })).toMatchObject({
       refused: true,
       reason: expect.stringContaining("is inside the credentials directory"),
     });
-    expect(check({ command: "x", args: ["/project/data/repositories"] })).toMatchObject({
+    expect(check({ command: "x", args: [REPOSITORIES] })).toMatchObject({
       refused: true,
       reason: expect.stringContaining("is the repositories directory"),
     });
@@ -131,14 +150,14 @@ describe("checkStdioServer", () => {
   it("expands environment variables and follows symlinks", () => {
     expect(check({ command: "x", args: ["${SECURE}/auth"] })).toMatchObject({ refused: true });
     expect(check({ command: "x", args: ["$SECURE"] })).toMatchObject({ refused: true });
-    expect(check({ command: "x", args: ["/link/secure"] })).toMatchObject({
+    expect(check({ command: "x", args: [join(LINK, "secure")] })).toMatchObject({
       refused: true,
-      reason: expect.stringContaining("(/project/secure) is the credentials directory"),
+      reason: expect.stringContaining(`(${SECURE}) is the credentials directory`),
     });
   });
 
   it("checks the value of a --flag=value arg", () => {
-    expect(check({ command: "x", args: ["--root=/project/secure"] })).toMatchObject({
+    expect(check({ command: "x", args: [`--root=${SECURE}`] })).toMatchObject({
       refused: true,
     });
   });
@@ -151,7 +170,7 @@ describe("checkStdioServer", () => {
   });
 
   it("refuses an env value that resolves to a protected directory or one containing it", () => {
-    expect(check({ command: "x", env: { ROOT: "/project/data" } })).toMatchObject({
+    expect(check({ command: "x", env: { ROOT: DATA } })).toMatchObject({
       refused: true,
       reason: expect.stringContaining("env ROOT"),
     });
@@ -165,7 +184,7 @@ describe("checkStdioServer", () => {
     expect(
       check({
         command: "x",
-        env: { GOOGLE_APPLICATION_CREDENTIALS: "/project/secure/auth/sa.json" },
+        env: { GOOGLE_APPLICATION_CREDENTIALS: SA_JSON },
       }),
     ).toEqual({ refused: false });
   });
@@ -174,8 +193,8 @@ describe("checkStdioServer", () => {
     expect(
       check({
         command: "node",
-        args: ["/opt/mcp/index.js", "--stdio", "--port", "https://example.com/a/b", "stdio"],
-        env: { TOKEN: "abc", API_URL: "https://example.com/x", CACHE: "/tmp/cache" },
+        args: [MCP_INDEX, "--stdio", "--port", "https://example.com/a/b", "stdio"],
+        env: { TOKEN: "abc", API_URL: "https://example.com/x", CACHE: resolve("/tmp/cache") },
       }),
     ).toEqual({ refused: false });
     expect(check({ command: "npx", args: ["-y", "@scope/some-mcp"] })).toEqual({ refused: false });
@@ -184,15 +203,12 @@ describe("checkStdioServer", () => {
 
 describe("checkStdioServer embedded paths", () => {
   it("refuses inline code that reads a file inside the credentials directory", () => {
-    expect(
-      check({
-        command: "node",
-        args: ["-e", "require('fs').readFileSync('/project/secure/auth/.env')"],
-      }),
-    ).toEqual({
+    const envFile = join(AUTH, ".env");
+    const code = `require('fs').readFileSync('${envFile}')`;
+
+    expect(check({ command: "node", args: ["-e", code] })).toEqual({
       refused: true,
-      reason:
-        "arg \"require('fs').readFileSync('/project/secure/auth/.env')\" names /project/secure/auth/.env, which is inside the credentials directory (/project/secure)",
+      reason: `arg "${code}" names ${envFile}, which is inside the credentials directory (${SECURE})`,
     });
   });
 
@@ -201,8 +217,7 @@ describe("checkStdioServer embedded paths", () => {
       check({ command: "docker", args: ["run", "-v", "/project/secure:/s", "image"] }),
     ).toEqual({
       refused: true,
-      reason:
-        'arg "/project/secure:/s" names /project/secure, which is the credentials directory (/project/secure)',
+      reason: `arg "/project/secure:/s" names ${SECURE}, which is the credentials directory (${SECURE})`,
     });
   });
 
@@ -210,7 +225,7 @@ describe("checkStdioServer embedded paths", () => {
     expect(
       check({
         command: "docker",
-        args: ["run", "--mount", "type=bind,src=/project/data/sessions,dst=/x", "image"],
+        args: ["run", "--mount", `type=bind,src=${SESSIONS},dst=/x`, "image"],
       }),
     ).toMatchObject({
       refused: true,
@@ -225,16 +240,114 @@ describe("checkStdioServer embedded paths", () => {
   });
 
   it("allows an arg naming the downloads directory", () => {
-    expect(check({ command: "x", args: ["/project/data/downloads"] })).toEqual({ refused: false });
+    expect(check({ command: "x", args: [DOWNLOADS] })).toEqual({ refused: false });
   });
 
   it("refuses an arg naming the sessions directory", () => {
-    expect(check({ command: "x", args: ["/project/data/sessions"] })).toEqual({
+    expect(check({ command: "x", args: [SESSIONS] })).toEqual({
       refused: true,
-      reason:
-        'arg "/project/data/sessions" (/project/data/sessions) is the sessions directory (/project/data/sessions)',
+      reason: `arg "${SESSIONS}" (${SESSIONS}) is the sessions directory (${SESSIONS})`,
     });
   });
+});
+
+describe("checkStdioServer Windows paths", () => {
+  const WINDOWS_DIRECTORIES = [
+    "E:\\",
+    "E:\\project",
+    "E:\\project\\secure",
+    "\\\\host\\share\\",
+    "\\\\host\\share\\secure",
+    "E:\\project\\secure\\bin",
+  ];
+  const WINDOWS_ROOTS: ProtectedRoot[] = [
+    { label: "credentials directory", path: "E:\\project\\secure" },
+  ];
+  let windowsDeps: CredentialCheckDeps;
+
+  beforeEach(() => {
+    windowsDeps = {
+      realpath: vi.fn<CredentialCheckDeps["realpath"]>((path) => {
+        if (WINDOWS_DIRECTORIES.includes(path)) return path;
+        throw missing(path);
+      }),
+      isDirectory: vi.fn<CredentialCheckDeps["isDirectory"]>((path) =>
+        WINDOWS_DIRECTORIES.includes(path),
+      ),
+      homedir: vi.fn(() => "E:\\home\\u"),
+      cwd: vi.fn(() => "E:\\project"),
+      env: {},
+    };
+  });
+
+  it.runIf(process.platform === "win32")(
+    "refuses an arg embedding a UNC path inside a protected root, and allows another share",
+    () => {
+      const uncRoots: ProtectedRoot[] = [
+        { label: "credentials directory", path: "\\\\host\\share\\secure" },
+      ];
+      expect(
+        checkStdioServer(
+          { command: "x", args: ["--config=\\\\host\\share\\secure\\a.json"] },
+          uncRoots,
+          windowsDeps,
+        ),
+      ).toMatchObject({ refused: true, reason: expect.stringContaining("credentials directory") });
+      expect(
+        checkStdioServer(
+          { command: "x", args: ["--config=\\\\host\\share\\other.json"] },
+          uncRoots,
+          windowsDeps,
+        ),
+      ).toEqual({ refused: false });
+    },
+  );
+
+  function checkWindows(server: Parameters<typeof checkStdioServer>[0]) {
+    return checkStdioServer(server, WINDOWS_ROOTS, windowsDeps);
+  }
+
+  it.runIf(process.platform === "win32")(
+    "refuses a command whose drive path lies inside a protected root",
+    () => {
+      expect(checkWindows({ command: "E:\\project\\secure\\bin\\srv.exe" })).toMatchObject({
+        refused: true,
+        reason: expect.stringContaining("is inside the credentials directory"),
+      });
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses an env value naming a protected root with backslashes",
+    () => {
+      expect(checkWindows({ command: "x", env: { ROOT: "E:\\project\\secure" } })).toMatchObject({
+        refused: true,
+        reason: expect.stringContaining("env ROOT"),
+      });
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses args embedding a drive path to a protected root",
+    () => {
+      expect(checkWindows({ command: "docker", args: ["-vE:\\project\\secure"] })).toMatchObject({
+        refused: true,
+        reason: expect.stringContaining("which is the credentials directory"),
+      });
+      expect(
+        checkWindows({ command: "docker", args: ["-v", "E:\\project\\secure:/s"] }),
+      ).toMatchObject({
+        refused: true,
+        reason: expect.stringContaining("which is the credentials directory"),
+      });
+      expect(
+        checkWindows({ command: "docker", args: ["--mount", "src=E:\\project\\secure"] }),
+      ).toMatchObject({
+        refused: true,
+        reason: expect.stringContaining("which is the credentials directory"),
+      });
+    },
+  );
 });
 
 describe("checkRemoteServer", () => {
@@ -253,15 +366,14 @@ describe("checkRemoteServer", () => {
       checkRemoteServer(
         {
           url: "https://example.com/mcp",
-          headers: { "X-Key-File": "/project/secure/auth/sa.json" },
+          headers: { "X-Key-File": SA_JSON },
         },
         ROOTS,
         deps,
       ),
     ).toEqual({
       refused: true,
-      reason:
-        "header X-Key-File names /project/secure/auth/sa.json, which is inside the credentials directory (/project/secure)",
+      reason: `header X-Key-File names ${SA_JSON}, which is inside the credentials directory (${SECURE})`,
     });
   });
 
@@ -287,7 +399,7 @@ describe("getProtectedRoots", () => {
 describe("checkStdioServerSafely", () => {
   it("returns the check's verdict when nothing throws", () => {
     expect(
-      checkStdioServerSafely({ command: "x", args: ["/project"] }, () => ROOTS, deps),
+      checkStdioServerSafely({ command: "x", args: [PROJECT] }, () => ROOTS, deps),
     ).toMatchObject({
       refused: true,
       reason: expect.stringContaining("contains the credentials directory"),
@@ -302,13 +414,10 @@ describe("checkStdioServerSafely", () => {
       });
     });
 
-    expect(checkStdioServerSafely({ command: "x", args: ["/opt/mcp"] }, () => ROOTS, deps)).toEqual(
-      {
-        refused: true,
-        reason:
-          "its paths could not be checked: EACCES: permission denied, realpath '/project/secure'",
-      },
-    );
+    expect(checkStdioServerSafely({ command: "x", args: [OPT_MCP] }, () => ROOTS, deps)).toEqual({
+      refused: true,
+      reason: `its paths could not be checked: EACCES: permission denied, realpath '${SECURE}'`,
+    });
   });
 
   it("refuses the server when listing the protected roots throws", () => {

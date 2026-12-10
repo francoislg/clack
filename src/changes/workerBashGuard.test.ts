@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import { basename, resolve, sep } from "node:path";
 import type { HookInput, HookJSONOutput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import { logger } from "../logger.js";
 import {
@@ -27,11 +28,12 @@ const DIRS: BashGuardPaths = {
   ],
 };
 
-const SYMLINKS = new Map([[`${WORKTREE}/link-to-state`, `${DATA}/state`]]);
+// Production hands realpath node:path `resolve` results, so the fake keys on resolved paths.
+const SYMLINKS = new Map([[resolve(`${WORKTREE}/link-to-state`), resolve(`${DATA}/state`)]]);
 
 function fakeRealpath(p: string): string {
   for (const [link, target] of SYMLINKS) {
-    if (p === link || p.startsWith(`${link}/`)) return target + p.slice(link.length);
+    if (p === link || p.startsWith(`${link}${sep}`)) return target + p.slice(link.length);
   }
   return p;
 }
@@ -249,6 +251,18 @@ describe("isEnvDumpCommand", () => {
     }
   });
 
+  it("denies Windows forms of env and printenv", () => {
+    for (const cmd of [
+      "env.exe",
+      "/usr/bin/printenv.exe",
+      "ENV",
+      "C:\\Windows\\env.exe",
+      "e\\nv",
+    ]) {
+      assert.equal(isEnvDumpCommand(cmd), true, cmd);
+    }
+  });
+
   it("allows ordinary commands", () => {
     for (const cmd of [
       "git status",
@@ -298,6 +312,71 @@ describe("deniedPathToken", () => {
       assert.equal(denied(cmd), null, cmd);
     }
   });
+
+  it("denies a data path written with backslashes", () => {
+    assert.equal(denied("cat ..\\data\\sessions\\x.json"), "../data/sessions/x.json");
+  });
+});
+
+describe("Windows paths", () => {
+  const WIN_HOME = "C:\\Users\\u";
+  const WIN_DATA = "E:\\Clack\\data";
+  const WIN_WORKTREE = `${WIN_DATA}\\worktrees\\repo\\branch`;
+  const WIN_DIRS: BashGuardPaths = {
+    credentialsDir: "E:\\Clack\\secure",
+    claudeConfigDir: `${WIN_HOME}\\.claude`,
+    dataDir: WIN_DATA,
+    allowedDataPaths: [WIN_WORKTREE, `${WIN_DATA}\\repositories`],
+  };
+
+  function deniedWin(cmd: string): string | null {
+    return deniedPathToken(cmd, WIN_WORKTREE, WIN_DIRS, {
+      realpath: (p) => p,
+      home: WIN_HOME,
+      platform: "win32",
+    });
+  }
+
+  it.runIf(process.platform === "win32")(
+    "denies an MSYS drive path into the data directory",
+    () => {
+      assert.equal(
+        deniedWin("cat /e/Clack/data/state/roles.json"),
+        "/e/Clack/data/state/roles.json",
+      );
+      assert.equal(deniedWin("cat /e/Clack/data/repositories/repo/README.md"), null);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "denies a backslashed drive path into the data directory",
+    () => {
+      assert.equal(
+        deniedWin("type E:\\Clack\\data\\state\\roles.json"),
+        "E:/Clack/data/state/roles.json",
+      );
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "matches Windows forms of the Claude config directory",
+    () => {
+      for (const cmd of [
+        "cat ~/.claude/x",
+        "cat $HOME/.claude/x",
+        "cat C:\\Users\\u\\.claude\\x",
+        "cat C:/Users/u/.claude/x",
+        "cat C:/USERS/u/.claude/x",
+        "cat /c/Users/u/.claude/x",
+      ]) {
+        assert.equal(isCredentialPathCommand(cmd, WIN_DIRS, WIN_HOME, "win32"), true, cmd);
+      }
+      assert.equal(
+        isCredentialPathCommand("cat C:/Users/u/src/x", WIN_DIRS, WIN_HOME, "win32"),
+        false,
+      );
+    },
+  );
 });
 
 describe("worker bash guard scenarios", () => {
@@ -421,7 +500,7 @@ describe("buildWorkerBashGuardHook", () => {
   it("denies a command whose path token cannot be resolved", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     const realpath = (p: string): string => {
-      if (p.endsWith("/loop")) {
+      if (basename(p) === "loop") {
         throw Object.assign(new Error(`ELOOP: too many symbolic links, '${p}'`), {
           code: "ELOOP",
         });

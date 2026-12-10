@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { pickExcerpt, summarizeFailure, type SummarizeFailureInput } from "./failureSummary.js";
 
@@ -56,7 +57,7 @@ describe("summarizeFailure", () => {
       step: "export",
       excerpt: "Ingest: fatal error Error: Export: API request failed — GET /mock-export → 400",
     });
-    expect(readTextFile).toHaveBeenCalledWith("/ws/app/.worktree/logs/export.log");
+    expect(readTextFile).toHaveBeenCalledWith(resolve("/ws/app/.worktree/logs/export.log"));
   });
 
   it("resolves a relative log path against the cwd", () => {
@@ -64,7 +65,7 @@ describe("summarizeFailure", () => {
     summarizeFailure(
       makeInput({ resultsTsv: "seed\tFAIL\tsee .worktree/logs/seed.log", readTextFile }),
     );
-    expect(readTextFile).toHaveBeenCalledWith("/ws/app/.worktree/logs/seed.log");
+    expect(readTextFile).toHaveBeenCalledWith(resolve("/ws/app/.worktree/logs/seed.log"));
   });
 
   it("never reads a log outside the cwd", () => {

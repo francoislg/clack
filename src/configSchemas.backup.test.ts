@@ -59,6 +59,7 @@ describe("backupZod", () => {
     ["/etc", "absolute"],
     ["backups", "the backups tree"],
     ["backups/sub", "under the backups tree"],
+    ["Backups", "the backups tree in another case"],
     ["..", "parent escape"],
     ["../secrets", "escaping ancestor"],
     ["state/../backups", "normalizes into backups"],

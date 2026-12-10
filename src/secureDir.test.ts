@@ -1,3 +1,4 @@
+import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getAuthDir,
@@ -20,9 +21,12 @@ const nodeFsMocks = vi.hoisted(() => ({
 // The process-wide getters (`initSecureDir` and the sync getters) use the real fs module.
 vi.mock("node:fs/promises", () => nodeFsMocks);
 
-const CWD = "/app";
-const SECURE = "/app/secure";
-const AUTH = "/app/secure/auth";
+const CWD = resolve("/app");
+const DATA = join(CWD, "data");
+const SECURE = join(CWD, "secure");
+const AUTH = join(SECURE, "auth");
+const VAR = resolve("/var");
+const PRIVATE_VAR = resolve("/private/var");
 
 let fs: FsMocks;
 let deps: SecureDirDeps;
@@ -34,7 +38,7 @@ beforeEach(() => {
 
 describe("resolveSecureDir", () => {
   beforeEach(() => {
-    programFs(fs, { files: new Map(), dirs: new Set(["/app", "/app/data"]), links: new Map() });
+    programFs(fs, { files: new Map(), dirs: new Set([CWD, DATA]), links: new Map() });
   });
 
   it("defaults to <cwd>/secure, created 0700", async () => {
@@ -44,7 +48,7 @@ describe("resolveSecureDir", () => {
 
   it("uses CLACK_SECURE_DIR resolved against cwd", async () => {
     deps.env = { CLACK_SECURE_DIR: "../creds" };
-    await expect(resolveSecureDir(deps)).resolves.toBe("/creds");
+    await expect(resolveSecureDir(deps)).resolves.toBe(resolve("/creds"));
   });
 
   it("refuses the data directory itself, naming the variable", async () => {
@@ -65,27 +69,27 @@ describe("resolveSecureDir", () => {
   it("compares canonical paths through a symlinked parent", async () => {
     programFs(fs, {
       files: new Map(),
-      dirs: new Set(["/app", "/app/data"]),
-      links: new Map([["/link", "/app/data"]]),
+      dirs: new Set([CWD, DATA]),
+      links: new Map([[resolve("/link"), DATA]]),
     });
     deps.env = { CLACK_SECURE_DIR: "/link/secure" };
-    await expect(resolveSecureDir(deps)).rejects.toThrow(/\/app\/data\/secure/);
+    await expect(resolveSecureDir(deps)).rejects.toThrow(join(DATA, "secure"));
   });
 
   it("returns the canonical path of a symlinked location outside data", async () => {
     programFs(fs, {
       files: new Map(),
-      dirs: new Set(["/app", "/app/data"]),
-      links: new Map([["/var", "/private/var"]]),
+      dirs: new Set([CWD, DATA]),
+      links: new Map([[VAR, PRIVATE_VAR]]),
     });
     deps.env = { CLACK_SECURE_DIR: "/var/secure" };
-    await expect(resolveSecureDir(deps)).resolves.toBe("/private/var/secure");
+    await expect(resolveSecureDir(deps)).resolves.toBe(join(PRIVATE_VAR, "secure"));
   });
 });
 
 describe("getAuthDir / getSecretsDir", () => {
   beforeEach(() => {
-    programFs(fs, { files: new Map(), dirs: new Set(["/app", "/app/data"]), links: new Map() });
+    programFs(fs, { files: new Map(), dirs: new Set([CWD, DATA]), links: new Map() });
   });
 
   it("creates <secure>/auth with 0700", async () => {
@@ -94,19 +98,24 @@ describe("getAuthDir / getSecretsDir", () => {
   });
 
   it("creates <secure>/secrets with 0700", async () => {
-    await expect(getSecretsDir(deps)).resolves.toBe(`${SECURE}/secrets`);
-    expect(fs.mkdir).toHaveBeenCalledWith(`${SECURE}/secrets`, { recursive: true, mode: 0o700 });
+    await expect(getSecretsDir(deps)).resolves.toBe(join(SECURE, "secrets"));
+    expect(fs.mkdir).toHaveBeenCalledWith(join(SECURE, "secrets"), {
+      recursive: true,
+      mode: 0o700,
+    });
   });
 });
 
 describe("getPluginSecretsDir", () => {
   beforeEach(() => {
-    programFs(fs, { files: new Map(), dirs: new Set(["/app", "/app/data"]), links: new Map() });
+    programFs(fs, { files: new Map(), dirs: new Set([CWD, DATA]), links: new Map() });
   });
 
   it("creates <secure>/plugins/<name> with 0700", async () => {
-    await expect(getPluginSecretsDir("google", deps)).resolves.toBe(`${SECURE}/plugins/google`);
-    expect(fs.mkdir).toHaveBeenCalledWith(`${SECURE}/plugins/google`, {
+    await expect(getPluginSecretsDir("google", deps)).resolves.toBe(
+      join(SECURE, "plugins", "google"),
+    );
+    expect(fs.mkdir).toHaveBeenCalledWith(join(SECURE, "plugins", "google"), {
       recursive: true,
       mode: 0o700,
     });
@@ -123,12 +132,12 @@ describe("getPluginSecretsDir", () => {
 
 describe("getSidecarSecretsDir", () => {
   it("defaults to <cwd>/secure-sidecars", () => {
-    expect(getSidecarSecretsDir(deps)).toBe("/app/secure-sidecars");
+    expect(getSidecarSecretsDir(deps)).toBe(join(CWD, "secure-sidecars"));
   });
 
   it("resolves CLACK_SIDECAR_SECRETS_DIR against the cwd", () => {
     expect(getSidecarSecretsDir({ env: { CLACK_SIDECAR_SECRETS_DIR: "../sc" }, cwd: CWD })).toBe(
-      "/sc",
+      resolve("/sc"),
     );
   });
 });
@@ -164,12 +173,12 @@ describe("initSecureDir / getSecureDirSync / getAuthDirSync", () => {
 
   it("resolves and creates the directory and its auth/secrets subdirectories", async () => {
     const mod = await import("./secureDir.js");
-    await expect(mod.initSecureDir()).resolves.toBe("/var/secure");
-    expect(nodeFsMocks.mkdir).toHaveBeenCalledWith("/var/secure/auth", {
+    await expect(mod.initSecureDir()).resolves.toBe(join(VAR, "secure"));
+    expect(nodeFsMocks.mkdir).toHaveBeenCalledWith(join(VAR, "secure", "auth"), {
       recursive: true,
       mode: 0o700,
     });
-    expect(nodeFsMocks.mkdir).toHaveBeenCalledWith("/var/secure/secrets", {
+    expect(nodeFsMocks.mkdir).toHaveBeenCalledWith(join(VAR, "secure", "secrets"), {
       recursive: true,
       mode: 0o700,
     });
@@ -177,12 +186,12 @@ describe("initSecureDir / getSecureDirSync / getAuthDirSync", () => {
 
   it("sync getters return the resolved paths after initSecureDir", async () => {
     nodeFsMocks.realpath.mockImplementation(async (p) =>
-      p.startsWith("/var/") ? `/private${p}` : p,
+      p.startsWith(`${VAR}${sep}`) ? PRIVATE_VAR + p.slice(VAR.length) : p,
     );
     const mod = await import("./secureDir.js");
     await mod.initSecureDir();
-    expect(mod.getSecureDirSync()).toBe("/private/var/secure");
-    expect(mod.getAuthDirSync()).toBe("/private/var/secure/auth");
+    expect(mod.getSecureDirSync()).toBe(join(PRIVATE_VAR, "secure"));
+    expect(mod.getAuthDirSync()).toBe(join(PRIVATE_VAR, "secure", "auth"));
   });
 
   it("leaves the sync getters unset when resolution fails", async () => {
@@ -207,7 +216,7 @@ describe("getSecureDir / initSecureDir after a failed resolution", () => {
   it("retries instead of caching the failure", async () => {
     nodeFsMocks.mkdir.mockRejectedValueOnce(new Error("EACCES"));
     await expect(getSecureDir()).rejects.toThrow(/EACCES/);
-    await expect(initSecureDir()).resolves.toBe("/var/retry");
-    await expect(getSecureDir()).resolves.toBe("/var/retry");
+    await expect(initSecureDir()).resolves.toBe(resolve("/var/retry"));
+    await expect(getSecureDir()).resolves.toBe(resolve("/var/retry"));
   });
 });

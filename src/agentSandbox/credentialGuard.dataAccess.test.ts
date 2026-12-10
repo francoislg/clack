@@ -1,3 +1,4 @@
+import { join, resolve, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getCacheDir,
@@ -27,14 +28,16 @@ vi.mock("../config.js", () => ({
   getRepositoriesDir: vi.fn(),
 }));
 
-const DATA = "/srv/data";
-const REPOS = `${DATA}/repositories`;
-const DEFAULTS = `${DATA}/default_configuration`;
-const SKILLS = `${DATA}/skill-plugins`;
-const CONFIGURATION = `${DATA}/configuration`;
-const DOWNLOADS = `${DATA}/downloads`;
-const CACHE = `${DATA}/cache/files`;
-const WORKTREE = `${DATA}/worktrees/repo/worker-1`;
+const CWD = resolve("/srv");
+const DATA = join(CWD, "data");
+const REPOS = join(DATA, "repositories");
+const DEFAULTS = join(DATA, "default_configuration");
+const SKILLS = join(DATA, "skill-plugins");
+const CONFIGURATION = join(DATA, "configuration");
+const DOWNLOADS = join(DATA, "downloads");
+const CACHE = join(DATA, "cache", "files");
+const WORKTREE = join(DATA, "worktrees", "repo", "worker-1");
+const ABS_FILE = resolve("/abs/b.md");
 
 beforeEach(() => {
   vi.mocked(getDataDir).mockReturnValue(DATA);
@@ -63,9 +66,9 @@ describe("baseReadable / defaultDataAccess", () => {
 describe("queryDataAccess", () => {
   it("opens the session's own downloads folder and the Slack file cache by path", () => {
     expect(queryDataAccess("sess-1")).toEqual({
-      readable: [REPOS, DEFAULTS, SKILLS, `${DOWNLOADS}/sess-1`],
+      readable: [REPOS, DEFAULTS, SKILLS, join(DOWNLOADS, "sess-1")],
       readableFiles: [CACHE],
-      writable: [`${DOWNLOADS}/sess-1`],
+      writable: [join(DOWNLOADS, "sess-1")],
       confineWrites: false,
     });
   });
@@ -76,9 +79,9 @@ describe("workerDataAccess", () => {
     expect(
       workerDataAccess({ worktreePath: WORKTREE, sessionId: "s", extraReadable: ["/x"] }),
     ).toEqual({
-      readable: [REPOS, DEFAULTS, SKILLS, WORKTREE, `${DOWNLOADS}/s`, "/x"],
+      readable: [REPOS, DEFAULTS, SKILLS, WORKTREE, join(DOWNLOADS, "s"), "/x"],
       readableFiles: [],
-      writable: [WORKTREE, `${DOWNLOADS}/s`, "/tmp"],
+      writable: [WORKTREE, join(DOWNLOADS, "s"), "/tmp"],
       confineWrites: true,
     });
   });
@@ -98,17 +101,17 @@ describe("testerDataAccess", () => {
     const access = testerDataAccess({
       worktreePath: WORKTREE,
       sessionId: "s",
-      recordingsDir: "/srv/data/tester/../tester/recordings",
+      recordingsDir: [DATA, "tester", "..", "tester", "recordings"].join(sep),
     });
     expect(access.readable).toEqual([
       REPOS,
       DEFAULTS,
       SKILLS,
       WORKTREE,
-      `${DOWNLOADS}/s`,
-      `${DATA}/tester/recordings`,
+      join(DOWNLOADS, "s"),
+      join(DATA, "tester", "recordings"),
     ]);
-    expect(access.writable).toEqual([WORKTREE, `${DOWNLOADS}/s`, "/tmp"]);
+    expect(access.writable).toEqual([WORKTREE, join(DOWNLOADS, "s"), "/tmp"]);
     expect(access.confineWrites).toBe(true);
   });
 
@@ -121,11 +124,18 @@ describe("testerDataAccess", () => {
 
 describe("migrationDataAccess", () => {
   it("resolves the files against the cwd and confines writes to them and the overrides", () => {
-    vi.spyOn(process, "cwd").mockReturnValue("/srv");
-    expect(migrationDataAccess(["data/configuration/user/a.md", "/abs/b.md"])).toEqual({
-      readable: [REPOS, DEFAULTS, SKILLS, CONFIGURATION, `${CONFIGURATION}/user/a.md`, "/abs/b.md"],
+    vi.spyOn(process, "cwd").mockReturnValue(CWD);
+    expect(migrationDataAccess(["data/configuration/user/a.md", ABS_FILE])).toEqual({
+      readable: [
+        REPOS,
+        DEFAULTS,
+        SKILLS,
+        CONFIGURATION,
+        join(CONFIGURATION, "user", "a.md"),
+        ABS_FILE,
+      ],
       readableFiles: [],
-      writable: [CONFIGURATION, `${CONFIGURATION}/user/a.md`, "/abs/b.md"],
+      writable: [CONFIGURATION, join(CONFIGURATION, "user", "a.md"), ABS_FILE],
       confineWrites: true,
     });
   });

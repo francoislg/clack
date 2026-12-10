@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
 import {
@@ -21,7 +22,12 @@ vi.mock("../secureDir.js", async (importOriginal) => ({
   getSecureDirSync: vi.fn(() => "/secure"),
 }));
 
-const PATH = "/secure/secrets/connections.json";
+const SECRETS_DIR = join("/secure", "secrets");
+const PATH = join(SECRETS_DIR, "connections.json");
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /** An entry as it sits on disk, where any context string may appear. */
 
@@ -82,7 +88,7 @@ describe("connection store", () => {
 
   it("writes the file 0600 in a 0700 directory", async () => {
     expect(await upsertConnection(grant())).toBe(true);
-    expect(mkdir).toHaveBeenCalledWith("/secure/secrets", { recursive: true, mode: 0o700 });
+    expect(mkdir).toHaveBeenCalledWith(SECRETS_DIR, { recursive: true, mode: 0o700 });
     expect(writeFile).toHaveBeenCalledWith(PATH, expect.any(String), { mode: 0o600 });
     expect(written()).toEqual({ "U1|google": grant() });
   });
@@ -92,7 +98,9 @@ describe("connection store", () => {
     readFile.mockResolvedValue("{ not json");
     expect(await getConnection("U1", "google")).toBeNull();
     expect(writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(/^\/secure\/secrets\/connections\.corrupt-.*\.json$/),
+      expect.stringMatching(
+        new RegExp(`^${escapeRegExp(join(SECRETS_DIR, "connections.corrupt-"))}.*\\.json$`),
+      ),
       "{ not json",
       { mode: 0o600 },
     );

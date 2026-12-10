@@ -33,7 +33,7 @@ export const defaultDeps: GetSessionTraceDeps = {
  * the absolute path with '/' replaced by '-'.
  */
 function cwdToSlug(cwd: string): string {
-  return cwd.replace(/\//g, "-");
+  return cwd.replace(/[\\/:]/g, "-");
 }
 
 interface TraceEntry {

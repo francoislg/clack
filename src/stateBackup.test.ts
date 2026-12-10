@@ -92,18 +92,22 @@ describe("runStateBackup", () => {
     expect(await readFile(join(root, "data", "state", "roles.json"), "utf-8")).toBe('{"a":1}');
   });
 
-  it("preserves source file mode (600 stays 600) and creates dirs 0o700; never chown", async () => {
-    await seedState({ "roles.json": "{}" }, 0o600);
-    const deps = makeDeps({}, "2026-07-10T12:00:00-04:00");
+  // Windows has no POSIX permission bits: fs.stat reports 0o666 for every writable file.
+  it.skipIf(process.platform === "win32")(
+    "preserves source file mode (600 stays 600) and creates dirs 0o700; never chown",
+    async () => {
+      await seedState({ "roles.json": "{}" }, 0o600);
+      const deps = makeDeps({}, "2026-07-10T12:00:00-04:00");
 
-    await runStateBackup(deps);
+      await runStateBackup(deps);
 
-    const fileMode =
-      (await stat(join(deps.backupsDir, "2026-07-10", "state", "roles.json"))).mode & 0o777;
-    const dirMode = (await stat(join(deps.backupsDir, "2026-07-10", "state"))).mode & 0o777;
-    expect(fileMode).toBe(0o600);
-    expect(dirMode).toBe(0o700);
-  });
+      const fileMode =
+        (await stat(join(deps.backupsDir, "2026-07-10", "state", "roles.json"))).mode & 0o777;
+      const dirMode = (await stat(join(deps.backupsDir, "2026-07-10", "state"))).mode & 0o777;
+      expect(fileMode).toBe(0o600);
+      expect(dirMode).toBe(0o700);
+    },
+  );
 
   it("does not follow symlinks and skips them; regular files still copied", async () => {
     await seedState({ "roles.json": "{}" });

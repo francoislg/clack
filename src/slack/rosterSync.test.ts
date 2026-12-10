@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { WebClient } from "@slack/web-api";
 import {
   syncRoster,
@@ -12,7 +13,7 @@ import {
 import type { RosterMember } from "../userRegistry.js";
 import { logger } from "../logger.js";
 
-const MARKER_PATH = `${process.cwd()}/data/state/roster-sync.json`;
+const MARKER_PATH = resolve(process.cwd(), "data", "state", "roster-sync.json");
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
 let store: Map<string, string>;

@@ -136,7 +136,7 @@ function isRelativePathValue(value: string): boolean {
     value !== "" &&
     !isAbsolute(value) &&
     !value.includes("://") &&
-    (value.includes("/") || value.startsWith("."))
+    (/[\\/]/.test(value) || value.startsWith("."))
   );
 }
 

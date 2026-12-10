@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { RepositoryConfig } from "../../config.js";
 import { stub } from "../../testStubs.js";
@@ -12,6 +13,10 @@ vi.mock("../../repositories.js", () => ({
   getAuthenticatedGit: vi.fn(),
 }));
 vi.mock("node:fs", () => ({ existsSync: vi.fn(), mkdirSync: vi.fn() }));
+
+const MAIN_REPO = resolve("/data/repositories/app");
+const BASELINES_DIR = resolve("/data/tester-baselines");
+const WORKSPACE = resolve("/data/tester-baselines/app");
 
 type SimpleGit = ReturnType<WorkspaceDeps["getGitInstance"]>;
 
@@ -42,30 +47,27 @@ function makeDeps(existing: string[]) {
 
 describe("prepareBaselineWorkspace", () => {
   it("creates a detached worktree when the workspace is missing", async () => {
-    const { deps, mainRaw, fetch, wtRaw } = makeDeps(["/data/repositories/app"]);
+    const { deps, mainRaw, fetch, wtRaw } = makeDeps([MAIN_REPO]);
     const result = await prepareBaselineWorkspace(repo, deps);
     expect(deps.getAuthenticatedGit).toHaveBeenCalledWith(
-      "/data/repositories/app",
+      MAIN_REPO,
       "https://github.com/org/app.git",
       { scoped: true },
     );
     expect(fetch).toHaveBeenCalledWith(["origin", "develop"]);
-    expect(deps.mkdirSync).toHaveBeenCalledWith("/data/tester-baselines", { recursive: true });
+    expect(deps.mkdirSync).toHaveBeenCalledWith(BASELINES_DIR, { recursive: true });
     expect(mainRaw.mock.calls).toEqual([
       [["worktree", "prune"]],
-      [["worktree", "add", "--detach", "/data/tester-baselines/app", "origin/develop"]],
+      [["worktree", "add", "--detach", WORKSPACE, "origin/develop"]],
     ]);
     expect(wtRaw).not.toHaveBeenCalled();
-    expect(result).toEqual({ path: "/data/tester-baselines/app", sha: "abc123" });
+    expect(result).toEqual({ path: WORKSPACE, sha: "abc123" });
   });
 
   it("resets and cleans an existing workspace", async () => {
-    const { deps, mainRaw, wtRaw } = makeDeps([
-      "/data/repositories/app",
-      "/data/tester-baselines/app",
-    ]);
+    const { deps, mainRaw, wtRaw } = makeDeps([MAIN_REPO, WORKSPACE]);
     await prepareBaselineWorkspace(repo, deps);
-    expect(deps.getGitInstance).toHaveBeenCalledWith("/data/tester-baselines/app");
+    expect(deps.getGitInstance).toHaveBeenCalledWith(WORKSPACE);
     expect(wtRaw.mock.calls).toEqual([
       [["reset", "--hard", "origin/develop"]],
       [["clean", "-ffdx", "-e", "node_modules"]],
@@ -75,7 +77,7 @@ describe("prepareBaselineWorkspace", () => {
   });
 
   it("defaults the branch to main", async () => {
-    const { deps, fetch } = makeDeps(["/data/repositories/app"]);
+    const { deps, fetch } = makeDeps([MAIN_REPO]);
     await prepareBaselineWorkspace({ ...repo, branch: undefined }, deps);
     expect(fetch).toHaveBeenCalledWith(["origin", "main"]);
   });
@@ -83,13 +85,13 @@ describe("prepareBaselineWorkspace", () => {
   it("throws when the main repository is missing", async () => {
     const { deps } = makeDeps([]);
     await expect(prepareBaselineWorkspace(repo, deps)).rejects.toThrow(
-      "Main repository not found at /data/repositories/app",
+      `Main repository not found at ${MAIN_REPO}`,
     );
     expect(deps.getAuthenticatedGit).not.toHaveBeenCalled();
   });
 
   it("trims the sha", async () => {
-    const { deps, revparse } = makeDeps(["/data/repositories/app"]);
+    const { deps, revparse } = makeDeps([MAIN_REPO]);
     const { sha } = await prepareBaselineWorkspace(repo, deps);
     expect(revparse).toHaveBeenCalledWith(["HEAD"]);
     expect(sha).toBe("abc123");
@@ -100,7 +102,7 @@ describe("fetchedDefaultBranchCommit", () => {
   it("reads the main clone's fetched default branch, trimmed", async () => {
     const { deps, revparse } = makeDeps([]);
     const sha = await fetchedDefaultBranchCommit(repo, deps);
-    expect(deps.getGitInstance).toHaveBeenCalledWith("/data/repositories/app");
+    expect(deps.getGitInstance).toHaveBeenCalledWith(MAIN_REPO);
     expect(revparse).toHaveBeenCalledWith(["origin/develop"]);
     expect(sha).toBe("abc123");
     expect(deps.getAuthenticatedGit).not.toHaveBeenCalled();

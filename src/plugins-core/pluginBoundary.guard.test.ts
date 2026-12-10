@@ -22,7 +22,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve, relative, dirname, basename } from "node:path";
+import { join, resolve, relative, dirname, basename, sep } from "node:path";
 import { checkPluginSource, extractSpecifiers } from "./pluginSourceCheck.js";
 
 const SRC_DIR = resolve(import.meta.dirname, "..");
@@ -61,16 +61,16 @@ function checkPluginSpecs(file: string, pluginDir: string, specs: string[]): Vio
   for (const spec of specs) {
     if (!spec.startsWith(".")) continue; // packages + node builtins are allowed
     const target = resolve(dirname(file), spec);
-    if (target.startsWith(pluginDir + "/")) continue; // own plugin
+    if (target.startsWith(pluginDir + sep)) continue; // own plugin
     const inSdkTopLevel =
-      target.startsWith(SDK_DIR + "/") && !target.startsWith(SDK_INTERNAL_DIR + "/");
+      target.startsWith(SDK_DIR + sep) && !target.startsWith(SDK_INTERNAL_DIR + sep);
     if (inSdkTopLevel && (target !== TEST_SURFACE || isTest)) continue;
     const reason =
       target === TEST_SURFACE
         ? "imports the test-only surface (plugins-sdk/testHelpers.js) from a production file"
-        : target.startsWith(SDK_INTERNAL_DIR + "/")
+        : target.startsWith(SDK_INTERNAL_DIR + sep)
           ? "imports plugins-sdk/internal/** — plugins may only use the top-level SDK surface"
-          : target.startsWith(PLUGINS_DIR + "/")
+          : target.startsWith(PLUGINS_DIR + sep)
             ? "imports another plugin's files"
             : "imports bot core — use the plugins-sdk surface instead; if the SDK lacks it, " +
               "grow the surface (src/plugins/CLAUDE.md)";

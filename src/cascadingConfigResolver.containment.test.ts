@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { readRoleFile, readRoleTopicFile } from "./cascadingConfigResolver.js";
 
 vi.mock("node:fs", () => ({
@@ -14,14 +15,14 @@ vi.mock("./config.js", () => ({
   getDefaultConfigurationDir: vi.fn(() => "/data/default_configuration"),
 }));
 
-const OUTSIDE = "/data/mcp.json";
+const OUTSIDE = resolve("/data/mcp.json");
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(existsSync).mockReturnValue(true);
   vi.mocked(readFileSync).mockReturnValue("content");
   vi.mocked(realpathSync).mockImplementation((p) =>
-    String(p).endsWith("/linked.md") ? OUTSIDE : String(p),
+    basename(String(p)) === "linked.md" ? OUTSIDE : String(p),
   );
 });
 
@@ -31,7 +32,10 @@ describe("readRoleFile containment", () => {
       default_content: "content",
       custom_content: "content",
     });
-    expect(readFileSync).toHaveBeenCalledWith("/data/configuration/user/identity.md", "utf-8");
+    expect(readFileSync).toHaveBeenCalledWith(
+      resolve("/data/configuration/user/identity.md"),
+      "utf-8",
+    );
   });
 
   it("refuses a symlink that points outside the configuration directories", () => {
@@ -39,7 +43,7 @@ describe("readRoleFile containment", () => {
       default_content: null,
       custom_content: null,
     });
-    expect(realpathSync).toHaveBeenCalledWith("/data/configuration/user/linked.md");
+    expect(realpathSync).toHaveBeenCalledWith(resolve("/data/configuration/user/linked.md"));
     expect(readFileSync).not.toHaveBeenCalled();
   });
 

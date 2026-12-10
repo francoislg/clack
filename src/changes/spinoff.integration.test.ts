@@ -33,6 +33,9 @@ async function initRepo(dir: string): Promise<void> {
   await git.init();
   await git.addConfig("user.email", "t@t.test");
   await git.addConfig("user.name", "Test");
+  // Pin line endings: a global `core.autocrlf=true` (common on Windows) would rewrite LF
+  // files as CRLF on checkout and break the byte-exact content assertions.
+  await git.addConfig("core.autocrlf", "false");
   await git.add(".");
   await git.commit("base");
 }

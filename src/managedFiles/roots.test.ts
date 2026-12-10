@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../config.js", () => ({
@@ -17,7 +18,9 @@ import {
   type RootsDeps,
 } from "./roots.js";
 
-const downloads: ManagedRoot = { name: "downloads", dir: "/data/downloads" };
+const DL = resolve("/data/downloads");
+const REC = resolve("/rec");
+const downloads: ManagedRoot = { name: "downloads", dir: DL };
 
 function identityRealpath(): RootsDeps {
   return { realpath: vi.fn<RootsDeps["realpath"]>(async (p) => p) };
@@ -25,19 +28,19 @@ function identityRealpath(): RootsDeps {
 
 describe("getManagedRoots", () => {
   beforeEach(() => {
-    vi.mocked(getDownloadsDir).mockReturnValue("/data/downloads");
+    vi.mocked(getDownloadsDir).mockReturnValue(DL);
   });
 
   it("returns only downloads when no recordingsDir is configured", () => {
-    expect(getManagedRoots({})).toEqual([{ name: "downloads", dir: "/data/downloads" }]);
+    expect(getManagedRoots({})).toEqual([{ name: "downloads", dir: DL }]);
     expect(getManagedRoots({ tester: { enabled: true, recordingsDir: "" } })).toHaveLength(1);
   });
 
   it.each([true, false])("adds recordings when recordingsDir is set (enabled=%s)", (enabled) => {
     const roots = getManagedRoots({ tester: { enabled, recordingsDir: "/rec" } });
     expect(roots).toEqual([
-      { name: "downloads", dir: "/data/downloads" },
-      { name: "recordings", dir: "/rec", fixedOwner: TESTER_OWNER },
+      { name: "downloads", dir: DL },
+      { name: "recordings", dir: REC, fixedOwner: TESTER_OWNER },
     ]);
   });
 });
@@ -76,16 +79,17 @@ describe("resolveInRoot", () => {
     const result = await resolveInRoot(downloads, "sess/a.txt", deps);
     expect(result).toEqual({
       ok: true,
-      realPath: "/data/downloads/sess/a.txt",
+      realPath: join(DL, "sess", "a.txt"),
       relPath: "sess/a.txt",
     });
-    expect(deps.realpath).toHaveBeenCalledWith("/data/downloads/sess/a.txt");
-    expect(deps.realpath).toHaveBeenCalledWith("/data/downloads");
+    expect(deps.realpath).toHaveBeenCalledWith(join(DL, "sess", "a.txt"));
+    expect(deps.realpath).toHaveBeenCalledWith(DL);
   });
 
   it("keeps absolute paths absolute", async () => {
-    const result = await resolveInRoot(downloads, "/data/downloads/s/b.txt", identityRealpath());
-    expect(result).toEqual({ ok: true, realPath: "/data/downloads/s/b.txt", relPath: "s/b.txt" });
+    const abs = join(DL, "s", "b.txt");
+    const result = await resolveInRoot(downloads, abs, identityRealpath());
+    expect(result).toEqual({ ok: true, realPath: abs, relPath: "s/b.txt" });
   });
 
   it("rejects .. traversal", async () => {
@@ -103,7 +107,11 @@ describe("resolveInRoot", () => {
   });
 
   it("rejects a sibling-prefix folder", async () => {
-    const result = await resolveInRoot(downloads, "/data/downloads-x/a.txt", identityRealpath());
+    const result = await resolveInRoot(
+      downloads,
+      resolve("/data/downloads-x/a.txt"),
+      identityRealpath(),
+    );
     expect(result).toEqual({
       ok: false,
       reason: "outside",
@@ -113,7 +121,7 @@ describe("resolveInRoot", () => {
 
   it("rejects a symlink escaping the root", async () => {
     const realpath = vi.fn<RootsDeps["realpath"]>(async (p) =>
-      p === "/data/downloads/s/link" ? "/etc/passwd" : p,
+      p === join(DL, "s", "link") ? resolve("/etc/passwd") : p,
     );
     const result = await resolveInRoot(downloads, "s/link", { realpath });
     expect(result).toEqual({

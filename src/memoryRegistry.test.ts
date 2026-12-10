@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { applySectionUpdates } from "./memory/markdownSections.js";
 import {
@@ -43,7 +44,7 @@ describe("memoryRegistry persistence", () => {
 
   it("returns the empty store on malformed JSON rather than throwing", async () => {
     const { deps, files } = inMemoryDeps(() => fixedNow);
-    files.set(`${process.cwd()}/data/state/memory.json`, "{ not json");
+    files.set(resolve(process.cwd(), "data", "state", "memory.json"), "{ not json");
     clearMemoryCache();
     setMemoryRegistryDeps(deps);
     expect(await loadMemoryStore()).toEqual({});
@@ -200,7 +201,7 @@ describe("memoryRegistry linkedMemories", () => {
   it("reads a legacy record (no linkedMemories field) back as an empty array, otherwise unchanged", async () => {
     const { deps, files } = inMemoryDeps(() => fixedNow);
     files.set(
-      `${process.cwd()}/data/state/memory.json`,
+      resolve(process.cwd(), "data", "state", "memory.json"),
       JSON.stringify({
         "note:legacy": {
           id: "note:legacy",
