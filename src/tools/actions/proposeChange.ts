@@ -16,6 +16,7 @@ import { canWriteRepo, getWritableRepos } from "../../repoAccess.js";
 import type { RepositoryConfig } from "../../config.js";
 import type { UserRole } from "../../roles.js";
 import { BRANCH_PATTERN, BRANCH_TYPES, isProtectedBranchName } from "../../changes/branchNaming.js";
+import { PLAN_WRITING_GUIDE } from "../../codeChannels/planMarkdown.js";
 
 export interface ProposeChangeDeps {
   /** Mode-agnostic branch lookup — works for reusable worker-N folders AND disposable worktrees. */
@@ -70,7 +71,7 @@ export function createProposeChangeTool(
         .string()
         .optional()
         .describe(
-          "Detailed implementation plan from the conversation — file list, approach, edge cases, anything you've worked out with the user. Include this whenever the discussion produced more detail than fits in `description`. The worker sees only what you stage here; it does NOT see the Slack thread, so any nuance you omit will be re-derived (or lost) by the worker.",
+          `Detailed implementation plan from the conversation — file list, approach, edge cases, anything you've worked out with the user. Include this whenever the discussion produced more detail than fits in \`description\`. The worker sees only what you stage here; it does NOT see the Slack thread, so any nuance you omit will be re-derived (or lost) by the worker.${ctx.config.codeChannels?.enabled ? `\n\n${PLAN_WRITING_GUIDE}` : ""}`,
         ),
       continue_existing_pr: z
         .boolean()

@@ -8,6 +8,7 @@ import type { RepositoryConfig } from "../../config.js";
 import type { PersistedSessionState } from "../../changes/types.js";
 import type { ActiveChangeState, ChangeSessionLiveness } from "../../changes/activeState.js";
 import type { Worker } from "../../workers/types.js";
+import { PLAN_WRITING_GUIDE } from "../../codeChannels/planMarkdown.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -133,6 +134,28 @@ describe("proposeChange tool", () => {
 
   beforeEach(() => {
     deps = makeDeps();
+  });
+
+  it("appends the plan-writing guide to the plan argument description with code channels on", () => {
+    const ctx = makeCtx({
+      config: {
+        repositories: [makeRepo()],
+        codeChannels: { enabled: true },
+      } as QueryToolContext["config"],
+    });
+    const toolDef = createProposeChangeTool(ctx, makeIntentStore(), deps);
+
+    const description = toolDef.inputSchema.plan.description ?? "";
+    assert.ok(description.includes("it does NOT see the Slack thread"));
+    assert.ok(description.includes(PLAN_WRITING_GUIDE));
+  });
+
+  it("leaves the plan-writing guide out with code channels off", () => {
+    const toolDef = createProposeChangeTool(makeCtx(), makeIntentStore(), deps);
+
+    const description = toolDef.inputSchema.plan.description ?? "";
+    assert.ok(description.includes("it does NOT see the Slack thread"));
+    assert.ok(!description.includes(PLAN_WRITING_GUIDE));
   });
 
   it("rejects invalid branch name format", async () => {

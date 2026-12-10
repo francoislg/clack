@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createSlackClientMock, type MockSlackClient } from "../slack/testSlackClient.js";
 import { slackError } from "../slack/testCanvasApi.js";
 import {
@@ -14,11 +14,15 @@ import {
   setPlanCanvasContent,
   setSummaryMessage,
 } from "./slackApi.js";
+import { canvasSafePlanMarkdown } from "./planMarkdown.js";
+
+vi.mock("./planMarkdown.js", () => ({ canvasSafePlanMarkdown: vi.fn() }));
 
 let client: MockSlackClient;
 
 beforeEach(() => {
   client = createSlackClientMock();
+  vi.mocked(canvasSafePlanMarkdown).mockImplementation((m) => m);
 });
 
 describe("createCodeChannel", () => {
@@ -265,6 +269,20 @@ describe("setPlanCanvasContent", () => {
 
     expect(result).toEqual({ ok: false, error: "canvas_not_found" });
   });
+
+  it("sends the canvas-safe form of the markdown", async () => {
+    client.agents.conversations.setCanvasContent.mockResolvedValue({ ok: true });
+    vi.mocked(canvasSafePlanMarkdown).mockReturnValue("NORMALIZED");
+
+    await setPlanCanvasContent(client, "C_CODE", "F_CANVAS", "RAW");
+
+    expect(canvasSafePlanMarkdown).toHaveBeenCalledWith("RAW");
+    expect(client.agents.conversations.setCanvasContent).toHaveBeenCalledWith({
+      channel: "C_CODE",
+      canvas_id: "F_CANVAS",
+      content: "NORMALIZED",
+    });
+  });
 });
 
 describe("createPlanCanvas", () => {
@@ -294,6 +312,19 @@ describe("createPlanCanvas", () => {
     const result = await createPlanCanvas(client, "Plan", "# Plan\n");
 
     expect(result).toEqual({ ok: false, error: "missing_scope" });
+  });
+
+  it("creates the canvas from the canvas-safe form of the markdown", async () => {
+    client.canvases.create.mockResolvedValue({ ok: true, canvas_id: "F_CANVAS" });
+    vi.mocked(canvasSafePlanMarkdown).mockReturnValue("NORMALIZED");
+
+    await createPlanCanvas(client, "Plan", "RAW");
+
+    expect(canvasSafePlanMarkdown).toHaveBeenCalledWith("RAW");
+    expect(client.canvases.create).toHaveBeenCalledWith({
+      title: "Plan",
+      document_content: { type: "markdown", markdown: "NORMALIZED" },
+    });
   });
 });
 

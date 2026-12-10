@@ -8,6 +8,7 @@ import type { RepositoryConfig } from "../../config.js";
 import type { UserRole } from "../../roles.js";
 import { BRANCH_PATTERN, BRANCH_TYPES, isProtectedBranchName } from "../../changes/branchNaming.js";
 import { findOpenCodeChannel } from "../../codeChannels/registry.js";
+import { PLAN_WRITING_GUIDE } from "../../codeChannels/planMarkdown.js";
 import { findOpenPrForBranch, remoteBranchExists } from "../../codeChannels/existingPr.js";
 
 export interface OpenCodeChannelDeps {
@@ -46,7 +47,10 @@ export function createOpenCodeChannelTool(
         .describe(
           "What the channel is for, in one or two sentences. Shown in the channel's kickoff; it is NOT a task for a worker.",
         ),
-      plan: z.string().optional().describe("A plan to pin in the channel as its plan canvas"),
+      plan: z
+        .string()
+        .optional()
+        .describe(`A plan to pin in the channel as its plan canvas.\n\n${PLAN_WRITING_GUIDE}`),
       existing_branch: z
         .boolean()
         .optional()

@@ -1,3 +1,5 @@
+import { closesFence, fenceCloser, fenceOpener, type FenceMarker } from "../markdownFences.js";
+
 /** One section to write: `name` is the `## ` heading text, `body` the content under it. */
 export interface SectionUpdate {
   name: string;
@@ -38,8 +40,6 @@ interface ParsedSections {
 }
 
 const HEADING = /^## (.+)$/;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 
 function sectionKey(name: string): string {
   return name.trim().toLowerCase();
@@ -48,18 +48,18 @@ function sectionKey(name: string): string {
 /** Indexes of the lines that are `## ` headings outside fenced code blocks. */
 function headingLineIndexes(lines: string[]): number[] {
   const indexes: number[] = [];
-  let fence: { char: string; length: number } | null = null;
+  let fence: FenceMarker | null = null;
   lines.forEach((line, index) => {
     if (fence) {
-      const close = FENCE_CLOSE.exec(line);
-      if (close && close[1][0] === fence.char && close[1].length >= fence.length) {
+      const closer = fenceCloser(line);
+      if (closer && closer.indent <= 3 && closesFence(fence, closer)) {
         fence = null;
       }
       return;
     }
-    const open = FENCE_OPEN.exec(line);
-    if (open) {
-      fence = { char: open[1][0], length: open[1].length };
+    const opener = fenceOpener(line);
+    if (opener && opener.indent <= 3) {
+      fence = opener;
       return;
     }
     if (HEADING.test(line)) {

@@ -520,7 +520,12 @@ The code channel SHALL point its summary message at the latest run result. Once 
 
 ### Requirement: Code channel slash commands
 
-Each code channel SHALL register the agent commands `progress`, `start`, `rebase`, `reviews`, `test`, `merge`, `close-pr` (Slack reserves `close`), `done`, `release` and `helpers`. `progress` SHALL answer privately; `start` SHALL start work; `rebase` and `reviews` SHALL be forwarded like the bar actions; `test` SHALL make a test request; `merge`, `close-pr` and `done` SHALL post a confirm button. Those SHALL accept a dev+ user with write access, and all but `done` and `release` a helper. Boot SHALL register them again for every open channel.
+Each code channel SHALL register the agent commands `progress`, `start`, `rebase`, `reviews`, `test`, `untest`, `merge`, `close-pr` (Slack reserves `close`), `done`, `release` and `helpers`, and boot SHALL register them again for every open channel. Every command but `progress` SHALL accept a dev+ user with write access, and all but `done` and `release` a helper.
+
+#### Scenario: What each command does
+
+- **WHEN** an allowed user runs a code channel command
+- **THEN** `progress` answers privately, `start` starts work, `rebase` and `reviews` are forwarded like the bar actions, `test` makes a test request, `untest` turns the auto-test setting off, and `merge`, `close-pr` and `done` post a confirm button
 
 #### Scenario: Progress command
 
@@ -813,3 +818,62 @@ While the classifier runs, the thread's working indicator SHALL show. A turn sta
 
 - **WHEN** the classifier is running for a message
 - **THEN** the thread shows Clack's working indicator until the verdict, and through the turn when one runs
+
+### Requirement: Readable plan
+
+Every instruction for writing a code channel's plan (proposing, opening a channel, the worker's rewrite) SHALL tell Claude to write it for someone who was not in the original conversation: a plain-language summary first, naming who asked and linking the original conversation, then what will change, then a technical section for the worker. They SHALL tell Claude to use links and never to put a code block inside a list item. A plugin requester SHALL be named in plain text.
+
+#### Scenario: Proposing a change with a plan
+
+- **WHEN** Claude stages a change with a plan
+- **THEN** the plan argument's instructions describe the summary, the requester mention, the link to the original conversation, the list of what will change and the technical section, in that order
+
+#### Scenario: Worker rewrites the plan
+
+- **WHEN** the worker rewrites the plan canvas
+- **THEN** the rewrite tool's instructions describe the same structure, so the summary and links stay in the rewritten plan
+
+#### Scenario: Plugin-initiated change
+
+- **GIVEN** a plugin, not a person, staged the change with no origin conversation
+- **WHEN** Claude writes the plan
+- **THEN** the instructions tell Claude to name the plugin in plain text, never as a `<@…>` mention, and to omit the conversation link rather than invent one
+
+### Requirement: Canvas-safe plan writes
+
+Before the plan is written to its canvas, on creation and on every rewrite, the system SHALL move each fenced code block found inside a list item out of the list, keeping the code and its language tag. Markdown with no code block inside a list item SHALL be written unchanged.
+
+#### Scenario: Plan with code inside a list item
+
+- **WHEN** a plan lists steps and one step contains a fenced code block
+- **THEN** the canvas is created, and the code block appears right after that step, outside the list
+
+#### Scenario: Rewrite with code inside a list item
+
+- **WHEN** the worker rewrites the plan with a fenced code block inside a list item
+- **THEN** the canvas update succeeds with the code block outside the list
+
+#### Scenario: Plan without code in lists
+
+- **WHEN** a plan has no fenced code block inside a list item
+- **THEN** the canvas receives the markdown exactly as written
+
+### Requirement: Progress tool reads the current plan
+
+Clack's code-channel progress tool SHALL return the plan canvas's current content with its unresolved comments. When the channel has no plan canvas, it SHALL return no plan and no comments. When reading the canvas fails, it SHALL say the plan is unavailable and why.
+
+#### Scenario: Plan rewritten by the worker
+
+- **GIVEN** the worker rewrote the plan canvas after the channel opened
+- **WHEN** a channel turn calls the progress tool
+- **THEN** the result carries the rewritten plan
+
+#### Scenario: Channel without a plan canvas
+
+- **WHEN** a channel turn calls the progress tool in a channel whose change had no plan
+- **THEN** the result carries no plan and no comments
+
+#### Scenario: Canvas read fails
+
+- **WHEN** reading the plan canvas fails
+- **THEN** the result says the plan and its comments are unavailable, with the error

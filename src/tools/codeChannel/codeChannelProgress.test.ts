@@ -165,34 +165,45 @@ describe("code_channel_progress", () => {
       milestones: ["Tests pass"],
       recentSteps: ["Reading parser.ts", "Running tests"],
       diffStat: "src/parser.ts | 4 ++--\n 1 file changed",
+      plan: null,
       unresolvedPlanComments: null,
     });
     expect(planCanvas).not.toHaveBeenCalled();
   });
 
-  it("includes the plan canvas's unresolved comments", async () => {
+  it("includes the plan canvas's content and unresolved comments", async () => {
     const comments = [{ quoted_text: "Fix", text: "Which?" }];
     const slackClient = createSlackClientMock();
     findEntry.mockResolvedValue({ ...ENTRY, planCanvasId: "F_PLAN" });
-    planCanvas.mockResolvedValue({ ok: true, content: "1. Fix", comments });
+    planCanvas.mockResolvedValue({ ok: true, content: "# Plan v2", comments });
     commentLines.mockReturnValue(['"Fix": Which?']);
 
     const { data } = await run(makeCtx({ slackClient }));
 
     expect(planCanvas).toHaveBeenCalledWith(slackClient, "C_CODE", "F_PLAN");
     expect(commentLines).toHaveBeenCalledWith(comments);
+    expect(data.plan).toBe("# Plan v2");
     expect(data.unresolvedPlanComments).toEqual(['"Fix": Which?']);
   });
 
-  it("says the plan comments are unavailable when the canvas read fails", async () => {
+  it("says the plan canvas is unavailable when the canvas read fails", async () => {
     findEntry.mockResolvedValue({ ...ENTRY, planCanvasId: "F_PLAN" });
     planCanvas.mockResolvedValue({ ok: false, error: "canvas_not_found" });
 
     const { data } = await run(makeCtx({ slackClient: createSlackClientMock() }));
 
-    expect(data.unresolvedPlanComments).toBe(
-      "The plan canvas comments are unavailable: canvas_not_found",
-    );
+    expect(data.plan).toBe("The plan canvas is unavailable: canvas_not_found");
+    expect(data.unresolvedPlanComments).toBe("The plan canvas is unavailable: canvas_not_found");
+  });
+
+  it("says the plan canvas is unavailable without a Slack client", async () => {
+    findEntry.mockResolvedValue({ ...ENTRY, planCanvasId: "F_PLAN" });
+
+    const { data } = await run(makeCtx());
+
+    expect(planCanvas).not.toHaveBeenCalled();
+    expect(data.plan).toBe("The plan canvas is unavailable: no Slack client.");
+    expect(data.unresolvedPlanComments).toBe("The plan canvas is unavailable: no Slack client.");
   });
 
   it("reports the worker state computed from the active change", async () => {

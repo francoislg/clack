@@ -51,21 +51,30 @@ async function diffStat(
   }
 }
 
-async function planComments(
+async function readPlanState(
   ctx: QueryToolContext,
   entry: CodeChannelEntry,
-): Promise<string[] | string | null> {
-  if (!entry.planCanvasId) return null;
-  if (!ctx.slackClient) return "The plan canvas comments are unavailable: no Slack client.";
+): Promise<{ plan: string | null; unresolvedPlanComments: string[] | string | null }> {
+  if (!entry.planCanvasId) return { plan: null, unresolvedPlanComments: null };
+  if (!ctx.slackClient) {
+    const unavailable = "The plan canvas is unavailable: no Slack client.";
+    return { plan: unavailable, unresolvedPlanComments: unavailable };
+  }
   const canvas = await getPlanCanvas(ctx.slackClient, entry.channelId, entry.planCanvasId);
-  if (!canvas.ok) return `The plan canvas comments are unavailable: ${canvas.error}`;
-  return unresolvedPlanCommentLines(canvas.comments);
+  if (!canvas.ok) {
+    const unavailable = `The plan canvas is unavailable: ${canvas.error}`;
+    return { plan: unavailable, unresolvedPlanComments: unavailable };
+  }
+  return {
+    plan: canvas.content,
+    unresolvedPlanComments: unresolvedPlanCommentLines(canvas.comments),
+  };
 }
 
 export function createCodeChannelProgressTool(ctx: QueryToolContext) {
   return tool(
     "code_channel_progress",
-    "Read the state of this code channel's change: whether its worker is running, waiting, idle or failed, the PR, the worker's last milestones and recent steps, the unresolved comments on the plan canvas, and the diff stat against the base branch. While a recording runs in the channel, a `recording` field reports it: its focus, when it started, how long it has run and its status.",
+    "Read the state of this code channel's change: whether its worker is running, waiting, idle or failed, the PR, the worker's last milestones and recent steps, the plan canvas's current content (`plan`, as the worker last wrote it) and its unresolved comments, and the diff stat against the base branch. While a recording runs in the channel, a `recording` field reports it: its focus, when it started, how long it has run and its status.",
     {},
     async () => {
       const channelId = ctx.session.codeChannel?.channelId;
@@ -75,9 +84,9 @@ export function createCodeChannelProgressTool(ctx: QueryToolContext) {
 
       const change = getActiveChange(entry.frontSessionId);
       const prUrl = codeChannelPrUrl(entry, change);
-      const [diff, unresolvedPlanComments] = await Promise.all([
+      const [diff, planState] = await Promise.all([
         diffStat(ctx, entry.repo, change),
-        planComments(ctx, entry),
+        readPlanState(ctx, entry),
       ]);
       return textResult({
         repo: entry.repo,
@@ -88,7 +97,7 @@ export function createCodeChannelProgressTool(ctx: QueryToolContext) {
         milestones: recentCodeChannelMilestones(channelId),
         recentSteps: recentCodeChannelSteps(channelId),
         diffStat: diff,
-        unresolvedPlanComments,
+        ...planState,
         ...(isRecording(channelId) ? { recording: recordingState(entry) } : {}),
       });
     },

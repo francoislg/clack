@@ -5,6 +5,7 @@ import type { QueryToolContext } from "../types.js";
 import type { IntentStore } from "../server.js";
 import type { RepositoryConfig } from "../../config.js";
 import type { CodeChannelEntry } from "../../codeChannels/registry.js";
+import { PLAN_WRITING_GUIDE } from "../../codeChannels/planMarkdown.js";
 
 function makeRepo(overrides?: Partial<RepositoryConfig>): RepositoryConfig {
   return {
@@ -102,6 +103,12 @@ describe("open_code_channel tool", () => {
   async function run(a: Args) {
     return createOpenCodeChannelTool(makeCtx(), store, deps).handler(a, { sessionId: "test" });
   }
+
+  it("puts the plan-writing guide in the plan argument description", () => {
+    const toolDef = createOpenCodeChannelTool(makeCtx(), store, deps);
+
+    expect(toolDef.inputSchema.plan.description).toContain(PLAN_WRITING_GUIDE);
+  });
 
   it("rejects an unknown repository", async () => {
     const result = await run(args({ repo: "nope" }));

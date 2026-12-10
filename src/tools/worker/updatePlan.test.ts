@@ -6,6 +6,7 @@ import { getSlackClient } from "../../slack/slackClient.js";
 import { createSlackClientMock, type MockSlackClient } from "../../slack/testSlackClient.js";
 import { findCodeChannelByChannel, type CodeChannelEntry } from "../../codeChannels/registry.js";
 import { setCodeChannelView, setPlanCanvasContent } from "../../codeChannels/slackApi.js";
+import { PLAN_WRITING_GUIDE } from "../../codeChannels/planMarkdown.js";
 
 vi.mock("../../slack/slackClient.js", () => ({ getSlackClient: vi.fn() }));
 vi.mock("../../codeChannels/registry.js", () => ({ findCodeChannelByChannel: vi.fn() }));
@@ -43,6 +44,13 @@ beforeEach(() => {
 });
 
 describe("update_plan", () => {
+  it("includes the plan-writing guide in the tool and markdown descriptions", () => {
+    const tool = createUpdatePlanTool(makeWorkerCtx());
+
+    expect(tool.description).toContain(PLAN_WRITING_GUIDE);
+    expect(tool.inputSchema.markdown.description).toContain(PLAN_WRITING_GUIDE);
+  });
+
   it("replaces the canvas content and sets no view", async () => {
     const { result, data } = await run();
 

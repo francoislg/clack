@@ -8,6 +8,7 @@ import type {
 } from "@slack/web-api";
 import { logger } from "../logger.js";
 import { slackErrorCode } from "../slackErrors.js";
+import { canvasSafePlanMarkdown } from "./planMarkdown.js";
 
 /** Outcome of a best-effort code-channel call; `error` is the Slack error code when there is one. */
 export type CodeChannelApiResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -179,7 +180,7 @@ export async function setPlanCanvasContent(
     await client.agents.conversations.setCanvasContent({
       channel: channelId,
       canvas_id: canvasId,
-      content: markdown,
+      content: canvasSafePlanMarkdown(markdown),
     });
     return { ok: true };
   } catch (err) {
@@ -195,7 +196,7 @@ export async function createPlanCanvas(
   try {
     const res = await client.canvases.create({
       title,
-      document_content: { type: "markdown", markdown },
+      document_content: { type: "markdown", markdown: canvasSafePlanMarkdown(markdown) },
     });
     if (!res.canvas_id) return failure("canvases.create", title, new Error("missing_canvas_id"));
     return { ok: true, canvasId: res.canvas_id };
