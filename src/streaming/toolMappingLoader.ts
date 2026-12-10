@@ -105,9 +105,11 @@ function resolveArg(args: Record<string, unknown>, path: string): unknown {
   return current;
 }
 
-/** Shorten a path to its last 2 segments. */
+const PATH_SEPARATOR = /[\\/]/;
+
+/** Shorten a path, POSIX or Windows, to its last 2 segments joined with "/". */
 export function shortenPath(value: string): string {
-  const parts = value.split("/");
+  const parts = value.split(PATH_SEPARATOR);
   return parts.length > 2 ? parts.slice(-2).join("/") : value;
 }
 
@@ -126,7 +128,7 @@ export function sanitizeArgValue(value: string, maxLength?: number): string {
   // URLs: don't shorten or truncate (they're used inside <url|text> links)
   if (sanitized.startsWith("http")) return sanitized;
   // Shorten file paths
-  if (sanitized.includes("/")) {
+  if (PATH_SEPARATOR.test(sanitized)) {
     sanitized = shortenPath(sanitized);
   }
   // Per-arg truncation (only if configured)

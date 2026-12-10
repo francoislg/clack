@@ -1,6 +1,7 @@
 import { describe, it, afterEach, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "fs";
+import { resolve } from "path";
 import { getConfig, getConfigurationDir, getDefaultConfigurationDir } from "../config.js";
 import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { getLoadedPlugins } from "../plugins-core/state.js";
@@ -364,6 +365,10 @@ describe("sanitizeArgValue", () => {
     assert.equal(sanitizeArgValue("a/b"), "a/b");
   });
 
+  it("shortens Windows paths", () => {
+    assert.equal(sanitizeArgValue("E:\\Clack\\data\\worktrees\\src\\d.ts"), "src/d.ts");
+  });
+
   it("does NOT truncate by default (truncation is per-arg config)", () => {
     const long = "a".repeat(50);
     const result = sanitizeArgValue(long);
@@ -410,6 +415,13 @@ describe("shortenPath", () => {
 
   it("handles exactly 3 segments", () => {
     assert.equal(shortenPath("a/b/c"), "b/c");
+  });
+
+  it("shortens Windows paths and joins the segments with /", () => {
+    assert.equal(
+      shortenPath("E:\\Clack\\data\\worktrees\\acme\\worker-2\\src\\file.ts"),
+      "src/file.ts",
+    );
   });
 });
 
@@ -687,8 +699,9 @@ describe("resolveConfig with language maps", () => {
 // loadToolMappings — two-tier file loading (fs, config and plugin state mocked)
 // ---------------------------------------------------------------------------
 describe("loadToolMappings", () => {
-  const DEFAULT_DIR = "/defaults/tool_mapping";
-  const OPERATOR_DIR = "/operator/tool_mapping";
+  // The loader resolves its folders, so on Windows "/defaults" becomes "<drive>:\defaults".
+  const DEFAULT_DIR = resolve("/defaults", "tool_mapping");
+  const OPERATOR_DIR = resolve("/operator", "tool_mapping");
 
   /** Programs the mocked fs with a directory → { filename → contents } layout. */
   function seedFiles(dirs: Record<string, Record<string, string>>): void {
@@ -700,8 +713,9 @@ describe("loadToolMappings", () => {
     vi.mocked(readFileSync as (path: string, encoding: string) => string).mockImplementation(
       (path) => {
         for (const [dir, files] of Object.entries(dirs)) {
-          const name = path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : undefined;
-          if (name !== undefined && name in files) return files[name];
+          for (const [name, contents] of Object.entries(files)) {
+            if (path === resolve(dir, name)) return contents;
+          }
         }
         throw new Error(`ENOENT: ${path}`);
       },
