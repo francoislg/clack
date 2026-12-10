@@ -36,6 +36,7 @@ import { buildWorkerContext } from "../tools/context.js";
 import { isCodeChannel } from "../codeChannels/registry.js";
 import { getActiveChange, type ActiveChangeState } from "./activeState.js";
 import { stub } from "../testStubs.js";
+import { prepareRepoServices } from "../repoServices/prepare.js";
 
 vi.mock("node:fs", async (importActual) => {
   const actual = await importActual<typeof import("node:fs")>();
@@ -112,6 +113,10 @@ vi.mock("./activeState.js", async (importOriginal) => {
 vi.mock("../codeChannels/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../codeChannels/registry.js")>()),
   isCodeChannel: vi.fn(() => false),
+}));
+vi.mock("../repoServices/prepare.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../repoServices/prepare.js")>()),
+  prepareRepoServices: vi.fn(async () => null),
 }));
 // Boundary mock: the worktree HEAD is the same before and after the run (no new commits)
 // unless a test programs `mockRevparse` otherwise.
@@ -906,5 +911,103 @@ describe("executeChange — Slack delivery", () => {
     await run();
 
     expect(vi.mocked(buildWorkerContext).mock.lastCall?.[0]).not.toHaveProperty("topLevel");
+  });
+});
+
+// ============================================================================
+// executeChange — repo services
+// ============================================================================
+
+describe("executeChange — repo services", () => {
+  const worktree: WorktreeInfo = {
+    repoName: "my-repo",
+    branchName: "clack/fix/services",
+    worktreePath: "/tmp/worktrees/my-repo/worker-3",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+  };
+
+  beforeEach(() => {
+    vi.mocked(getConfig).mockReturnValue(makeConfig());
+    vi.mocked(findRepoByName).mockReturnValue(undefined);
+    vi.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(resolveInstructionFile).mockReturnValue(null);
+    vi.mocked(loadSetupNotes).mockResolvedValue(null);
+    vi.mocked(clackSession).mockImplementation(() =>
+      makeRunFromMessages([resultSuccessWithUsage("done", {} as SDKResultSuccess["usage"])]),
+    );
+  });
+
+  function run() {
+    return executeChange({
+      plan: { branchName: worktree.branchName, description: "Fix it", targetRepo: "my-repo" },
+      worktree,
+      request: {
+        userId: "U001",
+        message: "fix it",
+        triggerType: "mentions",
+        channel: "C001",
+        messageTs: "1.0",
+      },
+      sessionId: "s1",
+    });
+  }
+
+  function sessionOptions() {
+    return vi.mocked(clackSession).mock.lastCall![0].options;
+  }
+
+  it("runs with only the git identity env when the repository declares no services", async () => {
+    vi.mocked(prepareRepoServices).mockResolvedValue(null);
+
+    await run();
+
+    expect(prepareRepoServices).toHaveBeenCalledWith("my-repo", "s1");
+    expect(Object.keys(sessionOptions().env ?? {}).sort()).toEqual([
+      "GIT_AUTHOR_EMAIL",
+      "GIT_AUTHOR_NAME",
+      "GIT_COMMITTER_EMAIL",
+      "GIT_COMMITTER_NAME",
+    ]);
+    expect(String(sessionOptions().systemPrompt)).not.toContain("SERVICES");
+  });
+
+  it("passes a ready service's env and prompt section to the run", async () => {
+    vi.mocked(prepareRepoServices).mockResolvedValue([
+      {
+        name: "db",
+        image: "mongo:7",
+        ready: true,
+        host: "127.0.0.1",
+        port: 41873,
+        runEnv: { ACME_DB_URL: "mongodb://{host}:{port}" },
+      },
+    ]);
+
+    await run();
+
+    expect(sessionOptions().env).toMatchObject({
+      ACME_DB_URL: "mongodb://127.0.0.1:41873",
+      CLACK_SERVICE_SLOT: "worker-3",
+    });
+    expect(String(sessionOptions().systemPrompt)).toContain("SERVICES");
+    expect(appendExecutionLog).toHaveBeenCalledWith(
+      worktree.branchName,
+      "Repo services: db ready at 127.0.0.1:41873",
+    );
+  });
+
+  it("marks an unavailable service in the prompt and sets none of its env", async () => {
+    vi.mocked(prepareRepoServices).mockResolvedValue([
+      { name: "db", image: "mongo:7", ready: false, reason: "image pull failed" },
+    ]);
+
+    await run();
+
+    expect(String(sessionOptions().systemPrompt)).toContain("UNAVAILABLE");
+    expect(sessionOptions().env).not.toHaveProperty("ACME_DB_URL");
+    expect(appendExecutionLog).toHaveBeenCalledWith(
+      worktree.branchName,
+      "Repo services: db unavailable (image pull failed)",
+    );
   });
 });

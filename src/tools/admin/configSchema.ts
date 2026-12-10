@@ -716,6 +716,13 @@ export const CONFIG_SCHEMA: SchemaFor<Config> = {
           items: { type: "string", description: "An allowed image reference (e.g. mysql:8)." },
           required: false,
         },
+        serviceAccess: {
+          type: "enum",
+          description:
+            "How runs reach repo services: 'network' (container name on the clack-svc network, when Clack runs in a container) or 'loopback' (published on 127.0.0.1, when Clack runs on the host). Unset: decided by whether Clack runs in a container.",
+          enum: ["network", "loopback"],
+          required: false,
+        },
       },
     },
     language: {

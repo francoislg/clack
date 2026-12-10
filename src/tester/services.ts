@@ -6,6 +6,8 @@ import { errorMessage } from "../errors.js";
 import type { SharedTesterServiceSpec, TesterServiceSpec } from "./servicesConfig.js";
 import {
   LAUNCHER_CONTAINER_NAME,
+  REPO_NAME_LABEL,
+  REPO_SERVICE_LABEL,
   SERVICE_CONTAINER_PREFIX,
   SERVICE_NETWORK,
 } from "../serviceLauncher/namespace.js";
@@ -133,12 +135,27 @@ async function failureDetail(response: Response): Promise<string> {
   return `HTTP ${response.status}${text ? ` — ${text.slice(0, 300)}` : ""}`;
 }
 
-function listRunContainers(api: DockerApi, repoName: string): Promise<string[]> {
-  return listContainersByPrefix(api, `${SERVICE_CONTAINER_PREFIX}${repoName}-`);
+function isRepoServiceContainer(labels: Record<string, string>): boolean {
+  return labels[REPO_SERVICE_LABEL] === "true";
 }
 
-async function listContainersByPrefix(api: DockerApi, prefix: string): Promise<string[]> {
-  return (await listContainerEntries(api, prefix)).map((entry) => entry.name);
+/** Whether a container is labelled as another repository's (an unlabelled one is not). */
+function belongsToOtherRepo(labels: Record<string, string>, repoName: string): boolean {
+  const owner = labels[REPO_NAME_LABEL];
+  return owner !== undefined && owner !== repoName;
+}
+
+/**
+ * Run-namespace containers, minus repo-service containers (never removed by this file) and
+ * containers labelled as another repository's (whose name the prefix also matches).
+ */
+async function listRunContainers(api: DockerApi, repoName: string): Promise<string[]> {
+  return (await listContainerEntries(api, `${SERVICE_CONTAINER_PREFIX}${repoName}-`))
+    .filter(
+      (entry) =>
+        !isRepoServiceContainer(entry.labels) && !belongsToOtherRepo(entry.labels, repoName),
+    )
+    .map((entry) => entry.name);
 }
 
 export async function listContainerEntries(
@@ -296,13 +313,15 @@ export async function waitUntilReady(
 
 /**
  * Pre-flight checks for run and shared services: the launcher is configured, every image
- * (run and shared) is allowlisted, and the declared memory fits the budget. A
- * Redis-isolated shared service runs one container per slot, so it counts once per slot.
+ * (run and shared) is allowlisted, and the declared memory of run, shared and repo services
+ * (`repoServicesMb`, the repository's repo services) fits the budget. A Redis-isolated
+ * shared service runs one container per slot, so it counts once per slot.
  */
 export function assertServiceGuards(
   run: TesterServiceSpec[],
   shared: SharedTesterServiceSpec[],
   tester: TesterConfig,
+  repoServicesMb = 0,
 ): void {
   if (!tester.dockerProxyUrl) {
     throw new TesterServiceError(
@@ -328,11 +347,11 @@ export function assertServiceGuards(
       sum + (service.slotIsolation === "redis" ? service.memoryMb * slots : service.memoryMb),
     0,
   );
-  const declaredTotal = runTotal + sharedTotal;
+  const declaredTotal = runTotal + sharedTotal + repoServicesMb;
   if (declaredTotal > budget) {
     throw new TesterServiceError(
       "budget_exceeded",
-      `Declared services need ${declaredTotal} MB (run + shared) but tester.servicesBudgetMb is ${budget}`,
+      `Declared services need ${declaredTotal} MB (run + shared + repo services) but tester.servicesBudgetMb is ${budget}`,
     );
   }
 }
@@ -341,6 +360,8 @@ export interface EnsureServicesOptions {
   repoName: string;
   services: TesterServiceSpec[];
   sharedServices?: SharedTesterServiceSpec[];
+  /** Declared memory of the repository's repo services, counted in the budget. */
+  repoServicesMb?: number;
   tester: TesterConfig;
   deps?: ServiceLifecycleDeps;
 }
@@ -358,7 +379,7 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
 
   if (services.length === 0) return [];
 
-  assertServiceGuards(services, opts.sharedServices ?? [], tester);
+  assertServiceGuards(services, opts.sharedServices ?? [], tester, opts.repoServicesMb ?? 0);
   // assertServiceGuards has already thrown launcher_missing when the URL is absent.
   const launcherUrl = tester.dockerProxyUrl;
   if (!launcherUrl) return [];
@@ -374,7 +395,7 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
     for (const service of services) {
       const host = serviceContainerName(repoName, service.name);
       await ensureImage(api, service);
-      await createAndStart(api, host, service);
+      await createAndStart(api, host, service, { labels: { [REPO_NAME_LABEL]: repoName } });
       started.push({
         name: service.name,
         host,
@@ -397,7 +418,8 @@ export async function ensureServices(opts: EnsureServicesOptions): Promise<Start
 }
 
 /**
- * Best-effort teardown of every container in the run's namespace. Errors are logged and
+ * Best-effort teardown of every container in the run's namespace, except repo-service
+ * containers (labelled `clack.repo-service`), which are left alone. Errors are logged and
  * never thrown — slot release must not be blocked, and remnants are recovered by the
  * next run's stale-container cleanup.
  */
@@ -432,8 +454,9 @@ const ORPHAN_SWEEP_TIMEOUT_MS = 10_000;
  * run-start cleanup uses; neither namespace holds the launcher's own container): no tester
  * run is live at boot, so any such container is an orphan, and a shared container left by an
  * earlier process holds a root password this process does not know. Best effort and never
- * throws — remnants are also recovered by the next run's stale-container cleanup. On timeout
- * the sweep is abandoned and its in-flight docker requests are aborted.
+ * throws — remnants are also recovered by the next run's stale-container cleanup. Repo-service
+ * containers (labelled `clack.repo-service`) are left alone. On timeout the sweep is abandoned
+ * and its in-flight docker requests are aborted.
  */
 export async function removeOrphanedServices(
   tester: TesterConfig | undefined,
@@ -447,10 +470,21 @@ export async function removeOrphanedServices(
   // tester run has just created.
   let abandoned = false;
 
-  const sweepPrefix = async (prefix: string, label: string): Promise<void> => {
+  // `repoName` is the swept repository, or undefined for the shared sweep.
+  const sweepPrefix = async (
+    prefix: string,
+    label: string,
+    repoName: string | undefined,
+  ): Promise<void> => {
     let names: string[];
     try {
-      names = await listContainersByPrefix(api, prefix);
+      names = (await listContainerEntries(api, prefix))
+        .filter(
+          (entry) =>
+            !isRepoServiceContainer(entry.labels) &&
+            (repoName === undefined || !belongsToOtherRepo(entry.labels, repoName)),
+        )
+        .map((entry) => entry.name);
     } catch (err) {
       if (abandoned) return;
       logger.warn(
@@ -473,10 +507,10 @@ export async function removeOrphanedServices(
   };
 
   const sweep = async (): Promise<"done"> => {
-    await sweepPrefix(SHARED_CONTAINER_PREFIX, "shared services");
+    await sweepPrefix(SHARED_CONTAINER_PREFIX, "shared services", undefined);
     for (const repoName of repoNames) {
       if (abandoned) break;
-      await sweepPrefix(`${SERVICE_CONTAINER_PREFIX}${repoName}-`, repoName);
+      await sweepPrefix(`${SERVICE_CONTAINER_PREFIX}${repoName}-`, repoName, repoName);
     }
     return "done";
   };

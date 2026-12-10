@@ -132,7 +132,13 @@ function validBody(overrides: TestBody = {}): TestBody {
   };
 }
 
-const LIMITS: CreateBodyLimits = { allowlist: ALLOWLIST, budgetMb: 1024, usedMb: 0 };
+const LIMITS: CreateBodyLimits = {
+  allowlist: ALLOWLIST,
+  budgetMb: 1024,
+  usedMb: 0,
+  name: "clack-svc-web-db",
+  allowLoopbackPublish: false,
+};
 
 function reasonOf(body: TestBody, limits: CreateBodyLimits = LIMITS): string {
   const result = validateCreateBody(body, limits);
@@ -150,7 +156,7 @@ describe("validateCreateBody", () => {
     ["Privileged", true],
     ["CapAdd", ["SYS_ADMIN"]],
     ["Devices", [{ PathOnHost: "/dev/sda" }]],
-    ["PortBindings", { "3306/tcp": [{ HostPort: "3306" }] }],
+    ["PortBindings", { "3306/tcp": [{ HostIp: "", HostPort: "3306" }] }],
     ["PidMode", "host"],
     ["IpcMode", "host"],
     ["UsernsMode", "host"],
@@ -234,6 +240,138 @@ describe("validateCreateBody", () => {
   it("refuses a missing HostConfig", () => {
     const { HostConfig: _hostConfig, ...body } = validBody();
     expect(reasonOf(body)).toContain("HostConfig");
+  });
+
+  describe("repo services", () => {
+    const REPO_LIMITS: CreateBodyLimits = {
+      ...LIMITS,
+      name: "clack-svc-repo-acme-app-db",
+      allowLoopbackPublish: true,
+    };
+    const LOOPBACK_BINDING = { "27017/tcp": [{ HostIp: "127.0.0.1", HostPort: "" }] };
+
+    function repoBody(extraHostConfig: TestHostConfig = {}): TestBody {
+      return validBody({
+        Labels: { "clack.repo-service": "true" },
+        ExposedPorts: { "27017/tcp": {} },
+        HostConfig: hostConfig({
+          RestartPolicy: { Name: "unless-stopped" },
+          PortBindings: LOOPBACK_BINDING,
+          ...extraHostConfig,
+        }),
+      });
+    }
+
+    it("refuses PortBindings on a tester service, even with loopback publishing on", () => {
+      const body = validBody({
+        ExposedPorts: { "27017/tcp": {} },
+        HostConfig: hostConfig({ PortBindings: LOOPBACK_BINDING }),
+      });
+      expect(reasonOf(body, { ...LIMITS, allowLoopbackPublish: true })).toBe(
+        "HostConfig.PortBindings is not allowed",
+      );
+    });
+
+    it("refuses a RestartPolicy on a tester service", () => {
+      const body = validBody({
+        HostConfig: hostConfig({ RestartPolicy: { Name: "unless-stopped" } }),
+      });
+      expect(reasonOf(body)).toBe("HostConfig.RestartPolicy is not allowed");
+    });
+
+    it("accepts a labelled repo service publishing one port on loopback", () => {
+      expect(validateCreateBody(repoBody(), REPO_LIMITS)).toEqual({ ok: true });
+    });
+
+    it("refuses a loopback binding when loopback publishing is off", () => {
+      expect(reasonOf(repoBody(), { ...REPO_LIMITS, allowLoopbackPublish: false })).toBe(
+        "HostConfig.PortBindings: loopback publishing is not enabled on this launcher",
+      );
+    });
+
+    it("refuses a binding on 0.0.0.0, naming the host IP", () => {
+      const body = repoBody({
+        PortBindings: { "27017/tcp": [{ HostIp: "0.0.0.0", HostPort: "" }] },
+      });
+      expect(reasonOf(body, REPO_LIMITS)).toBe(
+        "HostConfig.PortBindings: host IP '0.0.0.0' is not allowed; only 127.0.0.1",
+      );
+    });
+
+    it("refuses two bindings", () => {
+      const body = repoBody({
+        PortBindings: {
+          "27017/tcp": [
+            { HostIp: "127.0.0.1", HostPort: "" },
+            { HostIp: "127.0.0.1", HostPort: "27018" },
+          ],
+        },
+      });
+      expect(reasonOf(body, REPO_LIMITS)).toBe(
+        "HostConfig.PortBindings must bind exactly one <port>/tcp",
+      );
+    });
+
+    it("refuses a loopback binding with no ExposedPorts", () => {
+      const { ExposedPorts: _exposedPorts, ...body } = repoBody();
+      expect(reasonOf(body, REPO_LIMITS)).toBe("ExposedPorts must list exactly the bound port");
+    });
+
+    it("refuses ExposedPorts that do not list the bound port", () => {
+      const body = { ...repoBody(), ExposedPorts: { "6379/tcp": {} } };
+      expect(reasonOf(body, REPO_LIMITS)).toBe("ExposedPorts must list exactly the bound port");
+    });
+
+    it("refuses ExposedPorts on a repo service without a port binding", () => {
+      const body = validBody({
+        Labels: { "clack.repo-service": "true" },
+        ExposedPorts: { "27017/tcp": {} },
+        HostConfig: hostConfig({ RestartPolicy: { Name: "unless-stopped" } }),
+      });
+      expect(reasonOf(body, REPO_LIMITS)).toBe(
+        "ExposedPorts is only allowed with a loopback port binding",
+      );
+    });
+
+    it("refuses a non-numeric HostPort", () => {
+      const body = repoBody({
+        PortBindings: { "27017/tcp": [{ HostIp: "127.0.0.1", HostPort: "abc" }] },
+      });
+      expect(reasonOf(body, REPO_LIMITS)).toBe(
+        "HostConfig.PortBindings: HostPort must be empty or a port number",
+      );
+    });
+
+    it("accepts a fixed numeric HostPort", () => {
+      const body = repoBody({
+        PortBindings: { "27017/tcp": [{ HostIp: "127.0.0.1", HostPort: "27017" }] },
+      });
+      expect(validateCreateBody(body, REPO_LIMITS)).toEqual({ ok: true });
+    });
+
+    it("refuses PortBindings on a repo-prefixed name without the label", () => {
+      const body = validBody({
+        ExposedPorts: { "27017/tcp": {} },
+        HostConfig: hostConfig({ PortBindings: LOOPBACK_BINDING }),
+      });
+      expect(reasonOf(body, REPO_LIMITS)).toBe("HostConfig.PortBindings is not allowed");
+    });
+
+    it("refuses a RestartPolicy other than unless-stopped", () => {
+      expect(reasonOf(repoBody({ RestartPolicy: { Name: "always" } }), REPO_LIMITS)).toContain(
+        "HostConfig.RestartPolicy",
+      );
+    });
+
+    it("accepts a repo service with a RestartPolicy and no ports, loopback publishing off", () => {
+      const body = validBody({
+        Labels: { "clack.repo-service": "true" },
+        HostConfig: hostConfig({ RestartPolicy: { Name: "unless-stopped" } }),
+      });
+      expect(validateCreateBody(body, { ...REPO_LIMITS, allowLoopbackPublish: false })).toEqual({
+        ok: true,
+      });
+    });
   });
 });
 

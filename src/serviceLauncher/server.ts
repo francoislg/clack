@@ -138,6 +138,7 @@ async function handleCreate(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
+  name: string,
   config: LauncherConfig,
   upstream: UpstreamTarget,
 ): Promise<void> {
@@ -163,6 +164,8 @@ async function handleCreate(
     allowlist: config.imageAllowlist,
     budgetMb: config.budgetMb,
     usedMb,
+    name,
+    allowLoopbackPublish: config.allowLoopbackPublish,
   });
   if (!verdict.ok) {
     refuseRequest(res, "POST", path, verdict.reason);
@@ -243,7 +246,7 @@ export function createLauncherServer(
     const { route } = classification;
     const handled =
       route.kind === "containerCreate"
-        ? queueCreate(() => handleCreate(req, res, path, config, upstream))
+        ? queueCreate(() => handleCreate(req, res, path, route.name, config, upstream))
         : route.kind === "containerList"
           ? handleList(res, path, upstream)
           : handleForward(res, method, path, upstream);

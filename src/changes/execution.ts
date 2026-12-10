@@ -43,7 +43,7 @@ import {
   workerDataAccess,
   type DataAccess,
 } from "../agentSandbox/credentialGuard.js";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { getSecureDirSync } from "../secureDir.js";
 import { executionLogRunId, getActiveChange, noteTesterRunActivity } from "./activeState.js";
 import {
@@ -64,6 +64,12 @@ import { discoverEagerSkillPlugins } from "../skillPlugins.js";
 import type { StreamEvent } from "../streaming/types.js";
 import type { ClaudeRunHandle } from "../claude/runHandle.js";
 import { truncate } from "../text.js";
+import { prepareRepoServices } from "../repoServices/prepare.js";
+import type { RepoServiceStatus } from "../repoServices/lifecycle.js";
+import {
+  buildRepoServicesPromptSection,
+  renderRepoServicesEnv,
+} from "../repoServices/runContext.js";
 
 export interface RunClaudeDeps {
   clackSession: typeof clackSession;
@@ -132,6 +138,8 @@ export async function runClaude(options: {
    * active-runs registry. Fires synchronously after `clackSession` returns.
    */
   onHandle?: (handle: ClaudeRunHandle) => void;
+  /** Extra non-credential env for the run, e.g. repo service endpoints. */
+  env?: Record<string, string>;
   /** Dependencies for testing — leave unset in production. */
   _deps?: RunClaudeDeps;
 }): Promise<{
@@ -233,6 +241,7 @@ export async function runClaude(options: {
       // unreachable one holds the run's start for the CLI's MCP timeout.
       strictMcpConfig: true,
       env: {
+        ...options.env,
         GIT_AUTHOR_NAME: botName,
         GIT_AUTHOR_EMAIL: botEmail,
         GIT_COMMITTER_NAME: botName,
@@ -489,6 +498,21 @@ export interface ExecuteChangeOptions {
   testerServices?: StartedService[];
   /** Tester runs only: the data mode and app env core's data step prepared. */
   testerDataSetup?: TesterDataSetup;
+  /** Tester runs only: repo services the workflow ensured before acquisition. */
+  repoServices?: RepoServiceStatus[];
+}
+
+/** Env and prompt section for the run's repo services; empty when the repository declares none. */
+function repoServicesForRun(
+  statuses: RepoServiceStatus[] | null | undefined,
+  worktreePath: string,
+): { env: Record<string, string>; promptSection: string } {
+  if (!statuses || statuses.length === 0) return { env: {}, promptSection: "" };
+  const slot = basename(worktreePath);
+  return {
+    env: renderRepoServicesEnv(statuses, slot),
+    promptSection: buildRepoServicesPromptSection(statuses, slot),
+  };
 }
 
 export async function executeChange(opts: ExecuteChangeOptions): Promise<ExecutionResult> {
@@ -551,6 +575,22 @@ export async function executeChange(opts: ExecuteChangeOptions): Promise<Executi
   if (config.changesWorkflow?.requirePRReviewers) {
     systemPrompt += REVIEWER_RESOLUTION_GUIDANCE;
   }
+
+  const repoServices = await prepareRepoServices(worktree.repoName, sessionId);
+  if (repoServices) {
+    appendExecutionLog(
+      plan.branchName,
+      `Repo services: ${repoServices
+        .map((s) =>
+          s.ready
+            ? `${s.name} ready at ${s.host}:${s.port}`
+            : `${s.name} unavailable (${s.reason})`,
+        )
+        .join(", ")}`,
+    );
+  }
+  const repoServicesSection = repoServicesForRun(repoServices, worktree.worktreePath);
+  systemPrompt += repoServicesSection.promptSection;
 
   const requester = request.userDisplayName?.trim() || `Slack user ${request.userId}`;
 
@@ -626,6 +666,7 @@ Follow the workflow steps in the system prompt. Report your final status using t
     onSessionId: (id) => {
       capturedSdkSessionId = id;
     },
+    ...(Object.keys(repoServicesSection.env).length > 0 && { env: repoServicesSection.env }),
   });
 
   // Fold this worker run's usage back onto the originating session so the durable session
@@ -753,7 +794,9 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
   };
   const delivered = () => deliveredRecording || deliveredScreenshots || deliveredReport;
 
-  const systemPrompt = buildTesterSystemPrompt(promptOpts);
+  const repoServicesSection = repoServicesForRun(opts.repoServices, worktree.worktreePath);
+  const hasRepoServicesEnv = Object.keys(repoServicesSection.env).length > 0;
+  const systemPrompt = buildTesterSystemPrompt(promptOpts) + repoServicesSection.promptSection;
   const mcpServers = {
     clack: testerTools.mcpServer,
     playwright: buildPlaywrightMcpServerConfig(tester.sidecarUrl),
@@ -786,6 +829,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
       onSessionId: (id) => {
         capturedSdkSessionId = id;
       },
+      ...(hasRepoServicesEnv && { env: repoServicesSection.env }),
     });
 
     if (result.usage) {
@@ -830,6 +874,7 @@ async function executeTest(opts: ExecuteChangeOptions, config: Config): Promise<
         baselineSetupUpdatedAt: testerSetupNotes?.updatedAt ?? null,
         spyOnEvent,
         delivered,
+        env: repoServicesSection.env,
       });
       if (correctiveDelivered) {
         appendExecutionLog(
@@ -884,6 +929,7 @@ interface CorrectiveResumeOptions {
   baselineSetupUpdatedAt: string | null;
   spyOnEvent: (event: StreamEvent) => Promise<void>;
   delivered: () => boolean;
+  env: Record<string, string>;
 }
 
 /**
@@ -928,6 +974,7 @@ async function runCorrectiveResume(opts: CorrectiveResumeOptions): Promise<boole
     resumeSessionId: opts.resumeSessionId,
     onEvent: opts.spyOnEvent,
     abortController: correctiveAbort,
+    ...(Object.keys(opts.env).length > 0 && { env: opts.env }),
     onResumeFallback: () => {
       fellBack = true;
       correctiveAbort.abort();

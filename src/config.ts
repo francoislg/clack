@@ -409,6 +409,12 @@ export interface TesterConfig {
    * A declared service whose image is not listed aborts the run before any pull.
    */
   serviceImageAllowlist?: string[];
+  /**
+   * How runs reach repo services: "network" (container name on the `clack-svc` network,
+   * when Clack runs in a container) or "loopback" (published on 127.0.0.1, when Clack runs
+   * on the host). Unset: decided by whether Clack runs in a container.
+   */
+  serviceAccess?: "network" | "loopback";
 }
 
 export interface OAuthRelayConfig {

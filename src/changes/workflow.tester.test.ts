@@ -18,6 +18,7 @@ import { Cancelled } from "../workers/errors.js";
 import { createSlackClientMock } from "../slack/testSlackClient.js";
 import { t } from "../i18n/t.js";
 import type { BaselineState } from "../tester/baseline/types.js";
+import type { RepoServiceStatus } from "../repoServices/lifecycle.js";
 
 const READY_BASELINE: BaselineState = {
   status: "ready",
@@ -198,6 +199,8 @@ function makeDeps(overrides: Partial<WorkflowDeps> = {}): WorkflowDeps & { poolC
       services: { run: [], shared: [], sharedDeclared: [], baseline: null },
     })),
     ensureTesterServices: vi.fn<WorkflowDeps["ensureTesterServices"]>(async () => []),
+    prepareRepoServices: vi.fn<WorkflowDeps["prepareRepoServices"]>(async () => null),
+    repoServicesMemoryMb: vi.fn<WorkflowDeps["repoServicesMemoryMb"]>(() => 0),
     ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
     resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => ({
       database: "tester_s1",
@@ -843,6 +846,61 @@ describe("startChangeWorkflow — tester services", () => {
 
     assert.equal(vi.mocked(deps.loadResolvedTesterServices).mock.calls.length, 0);
     assert.equal(vi.mocked(deps.stopTesterServices).mock.calls.length, 0);
+  });
+
+  it("aborts before acquisition when a repo service is unavailable and DMs the owner", async () => {
+    const deps = makeDeps({
+      prepareRepoServices: vi.fn<WorkflowDeps["prepareRepoServices"]>(async () => [
+        { name: "db", image: "mongo:7", ready: false, reason: "image pull failed" },
+      ]),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    expect(deps.prepareRepoServices).toHaveBeenCalledWith("my-repo", "s1");
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("db: image pull failed"));
+    assert.equal(deps.poolCalls.acquired, 0);
+    assert.equal(vi.mocked(deps.executeChange).mock.calls.length, 0);
+    assert.deepEqual(releaseTesterSlotMock.mock.calls[0], ["s1"]);
+    const dmCall = vi.mocked(deps.sendOwnerDm).mock.calls[0];
+    assert.equal(dmCall?.[0], "UOWNER");
+    assert.ok(dmCall?.[1].includes("my-repo"));
+  });
+
+  it("threads ready repo services into executeChange", async () => {
+    const ready: RepoServiceStatus[] = [
+      {
+        name: "db",
+        image: "mongo:7",
+        ready: true,
+        host: "127.0.0.1",
+        port: 41873,
+        runEnv: { ACME_DB_URL: "mongodb://{host}:{port}" },
+      },
+    ];
+    const deps = makeDeps({
+      prepareRepoServices: vi.fn<WorkflowDeps["prepareRepoServices"]>(async () => ready),
+    });
+
+    const result = await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    assert.equal(result.success, true);
+    const opts = vi.mocked(deps.executeChange).mock.calls[0][0];
+    assert.deepEqual(opts.repoServices, ready);
+  });
+
+  it("counts the repo services' memory in the run services' budget", async () => {
+    const deps = makeDeps({
+      loadResolvedTesterServices: runOnly(),
+      ensureTesterServices: vi.fn(async () => STARTED),
+      repoServicesMemoryMb: vi.fn<WorkflowDeps["repoServicesMemoryMb"]>(() => 512),
+    });
+
+    await startChangeWorkflow(makeRequest(), makeTestPlan(), "s1", undefined, deps);
+
+    expect(deps.repoServicesMemoryMb).toHaveBeenCalledWith("my-repo");
+    assert.equal(vi.mocked(deps.ensureTesterServices).mock.calls[0][0].repoServicesMb, 512);
   });
 });
 

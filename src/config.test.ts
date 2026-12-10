@@ -185,7 +185,7 @@ describe("path helpers", () => {
   });
 
   it("getClaudeConfigDir falls back to ~/.claude when CLAUDE_CONFIG_DIR is unset", () => {
-    assert.equal(getClaudeConfigDir({}, "/home/u"), "/home/u/.claude");
+    assert.equal(getClaudeConfigDir({}, "/home/u"), join("/home/u", ".claude"));
   });
 });
 
@@ -2231,6 +2231,30 @@ describe("tester config", () => {
       () => loadConfig(configPath, true),
       (err: unknown) =>
         err instanceof Error && err.message.includes("tester.serviceImageAllowlist"),
+    );
+  });
+
+  it("keeps serviceAccess 'loopback'", () => {
+    writeConfig(minimalConfig({ tester: { enabled: false, serviceAccess: "loopback" } }));
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.tester?.serviceAccess, "loopback");
+  });
+
+  it("keeps serviceAccess 'network'", () => {
+    writeConfig(minimalConfig({ tester: { enabled: false, serviceAccess: "network" } }));
+    const cfg = loadConfig(configPath, true);
+    assert.equal(cfg.tester?.serviceAccess, "network");
+  });
+
+  it("rejects a serviceAccess other than 'network' or 'loopback'", () => {
+    writeConfig(minimalConfig({ tester: { enabled: false, serviceAccess: "host" } }));
+    assert.throws(
+      () => loadConfig(configPath, true),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes(
+          `Config 'tester.serviceAccess' must be "network" or "loopback" (got "host")`,
+        ),
     );
   });
 });

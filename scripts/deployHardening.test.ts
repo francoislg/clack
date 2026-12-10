@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+// A Windows checkout with core.autocrlf holds the scripts with CRLF line endings.
+const read = (path: string): string =>
+  readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
 const provision = read("./lib/gce-provision.sh");
 const deploy = read("./gce-deploy.sh");
@@ -24,6 +26,10 @@ describe("deploy hardening", () => {
   ])("%s opens no directory to every user", (_name, text) => {
     expect(text).not.toContain("chmod a+rwx");
     expect(text).not.toContain("chmod 777");
+  });
+
+  it("never lets the VM launcher publish on loopback", () => {
+    expect(deploy).not.toContain("LAUNCHER_ALLOW_LOOPBACK_PUBLISH");
   });
 
   it("runs the clack container hardened, with the secrets key file", () => {

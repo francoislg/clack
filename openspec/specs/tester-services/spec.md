@@ -3,9 +3,7 @@
 ## Purpose
 
 Per-repo service containers for tester ("test this PR") runs: a repository declares the backing services its tests need (MySQL, Redis, …) in a `tester_services.json` file, and Clack provisions them for the run through a restricted docker-socket-proxy control plane — guarded by an image allowlist, a memory budget, and a container-name namespace — then tears them down when the run ends. Fully inert until both an operator configures the control plane and a repo declares services.
-
 ## Requirements
-
 ### Requirement: Per-repo service declaration file
 
 A repository MAY declare service containers its tester runs need in `data/configuration/<repo>/tester_services.json` (or the `default_configuration` tier), resolved through the two-tier instruction chain. Each entry is either a run service (provisioned for the run) or a reference to a shared service. The file SHALL be validated with a zod schema.
@@ -75,7 +73,7 @@ Service containers SHALL be managed through the Clack service launcher (see `tes
 
 ### Requirement: Guard rails bound what services can run
 
-The system SHALL enforce three guards before provisioning: (1) every run and shared service `image` MUST appear in `tester.serviceImageAllowlist`; (2) the run's run-service `memoryMb` plus every shared service's `memoryMb` MUST NOT exceed `tester.servicesBudgetMb`; (3) lifecycle code SHALL only create, stop, or remove containers whose name starts with `clack-svc-`, with derived names (`clack-svc-<repo>-<name>`, `clack-svc-shared-<name>`), never configurable.
+The system SHALL enforce three guards before provisioning: (1) every run and shared service `image` MUST appear in `tester.serviceImageAllowlist`; (2) the run's run-service `memoryMb` plus every shared service's and the repository's repo services' `memoryMb` MUST NOT exceed `tester.servicesBudgetMb`; (3) lifecycle code SHALL only create, stop, or remove containers whose name starts with `clack-svc-`, with derived names (`clack-svc-<repo>-<name>`, `clack-svc-shared-<name>`, `clack-svc-repo-<repo>-<name>`), never configurable.
 
 #### Scenario: Image not allowlisted
 
@@ -86,6 +84,11 @@ The system SHALL enforce three guards before provisioning: (1) every run and sha
 
 - **WHEN** the run's run-service memory plus the shared services' memory exceeds `tester.servicesBudgetMb`
 - **THEN** the run aborts naming the declared total and the budget, and nothing is created
+
+#### Scenario: Repo services count toward the budget
+
+- **WHEN** a repo's repo services declare 512 MB, its run services 768 MB, and `tester.servicesBudgetMb` is 1024
+- **THEN** a tester run of that repo aborts naming the declared total and the budget
 
 #### Scenario: Foreign container untouched
 
@@ -235,7 +238,7 @@ With no `tester_services.json` files and none of the new config keys set, tester
 
 ### Requirement: Boot removes orphaned service containers
 
-At startup, when the tester is enabled with a docker proxy URL, the system SHALL remove every service container of every configured repo (name prefix `clack-svc-<repo>-`) before any tester run can start, and SHALL never act on the service launcher's own container (`clack-svc-launcher`). No tester run is live at boot, so every such service container is an orphan of a run the previous process could not clean up. The sweep SHALL be best effort: a failure is logged and never blocks startup.
+At startup, when the tester is enabled with a docker proxy URL, the system SHALL remove every service container of every configured repo (name prefix `clack-svc-<repo>-`) before any tester run can start, and SHALL never act on the service launcher's own container (`clack-svc-launcher`) or on a container labelled as a repo service. The sweep SHALL be best effort: a failure is logged and never blocks startup.
 
 #### Scenario: Containers left by a killed process
 
@@ -266,6 +269,11 @@ At startup, when the tester is enabled with a docker proxy URL, the system SHALL
 - **THEN** it removes only containers whose name starts with `clack-svc-<repo>-` for a configured repo
 - **AND** never touches the service launcher (`clack-svc-launcher`), the app, Playwright or any other container
 
+#### Scenario: Repo services survive the sweep
+
+- **WHEN** the boot sweep runs while `clack-svc-repo-acme-app-db` runs, including for a configured repo named `repo`
+- **THEN** that container is left running
+
 ### Requirement: Shared service declaration file
 
 Services shared across tester runs and repositories MAY be declared once in `data/configuration/tester_shared_services.json` (or the `default_configuration` tier), validated with a zod schema. Each entry SHALL have the run-service fields plus optional `slotIsolation` (`"mysql"`, `"redis"` or `"typesense"`), and SHALL run as container `clack-svc-shared-<name>`. Repos use one only through a reference entry.
@@ -292,7 +300,7 @@ Services shared across tester runs and repositories MAY be declared once in `dat
 
 ### Requirement: Shared services live for the process lifetime
 
-A shared service container SHALL outlive the tester runs that use it. The boot-time sweep SHALL remove every `clack-svc-shared-*` container and every configured repo's `clack-svc-<repo>-*` container, so each process starts from fresh services.
+A shared service container SHALL outlive the tester runs that use it. The boot-time sweep SHALL remove every `clack-svc-shared-*` container and every configured repo's `clack-svc-<repo>-*` container except repo-service containers, so each process starts from fresh tester services.
 
 #### Scenario: Next run reuses the shared container
 
@@ -301,8 +309,8 @@ A shared service container SHALL outlive the tester runs that use it. The boot-t
 
 #### Scenario: Process restart
 
-- **WHEN** Clack boots and service containers from a previous process exist
-- **THEN** the boot sweep removes them
+- **WHEN** Clack boots and tester service containers from a previous process exist
+- **THEN** the boot sweep removes them, and leaves repo-service containers running
 
 ### Requirement: Shared services warm up at boot
 
@@ -406,3 +414,4 @@ For a `slotIsolation: "typesense"` shared service, the system SHALL, at the star
 
 - **WHEN** a run holding slot 1 starts and collections `s1_products` and `base_products` exist
 - **THEN** `s1_products` is deleted and `base_products` remains
+

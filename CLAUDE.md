@@ -134,7 +134,7 @@ Managed via the Home Tab in Slack. Per-repo access control with `read` and `writ
 
 Optional feature (gated by `changesWorkflow.enabled`). Dev+ users request changes → Claude creates a git worktree, implements changes, pushes a branch, opens a PR. Follow-ups (review, update, merge, close) happen in the same Slack thread. A background monitor detects externally merged/closed PRs and cleans up worktrees.
 
-Details: [`docs/changes-workflow.md`](docs/changes-workflow.md): operator worker settings (`data/worker-settings.json`), PR reviewer assignment (`requirePRReviewers`), the disposable vs reusable worktree pool (`changesWorkflow.reusableFolders`, `src/workers/` behind the `WorkerPool` interface), cold-PR resume (`resumeRemoteBranch`) and tester runs ("test this PR", `config.tester`, `src/tester/`).
+Details: [`docs/changes-workflow.md`](docs/changes-workflow.md): operator worker settings (`data/worker-settings.json`), PR reviewer assignment (`requirePRReviewers`), the disposable vs reusable worktree pool (`changesWorkflow.reusableFolders`, `src/workers/` behind the `WorkerPool` interface), cold-PR resume (`resumeRemoteBranch`), tester runs ("test this PR", `config.tester`, `src/tester/`) and repo services shared by worker and tester runs (`data/configuration/<repo>/services.json`, `src/repoServices/`, [`docs/repo-services.md`](docs/repo-services.md)).
 
 ### Plugins outside the repository
 

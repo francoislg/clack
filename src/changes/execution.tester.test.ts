@@ -294,6 +294,31 @@ describe("executeChange — tester runs (kind: 'test')", () => {
     assert.ok(params.options.systemPrompt.includes("export MYSQL_DATABASE='tester_s1'"));
   });
 
+  it("hands the workflow's repo services to the tester session env and system prompt", async () => {
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+      repoServices: [
+        {
+          name: "db",
+          image: "mongo:7",
+          ready: true,
+          host: "127.0.0.1",
+          port: 41873,
+          runEnv: { ACME_DB_URL: "mongodb://{host}:{port}" },
+        },
+      ],
+    });
+
+    const params = clackSessionMock.mock.calls[0][0];
+    assert.equal(params.options.env.ACME_DB_URL, "mongodb://127.0.0.1:41873");
+    assert.equal(params.options.env.CLACK_SERVICE_SLOT, "w1");
+    assert.ok(params.options.systemPrompt.includes("SERVICES"));
+    assert.ok(params.options.systemPrompt.includes("db → 127.0.0.1:41873"));
+  });
+
   it("logs the cold run when no setup notes exist", async () => {
     loadSetupNotesMock.mockResolvedValue(null);
 

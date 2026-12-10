@@ -28,12 +28,17 @@ export const launcherConfigZod = z
       .min(1)
       .optional()
       .transform((value) => value ?? "/var/run/docker.sock"),
+    LAUNCHER_ALLOW_LOOPBACK_PUBLISH: z
+      .enum(["", "true", "false", "1", "0"], { error: "must be true or false" })
+      .optional()
+      .transform((value) => value === "true" || value === "1"),
   })
   .transform((env) => ({
     imageAllowlist: env.LAUNCHER_IMAGE_ALLOWLIST,
     budgetMb: env.LAUNCHER_BUDGET_MB,
     port: env.LAUNCHER_PORT,
     dockerSocket: env.LAUNCHER_DOCKER_SOCKET,
+    allowLoopbackPublish: env.LAUNCHER_ALLOW_LOOPBACK_PUBLISH,
   }));
 
 export type LauncherConfig = z.output<typeof launcherConfigZod>;

@@ -1,4 +1,4 @@
-import { isAbsolute, normalize } from "node:path";
+import { isAbsolute, posix } from "node:path";
 import { z } from "zod";
 import type { UserRole } from "./roles.js";
 import type {
@@ -531,6 +531,7 @@ export const testerZod = z.unknown().transform((raw, ctx): Config["tester"] => {
         "dockerProxyUrl",
         "servicesBudgetMb",
         "serviceImageAllowlist",
+        "serviceAccess",
       ].includes(key)
     ) {
       ctx.addIssue({ code: "custom", message: `Config 'tester' contains unknown key '${key}'` });
@@ -612,6 +613,17 @@ export const testerZod = z.unknown().transform((raw, ctx): Config["tester"] => {
     }
     serviceImageAllowlist = list as string[];
   }
+  let serviceAccess: "network" | "loopback" | undefined;
+  if (obj.serviceAccess !== undefined) {
+    if (obj.serviceAccess !== "network" && obj.serviceAccess !== "loopback") {
+      ctx.addIssue({
+        code: "custom",
+        message: `Config 'tester.serviceAccess' must be "network" or "loopback" (got ${JSON.stringify(obj.serviceAccess)})`,
+      });
+      return z.NEVER;
+    }
+    serviceAccess = obj.serviceAccess;
+  }
   return {
     enabled: obj.enabled,
     ...(sidecarUrl !== undefined && { sidecarUrl }),
@@ -621,6 +633,7 @@ export const testerZod = z.unknown().transform((raw, ctx): Config["tester"] => {
     ...(dockerProxyUrl !== undefined && { dockerProxyUrl }),
     ...(servicesBudgetMb !== undefined && { servicesBudgetMb }),
     ...(serviceImageAllowlist !== undefined && { serviceImageAllowlist }),
+    ...(serviceAccess !== undefined && { serviceAccess }),
   };
 });
 
@@ -797,7 +810,7 @@ function isValidTimeZone(tz: string): boolean {
 function unsafeBackupFolderReason(folder: string): string | null {
   if (folder.trim() === "" || folder === ".") return "must be a non-empty relative path";
   if (isAbsolute(folder)) return "must not be an absolute path";
-  const norm = normalize(folder).replace(/\/+$/, "");
+  const norm = posix.normalize(folder.replaceAll("\\", "/")).replace(/\/+$/, "");
   if (norm === "" || norm === ".") return "must be a non-empty relative path";
   if (norm === ".." || norm.startsWith("../")) return "must not escape the data directory";
   if (norm.split("/")[0] === "backups") return "must not target the backups directory";

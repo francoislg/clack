@@ -1,7 +1,11 @@
-import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { resolveInstructionFile } from "../instructions.js";
 import { zodErrorToResult } from "../plugins-sdk/zodResult.js";
+import {
+  assertUniqueServiceNames,
+  defaultServiceConfigFileDeps,
+  readJson,
+  type ServiceConfigFileDeps,
+} from "../serviceConfigFile.js";
 
 /**
  * Per-repo tester service declarations (`data/configuration/<repo>/tester_services.json`).
@@ -73,17 +77,7 @@ const servicesFileSchema = z
     baseline: testerBaselineSchema.optional(),
   })
   .superRefine((file, ctx) => {
-    const seen = new Set<string>();
-    for (const [index, service] of file.services.entries()) {
-      if (seen.has(service.name)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["services", index, "name"],
-          message: `duplicate service name '${service.name}'`,
-        });
-      }
-      seen.add(service.name);
-    }
+    assertUniqueServiceNames(file.services, ctx);
   });
 
 const sharedServiceSpecSchema = z
@@ -100,18 +94,9 @@ const sharedServicesFileSchema = z
     services: z.array(sharedServiceSpecSchema),
   })
   .superRefine((file, ctx) => {
-    const seenNames = new Set<string>();
+    assertUniqueServiceNames(file.services, ctx);
     const seenIsolation = new Set<string>();
     for (const [index, service] of file.services.entries()) {
-      if (seenNames.has(service.name)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["services", index, "name"],
-          message: `duplicate service name '${service.name}'`,
-        });
-      }
-      seenNames.add(service.name);
-
       if (/-s\d+$/.test(service.name)) {
         ctx.addIssue({
           code: "custom",
@@ -154,36 +139,9 @@ export type LoadTesterServicesResult =
   | { ok: true; services: RepoServiceEntry[] | null; baseline: TesterBaseline | null }
   | { ok: false; error: string };
 
-export interface LoadTesterServicesDeps {
-  resolveInstructionFile: typeof resolveInstructionFile;
-  readTextFile: (path: string) => string;
-}
-
-export const defaultLoadTesterServicesDeps: LoadTesterServicesDeps = {
-  resolveInstructionFile,
-  readTextFile: (path: string) => readFileSync(path, "utf-8"),
-};
-
-type ReadJsonResult = { ok: true; json: unknown } | { ok: false; error: string };
-
-function readJson(path: string, deps: LoadTesterServicesDeps): ReadJsonResult {
-  let raw: string;
-  try {
-    raw = deps.readTextFile(path);
-  } catch (err) {
-    return { ok: false, error: `Failed to read ${path}: ${String(err)}` };
-  }
-
-  try {
-    return { ok: true, json: JSON.parse(raw) };
-  } catch (err) {
-    return { ok: false, error: `Invalid JSON in ${path}: ${String(err)}` };
-  }
-}
-
 export function loadTesterServices(
   repoName: string,
-  deps: LoadTesterServicesDeps = defaultLoadTesterServicesDeps,
+  deps: ServiceConfigFileDeps = defaultServiceConfigFileDeps,
 ): LoadTesterServicesResult {
   const path = deps.resolveInstructionFile(`${repoName}/tester_services.json`);
   if (!path) {
@@ -207,7 +165,7 @@ export type LoadSharedTesterServicesResult =
   | { ok: false; error: string };
 
 export function loadSharedTesterServices(
-  deps: LoadTesterServicesDeps = defaultLoadTesterServicesDeps,
+  deps: ServiceConfigFileDeps = defaultServiceConfigFileDeps,
 ): LoadSharedTesterServicesResult {
   const path = deps.resolveInstructionFile("tester_shared_services.json");
   if (!path) {
@@ -242,7 +200,7 @@ const BASELINE_MYSQL_ERROR =
 
 export function loadResolvedTesterServices(
   repoName: string,
-  deps: LoadTesterServicesDeps = defaultLoadTesterServicesDeps,
+  deps: ServiceConfigFileDeps = defaultServiceConfigFileDeps,
 ): LoadResolvedTesterServicesResult {
   const repo = loadTesterServices(repoName, deps);
   if (!repo.ok) {

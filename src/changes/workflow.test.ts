@@ -243,6 +243,8 @@ function makeDeps(): WorkflowDeps {
       services: { run: [], shared: [], sharedDeclared: [], baseline: null },
     })),
     ensureTesterServices: vi.fn(async () => []),
+    prepareRepoServices: vi.fn<WorkflowDeps["prepareRepoServices"]>(async () => null),
+    repoServicesMemoryMb: vi.fn<WorkflowDeps["repoServicesMemoryMb"]>(() => 0),
     ensureSharedTesterServices: vi.fn<WorkflowDeps["ensureSharedTesterServices"]>(async () => []),
     resetMysqlSlot: vi.fn<WorkflowDeps["resetMysqlSlot"]>(async () => ({
       database: "tester_s1",

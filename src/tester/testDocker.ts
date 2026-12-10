@@ -12,12 +12,15 @@ export interface DockerCreateBody {
   Env?: string[];
   Cmd?: string[];
   Labels?: Record<string, string>;
+  ExposedPorts?: Record<string, object>;
   HostConfig: {
     Memory: number;
     MemorySwap: number;
     NetworkMode: string;
     Tmpfs?: Record<string, string>;
     SecurityOpt: string[];
+    RestartPolicy?: { Name: string };
+    PortBindings?: Record<string, Array<{ HostIp: string; HostPort: string }>>;
   };
 }
 
@@ -44,6 +47,10 @@ export interface FakeDockerOptions {
   failContainerInspectFor?: string;
   /** Reject the container inspect request for this container name, like a dropped connection. */
   rejectContainerInspectFor?: string;
+  /** Published ports of pre-existing containers: name → { "<port>/tcp": "<host port>" }. */
+  publishedPorts?: Record<string, Record<string, string>>;
+  /** Fail (500, port already allocated) every start of this container name. */
+  failStartFor?: string;
 }
 
 export interface FakeDocker {
@@ -60,6 +67,10 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
   const stopped = new Set([...(options.stopped ?? []), ...(options.oomKilled ?? [])]);
   const oomKilled = new Set(options.oomKilled ?? []);
   const images = new Set(options.images ?? []);
+  const publishedPorts = new Map(
+    Object.entries(options.publishedPorts ?? {}).map(([name, ports]) => [name, { ...ports }]),
+  );
+  let nextHostPort = 49153;
   const calls: string[] = [];
   const removed: string[] = [];
   const created: Array<{ name: string; body: DockerCreateBody }> = [];
@@ -94,6 +105,14 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
           ExitCode: oomKilled.has(name) ? 137 : 0,
           FinishedAt: exited ? "2026-11-05T18:00:00Z" : "0001-01-01T00:00:00Z",
         },
+        NetworkSettings: {
+          Ports: Object.fromEntries(
+            Object.entries(publishedPorts.get(name) ?? {}).map(([key, hostPort]) => [
+              key,
+              [{ HostIp: "127.0.0.1", HostPort: hostPort }],
+            ]),
+          ),
+        },
       });
     }
     const removeMatch = method === "DELETE" ? path.match(/^\/containers\/([^/]+)$/) : null;
@@ -104,6 +123,7 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
       labels.delete(name);
       stopped.delete(name);
       oomKilled.delete(name);
+      publishedPorts.delete(name);
       const knew = containers.delete(name);
       return knew ? new Response(null, { status: 204 }) : json(404, {});
     }
@@ -125,10 +145,24 @@ export function fakeDocker(options: FakeDockerOptions = {}): FakeDocker {
       containers.add(name);
       const body: DockerCreateBody = JSON.parse(String(init?.body));
       if (body.Labels) labels.set(name, body.Labels);
+      if (body.HostConfig.PortBindings) {
+        const ports: Record<string, string> = {};
+        for (const [key, bindings] of Object.entries(body.HostConfig.PortBindings)) {
+          const requested = bindings[0]?.HostPort;
+          ports[key] = requested ? requested : String(nextHostPort++);
+        }
+        publishedPorts.set(name, ports);
+      }
       created.push({ name, body });
       return json(201, { Id: name });
     }
-    if (method === "POST" && /^\/containers\/[^/]+\/start$/.test(path)) {
+    const startMatch = method === "POST" ? path.match(/^\/containers\/([^/]+)\/start$/) : null;
+    if (startMatch) {
+      const name = decodeURIComponent(startMatch[1]);
+      if (options.failStartFor === name) {
+        return json(500, { message: "port is already allocated" });
+      }
+      stopped.delete(name);
       return new Response(null, { status: 204 });
     }
     return json(500, { message: `unhandled ${method} ${path}` });

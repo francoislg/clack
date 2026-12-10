@@ -122,6 +122,8 @@ import { logger } from "../logger.js";
 import { isQuiescing } from "../shutdown.js";
 import type { Config as AppConfig, RepositoryConfig } from "../config.js";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { prepareRepoServices, repoServicesMemoryMb } from "../repoServices/prepare.js";
+import type { RepoServiceStatus } from "../repoServices/lifecycle.js";
 
 // ============================================================================
 // Dependency Injection
@@ -197,6 +199,8 @@ export interface WorkflowDeps extends OwnerNotifierDeps {
   getUserRecord: typeof getUserRecord;
   loadResolvedTesterServices: typeof loadResolvedTesterServices;
   ensureTesterServices: typeof ensureServices;
+  prepareRepoServices: typeof prepareRepoServices;
+  repoServicesMemoryMb: typeof repoServicesMemoryMb;
   ensureSharedTesterServices: typeof ensureSharedServices;
   resetMysqlSlot: typeof resetMysqlSlot;
   resetRedisSlot: typeof resetRedisSlot;
@@ -247,6 +251,8 @@ export const defaultWorkflowDeps: WorkflowDeps = {
   getUserRecord,
   loadResolvedTesterServices,
   ensureTesterServices: ensureServices,
+  prepareRepoServices,
+  repoServicesMemoryMb,
   ensureSharedTesterServices: ensureSharedServices,
   resetMysqlSlot,
   resetRedisSlot,
@@ -634,6 +640,7 @@ async function runChangeWorkflowStart(
   let testerServicesStarted = false;
   try {
     let testerServices: StartedService[] | undefined;
+    let repoServices: RepoServiceStatus[] | undefined;
     let testerData: TesterDataContext | undefined;
     if (isTest) {
       if (resolvedServices === undefined || testerSlot === undefined) {
@@ -655,6 +662,15 @@ async function runChangeWorkflowStart(
       }
       testerServices = provisioned.services;
       testerServicesStarted = provisioned.runServicesStarted;
+      repoServices = (await deps.prepareRepoServices(plan.targetRepo, sessionId)) ?? undefined;
+      const down = repoServices?.filter((s) => s.ready === false) ?? [];
+      if (down.length > 0) {
+        const detail = down.map((s) => (s.ready === false ? `${s.name}: ${s.reason}` : s.name));
+        const error = t("tester.services_provision_failed", { detail: detail.join("; ") });
+        deps.appendExecutionLog(plan.branchName, `Repo services unavailable: ${detail.join("; ")}`);
+        await notifyOwnerTesterServicesFailed(plan, request.userId, error, deps);
+        return { success: false, error };
+      }
       if (resolvedServices.baseline !== null) {
         testerData = {
           baseline: resolvedServices.baseline,
@@ -676,6 +692,7 @@ async function runChangeWorkflowStart(
       onAck,
       {
         services: testerServices,
+        repoServices,
         data: testerData,
         claimAs: options?.claimAs,
         queueNotice: options?.queueNotice,
@@ -954,6 +971,7 @@ async function provisionTesterServices(
   deps: Pick<
     WorkflowDeps,
     | "ensureTesterServices"
+    | "repoServicesMemoryMb"
     | "ensureSharedTesterServices"
     | "resetMysqlSlot"
     | "resetRedisSlot"
@@ -1003,6 +1021,7 @@ async function provisionTesterServices(
       services: resolved.run,
       sharedServices: resolved.sharedDeclared,
       tester,
+      repoServicesMb: deps.repoServicesMemoryMb(plan.targetRepo),
     });
     const services = [...runStarted, ...sharedStarted];
     deps.appendExecutionLog(
@@ -1095,12 +1114,13 @@ async function runAcquiredChangeWorkflow(
   onAck?: (text: string) => Promise<void>,
   tester: {
     services?: StartedService[];
+    repoServices?: RepoServiceStatus[];
     data?: TesterDataContext;
     claimAs?: string;
     queueNotice?: QueueNoticeTarget;
   } = {},
 ): Promise<ChangeResult> {
-  const { services: testerServices, data: testerData, claimAs, queueNotice } = tester;
+  const { services: testerServices, repoServices, data: testerData, claimAs, queueNotice } = tester;
   const borrowed = claimAs !== undefined;
   // Reserve the active change slot early to prevent concurrent triggers
   // (e.g., auto-execute + button click racing). The worktree field is set
@@ -1335,6 +1355,7 @@ async function runAcquiredChangeWorkflow(
       onEvent,
       abortController,
       ...(testerServices && testerServices.length > 0 && { testerServices }),
+      ...(repoServices && repoServices.length > 0 && { repoServices }),
       ...(testerDataSetup && { testerDataSetup }),
       onHandle: (handle) => {
         activeChange.handle = handle;

@@ -12,7 +12,7 @@ server.once("error", (err) => {
 
 server.listen(config.port, "0.0.0.0", () => {
   logger.info(
-    `Service launcher listening on port ${config.port} (${config.imageAllowlist.length} allowlisted images, budget ${config.budgetMb} MB)`,
+    `Service launcher listening on port ${config.port} (${config.imageAllowlist.length} allowlisted images, budget ${config.budgetMb} MB, loopback publishing ${config.allowLoopbackPublish ? "on" : "off"})`,
   );
 });
 

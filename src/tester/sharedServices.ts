@@ -27,7 +27,7 @@ import {
  * memory here always matches the running container.
  */
 
-const SETTINGS_LABEL = "clack.settings";
+export const SETTINGS_LABEL = "clack.settings";
 const REUSE_PROBE_TIMEOUT_MS = 1_000;
 
 export function sharedContainerName(name: string, slot?: number): string {

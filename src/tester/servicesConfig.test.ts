@@ -1,10 +1,10 @@
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import type { ServiceConfigFileDeps } from "../serviceConfigFile.js";
 import {
   loadResolvedTesterServices,
   loadSharedTesterServices,
   loadTesterServices,
-  type LoadTesterServicesDeps,
   type TesterServiceSpec,
 } from "./servicesConfig.js";
 
@@ -24,7 +24,7 @@ const VALID_FILE = {
 };
 
 function depsFor(content: string | null, path = "cfg/repo/tester_services.json") {
-  const deps: LoadTesterServicesDeps = {
+  const deps: ServiceConfigFileDeps = {
     resolveInstructionFile: () => (content === null ? null : path),
     readTextFile: () => {
       if (content === null) throw new Error("should not read");
@@ -52,7 +52,7 @@ describe("loadTesterServices", () => {
 
   it("resolves through the injected instruction-file chain with the repo-scoped filename", () => {
     let requested: string | null = null;
-    const deps: LoadTesterServicesDeps = {
+    const deps: ServiceConfigFileDeps = {
       resolveInstructionFile: (filename) => {
         requested = filename;
         return null;
@@ -70,7 +70,7 @@ describe("loadTesterServices", () => {
   });
 
   it("fails on an unreadable file", () => {
-    const deps: LoadTesterServicesDeps = {
+    const deps: ServiceConfigFileDeps = {
       resolveInstructionFile: () => "cfg/repo/tester_services.json",
       readTextFile: () => {
         throw new Error("EACCES");
@@ -172,10 +172,10 @@ function multiFileDeps(files: { repo?: unknown; shared?: unknown }) {
     paths["tester_shared_services.json"] = SHARED_PATH;
     contents[SHARED_PATH] = JSON.stringify(files.shared);
   }
-  const resolveInstructionFile = vi.fn<LoadTesterServicesDeps["resolveInstructionFile"]>(
+  const resolveInstructionFile = vi.fn<ServiceConfigFileDeps["resolveInstructionFile"]>(
     (name) => paths[name] ?? null,
   );
-  const readTextFile = vi.fn<LoadTesterServicesDeps["readTextFile"]>((path) => {
+  const readTextFile = vi.fn<ServiceConfigFileDeps["readTextFile"]>((path) => {
     const content = contents[path];
     if (content === undefined) throw new Error(`unexpected read ${path}`);
     return content;

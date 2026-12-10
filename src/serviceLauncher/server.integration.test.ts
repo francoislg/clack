@@ -104,6 +104,7 @@ describe("service launcher server", () => {
       budgetMb,
       port: 0,
       dockerSocket: "/nonexistent.sock",
+      allowLoopbackPublish: true,
     };
     launcher = createLauncherServer(config, {
       upstream: { host: "127.0.0.1", port: upstreamPort },
@@ -155,7 +156,13 @@ describe("service launcher server", () => {
     upstream = createServer();
     await listen(upstream);
     launcher = createLauncherServer(
-      { imageAllowlist: [], budgetMb: 1024, port: 0, dockerSocket: "/nonexistent.sock" },
+      {
+        imageAllowlist: [],
+        budgetMb: 1024,
+        port: 0,
+        dockerSocket: "/nonexistent.sock",
+        allowLoopbackPublish: false,
+      },
       { upstream: { host: "127.0.0.1", port: upstreamPort } },
     );
     const port = await listen(launcher);
@@ -183,6 +190,45 @@ describe("service launcher server", () => {
     expect(upstreamCreates()).toEqual([
       { method: "POST", url: "/containers/create?name=clack-svc-web-cache", body },
     ]);
+  });
+
+  function repoServiceBody(hostIp: string): object {
+    return {
+      ...createBody({
+        RestartPolicy: { Name: "unless-stopped" },
+        PortBindings: { "3306/tcp": [{ HostIp: hostIp, HostPort: "" }] },
+      }),
+      ExposedPorts: { "3306/tcp": {} },
+      Labels: { "clack.repo-service": "true" },
+    };
+  }
+
+  it("forwards a repo service create publishing on loopback", async () => {
+    const base = await startLauncher(1024);
+    const body = JSON.stringify(repoServiceBody("127.0.0.1"));
+    const response = await fetch(`${base}/containers/create?name=clack-svc-repo-acme-app-db`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    expect(response.status).toBe(201);
+    expect(upstreamCreates()).toEqual([
+      { method: "POST", url: "/containers/create?name=clack-svc-repo-acme-app-db", body },
+    ]);
+  });
+
+  it("refuses a repo service create publishing on 0.0.0.0", async () => {
+    const base = await startLauncher(1024);
+    const response = await fetch(`${base}/containers/create?name=clack-svc-repo-acme-app-db`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(repoServiceBody("0.0.0.0")),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      message: "HostConfig.PortBindings: host IP '0.0.0.0' is not allowed; only 127.0.0.1",
+    });
+    expect(upstreamCreates()).toEqual([]);
   });
 
   it("forwards a start", async () => {

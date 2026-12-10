@@ -202,6 +202,7 @@ shared service.
 | `dockerProxyUrl` | URL of the service launcher: `http://clack-svc-launcher:2375` on the VM, `http://localhost:2375` locally. Workspace-wide. Required only when a repo declares services. |
 | `servicesBudgetMb` | Ceiling on Σ `memoryMb` of a run's run services plus every shared service. Runs declaring more abort before provisioning. The deploy scripts reserve this amount out of the clack container's memory cap and pass it to the launcher as `LAUNCHER_BUDGET_MB`, so budget, reserve and launcher limit always match. |
 | `serviceImageAllowlist` | Exact-match list of images services may run (e.g. `["mysql:8", "redis:7"]`). The deploy passes it to the launcher as `LAUNCHER_IMAGE_ALLOWLIST`; the launcher enforces its own copy, so an image runs only once a deploy has carried it there. |
+| `serviceAccess` | `"network"` or `"loopback"`: how runs reach repo services (see [repo-services.md](repo-services.md)). Unset, detected from `/.dockerenv`. |
 
 ## Run lifecycle
 
@@ -229,8 +230,8 @@ shared service.
    Teardown errors are logged, never thrown. A graceful shutdown waits for this teardown
    before exiting.
 8. At boot, before Slack connects, every `clack-svc-shared-*` container and every
-   configured repo's `clack-svc-<repo>-*` containers are removed
-   (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at
+   configured repo's `clack-svc-<repo>-*` containers, except repo-service containers,
+   are removed (`removeOrphanedServices`, best effort, bounded to 10 s): no tester run is live at
    boot, so any such container is left over from a killed process. The launcher's
    own container, `clack-svc-launcher`, is outside every repo's namespace and is never
    touched; containers of a repo no longer in the config are left in place. The next run's
@@ -257,6 +258,11 @@ true, recreates it when the app image, the allowlist or the budget changes (labe
   `HostConfig.{Memory, MemorySwap, NetworkMode, Tmpfs, SecurityOpt}` are accepted;
   binds, mounts, privileged mode, capabilities, devices, ports and namespace modes are
   refused with the field named.
+- The one exception is a repo-service create (named `clack-svc-repo-*` and labelled
+  `clack.repo-service=true`, see [repo-services.md](repo-services.md)): it may set
+  restart policy `unless-stopped` and, only when the launcher's own
+  `LAUNCHER_ALLOW_LOOPBACK_PUBLISH` is on, exactly one port binding of its exposed port
+  to `127.0.0.1`. The VM deploy never turns it on.
 - The allowlist and budget come from the launcher's own environment
   (`LAUNCHER_IMAGE_ALLOWLIST`, comma-separated; `LAUNCHER_BUDGET_MB`), set by the deploy
   from the local config's `tester.serviceImageAllowlist` and `tester.servicesBudgetMb`
@@ -276,7 +282,8 @@ true, recreates it when the app image, the allowlist or the budget changes (labe
 (same networks, same UID) as core code, so an agent that evades the bash guard (e.g. via
 an interpreter it is allowed to run) can reach the launcher. What it can do there is
 bounded by the launcher's own checks: start, stop or remove `clack-svc-*` containers of
-allowlisted images within the memory budget, with no host mounts, privileges or ports.
+allowlisted images within the memory budget, with no host mounts or privileges, and no
+published ports beyond a repo service's single loopback port where the launcher allows it.
 Enabling this feature extends the trust you already place in worker-mode agents to
 "can run allowlisted service containers".
 
@@ -298,4 +305,6 @@ them.
 `docker-compose.tester.yml` includes a `clack-svc-launcher` service, built from the
 repo's Dockerfile, run as root for the local docker socket, and mapped to
 `127.0.0.1:2375` so a host-run `npm run dev` Clack can reach it — set
-`tester.dockerProxyUrl` to `http://localhost:2375` locally.
+`tester.dockerProxyUrl` to `http://localhost:2375` locally. The compose launcher sets
+`LAUNCHER_ALLOW_LOOPBACK_PUBLISH=true` so repo services can publish on `127.0.0.1` (see
+[repo-services.md](repo-services.md)).

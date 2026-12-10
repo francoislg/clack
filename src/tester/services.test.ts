@@ -54,10 +54,21 @@ describe("assertServiceGuards", () => {
       (err: Error) =>
         err instanceof TesterServiceError &&
         err.kind === "budget_exceeded" &&
-        /576 MB \(run \+ shared\)/.test(err.message),
+        /576 MB \(run \+ shared \+ repo services\)/.test(err.message),
     );
     assert.doesNotThrow(() =>
       assertServiceGuards([MYSQL], [SHARED_REDIS], { ...tester, servicesBudgetMb: 576 }),
+    );
+  });
+
+  it("counts the repo services' declared memory in the budget", () => {
+    const tester: TesterConfig = { ...TESTER, servicesBudgetMb: 1024 };
+    assert.throws(
+      () => assertServiceGuards([{ ...MYSQL, memoryMb: 768 }], [], tester, 512),
+      (err: Error) =>
+        err instanceof TesterServiceError &&
+        err.kind === "budget_exceeded" &&
+        /1280 MB \(run \+ shared \+ repo services\)/.test(err.message),
     );
   });
 
@@ -115,7 +126,7 @@ describe("ensureServices", () => {
         SecurityOpt: ["no-new-privileges"],
       },
     });
-    assert.equal(mysqlCreate?.body.Labels, undefined);
+    assert.deepEqual(mysqlCreate?.body.Labels, { "clack.repo": "repo" });
     expect(deps.probeTcp).toHaveBeenCalledWith("clack-svc-repo-mysql", 3306, expect.any(Number));
   });
 
@@ -140,6 +151,39 @@ describe("ensureServices", () => {
     });
     assert.equal(docker.removed[0], "clack-svc-repo-mysql");
     assert.ok(docker.created.some((c) => c.name === "clack-svc-repo-mysql"));
+  });
+
+  it("leaves a repo-service container under the run prefix in place", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-acme-db", "clack-svc-repo-web"],
+      labels: { "clack-svc-repo-acme-db": { "clack.repo-service": "true" } },
+      images: ["mysql:8"],
+    });
+    await ensureServices({
+      repoName: "repo",
+      services: [MYSQL],
+      tester: TESTER,
+      deps: depsWith(docker),
+    });
+    assert.deepEqual(docker.removed, ["clack-svc-repo-web"]);
+    assert.ok(docker.containers.has("clack-svc-repo-acme-db"));
+  });
+
+  it("leaves another repo's labelled container under the run prefix in place", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-app-web-db", "clack-svc-app-db"],
+      labels: { "clack-svc-app-web-db": { "clack.repo": "app-web" } },
+      images: ["mysql:8"],
+    });
+    await ensureServices({
+      repoName: "app",
+      services: [MYSQL],
+      tester: TESTER,
+      deps: depsWith(docker),
+    });
+    assert.ok(docker.removed.includes("clack-svc-app-db"));
+    assert.ok(!docker.removed.includes("clack-svc-app-web-db"));
+    assert.ok(docker.containers.has("clack-svc-app-web-db"));
   });
 
   it("never touches containers outside the run's namespace", async () => {
@@ -386,6 +430,24 @@ describe("removeOrphanedServices", () => {
       "Tester services: removed orphaned container clack-svc-other-redis",
     );
     expect(logger.info).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves repo-service containers in place", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-repo-acme-db", "clack-svc-repo-web"],
+      labels: { "clack-svc-repo-acme-db": { "clack.repo-service": "true" } },
+    });
+    await removeOrphanedServices(TESTER, ["repo"], depsWith(docker, { sleep: pendingSleep() }));
+    assert.deepEqual(docker.removed, ["clack-svc-repo-web"]);
+  });
+
+  it("leaves another repo's labelled container under a configured repo's prefix", async () => {
+    const docker = fakeDocker({
+      existing: ["clack-svc-app-web-db", "clack-svc-app-db"],
+      labels: { "clack-svc-app-web-db": { "clack.repo": "app-web" } },
+    });
+    await removeOrphanedServices(TESTER, ["app"], depsWith(docker, { sleep: pendingSleep() }));
+    assert.deepEqual(docker.removed, ["clack-svc-app-db"]);
   });
 
   it("removes shared service containers before the per-repo ones", async () => {

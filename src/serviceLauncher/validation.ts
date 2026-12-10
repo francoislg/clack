@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { LAUNCHER_CONTAINER_NAME, SERVICE_NAME_PATTERN, SERVICE_NETWORK } from "./namespace.js";
+import {
+  LAUNCHER_CONTAINER_NAME,
+  REPO_SERVICE_CONTAINER_PREFIX,
+  REPO_SERVICE_LABEL,
+  SERVICE_NAME_PATTERN,
+  SERVICE_NETWORK,
+} from "./namespace.js";
 
 export type LauncherRoute =
   | { kind: "ping" }
@@ -143,6 +149,13 @@ const hostConfigZod = z
     NetworkMode: z.literal(SERVICE_NETWORK),
     Tmpfs: z.record(z.string(), z.string()).optional(),
     SecurityOpt: z.tuple([z.literal("no-new-privileges")]),
+    RestartPolicy: z
+      .object({ Name: z.literal("unless-stopped") })
+      .strict()
+      .optional(),
+    PortBindings: z
+      .record(z.string(), z.array(z.object({ HostIp: z.string(), HostPort: z.string() }).strict()))
+      .optional(),
   })
   .strict();
 
@@ -153,8 +166,77 @@ const createBodyZod = z
     Cmd: z.array(z.string()).optional(),
     HostConfig: hostConfigZod,
     Labels: z.record(z.string(), z.string()).optional(),
+    ExposedPorts: z.record(z.string(), z.object({}).strict()).optional(),
   })
   .strict();
+
+type CreateBody = z.output<typeof createBodyZod>;
+
+const PORT_BINDINGS_SHAPE = "HostConfig.PortBindings must bind exactly one <port>/tcp";
+
+function isRepoServiceCreate(name: string, labels: CreateBody["Labels"]): boolean {
+  return name.startsWith(REPO_SERVICE_CONTAINER_PREFIX) && labels?.[REPO_SERVICE_LABEL] === "true";
+}
+
+/**
+ * Only a repo service may set a restart policy or publish a port, and the one port it
+ * publishes binds to 127.0.0.1 alone, on a launcher that enables loopback publishing.
+ */
+function checkRepoServiceRules(
+  body: CreateBody,
+  name: string,
+  allowLoopbackPublish: boolean,
+): ValidationResult {
+  const { HostConfig, ExposedPorts, Labels } = body;
+  if (!isRepoServiceCreate(name, Labels)) {
+    if (HostConfig.RestartPolicy) {
+      return { ok: false, reason: "HostConfig.RestartPolicy is not allowed" };
+    }
+    if (HostConfig.PortBindings) {
+      return { ok: false, reason: "HostConfig.PortBindings is not allowed" };
+    }
+    if (ExposedPorts) return { ok: false, reason: "ExposedPorts is not allowed" };
+    return { ok: true };
+  }
+  const bindings = HostConfig.PortBindings;
+  if (!bindings) {
+    if (ExposedPorts) {
+      return { ok: false, reason: "ExposedPorts is only allowed with a loopback port binding" };
+    }
+    return { ok: true };
+  }
+  if (!allowLoopbackPublish) {
+    return {
+      ok: false,
+      reason: "HostConfig.PortBindings: loopback publishing is not enabled on this launcher",
+    };
+  }
+  const ports = Object.keys(bindings);
+  if (ports.length !== 1 || !/^\d+\/tcp$/.test(ports[0])) {
+    return { ok: false, reason: PORT_BINDINGS_SHAPE };
+  }
+  const port = ports[0];
+  const entries = bindings[port];
+  if (entries.length !== 1) return { ok: false, reason: PORT_BINDINGS_SHAPE };
+  const { HostIp, HostPort } = entries[0];
+  if (HostIp !== "127.0.0.1") {
+    return {
+      ok: false,
+      reason: `HostConfig.PortBindings: host IP '${HostIp}' is not allowed; only 127.0.0.1`,
+    };
+  }
+  if (!/^\d*$/.test(HostPort)) {
+    return {
+      ok: false,
+      reason: "HostConfig.PortBindings: HostPort must be empty or a port number",
+    };
+  }
+  const exposed = Object.keys(ExposedPorts ?? {});
+  if (!ExposedPorts || exposed.length !== 1 || exposed[0] !== port) {
+    return { ok: false, reason: "ExposedPorts must list exactly the bound port" };
+  }
+  return { ok: true };
+}
 
 function describeIssue(issue: z.core.$ZodIssue): string {
   const path = issue.path.map(String);
@@ -169,6 +251,8 @@ export interface CreateBodyLimits {
   allowlist: readonly string[];
   budgetMb: number;
   usedMb: number;
+  name: string;
+  allowLoopbackPublish: boolean;
 }
 
 export function memoryBytesToMb(bytes: number): number {
@@ -180,6 +264,12 @@ export function validateCreateBody(body: unknown, opts: CreateBodyLimits): Valid
   if (!parsed.success) {
     return { ok: false, reason: parsed.error.issues.map(describeIssue).join("; ") };
   }
+  const repoServiceVerdict = checkRepoServiceRules(
+    parsed.data,
+    opts.name,
+    opts.allowLoopbackPublish,
+  );
+  if (!repoServiceVerdict.ok) return repoServiceVerdict;
   const { Image, HostConfig } = parsed.data;
   if (!opts.allowlist.includes(Image)) {
     return { ok: false, reason: `Image: '${Image}' is not in the allowlist` };

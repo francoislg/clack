@@ -69,6 +69,8 @@ services:
     environment:
       LAUNCHER_IMAGE_ALLOWLIST: ${LAUNCHER_IMAGE_ALLOWLIST:-}
       LAUNCHER_BUDGET_MB: ${LAUNCHER_BUDGET_MB:-1024}
+      # Lets repo services publish on 127.0.0.1 for a host-run Clack; the VM deploy never sets it.
+      LAUNCHER_ALLOW_LOOPBACK_PUBLISH: "true"
     ports:
       - "127.0.0.1:2375:2375"
     volumes:
