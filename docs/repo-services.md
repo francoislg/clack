@@ -64,7 +64,7 @@ reason.
 
 `tester.serviceAccess` sets the mode; unset, Clack picks `network` when `/.dockerenv`
 exists and `loopback` otherwise. Loopback needs the launcher's
-`LAUNCHER_ALLOW_LOOPBACK_PUBLISH=true`, which `docker-compose.tester.yml` sets and the VM
+`LAUNCHER_ALLOW_LOOPBACK_PUBLISH=true`, which `docker-compose.services.yml` sets and the VM
 deploy never does.
 
 ## Lifecycle
@@ -113,13 +113,13 @@ deploy never does.
 
 For a host-run Clack:
 
-1. Start the launcher with `LAUNCHER_IMAGE_ALLOWLIST` (comma-separated) and
-   `LAUNCHER_BUDGET_MB` in the environment:
-   `docker compose -f docker-compose.tester.yml up -d clack-svc-launcher`.
-2. Make sure the `clack-svc` network exists (`docker network ls`); create it with
-   `docker network create clack-svc` if it is missing.
+1. Copy `data/launcher.env.example` to `data/launcher.env` and fill in
+   `LAUNCHER_IMAGE_ALLOWLIST` (comma-separated) and `LAUNCHER_BUDGET_MB`.
+2. Start the launcher, which also creates the `clack-svc` network:
+   `docker compose -f docker-compose.services.yml up -d --build`.
 3. Set `tester.dockerProxyUrl` to `http://localhost:2375`, plus
-   `tester.serviceImageAllowlist` and `tester.servicesBudgetMb`.
+   `tester.serviceImageAllowlist` and `tester.servicesBudgetMb` (the same values as
+   `data/launcher.env`).
 4. Write `data/configuration/<repo>/services.json`.
 
 Code lives in `src/repoServices/`.

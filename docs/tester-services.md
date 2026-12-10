@@ -302,9 +302,12 @@ them.
 
 ## Local dev
 
-`docker-compose.tester.yml` includes a `clack-svc-launcher` service, built from the
+`docker-compose.services.yml` runs the `clack-svc-launcher` service, built from the
 repo's Dockerfile, run as root for the local docker socket, and mapped to
 `127.0.0.1:2375` so a host-run `npm run dev` Clack can reach it — set
-`tester.dockerProxyUrl` to `http://localhost:2375` locally. The compose launcher sets
-`LAUNCHER_ALLOW_LOOPBACK_PUBLISH=true` so repo services can publish on `127.0.0.1` (see
-[repo-services.md](repo-services.md)).
+`tester.dockerProxyUrl` to `http://localhost:2375` locally. It reads
+`LAUNCHER_IMAGE_ALLOWLIST` and `LAUNCHER_BUDGET_MB` from the gitignored
+`data/launcher.env` (template: `data/launcher.env.example`), creates the `clack-svc`
+network, and sets `LAUNCHER_ALLOW_LOOPBACK_PUBLISH=true` so repo services can
+publish on `127.0.0.1` (see [repo-services.md](repo-services.md)). Start it with
+`docker compose -f docker-compose.services.yml up -d --build`.

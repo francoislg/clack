@@ -18,7 +18,10 @@
 # them without extra plumbing — set config.tester.recordingsDir accordingly
 # ("data/tester/recordings" locally, "/app/data/tester/recordings" in Docker).
 #
-# Neither sidecar mounts the credentials directory (CLACK_SECURE_DIR, default
+# The service launcher (tester services and repo services) is in
+# docker-compose.services.yml.
+#
+# The sidecar never mounts the credentials directory (CLACK_SECURE_DIR, default
 # ./secure) or any folder above it: Playwright can open file:// URLs. Only the
 # main Clack container gets that mount.
 
@@ -50,39 +53,6 @@ services:
     networks:
       - clack
 
-  # Tester-services control plane: the service launcher, run from the app image.
-  # It validates every Docker API request (image allowlist, memory budget, name
-  # prefix) before it reaches the socket. Not port-mapped to the host on GCP;
-  # exposed on localhost here so a host-run `npm run dev` Clack can reach it (set
-  # config.tester.dockerProxyUrl to "http://localhost:2375" locally,
-  # "http://clack-svc-launcher:2375" on the VM). Networks: `clack` carries Clack and
-  # Playwright, `clack-ctl` Clack and the launcher, `clack-svc` Clack and the per-run
-  # service containers the launcher creates.
-  clack-svc-launcher:
-    build: .
-    container_name: clack-svc-launcher
-    restart: unless-stopped
-    command: ["node", "dist/serviceLauncher/main.js"]
-    # Local dev only: root so the launcher can open the host's docker socket
-    # whatever its group. The VM runs it as the image user with the socket's gid.
-    user: root
-    environment:
-      LAUNCHER_IMAGE_ALLOWLIST: ${LAUNCHER_IMAGE_ALLOWLIST:-}
-      LAUNCHER_BUDGET_MB: ${LAUNCHER_BUDGET_MB:-1024}
-      # Lets repo services publish on 127.0.0.1 for a host-run Clack; the VM deploy never sets it.
-      LAUNCHER_ALLOW_LOOPBACK_PUBLISH: "true"
-    ports:
-      - "127.0.0.1:2375:2375"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    mem_limit: 96m
-    networks:
-      - clack-ctl
-
 networks:
   clack:
     name: clack
-  clack-ctl:
-    name: clack-ctl
-  clack-svc:
-    name: clack-svc

@@ -1,0 +1,60 @@
+# Service launcher for a host-run Clack (`npm run dev` / `npm run start`): the
+# control plane for tester services and repo services. Bring it up with:
+#   docker compose -f docker-compose.services.yml up -d --build
+#
+# Copy data/launcher.env.example to data/launcher.env first: it holds the
+# launcher's own image allowlist and memory budget. Keep them in step with
+# config.tester.serviceImageAllowlist and config.tester.servicesBudgetMb, and
+# set config.tester.dockerProxyUrl to "http://localhost:2375". Re-run the up
+# command after editing it.
+#
+# GCP VM: do NOT use this file — COS has no docker compose. scripts/gce-deploy.sh
+# runs the launcher as a plain `docker run` from the deployed image.
+#
+# Network: the launcher creates every service container on `clack-svc`. The
+# launcher itself stays off it, so no service container can reach its Docker API.
+
+services:
+  # Validates every Docker API request (image allowlist, memory budget, name
+  # prefix) before it reaches the socket. Mapped to 127.0.0.1:2375 so the
+  # host-run Clack can reach it.
+  clack-svc-launcher:
+    # The builder stage holds node, dist/ and node_modules: all the launcher
+    # needs, without the clack:tools base the full image builds on.
+    build:
+      context: .
+      target: builder
+    image: clack-svc-launcher:local
+    container_name: clack-svc-launcher
+    restart: unless-stopped
+    command: ["node", "dist/serviceLauncher/main.js"]
+    # Local dev only: root so the launcher can open the host's docker socket
+    # whatever its group. The VM runs it as the image user with the socket's gid.
+    user: root
+    env_file: data/launcher.env
+    environment:
+      # Lets repo services publish on 127.0.0.1 for a host-run Clack; the VM deploy never sets it.
+      LAUNCHER_ALLOW_LOOPBACK_PUBLISH: "true"
+    ports:
+      - "127.0.0.1:2375:2375"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 96m
+
+  # Compose creates only the networks a service joins, and nothing long-lived
+  # joins `clack-svc` here. This one-shot container joins it and exits, so
+  # `up` creates the network the service containers need.
+  clack-svc-network:
+    image: clack-svc-launcher:local
+    pull_policy: never
+    container_name: clack-svc-network
+    restart: "no"
+    command: ["node", "-e", ""]
+    depends_on:
+      - clack-svc-launcher
+    networks:
+      - clack-svc
+
+networks:
+  clack-svc:
+    name: clack-svc
