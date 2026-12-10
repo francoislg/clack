@@ -805,6 +805,7 @@ export const en = {
   "codeChannels.cmd_record_desc":
     "Test the change in the app; the tester sends clips or screenshots (optionally say what to check)",
   "codeChannels.record_started": "{who} asked for a test run: {focus}",
+  "codeChannels.test_focus_pr": "what {pr} changes",
   "codeChannels.run_started_command": "{who} started *{command}*",
   "codeChannels.record_queued":
     "<@{user}> asked for a test run. It starts when the current work finishes.",

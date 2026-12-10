@@ -838,6 +838,7 @@ export const fr: Partial<Record<StringKey, string>> = {
   "codeChannels.cmd_record_desc":
     "Tester le changement dans l'application ; le testeur envoie des clips ou des captures d'écran (précisez au besoin quoi vérifier)",
   "codeChannels.record_started": "{who} a demandé un test : {focus}",
+  "codeChannels.test_focus_pr": "ce que {pr} modifie",
   "codeChannels.run_started_command": "{who} a lancé *{command}*",
   "codeChannels.record_queued":
     "<@{user}> a demandé un test. Il commencera quand le travail en cours sera terminé.",

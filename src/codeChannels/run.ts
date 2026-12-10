@@ -33,6 +33,7 @@ import { resolveChannelChange } from "./channelChange.js";
 import { findOpenPrForBranch } from "./existingPr.js";
 import { getPlanCanvas, setContextBar, setSummaryMessage } from "./slackApi.js";
 import { unresolvedPlanCommentLines } from "./planSteps.js";
+import { codeChannelPrUrl } from "./prUrl.js";
 import {
   clearRecording,
   isRecording,
@@ -362,7 +363,10 @@ export async function runCodeChannelRecording(
       kind: "test",
       resumeRemoteBranch: true,
       description:
-        text?.trim() || getActiveChange(entry.frontSessionId)?.description || entry.branch,
+        text?.trim() ||
+        t("codeChannels.test_focus_pr", {
+          pr: codeChannelPrUrl(entry, getActiveChange(entry.frontSessionId)) ?? entry.branch,
+        }),
     };
     const startTs = await postStartMessage(
       client,

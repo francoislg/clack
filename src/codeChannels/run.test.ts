@@ -30,6 +30,7 @@ import { archiveCodeChannel } from "./archive.js";
 import { codeChannelPorts } from "./ports.js";
 import { resolveChannelChange } from "./channelChange.js";
 import { findOpenPrForBranch } from "./existingPr.js";
+import { codeChannelPrUrl } from "./prUrl.js";
 import {
   getPlanCanvas,
   setContextBar,
@@ -66,6 +67,7 @@ vi.mock("../changes/activeState.js", () => ({
 }));
 vi.mock("./channelChange.js", () => ({ resolveChannelChange: vi.fn() }));
 vi.mock("./existingPr.js", () => ({ findOpenPrForBranch: vi.fn() }));
+vi.mock("./prUrl.js", () => ({ codeChannelPrUrl: vi.fn() }));
 vi.mock("../changeOutcomeListeners.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../changeOutcomeListeners.js")>()),
   notifyChangeOutcome: vi.fn(),
@@ -145,6 +147,7 @@ beforeEach(() => {
   vi.mocked(createCodeChannelSink).mockReturnValue(stub<StreamerLike>({ handleEvent }));
   vi.mocked(findCodeChannelByChannel).mockResolvedValue(entry);
   vi.mocked(getActiveChange).mockReturnValue(undefined);
+  vi.mocked(codeChannelPrUrl).mockReturnValue(undefined);
   config = stub<Config>({ repositories: [] });
   vi.mocked(getConfig).mockReturnValue(config);
   vi.mocked(findRepoByName).mockReturnValue({
@@ -1767,23 +1770,61 @@ describe("runCodeChannelRecording", () => {
     ]);
   });
 
-  it("describes the recording with the change's description when no text is given", async () => {
-    vi.mocked(getActiveChange).mockReturnValue(
-      stub<ActiveChangeState>({ status: "pr_created", description: "Fix the login" }),
-    );
+  it("tests what the channel's PR changes when no text is given", async () => {
+    const withPr = { ...entry, prUrl: PR_URL };
+    vi.mocked(codeChannelPrUrl).mockReturnValue(PR_URL);
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
 
-    await runCodeChannelRecording(client, entry, "U2", "   ");
+    await runCodeChannelRecording(client, withPr, "U2", "   ");
 
-    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(recordingPlan("Fix the login"));
+    expect(codeChannelPrUrl).toHaveBeenCalledWith(withPr, undefined);
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(
+      recordingPlan(t("codeChannels.test_focus_pr", { pr: PR_URL })),
+    );
   });
 
-  it("falls back to the branch name without text or a change", async () => {
+  it("tests what the active change's PR changes when only the change has a PR", async () => {
+    const active = stub<ActiveChangeState>({
+      status: "pr_created",
+      description: "Fix the login",
+      prUrl: PR_URL,
+    });
+    vi.mocked(getActiveChange).mockReturnValue(active);
+    vi.mocked(codeChannelPrUrl).mockReturnValue(PR_URL);
     vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
 
     await runCodeChannelRecording(client, entry, "U2");
 
-    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(recordingPlan("fix-login"));
+    expect(getActiveChange).toHaveBeenCalledWith("s1");
+    expect(codeChannelPrUrl).toHaveBeenCalledWith(entry, active);
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(
+      recordingPlan(t("codeChannels.test_focus_pr", { pr: PR_URL })),
+    );
+  });
+
+  it("names the branch in the focus when no text is given and there is no PR", async () => {
+    const active = stub<ActiveChangeState>({ status: "executing", description: "Fix the login" });
+    vi.mocked(getActiveChange).mockReturnValue(active);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2");
+
+    expect(codeChannelPrUrl).toHaveBeenCalledWith(entry, active);
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(
+      recordingPlan(t("codeChannels.test_focus_pr", { pr: "fix-login" })),
+    );
+  });
+
+  it("uses the given text as the focus as is", async () => {
+    vi.mocked(codeChannelPrUrl).mockReturnValue(PR_URL);
+    vi.mocked(startChangeWorkflow).mockResolvedValue({ success: true });
+
+    await runCodeChannelRecording(client, entry, "U2", "the signup form");
+
+    expect(codeChannelPrUrl).not.toHaveBeenCalled();
+    expect(vi.mocked(startChangeWorkflow).mock.calls[0][1]).toEqual(
+      recordingPlan("the signup form"),
+    );
   });
 
   it("skips the PR stage and the pending recording", async () => {

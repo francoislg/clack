@@ -7,7 +7,7 @@ Record a code channel's change in action with a tester run. A recording starts o
 
 ### Requirement: Record starts a recording when the worker is idle
 
-When a dev+ user asks for a test run (the Test action or `/test [text]`) and the channel's worker is idle, the system SHALL start a tester run on the channel's branch at once. The command text SHALL be what the tester exercises; without text, the change's description SHALL be used. The tester SHALL choose a clip, screenshots or both for each flow unless the text names one. The channel's change SHALL keep its status, PR, worker conversation and worker through the run.
+When a dev+ user asks for a test run (the Test action or `/test [text]`) and the channel's worker is idle, the system SHALL start a tester run on the channel's branch at once. The command text SHALL be what the tester exercises; without text, the tester SHALL test what the channel's PR changes. The tester SHALL choose a clip, screenshots or both for each flow unless the text names one. The channel's change SHALL keep its status, PR, worker conversation and worker through the run.
 
 #### Scenario: Record with a focus
 
