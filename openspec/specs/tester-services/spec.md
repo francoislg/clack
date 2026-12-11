@@ -73,7 +73,12 @@ Service containers SHALL be managed through the Clack service launcher (see `tes
 
 ### Requirement: Guard rails bound what services can run
 
-The system SHALL enforce three guards before provisioning: (1) every run and shared service `image` MUST appear in `tester.serviceImageAllowlist`; (2) the run's run-service `memoryMb` plus every shared service's and the repository's repo services' `memoryMb` MUST NOT exceed `tester.servicesBudgetMb`; (3) lifecycle code SHALL only create, stop, or remove containers whose name starts with `clack-svc-`, with derived names (`clack-svc-<repo>-<name>`, `clack-svc-shared-<name>`, `clack-svc-repo-<repo>-<name>`), never configurable.
+The system SHALL enforce three guards before provisioning: (1) every run and shared service `image` MUST appear in `tester.serviceImageAllowlist`; (2) the declared memory of the run's services, its shared services and the repository's repo services MUST NOT exceed `tester.servicesBudgetMb`; (3) lifecycle code SHALL only create, stop, or remove containers whose derived name starts with `clack-svc-`.
+
+#### Scenario: Derived container names
+
+- **WHEN** lifecycle code names a service container
+- **THEN** the name is `clack-svc-<repo>-<name>` for a run service, `clack-svc-shared-<name>` for a shared service and `clack-svc-repo-<repo>-<name>` for a repo service, and no setting changes it
 
 #### Scenario: Image not allowlisted
 
