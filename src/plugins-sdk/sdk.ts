@@ -78,7 +78,12 @@ import type {
   RegistrationResult,
 } from "../connections/registry.js";
 export type { ConnectionActionResult };
-import type { ConnectionsFetchInit, ConnectionsFetchResult } from "../connections/fetch.js";
+import type {
+  ConnectionsFetchBytesResult,
+  ConnectionsFetchInit,
+  ConnectionsFetchResult,
+} from "../connections/fetch.js";
+import type { openFile } from "../managedFiles/openFile.js";
 import type { PluginRefKindSpec, RegisterRefKindResult } from "../slack/pluginRefKinds.js";
 import type { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "./toolResults.js";
 import type { zodErrorToResult } from "./zodResult.js";
@@ -633,6 +638,16 @@ export interface ClackSdkConnections {
     init?: ConnectionsFetchInit,
   ): Promise<ConnectionsFetchResult>;
   /**
+   * Like {@link fetch}, but the body comes back as undecoded bytes (`Buffer`) and the request
+   * may take up to 60 seconds: for file downloads. Same checks and 25 MB limit.
+   */
+  fetchBytes(
+    ctx: unknown,
+    provider: string,
+    url: string,
+    init?: ConnectionsFetchInit,
+  ): Promise<ConnectionsFetchBytesResult>;
+  /**
    * Register the executor for staged actions under `key`. It runs when the requester confirms an
    * action staged with {@link stageAction}. `ctx` is live while the executor runs, so
    * `connections.fetch` works with it. The returned `text` is shown to the requester in place of
@@ -675,12 +690,46 @@ export interface ClackSdkSecrets {
   get(key: string): string | undefined;
 }
 
-/** Transient output files a plugin produces (charts, exports, media). They live in Clack's managed downloads folder, are tagged when created, and are deleted by the retention sweep — never keep state here. */
+/** A file fetched from an external source, handed to Claude with {@link ClackSdkFiles.open}. */
+export interface ClackSdkOpenFile {
+  /** The file's name at its source, shown to Claude (never used as a private file's name). */
+  name: string;
+  mimeType: string;
+  /** The file's id at its source. */
+  sourceId: string;
+  /** The source's version marker (e.g. a checksum or modification time); omit when the id alone identifies the content. */
+  version?: string;
+  /** Size in bytes when known, shown for files that cannot be opened. */
+  size?: number;
+  /** Fetch the bytes; called only when no reusable copy exists and the type can be opened. */
+  load: () => Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }>;
+}
+
+/** MCP tool result {@link ClackSdkFiles.open} returns for the tool to hand back to Claude. */
+export type ClackSdkOpenFileResult = {
+  content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+  isError?: true;
+};
+
+/**
+ * Files in Clack's managed downloads folder. A plugin's own output files (charts, exports, media)
+ * are tagged when created and deleted by the retention sweep — never keep state here. `open` hands
+ * a file fetched from an external source to Claude.
+ */
 export interface ClackSdkFiles {
   /** Write `data` to a new file named `name` (basename only; a numeric suffix avoids collisions). Returns its absolute path. */
   create(name: string, data: string | Buffer): Promise<string>;
   /** Reserve a new, tagged path for an external process (e.g. ffmpeg) to write. Nothing is written. */
   reservePath(name: string): Promise<string>;
+  /**
+   * Hand a file fetched from an external source to Claude, from inside a tool call (`ctx` is the
+   * `TurnContext` the handler received). Core picks the result by type: an image block, inline
+   * text, a PDF saved for the Read tool, or metadata only. The file is saved in the downloads
+   * folder of the access that fetched it: the requester's private folder when the call used
+   * their own connection in their private conversation, else the session's shared folder. A
+   * copy with the same `sourceId` and `version` in that folder is reused and `load` is not called.
+   */
+  open(ctx: unknown, file: ClackSdkOpenFile): Promise<ClackSdkOpenFileResult>;
 }
 
 export interface ClackSdk {
@@ -1176,6 +1225,8 @@ export interface ClackSdkDeps {
   createFile: typeof createFile;
   /** Backs `sdk.files.reservePath`. */
   reservePath: typeof reservePath;
+  /** Backs `sdk.files.open`. Optional; defaults to the real `openFile`. */
+  openFile?: typeof openFile;
   /** Backs `sdk.secrets.get`. Optional; defaults to the real `readPluginSecret`. */
   readPluginSecret?: typeof readPluginSecret;
   /**

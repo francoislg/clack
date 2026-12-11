@@ -269,6 +269,20 @@ describe("getToolLabel", () => {
       assert.equal(getToolLabel("Read", { file_path: "tasks/badc80a.output" }), null);
     });
 
+    it("hides Read of a file in a private downloads folder", () => {
+      assert.equal(
+        getToolLabel("Read", { file_path: "/app/data/downloads/private+U1+S1/1AbC.pdf" }),
+        null,
+      );
+    });
+
+    it("shows Read of a file in a shared session downloads folder", () => {
+      assert.notEqual(
+        getToolLabel("Read", { file_path: "/app/data/downloads/S1/report.pdf" }),
+        null,
+      );
+    });
+
     it("shows Read normally when file_path does not match tool-results/", () => {
       assert.equal(
         getToolLabel("Read", { file_path: "/app/src/index.ts" }),

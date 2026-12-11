@@ -252,6 +252,8 @@ export interface QueryToolContext {
   connectionAccess?: TurnConnectionAccess;
   /** What the requester can do in this turn's code channel; absent outside code channels. */
   codeChannelAccess?: CodeChannelAccess;
+  /** The user whose private conversation this turn runs in; absent for the shared conversation. */
+  privateConversationOwner?: string;
   /**
    * Owns the session's MCP-server lifecycle — tracks session-start servers, attached
    * servers, the effective registry, and wraps every `setMcpServers` call so the

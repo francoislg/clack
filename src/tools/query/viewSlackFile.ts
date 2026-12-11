@@ -2,15 +2,9 @@ import { z } from "zod";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryToolContext } from "../types.js";
 import { errorResult } from "../helpers.js";
-import {
-  getCachedFilePath,
-  readCachedFileBase64,
-  readCachedFileBuffer,
-  cacheFile,
-} from "../../slack/fileCache.js";
-import { classifyMimeType } from "../../slack/fileExtractor.js";
 import { isSlackHost } from "../../slack/fileRef.js";
 import { logger } from "../../logger.js";
+import { openFile } from "../../managedFiles/openFile.js";
 import { formatFileSize, MAX_FILE_SIZE } from "../../slack/slackFileBase.js";
 import type { SlackFileRef, SlackRef } from "../../slack/slackRefs.js";
 import { resolveRefForReader, wrongKindMessage } from "../resolveRefForReader.js";
@@ -88,34 +82,11 @@ export async function downloadSlackFile(url: string, botToken: string): Promise<
 }
 
 /**
- * Hand Claude the on-disk path so it can pull the document in with `Read`, which
- * renders PDF pages and preserves layout. Returning the bytes inline is not an
- * option: MCP's tool-result content union has no document block, and emitting
- * one fails the server's `CallToolResult` validation before it reaches Claude.
+ * Opens a Slack file through core file opening. A PDF is saved in the session's downloads
+ * folder and returned as a path for `Read`, which renders its pages and preserves layout:
+ * MCP's tool-result content union has no document block, and emitting one fails the
+ * server's `CallToolResult` validation before it reaches Claude.
  */
-function documentLocatorResult(file: ViewableFile, path: string) {
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: [
-          `File: ${file.name}`,
-          `Type: ${file.mimetype}`,
-          sizeLine(file.size),
-          `Path: ${path}`,
-          "",
-          "The file is downloaded but NOT yet in context. Call the Read tool on the path above to view it.",
-          'For a long document pass `pages` (e.g. "1-5"); one Read covers at most 20 pages.',
-        ].join("\n"),
-      },
-    ],
-  };
-}
-
-function imageResult(data: string, mimeType: string) {
-  return { content: [{ type: "image" as const, data, mimeType }] };
-}
-
 export function createViewSlackFileTool(ctx: QueryToolContext) {
   // Mutable — queued messages and the fetch tools register refs mid-run.
   const availableRefs = ctx.availableRefs ?? new Map<string, SlackRef>();
@@ -161,87 +132,38 @@ export function createViewSlackFileTool(ctx: QueryToolContext) {
         };
       }
 
-      const tier = resolved.ref.kind === "image" ? "image" : classifyMimeType(file.mimetype);
-
-      // Unsupported binary: return metadata only (no download needed)
-      if (tier === "unsupported") {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: [
-                `File: ${file.name}`,
-                `Type: ${file.mimetype}`,
-                sizeLine(file.size),
-                "",
-                "This format cannot be opened. Tell the user you cannot read this file type and say what would work instead",
-                "(for example the text pasted inline, or a PDF export). Do not infer or describe its contents from the filename.",
-              ].join("\n"),
-            },
-          ],
-        };
-      }
-
-      // Try cache first
-      if (tier === "image") {
-        const cached = await readCachedFileBase64(fileId);
-        if (cached) {
-          return imageResult(cached.data, cached.mimeType);
-        }
-      } else if (tier === "pdf") {
-        const cachedPath = await getCachedFilePath(fileId);
-        if (cachedPath) {
-          return documentLocatorResult(file, cachedPath);
-        }
-      } else {
-        const cached = await readCachedFileBuffer(fileId);
-        if (cached) {
-          const text = new TextDecoder("utf-8", { fatal: false }).decode(cached.data);
-          return {
-            content: [{ type: "text" as const, text: `File: ${file.name}\n\n${text}` }],
-          };
-        }
-      }
-
-      if (file.urlPrivate === undefined) {
-        return errorResult(
-          `Slack returned no download URL for ${file.name}. Tell the user the file could not be fetched and answer the rest without it.`,
-        );
-      }
-
-      // Download from Slack
-      try {
-        const buffer = await downloadSlackFile(file.urlPrivate, ctx.config.slack.botToken);
-
-        const path = await cacheFile(fileId, buffer, {
-          mimeType: file.mimetype,
-          originalName: file.name,
-        });
-
-        if (tier === "image") {
-          return imageResult(buffer.toString("base64"), file.mimetype);
-        }
-
-        if (tier === "pdf") {
-          return documentLocatorResult(file, path);
-        }
-
-        // Text tier
-        const text = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
-        return {
-          content: [{ type: "text" as const, text: `File: ${file.name}\n\n${text}` }],
-        };
-      } catch (error) {
-        logger.error("Failed to download Slack file:", error);
-        return errorResult(
-          [
-            `Failed to download ${file.name} from Slack:`,
-            error instanceof Error ? error.message : "unknown error",
-            "— this usually does not resolve on retry. If one more attempt fails the same way,",
-            "tell the user the attachment could not be fetched and answer the rest without it.",
-          ].join(" "),
-        );
-      }
+      return openFile({
+        name: file.name,
+        mimeType: file.mimetype,
+        sourceId: fileId,
+        ...(file.size !== undefined && { size: file.size }),
+        scope: { kind: "shared", sessionId: ctx.session.sessionId },
+        load: async () => {
+          if (file.urlPrivate === undefined) {
+            return {
+              ok: false,
+              error: `Slack returned no download URL for ${file.name}. Tell the user the file could not be fetched and answer the rest without it.`,
+            };
+          }
+          try {
+            return {
+              ok: true,
+              bytes: await downloadSlackFile(file.urlPrivate, ctx.config.slack.botToken),
+            };
+          } catch (error) {
+            logger.error("Failed to download Slack file:", error);
+            return {
+              ok: false,
+              error: [
+                `Failed to download ${file.name} from Slack:`,
+                error instanceof Error ? error.message : "unknown error",
+                "— this usually does not resolve on retry. If one more attempt fails the same way,",
+                "tell the user the attachment could not be fetched and answer the rest without it.",
+              ].join(" "),
+            };
+          }
+        },
+      });
     },
   );
 }

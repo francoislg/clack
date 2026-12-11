@@ -39,24 +39,23 @@ The system SHALL extract image file metadata from Slack message objects into the
 
 ### Requirement: Image Disk Cache
 
-The system SHALL cache downloaded images on disk to avoid redundant Slack API calls across follow-up queries and retries.
+The system SHALL keep a downloaded Slack image in the session's downloads folder through core file opening, so follow-up queries and retries in the same session reuse it without another Slack API call. Another session SHALL download it again.
 
 #### Scenario: Cache miss downloads and stores
 
-- **WHEN** the `view_slack_file` tool is called for an image not in the cache
-- **THEN** the system downloads the image from Slack and stores it in `data/cache/files/`
-- **AND** creates a metadata sidecar file (`{fileId}.meta.json`) with mimeType, originalName, and timestamp
+- **WHEN** the `view_slack_file` tool is called for an image with no copy in the session's downloads folder
+- **THEN** the system downloads the image from Slack, saves it in `data/downloads/<sessionId>/` and records its Slack file id on the file ledger entry
 
 #### Scenario: Cache hit returns stored image
 
-- **WHEN** the `view_slack_file` tool is called for an image already in the cache
-- **THEN** the system reads the cached image from disk without making a Slack API call
+- **WHEN** the `view_slack_file` tool is called again in the same session for an image already saved there
+- **THEN** the system reads the saved image from disk without making a Slack API call
 - **AND** returns the same base64-encoded image content
 
 #### Scenario: Cache persists across sessions
 
 - **WHEN** a different session references the same Slack file ID
-- **THEN** the cached image is reused from `data/cache/files/`
+- **THEN** that session checks access and downloads the image into its own downloads folder; no copy is shared between sessions
 
 ### Requirement: Image Metadata in Prompt
 

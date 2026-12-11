@@ -17,7 +17,13 @@ vi.mock("../config.js", () => ({
   getFileLedgerPath: vi.fn(() => "/data/state/file-ledger.json"),
 }));
 
-import { clearLedgerCache, entryKey, loadLedger, updateLedger } from "./ledger.js";
+import {
+  clearLedgerCache,
+  entryKey,
+  fileLedgerEntryZod,
+  loadLedger,
+  updateLedger,
+} from "./ledger.js";
 
 function entry(path: string): FileLedgerEntry {
   return { root: "downloads", path, owner: "s", createdAt: "2026-01-01T00:00:00.000Z" };
@@ -70,5 +76,21 @@ describe("file ledger", () => {
   it("clears the store cache", () => {
     clearLedgerCache();
     expect(store.clearCache).toHaveBeenCalled();
+  });
+});
+
+describe("fileLedgerEntryZod", () => {
+  it("parses an entry without the source fields", () => {
+    expect(fileLedgerEntryZod.parse(entry("s/a.txt"))).toEqual(entry("s/a.txt"));
+  });
+
+  it("round-trips sourceId, version and pageCount", () => {
+    const withSource: FileLedgerEntry = {
+      ...entry("s/a.pdf"),
+      sourceId: "F123",
+      version: "v7",
+      pageCount: 12,
+    };
+    expect(fileLedgerEntryZod.parse(withSource)).toEqual(withSource);
   });
 });

@@ -20,6 +20,10 @@ export interface CallContextEntry {
   thread?: { channelId: string; threadTs?: string };
   /** A run of a cron job with a creator; `requesterId` is the creator. */
   scheduled?: boolean;
+  /** The Clack session the call runs in; absent outside a session (a staged-action executor). */
+  sessionId?: string;
+  /** Set when the turn runs in this user's private conversation (see `selectConversation`). */
+  privateConversationOwner?: string;
 }
 
 const turnContextZod = z.object({

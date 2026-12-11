@@ -48,7 +48,9 @@ import {
   registerConnectionFeature,
   registerConnectionProvider,
 } from "../../connections/registry.js";
-import { connectionsFetch } from "../../connections/fetch.js";
+import { connectionsFetch, connectionsFetchBytes } from "../../connections/fetch.js";
+import { lookupCallContext } from "../../connections/callContext.js";
+import { openFile, type OpenFileScope } from "../../managedFiles/openFile.js";
 import { stageConnectionAction } from "../../connections/pendingActions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { textResult, errorResult, MAX_TOOL_OUTPUT_CHARS } from "../toolResults.js";
@@ -74,6 +76,8 @@ import type {
   ClackSdk,
   ClackSdkCapabilities,
   ClackSdkDeps,
+  ClackSdkOpenFile,
+  ClackSdkOpenFileResult,
   PluginDictionary,
   PluginLoadResult,
   PluginLogger,
@@ -131,6 +135,31 @@ async function defaultFindOpenCodeChannel(
   if (!getConfig().codeChannels?.enabled) return null;
   const entry = await findOpenCodeChannel(repo, branch);
   return entry ? { channelId: entry.channelId } : null;
+}
+
+/**
+ * Opens a plugin-fetched file in the downloads folder of the access that fetched it: the
+ * requester's private folder when the call used their own connection in their private
+ * conversation, else the session's shared folder.
+ */
+async function openPluginFile(
+  open: typeof openFile,
+  ctx: unknown,
+  file: ClackSdkOpenFile,
+): Promise<ClackSdkOpenFileResult> {
+  const entry = lookupCallContext(ctx);
+  if (!entry) return errorResult("This file can only be opened from inside a tool call.");
+  if (entry.sessionId === undefined) {
+    return errorResult("This file can only be opened inside a conversation.");
+  }
+  const grantUser = entry.grantUserId ?? entry.requesterId;
+  const scope: OpenFileScope =
+    grantUser !== null &&
+    entry.privateConversationOwner !== undefined &&
+    entry.privateConversationOwner === grantUser
+      ? { kind: "private", userId: grantUser, sessionId: entry.sessionId }
+      : { kind: "shared", sessionId: entry.sessionId };
+  return open({ ...file, scope });
 }
 
 export const defaultClackSdkDeps: ClackSdkDeps = {
@@ -407,6 +436,8 @@ export function createClackSdk(
 
     connections: {
       fetch: (ctx, provider, url, init) => connectionsFetch(pluginName, ctx, provider, url, init),
+      fetchBytes: (ctx, provider, url, init) =>
+        connectionsFetchBytes(pluginName, ctx, provider, url, init),
       registerAction: (key, executor) =>
         registerConnectionActionExecutor(pluginName, key, executor),
       stageAction: (ctx, action) => stageConnectionAction(pluginName, ctx, action),
@@ -532,6 +563,7 @@ export function createClackSdk(
           owner: pluginOwner(pluginName),
           name,
         }),
+      open: (ctx, file) => openPluginFile(deps.openFile ?? openFile, ctx, file),
     },
 
     secrets: {

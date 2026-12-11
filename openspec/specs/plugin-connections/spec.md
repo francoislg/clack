@@ -212,7 +212,7 @@ When a turn has a requester but is not addressed, is not a scheduled run whose f
 A plugin SHALL be able to declare a connection-gated tool shareable in a thread, naming the argument that identifies the resource and a parser to a resource id. When such a tool, registered in full, returns a non-error result with the turn's own grant (the requester's, or the job creator's in a scheduled run), core SHALL record a connection resource grant (feature, resource id, that user as grantor) on the turn's session. Plugins SHALL have no SDK member that reads or writes a session's grants.
 
 #### Scenario: Doc read in a channel thread
-- **WHEN** a granted user's turn reads a Doc with `read_doc` in a channel thread
+- **WHEN** a granted user's turn reads a Doc with `read_drive_file` in a channel thread
 - **THEN** a grant for that Doc is recorded on the thread's session with that user as grantor
 
 #### Scenario: Failed read
@@ -232,10 +232,10 @@ A call of a shareable tool whose parsed resource id has a grant on the session w
 
 #### Scenario: Another user re-reads a shared Doc
 - **WHEN** a user without a Google grant asks in a thread where another user read a Doc
-- **THEN** `read_doc` is available for that Doc only and reads it with the grantor's grant
+- **THEN** `read_drive_file` is available for that Doc only and reads it with the grantor's grant
 
 #### Scenario: Another Doc requested
-- **WHEN** that user asks `read_doc` for a Doc with no grant in the thread
+- **WHEN** that user asks `read_drive_file` for a Doc with no grant in the thread
 - **THEN** the call is refused without reaching the plugin
 
 #### Scenario: Search stays private
@@ -243,7 +243,7 @@ A call of a shareable tool whose parsed resource id has a grant on the session w
 - **THEN** `search_drive` is not registered in any mode
 
 #### Scenario: Granted user reads a shared Doc
-- **WHEN** a user with their own grant calls their full `read_doc` for a Doc another user's grant covers in the thread
+- **WHEN** a user with their own grant calls their full `read_drive_file` for a Doc another user's grant covers in the thread
 - **THEN** the call runs with the grantor's grant
 
 #### Scenario: Grantor disconnects
@@ -256,18 +256,18 @@ A call of a shareable tool whose parsed resource id has a grant on the session w
 
 #### Scenario: Unaddressed turn in the thread
 - **WHEN** an auto-respond turn runs in a thread holding a usable Doc grant
-- **THEN** `read_doc` is available in shared mode for that Doc
+- **THEN** `read_drive_file` is available in shared mode for that Doc
 
 ### Requirement: Shared mode alongside the stub and the note
 A turn that gets a feature's tool in shared mode SHALL still get that feature's connect stub when addressed, and SHALL get, instead of the unaddressed-turn note, a note that the listed resources can be re-read and anything else needs the person to ask Clack directly.
 
 #### Scenario: Addressed ungranted user with a shared Doc
 - **WHEN** an ungranted user mentions Clack in a thread holding a usable Doc grant
-- **THEN** `read_doc` is registered in shared mode and the connect stub is registered too
+- **THEN** `read_drive_file` is registered in shared mode and the connect stub is registered too
 
 #### Scenario: Unaddressed turn with a shared Doc
 - **WHEN** an auto-respond turn with a requester runs in a thread holding a usable Doc grant
-- **THEN** `read_doc` is registered in shared mode and the prompt says only the listed Docs can be re-read
+- **THEN** `read_drive_file` is registered in shared mode and the prompt says only the listed Docs can be re-read
 
 ### Requirement: Connection decisions are explained and recorded
 The system SHALL tell Claude why a connection feature is not usable for the turn's requester, or for a scheduled run's creator (not connected, expired, feature not granted, a missing scope, or not permitted here with the denying permission's reason), and why a resource shared in the thread can't be re-read (its grantor's connection is no longer usable, naming the grantor). Each persisted assistant turn SHALL record the turn's connection decisions, with no token and no resource content.
@@ -303,15 +303,15 @@ In a turn that any permission of a feature denies, no resource shared in the thr
 
 #### Scenario: Shared Doc where the feature is denied
 - **WHEN** a channel thread holds a usable Doc grant and an admin then sets Docs' Where value to DMs only
-- **THEN** no later turn in that thread gets `read_doc` in shared mode
+- **THEN** no later turn in that thread gets `read_drive_file` in shared mode
 
 #### Scenario: Scheduled run without the Scheduled jobs box
 - **WHEN** a job's thread holds a usable Doc grant from another user and the job fires while Docs' Where value does not include Scheduled jobs
-- **THEN** the run gets `read_doc` in neither full nor shared mode
+- **THEN** the run gets `read_drive_file` in neither full nor shared mode
 
 #### Scenario: Granted user's own read of a shared Doc in a denied turn
 - **WHEN** a user with their own Docs grant asks in that thread for the shared Doc
-- **THEN** `read_doc` is not registered in full or shared mode, and the stub says Docs only works in a DM with Clack
+- **THEN** `read_drive_file` is not registered in full or shared mode, and the stub says Docs only works in a DM with Clack
 
 ### Requirement: Scheduled runs use the creator's grant
 A scheduled run of a job with a creator (`createdBy` set) SHALL be able to use a feature when the feature's Where value includes Scheduled jobs, the creator's grant makes the feature usable, and the creator's role meets the feature's Minimum role. A scheduled fire SHALL use the creator's grant whatever the job's destination; a run-now SHALL use the clicker's grant and role under the same rules. Group DMs and Channels SHALL NOT be consulted. A job without a creator SHALL never use a connection.
@@ -363,7 +363,7 @@ Core SHALL register an `unshare_connection_resource` tool in a turn whose reques
 
 - **WHEN** user A, who read Doc D in a channel thread, asks Clack in that thread to stop sharing D
 - **THEN** the grant for D is removed from the session
-- **AND** a later turn by user B in that thread gets no shared-mode `read_doc` for D
+- **AND** a later turn by user B in that thread gets no shared-mode `read_drive_file` for D
 
 #### Scenario: Someone else asks to unshare
 
@@ -454,3 +454,18 @@ A feature's children SHALL have no scopes of their own. The Connect and Edit fea
 #### Scenario: Feature unticked
 - **WHEN** a user edits their grant and unticks the feature
 - **THEN** none of its children is usable in their turns
+
+### Requirement: Byte responses
+`sdk.connections.fetchBytes(ctx, provider, url, init)` SHALL return the response body as bytes, undecoded, while `sdk.connections.fetch` returns it as UTF-8 text. Every other rule of connection requests, the 25 MB body limit included, SHALL apply to both; `fetchBytes` SHALL allow a longer timeout, sized for file downloads.
+
+#### Scenario: Downloading a PDF
+- **WHEN** a plugin fetches a Drive file's content with `fetchBytes`
+- **THEN** the body it receives is byte-for-byte the file Google sent
+
+#### Scenario: Text by default
+- **WHEN** a plugin fetches a JSON endpoint with `fetch`
+- **THEN** the body is a UTF-8 string
+
+#### Scenario: Oversized byte response
+- **WHEN** a `fetchBytes` response is larger than 25 MB
+- **THEN** the tool receives an error naming the limit and no partial body

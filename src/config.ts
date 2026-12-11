@@ -740,13 +740,6 @@ export function getDownloadsDir(): string {
   return resolve(getDataDir(), "downloads");
 }
 
-const CACHE_SUBDIR = "cache/files";
-
-/** Clack's Slack file cache folder. */
-export function getCacheDir(): string {
-  return resolve(getDataDir(), CACHE_SUBDIR);
-}
-
 /**
  * Absolute path to the optional operator-provided worker settings file. It is a native
  * Claude Code `settings.json` (pure SDK shape, a sibling of `data/mcp.json`) forwarded to

@@ -42,7 +42,7 @@ The system SHALL extract the metadata of every file attached to a Slack message,
 
 ### Requirement: File Viewing Tool
 
-The system SHALL provide a `view_slack_file` MCP tool that opens any file reference: images, PDFs, text files, and the metadata of every other file. It SHALL resolve its argument through the Slack reference resolver.
+The system SHALL provide a `view_slack_file` MCP tool that opens any file reference: images, PDFs, text files, and the metadata of every other file. It SHALL resolve its argument through the Slack reference resolver and open the downloaded file through core file opening, in the session's shared downloads folder.
 
 #### Scenario: View an image
 
@@ -52,7 +52,7 @@ The system SHALL provide a `view_slack_file` MCP tool that opens any file refere
 #### Scenario: View a PDF file
 
 - **WHEN** the `view_slack_file` tool is called with a file ID for a PDF
-- **THEN** the system downloads the PDF to the file cache and returns its path, with an instruction to open it with the Read tool
+- **THEN** the system saves the PDF in the session's downloads folder and returns its path and page count, with an instruction to open it with the Read tool
 
 #### Scenario: View a text-based file
 
@@ -98,13 +98,13 @@ The system SHALL provide a `view_slack_file` MCP tool that opens any file refere
 
 #### Scenario: Cache hit
 
-- **WHEN** the `view_slack_file` tool is called for a file ID already in the cache
-- **THEN** the system reads from the cache without making a Slack API call
+- **WHEN** the `view_slack_file` tool is called for a file already saved in the session's downloads folder
+- **THEN** the system opens that copy without downloading the file again
 
 #### Scenario: Cache miss
 
-- **WHEN** the `view_slack_file` tool is called for a file ID not in the cache
-- **THEN** the system downloads the file from Slack and stores it in the file cache
+- **WHEN** the `view_slack_file` tool is called for a file that was opened only in another session
+- **THEN** the system downloads the file from Slack into this session's downloads folder
 
 ### Requirement: File Metadata in Prompt
 
@@ -134,17 +134,3 @@ The system SHALL extract and propagate attachment metadata from thread messages,
 
 - **WHEN** a thread message has attachments or references
 - **THEN** the formatted thread context includes one annotation listing them with their kind label, name and id
-
-### Requirement: File Cache
-
-The system SHALL cache downloaded files on disk to avoid redundant Slack API calls.
-
-#### Scenario: File cached after download
-
-- **WHEN** a file is downloaded from Slack
-- **THEN** the system stores it in `data/cache/files/` with a metadata sidecar file
-
-#### Scenario: Cached file reused
-
-- **WHEN** a cached file is requested again (same file ID)
-- **THEN** the system reads from the cache without downloading

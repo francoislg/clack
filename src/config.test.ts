@@ -9,7 +9,6 @@ import {
   getRepositoriesDir,
   getSessionsDir,
   getWorktreesDir,
-  getCacheDir,
   getConfigurationDir,
   getDefaultConfigurationDir,
   getWorktreeSessionsDir,
@@ -159,10 +158,6 @@ describe("path helpers", () => {
 
   it("getWorktreesDir returns data/worktrees", () => {
     assert.equal(getWorktreesDir(), resolve(dataDir, "worktrees"));
-  });
-
-  it("getCacheDir returns data/cache/files", () => {
-    assert.equal(getCacheDir(), resolve(dataDir, "cache/files"));
   });
 
   it("getConfigurationDir returns data/configuration", () => {

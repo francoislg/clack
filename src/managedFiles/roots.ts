@@ -26,6 +26,34 @@ export function pluginOwner(pluginName: string): string {
   return `plugin:${pluginName}`;
 }
 
+const PRIVATE_OWNER_PREFIX = "private+";
+
+/**
+ * The downloads folder (and ledger owner) for files fetched with `userId`'s own connection in
+ * session `sessionId`; it sits beside the shared session folders, never inside one.
+ */
+export function privateOwner(userId: string, sessionId: string): string {
+  return `${PRIVATE_OWNER_PREFIX}${userId}+${sessionId}`;
+}
+
+/** The user and session of a private folder name, or undefined for any other owner. */
+export function parsePrivateOwner(
+  owner: string,
+): { userId: string; sessionId: string } | undefined {
+  if (!owner.startsWith(PRIVATE_OWNER_PREFIX)) return undefined;
+  const rest = owner.slice(PRIVATE_OWNER_PREFIX.length);
+  const separator = rest.indexOf("+");
+  if (separator <= 0) return undefined;
+  const sessionId = rest.slice(separator + 1);
+  if (sessionId.length === 0) return undefined;
+  return { userId: rest.slice(0, separator), sessionId };
+}
+
+/** Every private folder name of `userId` starts with this. */
+export function privateOwnerPrefix(userId: string): string {
+  return `${PRIVATE_OWNER_PREFIX}${userId}+`;
+}
+
 export function getManagedRoots(config: Pick<Config, "tester">): ManagedRoot[] {
   const roots: ManagedRoot[] = [{ name: "downloads", dir: getDownloadsDir() }];
   const recordingsDir = config.tester?.recordingsDir;

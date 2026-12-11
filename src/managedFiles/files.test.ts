@@ -108,6 +108,31 @@ describe("createFile", () => {
     ]);
   });
 
+  it("records the meta fields on the ledger entry", async () => {
+    const h = createHarness();
+    await createFile(
+      {
+        root: "downloads",
+        owner: "sess",
+        name: "doc.pdf",
+        data: "x",
+        meta: { sourceId: "F1", version: "v2", pageCount: 7 },
+      },
+      h.deps,
+    );
+    expect(h.ledger()).toEqual([
+      {
+        root: "downloads",
+        path: "sess/doc.pdf",
+        owner: "sess",
+        createdAt: NOW.toISOString(),
+        sourceId: "F1",
+        version: "v2",
+        pageCount: 7,
+      },
+    ]);
+  });
+
   it("records nothing when the write fails", async () => {
     const h = createHarness();
     h.deps.writeFile.mockRejectedValue(new Error("disk full"));

@@ -1,15 +1,15 @@
 # google-doc-reading Specification
 
 ## Purpose
-How the google plugin's `read_doc` tool turns a Google Doc into readable parts: reading every tab through the Google Docs API, rendering each tab as Markdown, returning a small Doc whole or a large one as an outline, and selecting and paging a tab or a section.
+How the google plugin's `read_drive_file` tool turns a Google Doc into readable parts: reading every tab through the Google Docs API, rendering each tab as Markdown, returning a small Doc whole or a large one as an outline, and selecting and paging a tab or a section.
 
 ## Requirements
 
 ### Requirement: Doc retrieval
-`read_doc` SHALL read a Doc's name and type through Drive file metadata and its content, every tab included, through the Google Docs API, both via `sdk.connections.fetch`. It SHALL NOT use Drive's export. Each call SHALL read the Doc afresh; nothing is cached between calls.
+`read_drive_file` SHALL read a Google Doc's name and type through Drive file metadata and its content, every tab included, through the Google Docs API, both via `sdk.connections.fetch`. It SHALL NOT use Drive's export for a Doc. Each call SHALL read the Doc afresh; nothing is cached between calls.
 
 #### Scenario: Multi-tab Doc
-- **WHEN** `read_doc` reads a Doc with three tabs
+- **WHEN** `read_drive_file` reads a Doc with three tabs
 - **THEN** the content of all three tabs is available to the outline and to part selection
 
 #### Scenario: Docs API not enabled
@@ -40,21 +40,21 @@ Each tab's content SHALL be rendered as Markdown: Title, Subtitle and Heading 1â
 - **THEN** both paragraphs are rendered and the equation is left out
 
 ### Requirement: Whole small Doc
-When no `tab`, `section` or `offset` is given and the Markdown of every tab together fits one page (50,000 characters), `read_doc` SHALL return all of it, each tab under a heading naming it when the Doc has more than one tab.
+When no `tab`, `section` or `offset` is given and the Markdown of every tab together fits one page (50,000 characters), `read_drive_file` SHALL return all of a Doc, each tab under a heading naming it when the Doc has more than one tab.
 
 #### Scenario: Short single-tab Doc
-- **WHEN** a 4,000-character single-tab Doc is read with only `doc`
+- **WHEN** a 4,000-character single-tab Doc is read with only `file`
 - **THEN** the result holds its whole Markdown and no outline
 
 #### Scenario: Short multi-tab Doc
-- **WHEN** a Doc with two short tabs is read with only `doc`
+- **WHEN** a Doc with two short tabs is read with only `file`
 - **THEN** the result holds both tabs' Markdown, each under a heading with the tab's name
 
 ### Requirement: Outline for a large Doc
-When no part is selected and the Doc exceeds one page, `read_doc` SHALL return an outline (each tab with its id, title and size in characters, and each tab's headings with level and section size) plus the first page of the first tab, and SHALL say how to select a tab or a section. The outline SHALL list at most 300 headings, with a note when it is cut.
+When no part is selected and the Doc exceeds one page, `read_drive_file` SHALL return an outline (each tab with its id, title and size in characters, and each tab's headings with level and section size) plus the first page of the first tab, and SHALL say how to select a tab or a section. The outline SHALL list at most 300 headings, with a note when it is cut.
 
 #### Scenario: Large Doc first read
-- **WHEN** a Doc whose tabs total 180,000 characters is read with only `doc`
+- **WHEN** a Doc whose tabs total 180,000 characters is read with only `file`
 - **THEN** the result holds the outline, the first page of the first tab, and a `nextOffset` for that tab
 
 #### Scenario: Very many headings
@@ -65,7 +65,7 @@ When no part is selected and the Doc exceeds one page, `read_doc` SHALL return a
 `tab` SHALL select a tab by exact title, path, or tab id (case-insensitive on titles). A Docs link with a `tab=` parameter SHALL select that tab when `tab` is absent. `section` SHALL select one heading's content with its subsections, up to the next heading of the same or higher level, within the selected tab or across all tabs when none is selected. Exact heading matches SHALL win over prefix matches.
 
 #### Scenario: Tab from the link
-- **WHEN** `read_doc` is given a link ending in `?tab=t.abc123` and no `tab` argument
+- **WHEN** `read_drive_file` is given a link ending in `?tab=t.abc123` and no `tab` argument
 - **THEN** the tab with id `t.abc123` is read
 
 #### Scenario: Section with subsections
@@ -108,21 +108,21 @@ A selected part (or the first tab of an outline) longer than one page SHALL be r
 - **THEN** the first page holds its first 50,000 characters and `nextOffset` is 50,000
 
 ### Requirement: Shortcut to a Doc
-When the file `read_doc` is given is a Drive shortcut, `read_doc` SHALL read its target through the same metadata call (`shortcutDetails`) and, when the target is a Google Doc, read that Doc as if its id had been given. The shared resource recorded for the read SHALL be the id the call was given.
+When the file `read_drive_file` is given is a Drive shortcut whose target is a Google Doc, `read_drive_file` SHALL read the target through the same metadata call (`shortcutDetails`) as if its id had been given. The shared resource recorded for the read SHALL be the id the call was given. Shortcuts to other types follow `google-drive-file-reading`.
 
 #### Scenario: Shortcut found by search
-- **WHEN** `read_doc` is given the id of a shortcut to a Google Doc
+- **WHEN** `read_drive_file` is given the id of a shortcut to a Google Doc
 - **THEN** it returns the target Doc, or its outline and first page, as Markdown
 
 #### Scenario: Shortcut to another file type
 - **WHEN** the shortcut's target is not a Google Doc
-- **THEN** the tool returns that only Google Docs are supported, naming the target's type
+- **THEN** the Doc reading does not apply, and the target is read by its own type
 
 ### Requirement: Docs are read without pending suggestions
 
-`read_doc` SHALL read a Doc as it reads with every pending suggestion rejected, so no suggested insertion, deletion or suggester appears in its output.
+`read_drive_file` SHALL read a Doc as it reads with every pending suggestion rejected, so no suggested insertion, deletion or suggester appears in its output.
 
 #### Scenario: Doc with a pending suggestion
 
 - **WHEN** a Doc holds a paragraph with another user's unaccepted suggested insertion
-- **THEN** `read_doc` returns the paragraph without the suggested text
+- **THEN** `read_drive_file` returns the paragraph without the suggested text

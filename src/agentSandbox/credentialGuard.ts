@@ -15,7 +15,6 @@ import {
   type ContainmentDeps,
 } from "../pathContainment.js";
 import {
-  getCacheDir,
   getConfigurationDir,
   getDataDir,
   getDefaultConfigurationDir,
@@ -24,6 +23,12 @@ import {
 } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
+import {
+  PDF_RANGE_MAX_PAGES,
+  PDF_WHOLE_READ_MAX_PAGES,
+  pdfPageCountOf,
+} from "../managedFiles/pdfPageCounts.js";
+import { privateOwner } from "../managedFiles/roots.js";
 
 /** Built-in tools the credential guard inspects. */
 export const GUARDED_FILE_TOOLS = [
@@ -57,7 +62,11 @@ export const CREDENTIAL_DENY_REASON =
 export const DATA_DENY_REASON =
   "This path is in Clack's runtime data, which this run may not open. Work with the repositories, the worktree, or this session's own downloads folder.";
 
-const filePathInput = z.object({ file_path: z.string().min(1) });
+function pdfTooLongReason(count: number): string {
+  return `This PDF has ${count} pages, too many to read whole. Read it in page ranges of at most ${PDF_RANGE_MAX_PAGES} pages by passing \`pages\` (e.g. "1-${PDF_RANGE_MAX_PAGES}").`;
+}
+
+const filePathInput = z.object({ file_path: z.string().min(1), pages: z.string().optional() });
 const notebookPathInput = z.object({ notebook_path: z.string().min(1) });
 const globInput = z.object({ pattern: z.string(), path: z.string().optional() });
 const grepInput = z.object({ path: z.string().optional(), glob: z.string().optional() });
@@ -169,6 +178,13 @@ function extractTarget(toolName: string, toolInput: unknown, cwd: string): Targe
   }
 }
 
+/** Whether a tool call is a Read of a file with no `pages` range. */
+function isWholeRead(toolName: string, toolInput: unknown): boolean {
+  if (toolName !== "Read") return false;
+  const parsed = filePathInput.safeParse(toolInput);
+  return parsed.success && parsed.data.pages === undefined;
+}
+
 function deny(reason: string): HookJSONOutput {
   return {
     hookSpecificOutput: {
@@ -196,7 +212,7 @@ function anyWithin(candidates: string[], roots: string[]): boolean {
 export interface DataAccess {
   /** Paths Read/Glob/Grep/NotebookRead may open and search. */
   readable: string[];
-  /** Folders whose files Read may open by path, but that no Glob/Grep may search (the Slack file cache). */
+  /** Folders whose files Read may open by path, but that no Glob/Grep may search. */
   readableFiles: string[];
   /** Paths Write/Edit/NotebookEdit may change. */
   writable: string[];
@@ -218,13 +234,20 @@ export function defaultDataAccess(): DataAccess {
   return { readable: baseReadable(), readableFiles: [], writable: [], confineWrites: false };
 }
 
-/** A query-mode run: its own downloads folder to read and write, cached Slack files by path. */
-export function queryDataAccess(sessionId: string): DataAccess {
-  const downloads = sessionDownloadsDir(sessionId);
+/**
+ * A query-mode run: its session's shared downloads folder; a private-conversation run reads it
+ * but reads and writes only its own private folder (`private+<user>+<session>`).
+ */
+export function queryDataAccess(opts: { sessionId: string; privateUserId?: string }): DataAccess {
+  const downloads = sessionDownloadsDir(opts.sessionId);
+  const writable =
+    opts.privateUserId === undefined
+      ? downloads
+      : join(getDownloadsDir(), privateOwner(opts.privateUserId, opts.sessionId));
   return {
     readable: [...baseReadable(), downloads],
-    readableFiles: [getCacheDir()],
-    writable: [downloads],
+    readableFiles: [],
+    writable: [writable],
     confineWrites: false,
   };
 }
@@ -380,6 +403,7 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
     toolName: string,
     target: FileTarget | SearchTarget,
     ownResultsDir: string | null,
+    wholeRead: boolean,
   ): Promise<string | null> {
     const raw = target.kind === "file" ? target.path : target.root;
     const canonical = await canonicalize(raw, deps);
@@ -387,6 +411,16 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
     const candidates = [raw, canonical];
     if (await isCredentialDenied(target, candidates)) return CREDENTIAL_DENY_REASON;
     if (await isDataDenied(toolName, target, candidates)) return DATA_DENY_REASON;
+    if (wholeRead) return wholePdfReadDenyReason(candidates);
+    return null;
+  }
+
+  /** The deny reason for a whole read of a PDF too long to read whole, or null. */
+  function wholePdfReadDenyReason(candidates: string[]): string | null {
+    for (const form of candidates) {
+      const count = pdfPageCountOf(form);
+      if (count !== undefined && count > PDF_WHOLE_READ_MAX_PAGES) return pdfTooLongReason(count);
+    }
     return null;
   }
 
@@ -402,7 +436,8 @@ export function createCredentialGuard(opts: CredentialGuardOptions): HookCallbac
           ? ownToolResultsDir(input)
           : null;
         try {
-          const reason = await denyReason(input.tool_name, target, ownResultsDir);
+          const wholeRead = isWholeRead(input.tool_name, input.tool_input);
+          const reason = await denyReason(input.tool_name, target, ownResultsDir, wholeRead);
           return reason === null ? { continue: true } : deny(reason);
         } catch (error) {
           logger.warn(

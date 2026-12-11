@@ -14,6 +14,10 @@ export const fileLedgerEntryZod = z.object({
   permalink: z.string().optional(),
   channel: z.string().optional(),
   threadTs: z.string().optional(),
+  // Set by core file opening: which source file this is, its version, and a PDF's page count.
+  sourceId: z.string().optional(),
+  version: z.string().optional(),
+  pageCount: z.number().int().positive().optional(),
 });
 
 export type FileLedgerEntry = z.infer<typeof fileLedgerEntryZod>;

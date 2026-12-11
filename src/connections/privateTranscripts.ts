@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { getClaudeConfigDir } from "../config.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
+import { deletePrivateDownloads } from "../managedFiles/privateDownloads.js";
 import { scrub } from "../secretRedaction.js";
 import { getSession, listSessionIds, removePrivateConversation } from "../sessions.js";
 
@@ -13,6 +14,7 @@ export interface PurgePrivateConversationsDeps {
   getClaudeConfigDir: () => string;
   readdir: (path: string) => Promise<string[]>;
   rm: (path: string, options: { recursive: true; force: true }) => Promise<void>;
+  deletePrivateDownloads: (userId: string) => Promise<number>;
 }
 
 const defaultDeps: PurgePrivateConversationsDeps = {
@@ -22,6 +24,7 @@ const defaultDeps: PurgePrivateConversationsDeps = {
   getClaudeConfigDir: () => getClaudeConfigDir(),
   readdir: (path) => readdir(path),
   rm: (path, options) => rm(path, options),
+  deletePrivateDownloads: (userId) => deletePrivateDownloads(userId),
 };
 
 const SDK_SESSION_ID = /^[0-9a-f-]{36}$/i;
@@ -51,7 +54,8 @@ async function removeTranscripts(
 
 /**
  * Remove every private conversation of `userId` from every session, along with the Agent SDK
- * transcript files of each one. Returns the number of entries removed. Never throws.
+ * transcript files of each one, then delete the user's private downloads. Returns the number of
+ * entries removed. Never throws.
  */
 export async function purgePrivateConversations(
   userId: string,
@@ -82,6 +86,13 @@ export async function purgePrivateConversations(
         `[connections] Could not purge the private conversation of ${userId} in session ${sessionId}: ${scrub(errorMessage(error))}`,
       );
     }
+  }
+  try {
+    await deps.deletePrivateDownloads(userId);
+  } catch (error) {
+    logger.error(
+      `[connections] Could not delete the private downloads of ${userId}: ${scrub(errorMessage(error))}`,
+    );
   }
   return removedCount;
 }

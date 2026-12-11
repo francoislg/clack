@@ -348,3 +348,14 @@ Disconnecting, and a roster purge, SHALL delete the Agent SDK transcript files o
 - **WHEN** a user who read Docs in two threads disconnects Google
 - **THEN** the SDK transcripts of their two private conversations no longer exist on disk
 - **AND** both sessions hold no private conversation for that user
+
+### Requirement: Disconnect removes private downloads
+Disconnecting a provider, and a roster purge, SHALL delete every private downloads folder of the user (`data/downloads/private+<userId>+<sessionId>/`, every session) with its files and their ledger entries.
+
+#### Scenario: User disconnects after reading Drive PDFs
+- **WHEN** a user who opened Drive PDFs in two threads disconnects Google
+- **THEN** neither of their two private downloads folders exists any more
+
+#### Scenario: Other users untouched
+- **WHEN** Alice disconnects
+- **THEN** Bob's private downloads and every shared session folder are unchanged

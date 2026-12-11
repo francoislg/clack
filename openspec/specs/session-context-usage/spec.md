@@ -98,8 +98,8 @@ The system SHALL compute, server-side, a context aggregate over a set of persist
 
 #### Scenario: Summary line
 
-- **WHEN** two sessions peak at 142,000 and 61,000 tokens and the heaviest tools are `mcp__github__get_file_contents` at 41,000 and `mcp__google__read_doc` at 18,000
-- **THEN** `summary` is `peak 142K · avg 102K per session · heaviest tools: get_file_contents 41.0K · read_doc 18.0K`
+- **WHEN** two sessions peak at 142,000 and 61,000 tokens and the heaviest tools are `mcp__github__get_file_contents` at 41,000 and `mcp__google__read_drive_file` at 18,000
+- **THEN** `summary` is `peak 142K · avg 102K per session · heaviest tools: get_file_contents 41.0K · read_drive_file 18.0K`
 
 #### Scenario: No recorded sessions
 

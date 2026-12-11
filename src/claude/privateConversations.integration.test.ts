@@ -145,7 +145,7 @@ async function readDoc(
   const client = await connect(server);
   try {
     return CallToolResultSchema.parse(
-      await client.callTool({ name: "read_doc", arguments: { doc } }),
+      await client.callTool({ name: "read_drive_file", arguments: { file: doc } }),
     );
   } finally {
     await client.close();
@@ -277,7 +277,7 @@ describe("private conversations — two requesters in one channel thread", () =>
       resumeId: SHARED_SDK_ID,
       fork: true,
     });
-    expect(turn.toolNames).toContain("mcp__google__read_doc");
+    expect(turn.toolNames).toContain("mcp__google__read_drive_file");
     expect(turn.toolNames).toContain("mcp__google__search_drive");
 
     const server = turn.googleServer;
@@ -321,7 +321,7 @@ describe("private conversations — two requesters in one channel thread", () =>
     });
 
     expect(turn.toolNames).toContain("mcp__google__connect_google_docs");
-    expect(turn.toolNames).toContain("mcp__google__read_doc");
+    expect(turn.toolNames).toContain("mcp__google__read_drive_file");
     expect(turn.toolNames).not.toContain("mcp__google__search_drive");
 
     const server = turn.googleServer;
@@ -329,7 +329,7 @@ describe("private conversations — two requesters in one channel thread", () =>
     const client = await connect(server);
     try {
       const listed = await client.listTools();
-      const listedReadDoc = listed.tools.find((t) => t.name === "read_doc");
+      const listedReadDoc = listed.tools.find((t) => t.name === "read_drive_file");
       expect(listedReadDoc?.description).toContain(
         `In this turn only these resources can be read: ${DOC_1}.`,
       );

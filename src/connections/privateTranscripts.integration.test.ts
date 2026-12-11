@@ -49,6 +49,7 @@ describe("purgePrivateConversations (real files)", () => {
       getClaudeConfigDir: () => root,
       readdir: (path) => readdir(path),
       rm: (path, options) => rm(path, options),
+      deletePrivateDownloads: vi.fn(async () => 0),
     };
 
     await expect(purgePrivateConversations("U1", deps)).resolves.toBe(1);

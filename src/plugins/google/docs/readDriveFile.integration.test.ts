@@ -11,9 +11,9 @@ import { DOCS_API_DISABLED_MESSAGE } from "./docsApi.js";
 import { renderTabs } from "./docsMarkdown.js";
 import type { DocsTab, StructuralElement } from "./docsSchema.js";
 import { PAGE_CHARS } from "../paging.js";
-import { createReadDocTool } from "./readDoc.js";
+import { createReadDriveFileTool } from "./readDriveFile.js";
 import { readArgs } from "./testHelpers.readArgs.js";
-import { createFakeConnections } from "../testHelpers.connections.js";
+import { createFakeConnections, createFakeFiles } from "../testHelpers.connections.js";
 
 const CTX = { sentinel: "turn-context" };
 const DOC_ID = "1HandbookDocId_abc";
@@ -109,9 +109,9 @@ const guideMarkdown = (): string => {
   return guide.markdown;
 };
 
-describe("read_doc (integration)", () => {
+describe("read_drive_file (integration)", () => {
   let fetch: ReturnType<typeof vi.fn<ClackSdk["connections"]["fetch"]>>;
-  let tool: ReturnType<typeof createReadDocTool>;
+  let tool: ReturnType<typeof createReadDriveFileTool>;
   let docsResponse: ReturnType<typeof response>;
 
   beforeEach(() => {
@@ -135,11 +135,14 @@ describe("read_doc (integration)", () => {
       if (url.startsWith(`${DOCS_DOCUMENTS_URL}/${DOC_ID}?`)) return docsResponse;
       return response("", 404);
     });
-    tool = createReadDocTool({ connections: createFakeConnections(fetch) });
+    tool = createReadDriveFileTool({
+      connections: createFakeConnections(fetch),
+      files: createFakeFiles(),
+    });
   });
 
   it("returns the outline and the first tab's first page for a long Doc", async () => {
-    const parsed = parseToolResult(await tool.handler(readArgs({ doc: DOC_ID }), CTX));
+    const parsed = parseToolResult(await tool.handler(readArgs({ file: DOC_ID }), CTX));
     expect(parsed.name).toBe("Handbook");
     expect(parsed.outline.map((entry: { tab: string }) => entry.tab)).toEqual([
       "Overview",
@@ -153,7 +156,9 @@ describe("read_doc (integration)", () => {
   });
 
   it("pages a long tab and continues exactly where each page ended", async () => {
-    const first = parseToolResult(await tool.handler(readArgs({ doc: DOC_ID, tab: "Guide" }), CTX));
+    const first = parseToolResult(
+      await tool.handler(readArgs({ file: DOC_ID, tab: "Guide" }), CTX),
+    );
     expect(first.part).toEqual({ tab: "Guide" });
     expect(first.offset).toBe(0);
     expect(first.nextOffset).toBeGreaterThan(0);
@@ -164,7 +169,7 @@ describe("read_doc (integration)", () => {
     let pages = 1;
     while (next !== undefined) {
       const page = parseToolResult(
-        await tool.handler(readArgs({ doc: DOC_ID, tab: "Guide", offset: next }), CTX),
+        await tool.handler(readArgs({ file: DOC_ID, tab: "Guide", offset: next }), CTX),
       );
       expect(page.offset).toBe(next);
       combined += page.markdown;
@@ -179,7 +184,7 @@ describe("read_doc (integration)", () => {
 
   it("reads a section with its subheadings and nothing past it", async () => {
     const parsed = parseToolResult(
-      await tool.handler(readArgs({ doc: DOC_ID, section: "Rollout" }), CTX),
+      await tool.handler(readArgs({ file: DOC_ID, section: "Rollout" }), CTX),
     );
     expect(parsed.part).toEqual({ tab: "Guide", section: "Rollout" });
     expect(parsed.markdown.startsWith("## Rollout")).toBe(true);
@@ -191,7 +196,7 @@ describe("read_doc (integration)", () => {
   it("reads the tab named in the link", async () => {
     const parsed = parseToolResult(
       await tool.handler(
-        readArgs({ doc: `https://docs.google.com/document/d/${DOC_ID}/edit?tab=${FAQ_TAB_ID}` }),
+        readArgs({ file: `https://docs.google.com/document/d/${DOC_ID}/edit?tab=${FAQ_TAB_ID}` }),
         CTX,
       ),
     );
@@ -201,7 +206,7 @@ describe("read_doc (integration)", () => {
 
   it("reads a Doc through a shortcut to it", async () => {
     const parsed = parseToolResult(
-      await tool.handler(readArgs({ doc: SHORTCUT_ID, tab: "Guide / FAQ" }), CTX),
+      await tool.handler(readArgs({ file: SHORTCUT_ID, tab: "Guide / FAQ" }), CTX),
     );
     expect(parsed.id).toBe(SHORTCUT_ID);
     expect(parsed.name).toBe("Handbook shortcut");
@@ -214,7 +219,7 @@ describe("read_doc (integration)", () => {
       JSON.stringify({ error: { code: 403, details: [{ reason: "SERVICE_DISABLED" }] } }),
       403,
     );
-    const result = await tool.handler(readArgs({ doc: DOC_ID }), CTX);
+    const result = await tool.handler(readArgs({ file: DOC_ID }), CTX);
     expect(result.isError).toBe(true);
     expect(parseToolResult(result)).toEqual({ error: DOCS_API_DISABLED_MESSAGE });
   });

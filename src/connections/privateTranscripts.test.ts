@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { logger } from "../logger.js";
 import { stub } from "../testStubs.js";
 import type { PrivateConversation } from "../claude/privateConversations.js";
 import type { SessionContext } from "../sessions.js";
@@ -25,6 +26,9 @@ beforeEach(() => {
     getClaudeConfigDir: vi.fn<PurgePrivateConversationsDeps["getClaudeConfigDir"]>(() => CONFIG),
     readdir: vi.fn<PurgePrivateConversationsDeps["readdir"]>(async () => ["a", "b"]),
     rm: vi.fn<PurgePrivateConversationsDeps["rm"]>(async () => {}),
+    deletePrivateDownloads: vi.fn<PurgePrivateConversationsDeps["deletePrivateDownloads"]>(
+      async () => 0,
+    ),
   };
 });
 
@@ -81,5 +85,25 @@ describe("purgePrivateConversations", () => {
     await expect(purgePrivateConversations("U1", deps)).resolves.toBe(1);
 
     expect(deps.removePrivateConversation.mock.calls).toEqual([["S2", "U1"]]);
+  });
+
+  it("deletes the user's private downloads once", async () => {
+    deps.listSessionIds.mockResolvedValue([]);
+
+    await purgePrivateConversations("U1", deps);
+
+    expect(deps.deletePrivateDownloads.mock.calls).toEqual([["U1"]]);
+  });
+
+  it("logs a failure to delete the private downloads without throwing", async () => {
+    const error = vi.spyOn(logger, "error").mockImplementation(() => false);
+    deps.listSessionIds.mockResolvedValue([]);
+    deps.deletePrivateDownloads.mockRejectedValue(new Error("disk gone"));
+
+    await expect(purgePrivateConversations("U1", deps)).resolves.toBe(0);
+
+    expect(error).toHaveBeenCalledWith(
+      "[connections] Could not delete the private downloads of U1: disk gone",
+    );
   });
 });

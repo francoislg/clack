@@ -31,7 +31,12 @@ import {
   type ConnectionFeatureSpec,
   type ConnectionProviderSpec,
 } from "../../connections/registry.js";
-import { connectionsFetch } from "../../connections/fetch.js";
+import { connectionsFetch, connectionsFetchBytes } from "../../connections/fetch.js";
+import {
+  issueCallContext,
+  resetCallContextsForTesting,
+  type CallContextEntry,
+} from "../../connections/callContext.js";
 import { stageConnectionAction } from "../../connections/pendingActions.js";
 import { registerPluginRefKind } from "../../slack/pluginRefKinds.js";
 import { logger } from "../../logger.js";
@@ -44,7 +49,10 @@ vi.mock("../../connections/registry.js", async (importOriginal) => ({
   registerConnectionFeature: vi.fn(),
   registerConnectionActionExecutor: vi.fn(),
 }));
-vi.mock("../../connections/fetch.js", () => ({ connectionsFetch: vi.fn() }));
+vi.mock("../../connections/fetch.js", () => ({
+  connectionsFetch: vi.fn(),
+  connectionsFetchBytes: vi.fn(),
+}));
 vi.mock("../../connections/pendingActions.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../connections/pendingActions.js")>()),
   stageConnectionAction: vi.fn(),
@@ -159,6 +167,96 @@ describe("ClackSdk", () => {
         name: "out.mp4",
       });
       expect(result).toBe("/downloads/plugin:charts/out.mp4");
+    });
+
+    describe("open", () => {
+      const RESULT = { content: [{ type: "text" as const, text: "opened" }] };
+
+      beforeEach(() => {
+        resetCallContextsForTesting();
+      });
+
+      function setup() {
+        const openFile = vi.fn<NonNullable<ClackSdkDeps["openFile"]>>();
+        openFile.mockResolvedValue(RESULT);
+        const { sdk } = makeSdk("drive", { openFile });
+        const load = vi.fn<() => Promise<{ ok: true; bytes: Buffer }>>();
+        const file = {
+          name: "a.pdf",
+          mimeType: "application/pdf",
+          sourceId: "F1",
+          version: "v1",
+          load,
+        };
+        return { sdk, openFile, file };
+      }
+
+      function entry(overrides: Partial<CallContextEntry>): CallContextEntry {
+        return {
+          requesterId: "U1",
+          conversation: "dm",
+          pluginName: "drive",
+          sessionId: "S1",
+          ...overrides,
+        };
+      }
+
+      it("opens in the requester's private folder in their own private conversation", async () => {
+        const { sdk, openFile, file } = setup();
+        const ctx = issueCallContext(entry({ privateConversationOwner: "U1" }));
+
+        const result = await sdk.files.open(ctx, file);
+
+        expect(openFile).toHaveBeenCalledWith({
+          ...file,
+          scope: { kind: "private", userId: "U1", sessionId: "S1" },
+        });
+        expect(result).toBe(RESULT);
+      });
+
+      it("opens in the shared folder when the call used another user's grant", async () => {
+        const { sdk, openFile, file } = setup();
+        const ctx = issueCallContext(entry({ grantUserId: "U2", privateConversationOwner: "U1" }));
+
+        const result = await sdk.files.open(ctx, file);
+
+        expect(openFile).toHaveBeenCalledWith({
+          ...file,
+          scope: { kind: "shared", sessionId: "S1" },
+        });
+        expect(result).toBe(RESULT);
+      });
+
+      it("opens in the shared folder outside a private conversation", async () => {
+        const { sdk, openFile, file } = setup();
+        const ctx = issueCallContext(entry({}));
+
+        await sdk.files.open(ctx, file);
+
+        expect(openFile).toHaveBeenCalledWith({
+          ...file,
+          scope: { kind: "shared", sessionId: "S1" },
+        });
+      });
+
+      it("refuses an unknown context", async () => {
+        const { sdk, openFile, file } = setup();
+
+        const result = await sdk.files.open({ callId: "nope" }, file);
+
+        expect(result.isError).toBe(true);
+        expect(openFile).not.toHaveBeenCalled();
+      });
+
+      it("refuses a call outside a session", async () => {
+        const { sdk, openFile, file } = setup();
+        const ctx = issueCallContext(entry({ sessionId: undefined }));
+
+        const result = await sdk.files.open(ctx, file);
+
+        expect(result.isError).toBe(true);
+        expect(openFile).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -555,6 +653,35 @@ describe("ClackSdk", () => {
         init,
       );
       expect(result).toEqual({ ok: true, status: 200, headers: [], body: "{}" });
+    });
+
+    it("fetches bytes through core with the plugin's own name", async () => {
+      const body = Buffer.from("pdf");
+      vi.mocked(connectionsFetchBytes).mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: [],
+        body,
+      });
+      const { sdk } = makeSdk("google");
+      const ctx = { callId: "c" };
+      const init = { method: "GET" };
+
+      const result = await sdk.connections.fetchBytes(
+        ctx,
+        "google",
+        "https://a.example.com/f",
+        init,
+      );
+
+      expect(connectionsFetchBytes).toHaveBeenCalledWith(
+        "google",
+        ctx,
+        "google",
+        "https://a.example.com/f",
+        init,
+      );
+      expect(result).toEqual({ ok: true, status: 200, headers: [], body });
     });
 
     it("registers a connection action executor under the plugin's own name", () => {

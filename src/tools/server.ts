@@ -324,6 +324,8 @@ export interface ShareableRoute {
   sessionId: string;
   /** The turn's conversation, recorded on the call context. */
   thread?: CallContextEntry["thread"];
+  /** The turn's session and private-conversation owner, recorded on the call context for `sdk.files.open`. */
+  files?: Pick<CallContextEntry, "sessionId" | "privateConversationOwner">;
 }
 
 /**
@@ -336,7 +338,7 @@ export async function routeShareableCall(
   run: (entry: CallContextEntry) => Promise<ToolCallResult>,
   route: ShareableRoute,
 ): Promise<ToolCallResult> {
-  const { access, pluginName, feature, share, mode, sessionId, thread } = route;
+  const { access, pluginName, feature, share, mode, sessionId, thread, files } = route;
   const raw = args[share.resourceArg];
   const id = typeof raw === "string" ? share.resourceId(raw) : null;
   const sharedEntries = access.sharedResources.get(feature) ?? [];
@@ -346,6 +348,7 @@ export async function routeShareableCall(
     pluginName,
     feature,
     ...(thread && { thread }),
+    ...files,
   };
   if (shared) return run({ ...entry, grantUserId: shared.grantedBy });
   if (mode === "shared") {
@@ -406,10 +409,11 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
     feature?: string;
     share?: Pick<ShareableRoute, "share" | "mode" | "sessionId">;
     thread?: CallContextEntry["thread"];
+    files?: Pick<CallContextEntry, "sessionId" | "privateConversationOwner">;
   },
 ): SdkMcpToolDefinition<Schema> {
   const originalHandler = toolDef.handler;
-  const { share, feature, thread } = scope;
+  const { share, feature, thread, files } = scope;
   if (share && feature !== undefined) {
     return {
       ...toolDef,
@@ -423,6 +427,7 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
             feature,
             ...share,
             ...(thread && { thread }),
+            ...(files && { files }),
           },
         ),
     };
@@ -436,6 +441,7 @@ export function withTurnContext<Schema extends AnyZodRawShape>(
           pluginName: scope.pluginName,
           ...(feature !== undefined && { feature }),
           ...(thread && { thread }),
+          ...files,
         },
         (turnCtx) => originalHandler(args, turnCtx),
       ),
@@ -974,6 +980,12 @@ function buildQueryTools(ctx: QueryToolContext): ClackQueryToolsResult {
           ...(requires && { feature: requires.feature }),
           ...(shareRoute && { share: shareRoute }),
           ...(turnThread && { thread: turnThread }),
+          files: {
+            sessionId: ctx.session.sessionId,
+            ...(ctx.privateConversationOwner !== undefined && {
+              privateConversationOwner: ctx.privateConversationOwner,
+            }),
+          },
         });
         toolBucket.push(wrapToolForRecording(withContext, fullName, recorder, redaction));
       }

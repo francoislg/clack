@@ -385,6 +385,7 @@ export async function buildQuerySetup(
     consumePendingPushedTexts,
     connectionAccess,
     ...(codeChannelAccess !== undefined && { codeChannelAccess }),
+    ...(conversation.kind === "private" && { privateConversationOwner: conversation.ownerId }),
   });
   const clackTools = buildClackTools(toolCtx);
   // Tool groups this turn's gates left empty are not offered in the catalog.
@@ -742,7 +743,10 @@ export async function askClaude(
     ...(conversation.fork && { forkSession: true }),
     ...(spare && { spare }),
     ...(hiddenPersisted.length > 0 && { holdInputUntilQueryReady: true }),
-    dataAccess: queryDataAccess(session.sessionId),
+    dataAccess: queryDataAccess({
+      sessionId: session.sessionId,
+      ...(conversation.kind === "private" && { privateUserId: conversation.ownerId }),
+    }),
     onSessionId: (id) => {
       pendingSessionIdSave = saveConversationState(session.sessionId, conversation, {
         sdkSessionId: id,

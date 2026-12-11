@@ -84,6 +84,8 @@ export interface BuildQueryContextParams {
   connectionAccess?: QueryToolContext["connectionAccess"];
   /** See {@link QueryToolContext.codeChannelAccess}. */
   codeChannelAccess?: QueryToolContext["codeChannelAccess"];
+  /** See {@link QueryToolContext.privateConversationOwner}. */
+  privateConversationOwner?: string;
 }
 
 export function buildQueryContext(params: BuildQueryContextParams): QueryToolContext {

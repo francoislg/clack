@@ -30,7 +30,7 @@ The system SHALL provide a `find_session_transcript` query tool that returns the
 
 #### Scenario: Session owner reads another user's connected turn
 
-- **WHEN** the session owner fetches the transcript after another user's turn called a connection-gated tool (e.g. `read_doc` with redaction turned off)
+- **WHEN** the session owner fetches the transcript after another user's turn called a connection-gated tool (e.g. `read_drive_file` with redaction turned off)
 - **THEN** that call shows only its tool name and timestamp
 
 #### Scenario: Requester reads their own connected turn

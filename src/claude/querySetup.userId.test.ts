@@ -845,6 +845,20 @@ describe("askClaude conversation selection", () => {
     expect(params).not.toHaveProperty("forkSession");
   });
 
+  it("gives a turn in the requester's private conversation that user's private data access", async () => {
+    const session = makeSession({
+      sdkSessionId: "shared-1",
+      privateConversations: [{ userId: "U_SPEAKER", sdkSessionId: "priv-1" }],
+    });
+
+    await askClaude(session, { requester: { userId: "U_SPEAKER" } });
+
+    expect(queryDataAccess).toHaveBeenCalledWith({
+      sessionId: "sess-123",
+      privateUserId: "U_SPEAKER",
+    });
+  });
+
   it("resumes the shared conversation for another user without a usable feature", async () => {
     vi.mocked(resolveTurnConnections).mockResolvedValue(OTHER_ACCESS);
     const session = makeSession({
@@ -1008,7 +1022,7 @@ describe("askClaude warm spares", () => {
 
     await askClaude(makeSession(), { requester: { userId: "U_OTHER" } });
 
-    expect(queryDataAccess).toHaveBeenCalledWith("sess-123");
+    expect(queryDataAccess).toHaveBeenCalledWith({ sessionId: "sess-123" });
     expect(lastClackSessionParams().dataAccess).toBe(access);
   });
 

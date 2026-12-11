@@ -29,6 +29,8 @@ Every internal Slack reference goes through one resolver, `src/slack/slackRefs.t
   - An unregistered ref is resolved on the spot with the access check, then registered.
   - `view_slack_file` and `fetch_slack_message` use a registry hit with no call. The List and canvas tools call `checkFileAccess` on every call: an attached file is registered without an access check, and their write gates need the fresh `botAccess`.
 - **Attachments:** messages, thread context and session triggers carry one `files: SlackFileBase[]` list of every kind (`slackFileZod`, capped at 10 images plus 10 other files per message). A persisted legacy `imageFiles` is merged into `files` on read (`readLegacyImageFiles`, `src/sessions.ts`). `view_slack_file` opens images, PDFs and text, and reports any other file's metadata.
+  - Files open through `openFile` (`src/managedFiles/openFile.ts`) into the session's shared download folder `data/downloads/<sessionId>/`; there is no global Slack file cache. A copy with the same source id and version in that folder is reused, and Slack is called only when none exists.
+  - A PDF is saved with a path to `Read` and its page count (poppler `pdfinfo`). The credential hook denies a `Read` without `pages` of a PDF over 30 pages; a ranged read covers at most 20 pages (`src/managedFiles/pdfPageCounts.ts`).
 
 ## Slack canvases (`canvases`)
 

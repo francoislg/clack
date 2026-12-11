@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult, errorResult, type ClackSdk } from "../../../plugins-sdk/sdk.js";
 import { DRIVE_FILES_URL, GOOGLE_SHORTCUT_MIME_TYPE } from "../constants.js";
 import { readGoogleJson } from "../googleApi.js";
-import { DRIVE_FILE_TYPES, classifyMimeType } from "./driveFileTypes.js";
+import { DRIVE_FILE_TYPES, classifyMimeType, readingOf } from "./driveFileTypes.js";
 import { DRIVE_ORDER_BY, buildDriveQuery } from "./driveQuery.js";
 
 const DEFAULT_LIMIT = 10;
@@ -48,7 +48,7 @@ function mapFile(f: DriveFile) {
       type,
       mimeType: targetMimeType,
       link,
-      readable: type === "doc",
+      readable: readingOf(targetMimeType) !== "none",
       shortcut: true,
     };
   }
@@ -61,7 +61,7 @@ function mapFile(f: DriveFile) {
     modifiedTime: f.modifiedTime,
     owner,
     link,
-    readable: type === "doc",
+    readable: readingOf(f.mimeType) !== "none",
   };
 }
 
@@ -76,7 +76,7 @@ const dateArg = (what: string) =>
 export function createSearchDriveTool(sdk: Pick<ClackSdk, "connections">) {
   return tool(
     "search_drive",
-    "Search the requester's Google Drive (My Drive and shared drives): every file type unless `type` narrows it. Filters: query (full text, or titles by prefix with titleOnly), type, modifiedAfter/modifiedBefore, createdAfter/createdBefore, viewedAfter (RFC 3339 with an offset, or YYYY-MM-DD read as midnight UTC: pass an offset when the boundary matters), owner (\"me\" or an email), sharedWithMe, starred, folderId (direct children of a folder). orderBy sorts a search without a query (default: most recently modified); a search with a query is in relevance order. Each result has type, readable and link: only readable results (Google Docs) can be opened with read_doc; share the link for the others. A shortcut (shortcut: true) carries its target's id and type but no modifiedTime or owner; a type filter leaves shortcuts out, and date filters and sort use the shortcut's own dates. Outside a DM, quote only what answers the question: the conversation's other members see the answer.",
+    "Search the requester's Google Drive (My Drive and shared drives): every file type unless `type` narrows it. Filters: query (full text, or titles by prefix with titleOnly), type, modifiedAfter/modifiedBefore, createdAfter/createdBefore, viewedAfter (RFC 3339 with an offset, or YYYY-MM-DD read as midnight UTC: pass an offset when the boundary matters), owner (\"me\" or an email), sharedWithMe, starred, folderId (direct children of a folder). orderBy sorts a search without a query (default: most recently modified); a search with a query is in relevance order. Each result has type, readable and link: only readable results (Google Docs, Slides, PDFs, images and text files) can be opened with read_drive_file; share the link for the others. A shortcut (shortcut: true) carries its target's id and type but no modifiedTime or owner; a type filter leaves shortcuts out, and date filters and sort use the shortcut's own dates. Outside a DM, quote only what answers the question: the conversation's other members see the answer.",
     {
       query: z.string().min(1).max(500).optional().describe("Text to search for."),
       titleOnly: z

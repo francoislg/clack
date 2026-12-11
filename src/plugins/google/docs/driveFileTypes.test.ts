@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { GOOGLE_DOC_MIME_TYPE } from "../constants.js";
-import { classifyMimeType, describeMimeType, typeClause } from "./driveFileTypes.js";
+import { classifyMimeType, describeMimeType, readingOf, typeClause } from "./driveFileTypes.js";
+
+describe("readingOf", () => {
+  it.each([
+    [GOOGLE_DOC_MIME_TYPE, "doc"],
+    ["application/vnd.google-apps.presentation", "slides"],
+    ["application/pdf", "download"],
+    ["image/png", "download"],
+    ["image/jpeg", "download"],
+    ["image/gif", "download"],
+    ["image/webp", "download"],
+    ["text/plain", "download"],
+    ["text/csv", "download"],
+    ["application/json", "download"],
+    ["application/vnd.google-apps.spreadsheet", "none"],
+    ["image/svg+xml", "none"],
+    ["application/zip", "none"],
+    [undefined, "none"],
+  ] as const)("reads %s as %s", (mime, reading) => {
+    expect(readingOf(mime)).toBe(reading);
+  });
+});
 
 describe("driveFileTypes", () => {
   it.each([

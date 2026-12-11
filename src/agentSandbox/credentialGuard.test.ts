@@ -2,6 +2,7 @@ import type { HookCallback, PreToolUseHookInput } from "@anthropic-ai/claude-age
 import { resolve, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../logger.js";
+import { pdfPageCountOf } from "../managedFiles/pdfPageCounts.js";
 import type { ContainmentDeps } from "../pathContainment.js";
 import {
   CREDENTIAL_DENY_REASON,
@@ -10,6 +11,11 @@ import {
   createCredentialGuard,
   type DataAccess,
 } from "./credentialGuard.js";
+
+vi.mock("../managedFiles/pdfPageCounts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../managedFiles/pdfPageCounts.js")>()),
+  pdfPageCountOf: vi.fn(),
+}));
 
 const SECURE = "/srv/secure";
 const CLAUDE_DIR = "/home/clack/.claude";
@@ -502,5 +508,39 @@ describe("createCredentialGuard: Clack's data directory", () => {
     expect(await run("Write", { file_path: `${SECURE}/auth/x`, content: "x" }, WORKTREE)).toEqual(
       DENIED,
     );
+  });
+});
+
+describe("createCredentialGuard: whole reads of long PDFs", () => {
+  const PDF = `${REPOS}/my-repo/report.pdf`;
+
+  it("denies a whole read of a PDF over the page cap", async () => {
+    vi.mocked(pdfPageCountOf).mockReturnValue(120);
+    const result = await run("Read", { file_path: PDF });
+    const reason = (result as typeof DENIED).hookSpecificOutput.permissionDecisionReason;
+    expect((result as typeof DENIED).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(reason).toContain("120 pages");
+    expect(reason).toContain("20 pages");
+    expect(pdfPageCountOf).toHaveBeenCalledWith(PDF);
+  });
+
+  it("allows a ranged read of the same PDF", async () => {
+    vi.mocked(pdfPageCountOf).mockReturnValue(120);
+    expect(await run("Read", { file_path: PDF, pages: "1-20" })).toEqual(ALLOWED);
+  });
+
+  it("allows a whole read of a PDF at the page cap", async () => {
+    vi.mocked(pdfPageCountOf).mockReturnValue(30);
+    expect(await run("Read", { file_path: PDF })).toEqual(ALLOWED);
+  });
+
+  it("allows a whole read when the page count is unknown", async () => {
+    vi.mocked(pdfPageCountOf).mockReturnValue(undefined);
+    expect(await run("Read", { file_path: PDF })).toEqual(ALLOWED);
+  });
+
+  it("leaves Grep on the PDF unaffected", async () => {
+    vi.mocked(pdfPageCountOf).mockReturnValue(120);
+    expect(await run("Grep", { path: PDF })).toEqual(ALLOWED);
   });
 });

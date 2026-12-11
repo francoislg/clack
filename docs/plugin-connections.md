@@ -153,7 +153,7 @@ sdk.registerInlineTool("member", readDocTool, "Reading an Acme document", {
 The handler's second argument is the turn context core issued for this call. Pass it to `sdk.connections.fetch`:
 
 ```ts
-const readDocTool = tool("read_doc", "…", { id: z.string() }, async (args, ctx) => {
+const readDriveFileTool = tool("read_drive_file", "…", { id: z.string() }, async (args, ctx) => {
   const res = await sdk.connections.fetch(ctx, "acme", `https://api.example.com/docs/${args.id}`);
   if (!res.ok) return { content: [{ type: "text", text: res.error }], isError: true };
   return { content: [{ type: "text", text: res.body }] };
@@ -161,6 +161,8 @@ const readDocTool = tool("read_doc", "…", { id: z.string() }, async (args, ctx
 ```
 
 Core refuses the request when the context is no longer live (the call returned), the grant isn't usable, the URL isn't https on one of the provider's `apiHosts`, or the request sets its own `authorization` header. Otherwise it attaches the access token of the call's grant (the requester's, or the grantor's for a shared resource), refreshing it when needed. It doesn't follow redirects, and it returns the status, the body and the response headers minus `authorization`, `set-cookie` and `www-authenticate`.
+
+`sdk.connections.fetchBytes(ctx, provider, url, init?)` makes the same checks for a file download: the body comes back as a `Buffer`, the request may take up to 60 seconds, and the same 25 MB limit applies. To hand a fetched file to Claude, call `sdk.files.open(ctx, { name, mimeType, sourceId, version?, size?, load })`: core returns an image block, inline text, a PDF saved for the `Read` tool with its page count, or metadata only, by type. It saves the file in the requester's private download folder when the call used their own connection in their private conversation (named by `sourceId`, never by `name`), and in the session's shared folder otherwise. A copy with the same `sourceId` and `version` in that folder is reused, and `load` runs only when none exists.
 
 ### Pending actions
 

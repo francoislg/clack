@@ -1,6 +1,6 @@
 # Google plugin
 
-The bundled `google` plugin lets each user connect their own Google account so Clack can search the Drive files and read the Google Docs that user can open, and, when enabled, read and edit their Google Calendar, whenever they ask Clack directly. Core runs the OAuth flow, stores the credential and makes the API calls; the plugin never holds a token (see [Per-user connections for plugins](plugin-connections.md)).
+The bundled `google` plugin lets each user connect their own Google account so Clack can search the Drive files and read the Docs, Slides, PDFs, images and text files that user can open, and, when enabled, read and edit their Google Calendar, whenever they ask Clack directly. Core runs the OAuth flow, stores the credential and makes the API calls; the plugin never holds a token (see [Per-user connections for plugins](plugin-connections.md)).
 
 ## Google Cloud setup
 
@@ -41,7 +41,7 @@ Add `"google"` to `plugins` in `data/config.json`. On first load the plugin seed
 
 Set `enabled` to `true` and `workspaceDomain` to your Workspace domain, for example `"example.com"`. Saving the file soft-restarts the plugins.
 
-Each feature registers on its own: `docs` (Google Docs (read)), `calendar` (Google Calendar (read)), `calendarEdit` (Google Calendar (edit)) and `gmail` (Gmail (read)); `calendar`, `calendarEdit` and `gmail` are off by default. Users then tick the ones they want when they connect.
+Each feature registers on its own: `docs` (Google Drive (read)), `calendar` (Google Calendar (read)), `calendarEdit` (Google Calendar (edit)) and `gmail` (Gmail (read)); `calendar`, `calendarEdit` and `gmail` are off by default. Users then tick the ones they want when they connect.
 
 Where each feature can be used, and the minimum Clack role it needs, are admin settings under Home Tab > Connected accounts > Manage permissions. Every Google feature defaults to DMs only (`defaultWhere: ["dm"]`): it works only in a DM with Clack until an admin ticks Group DMs, Channels or Scheduled jobs, because their results (documents, calendars, mail) are the user's own and creating, moving or deleting events can email guests. With Scheduled jobs ticked, a user's own scheduled job uses that user's connection when it runs.
 
@@ -51,7 +51,7 @@ Where each feature can be used, and the minimum Clack role it needs, are admin s
 
 ## Using it
 
-A user opens the Home Tab → Connected accounts → Connect Google, and approves "Google Docs (read)". With the [OAuth relay](oauth-relay.md), the relay page sends the user back to Slack and the modal finishes on its own. Without it, the user pastes back the `http://127.0.0.1/…` URL the browser lands on. Edit, in the same row, changes which features Clack uses: ticking one goes through Google's consent page, unticking one saves at once (Google keeps that permission until you disconnect and reconnect).
+A user opens the Home Tab → Connected accounts → Connect Google, and approves "Google Drive (read)". With the [OAuth relay](oauth-relay.md), the relay page sends the user back to Slack and the modal finishes on its own. Without it, the user pastes back the `http://127.0.0.1/…` URL the browser lands on. Edit, in the same row, changes which features Clack uses: ticking one goes through Google's consent page, unticking one saves at once (Google keeps that permission until you disconnect and reconnect).
 
 Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thread reply Clack takes up), in any conversation:
 
@@ -60,13 +60,13 @@ Then, whenever they ask Clack directly (a DM, an @mention, a reaction, or a thre
   - `modifiedAfter` / `modifiedBefore`, `createdAfter` / `createdBefore`, `viewedAfter` (RFC 3339 with an offset, or `YYYY-MM-DD` read as midnight UTC);
   - `owner` (`me` or an email), `sharedWithMe`, `starred`, `folderId`.
 
-  `orderBy` (`modified`, `viewed`, `created`, `name`) sorts a search without a query; a text search stays in relevance order. Each result says whether `read_doc` can read it (Google Docs only), and a shortcut is reported as its target.
+  `orderBy` (`modified`, `viewed`, `created`, `name`) sorts a search without a query; a text search stays in relevance order. Each result says whether `read_drive_file` can read it (`readable`: true for Docs, Slides, PDFs, images and text files), and a shortcut is reported as its target.
 
-- `read_doc` reads a Doc by link or id as Markdown, tabs included.
+- `read_drive_file` reads a file by `file`: a Docs, Slides or Drive file link, or a file id. A Doc comes back as Markdown, tabs included; a Slides deck is exported as PDF; a PDF, image or text file is downloaded and opened through `sdk.files.open`; any other type returns its link. A file over 25 MB is not opened.
   - A Doc that fits one page (50,000 characters) comes back whole, each tab under its own heading when there are several.
   - A longer Doc returns an outline (tabs, nested tabs as `Parent / Child`, and their headings with sizes) and the first page of its first tab.
   - Claude then reads a part with `tab` (title, path or tab id; a link's `?tab=` is used by default) and `section` (a heading, read with its subheadings), and continues a part longer than a page with `offset`.
-- A Docs link pasted in the message is opened automatically.
+- A Docs, Slides or Drive file link pasted in the message is opened automatically: `google_doc` and `google_drive_file` (`drive.google.com/file/d`, `docs.google.com/presentation/d`) references are both read by `read_drive_file`.
 
 The Docs tools are always in Clack's tool list for a connected user. The Calendar and Gmail tools are on demand: the Calendar (read) and Calendar (edit) tools are in the `google:calendar` group and the Gmail tools in `google:gmail`, which Claude loads with `attach_integration` when a request needs them. Each tool keeps its connection check, so a group loads only the tools of the features the user granted.
 
@@ -126,7 +126,7 @@ Gmail is read-only: nothing sends, drafts, labels, archives or deletes mail.
 
 **Prompt injection:** anyone can send mail, so a message can contain text written to steer Claude. Every Gmail result marks senders, subjects, snippets, bodies and attachment names as the senders' text, to be treated as data, and the Gmail tools can't write. Other tools available in the same turn (for example Calendar edit or posting to a channel) stay reachable, so this marking is advisory, not a sandbox.
 
-A Doc read with `read_doc` stays readable in that thread: later turns, whoever asks, can re-read that Doc, and only it, through the reader's connection while it stays usable. Searches, Calendar and Gmail data are never shared: every Calendar or Gmail call uses the asking user's own connection. When Clack replies without being asked directly (auto-respond, or a scheduled run whose feature doesn't allow Scheduled jobs), it says the feature works when the person asks Clack directly. The person who shared a Doc can stop sharing it by asking Clack in the thread (`unshare_connection_resource`); other people's turns can then no longer re-read it. Clack's session files record Google results as `[redacted]`. The full results stay in the asking user's own private Claude conversation for that thread (the Agent SDK transcript on Clack's server), which only that user's later turns addressed to Clack resume, and anything Clack posts from them is visible where it posts. Disconnect, in the Edit modal, revokes the token at Google after a confirmation and deletes those private conversation transcripts. Every token refresh re-checks the account against `workspaceDomain`, so an account that leaves the domain stops working.
+A file read with `read_drive_file` stays readable in that thread, whatever its type: later turns, whoever asks, can re-read that file (its file id is the shared resource), and only it, through the reader's connection while it stays usable. Searches, Calendar and Gmail data are never shared: every Calendar or Gmail call uses the asking user's own connection. When Clack replies without being asked directly (auto-respond, or a scheduled run whose feature doesn't allow Scheduled jobs), it says the feature works when the person asks Clack directly. The person who shared a file can stop sharing it by asking Clack in the thread (`unshare_connection_resource`); other people's turns can then no longer re-read it. Clack's session files record Google results as `[redacted]`. The full results stay in the asking user's own private Claude conversation for that thread (the Agent SDK transcript on Clack's server), which only that user's later turns addressed to Clack resume, and anything Clack posts from them is visible where it posts. Disconnect, in the Edit modal, revokes the token at Google after a confirmation and deletes those private conversation transcripts. Every token refresh re-checks the account against `workspaceDomain`, so an account that leaves the domain stops working.
 
 ## Troubleshooting
 
@@ -137,4 +137,4 @@ A Doc read with `read_doc` stays readable in that thread: later turns, whoever a
 - "The Google Calendar API is not enabled for this deployment's Google Cloud project": enable the Google Calendar API in the same project.
 - "The Gmail API is not enabled for this deployment's Google Cloud project": enable the Gmail API in the same project.
 - "You don't have permission to change this event": the user can see the event but not edit it (for example, someone else's meeting).
-- `read_doc` reads only Google Docs, not Sheets, Slides or PDFs; search finds those and returns their links.
+- `read_drive_file` returns a link, not the content, for Sheets, Office files and other types it can't open, and does not open a file over 25 MB.

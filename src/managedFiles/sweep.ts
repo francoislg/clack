@@ -13,6 +13,7 @@ import { entryKey, loadLedger, updateLedger, type FileLedgerEntry } from "./ledg
 import {
   getManagedRoots,
   ownerOf,
+  parsePrivateOwner,
   resolveInRoot,
   SYSTEM_OWNER,
   type ManagedRoot,
@@ -204,7 +205,7 @@ async function defaultIsOwnerLive(root: ManagedRoot, owner: string): Promise<boo
     return getActiveTesterRuns().length > 0;
   }
   if (owner === SYSTEM_OWNER || owner.startsWith("plugin:")) return false;
-  const session = await getSession(owner);
+  const session = await getSession(parsePrivateOwner(owner)?.sessionId ?? owner);
   if (session === null) return false;
   return getByThread(session.channelId, session.threadTs) !== undefined;
 }

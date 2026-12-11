@@ -142,18 +142,23 @@ export type FakeSdkMemory = {
   onBeforeExpire: Mock<ClackSdkMemory["onBeforeExpire"]>;
 } & ClackSdkMemory;
 
-/** `ClackSdkFiles` with both members observable; they resolve a fake path and write nothing. */
+/**
+ * `ClackSdkFiles` with every member observable; `create` and `reservePath` resolve a fake path and
+ * write nothing, `open` returns an error result.
+ */
 export type FakeSdkFiles = {
   create: Mock<ClackSdkFiles["create"]>;
   reservePath: Mock<ClackSdkFiles["reservePath"]>;
+  open: Mock<ClackSdkFiles["open"]>;
 };
 
 /**
- * `ClackSdkConnections` with every member observable; `fetch` and `stageAction` refuse by
+ * `ClackSdkConnections` with every member observable; `fetch`, `fetchBytes` and `stageAction` refuse by
  * default, `registerAction` records nothing.
  */
 export type FakeSdkConnections = {
   fetch: Mock<ClackSdkConnections["fetch"]>;
+  fetchBytes: Mock<ClackSdkConnections["fetchBytes"]>;
   registerAction: Mock<ClackSdkConnections["registerAction"]>;
   stageAction: Mock<ClackSdkConnections["stageAction"]>;
 };
@@ -476,6 +481,10 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
       reservePath: vi.fn<ClackSdkFiles["reservePath"]>(
         async (name) => `/test-downloads/plugin:test/${name}`,
       ),
+      open: vi.fn<ClackSdkFiles["open"]>(async () => ({
+        content: [{ type: "text", text: "files are not available in the fake SDK" }],
+        isError: true,
+      })),
     },
     secrets: { get: vi.fn<ClackSdkSecrets["get"]>(() => undefined) },
     preferences: createFakeSdkPreferences(preferencesStore),
@@ -493,6 +502,10 @@ export function createFakeSdk(overrides: FakeSdkOverrides = {}): {
     ),
     connections: {
       fetch: vi.fn<ClackSdkConnections["fetch"]>(async () => ({
+        ok: false,
+        error: "connections are not available in the fake SDK",
+      })),
+      fetchBytes: vi.fn<ClackSdkConnections["fetchBytes"]>(async () => ({
         ok: false,
         error: "connections are not available in the fake SDK",
       })),

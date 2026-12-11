@@ -11,6 +11,7 @@ import { createFakeConnections } from "../testHelpers.connections.js";
 const mocks = vi.hoisted(() => ({
   buildDriveQuery: vi.fn<typeof DriveQueryModule.buildDriveQuery>(),
   classifyMimeType: vi.fn<typeof DriveFileTypesModule.classifyMimeType>(),
+  readingOf: vi.fn<typeof DriveFileTypesModule.readingOf>(),
 }));
 
 vi.mock("./driveQuery.js", async (importOriginal) => ({
@@ -21,6 +22,7 @@ vi.mock("./driveQuery.js", async (importOriginal) => ({
 vi.mock("./driveFileTypes.js", async (importOriginal) => ({
   ...(await importOriginal<typeof DriveFileTypesModule>()),
   classifyMimeType: mocks.classifyMimeType,
+  readingOf: mocks.readingOf,
 }));
 
 const CTX = { sentinel: "turn-context" };
@@ -66,6 +68,7 @@ describe("search_drive", () => {
       value: { q: "built-q", orderBy: "modifiedTime desc", notes: [] },
     });
     mocks.classifyMimeType.mockReturnValue("other");
+    mocks.readingOf.mockReturnValue("none");
   });
 
   function calledUrl(): URL {
@@ -114,8 +117,9 @@ describe("search_drive", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("maps a plain file, readable only when classified as a doc", async () => {
+  it("maps a plain file, readable when its type can be read", async () => {
     mocks.classifyMimeType.mockImplementation((mime) => (mime === "doc-mime" ? "doc" : "sheet"));
+    mocks.readingOf.mockImplementation((mime) => (mime === "doc-mime" ? "doc" : "none"));
     fetch.mockResolvedValue(
       okResponse({
         files: [
@@ -135,6 +139,8 @@ describe("search_drive", () => {
     expect(result.isError).toBeFalsy();
     expect(mocks.classifyMimeType).toHaveBeenCalledWith("doc-mime");
     expect(mocks.classifyMimeType).toHaveBeenCalledWith("sheet-mime");
+    expect(mocks.readingOf).toHaveBeenCalledWith("doc-mime");
+    expect(mocks.readingOf).toHaveBeenCalledWith("sheet-mime");
     expect(parseToolResult(result)).toEqual({
       files: [
         {
@@ -161,6 +167,7 @@ describe("search_drive", () => {
 
   it("maps a shortcut to its target", async () => {
     mocks.classifyMimeType.mockReturnValue("doc");
+    mocks.readingOf.mockReturnValue("download");
     fetch.mockResolvedValue(
       okResponse({
         files: [
@@ -178,6 +185,7 @@ describe("search_drive", () => {
     );
     const result = await tool.handler(args({ query: "roadmap" }), CTX);
     expect(mocks.classifyMimeType).toHaveBeenCalledWith("target-mime");
+    expect(mocks.readingOf).toHaveBeenCalledWith("target-mime");
     const parsed = parseToolResult(result);
     expect(parsed).toEqual({
       files: [

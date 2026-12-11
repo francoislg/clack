@@ -16,6 +16,7 @@ import {
   computeAllowSkip,
   allowsUnacknowledgedSkip,
   isResponseRenderingAttached,
+  withTurnContext,
 } from "./server.js";
 import { McpServerManager } from "../claude/mcpServerManager.js";
 import type { DeliveryControl, QueryToolContext } from "./types.js";
@@ -39,7 +40,7 @@ import {
   type TurnConnectionAccess,
   unusableSharedRefusal,
 } from "./pluginConnectionGate.js";
-import { lookupCallContext } from "../connections/callContext.js";
+import { lookupCallContext, type CallContextEntry } from "../connections/callContext.js";
 import { connectionServerFeatureIds } from "../connections/mcpServers.js";
 import { getFeature, type RegisteredFeature } from "../connections/registry.js";
 import { createSubmitResponseTool } from "./presentation/submitResponse.js";
@@ -1015,6 +1016,7 @@ describe("buildClackTools — connection-gated plugin tools", () => {
         pluginName: "google",
         feature: "google:docs",
         thread: { channelId: "C1", threadTs: "1" },
+        sessionId: "sess-1",
       });
       return { content: [{ type: "text" as const, text: "ok" }] };
     });
@@ -1260,6 +1262,7 @@ describe("buildClackTools — shareable connection tools", () => {
           pluginName: "google",
           feature: "google:docs",
           thread: { channelId: "C1", threadTs: "1" },
+          sessionId: "sess-1",
         },
       ]);
       expect(recordSessionAccessGrant).toHaveBeenCalledWith(
@@ -1514,6 +1517,75 @@ describe("buildClackTools — shareable connection tools", () => {
       expect(result.toolNames.filter((name) => name.startsWith("mcp__google__"))).toEqual([]);
       expect(result.connectionNotes).toEqual([]);
     });
+  });
+});
+
+describe("withTurnContext", () => {
+  const ACCESS: TurnConnectionAccess = {
+    requesterId: "U1",
+    connectionUserId: "U1",
+    scheduled: false,
+    conversation: "dm",
+    addressed: true,
+    usableFeatures: new Set(["google:docs"]),
+    sharedResources: new Map(),
+    featureStatus: new Map(),
+    unusableSharedResources: new Map(),
+    deniedFeatures: new Map(),
+    usableChildren: new Map(),
+  };
+  const FILES = { sessionId: "S1", privateConversationOwner: "U1" };
+
+  const seen = vi.fn<(entry: CallContextEntry | undefined) => void>();
+
+  function readDoc() {
+    return tool("read_doc", "Read a doc.", { doc: z.string() }, async (_args, extra) => {
+      seen(lookupCallContext(extra));
+      return { content: [{ type: "text" as const, text: "ok" }] };
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(recordSessionAccessGrant).mockReset();
+    seen.mockReset();
+  });
+
+  it("records the session and private conversation owner on the call context", async () => {
+    const wrapped = withTurnContext(readDoc(), {
+      access: ACCESS,
+      pluginName: "google",
+      files: FILES,
+    });
+
+    await wrapped.handler({ doc: "doc1" }, {});
+
+    expect(seen).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "S1", privateConversationOwner: "U1" }),
+    );
+  });
+
+  it("records them through the shareable route in full mode", async () => {
+    const wrapped = withTurnContext(readDoc(), {
+      access: ACCESS,
+      pluginName: "google",
+      feature: "google:docs",
+      share: {
+        share: { resourceArg: "doc", resourceId: (value: string) => value },
+        mode: "full",
+        sessionId: "S1",
+      },
+      files: FILES,
+    });
+
+    await wrapped.handler({ doc: "doc1" }, {});
+
+    expect(seen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feature: "google:docs",
+        sessionId: "S1",
+        privateConversationOwner: "U1",
+      }),
+    );
   });
 });
 

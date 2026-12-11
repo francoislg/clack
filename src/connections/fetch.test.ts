@@ -8,6 +8,7 @@ import {
 import type { TurnContext } from "../plugins-sdk/sdk.js";
 import {
   connectionsFetch,
+  connectionsFetchBytes,
   MAX_CONNECTION_RESPONSE_BYTES,
   type ConnectionsFetchInit,
 } from "./fetch.js";
@@ -126,6 +127,10 @@ describe("connectionsFetch", () => {
       overrides.init ?? {},
       deps,
     );
+  }
+
+  async function runBytes(ctx: TurnContext | unknown) {
+    return connectionsFetchBytes("google", ctx, "google", URL_OK, {}, deps);
   }
 
   function refusalError(result: Awaited<ReturnType<typeof connectionsFetch>>): string {
@@ -372,5 +377,59 @@ describe("connectionsFetch", () => {
     const result = await run(issueCallContext(ENTRY));
     expect(result).toEqual({ ok: false, error: expect.stringContaining("socket hang up") });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  describe("connectionsFetchBytes", () => {
+    const PDF_BYTES = [0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00];
+
+    it("returns a non-UTF-8 body byte for byte", async () => {
+      fetchMock.mockResolvedValue(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+      const result = await runBytes(issueCallContext(ENTRY));
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error("expected ok");
+      expect(Buffer.isBuffer(result.body)).toBe(true);
+      expect([...result.body]).toEqual(PDF_BYTES);
+    });
+
+    it("leaves connectionsFetch returning a decoded string body", async () => {
+      fetchMock.mockResolvedValue(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+      const result = await run(issueCallContext(ENTRY));
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error("expected ok");
+      expect(typeof result.body).toBe("string");
+      expect(result.body).toBe(new TextDecoder().decode(new Uint8Array(PDF_BYTES)));
+    });
+
+    it("refuses a body over the limit with the error naming the limit", async () => {
+      const chunks = [MAX_CONNECTION_RESPONSE_BYTES / 2, MAX_CONNECTION_RESPONSE_BYTES / 2 + 1];
+      let sent = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const size = chunks[sent];
+          if (size === undefined) {
+            controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(new Uint8Array(size));
+        },
+      });
+      fetchMock.mockResolvedValue(new Response(stream, { status: 200 }));
+      const result = await runBytes(issueCallContext(ENTRY));
+      expect(result).toEqual({
+        ok: false,
+        error: "The google response is larger than 25 MB, so it was not read.",
+      });
+    });
+
+    it("refuses a finished context like connectionsFetch", async () => {
+      const ctx = await withCallContext(ENTRY, async (c) => c);
+      const result = await runBytes(ctx);
+      expect(result.ok).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(result).toEqual(await run(ctx));
+      if (result.ok) throw new Error("expected refusal");
+      expect(result.error).toContain("outside an active tool call");
+    });
   });
 });

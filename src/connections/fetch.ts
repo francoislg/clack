@@ -27,24 +27,31 @@ export type ConnectionsFetchResult =
   | { ok: true; status: number; headers: [string, string][]; body: string }
   | { ok: false; error: string };
 
+export type ConnectionsFetchBytesResult =
+  | { ok: true; status: number; headers: [string, string][]; body: Buffer }
+  | { ok: false; error: string };
+
+/** The timeout for `connectionsFetchBytes`, longer than `CONNECTION_HTTP_TIMEOUT_MS` to fit file downloads. */
+export const CONNECTION_DOWNLOAD_TIMEOUT_MS = 60_000;
+
 /** The largest response body read; a larger one is refused unread. */
 export const MAX_CONNECTION_RESPONSE_BYTES = 25 * 1024 * 1024;
 
 const STRIPPED_RESPONSE_HEADERS = new Set(["authorization", "set-cookie", "www-authenticate"]);
 
-function refuse(error: string): ConnectionsFetchResult {
+function refuse(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }
 
-function reconnectError(label: string): ConnectionsFetchResult {
+function reconnectError(label: string): { ok: false; error: string } {
   return refuse(
     `The user's ${label} account is not connected for this feature. They can connect or reconnect it from the Home Tab's Connected accounts section.`,
   );
 }
 
-/** The response body as text, or undefined when it exceeds `MAX_CONNECTION_RESPONSE_BYTES`. */
-async function readBoundedBody(response: Response): Promise<string | undefined> {
-  if (!response.body) return "";
+/** The response body's bytes, or undefined when it exceeds `MAX_CONNECTION_RESPONSE_BYTES`. */
+async function readBoundedBytes(response: Response): Promise<Uint8Array | undefined> {
+  if (!response.body) return new Uint8Array(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -64,17 +71,22 @@ async function readBoundedBody(response: Response): Promise<string | undefined> 
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
 }
 
-export async function connectionsFetch(
+type ConnectionRequestResult =
+  | { ok: true; status: number; headers: [string, string][]; bytes: Uint8Array }
+  | { ok: false; error: string };
+
+async function sendConnectionRequest(
   callerPlugin: string,
   ctx: unknown,
   providerKey: string,
   url: string,
-  init: ConnectionsFetchInit = {},
-  deps: ConnectionHttpDeps = defaultConnectionHttpDeps,
-): Promise<ConnectionsFetchResult> {
+  init: ConnectionsFetchInit,
+  deps: ConnectionHttpDeps,
+  timeoutMs: number,
+): Promise<ConnectionRequestResult> {
   const entry = lookupCallContext(ctx);
   if (!entry || entry.pluginName !== callerPlugin) {
     return refuse(
@@ -132,21 +144,74 @@ export async function connectionsFetch(
       headers: [...headers, ["authorization", `Bearer ${token.token}`]],
       // A redirect would leave the apiHosts allowlist; the plugin gets the 3xx instead.
       redirect: "manual",
-      signal: AbortSignal.timeout(CONNECTION_HTTP_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       ...(init.body === undefined ? {} : { body: init.body }),
     });
     const responseHeaders: [string, string][] = [];
     response.headers.forEach((value, name) => {
       if (!STRIPPED_RESPONSE_HEADERS.has(name.toLowerCase())) responseHeaders.push([name, value]);
     });
-    const body = await readBoundedBody(response);
-    if (body === undefined) {
+    const bytes = await readBoundedBytes(response);
+    if (bytes === undefined) {
       return refuse(
         `The ${providerKey} response is larger than ${MAX_CONNECTION_RESPONSE_BYTES / (1024 * 1024)} MB, so it was not read.`,
       );
     }
-    return { ok: true, status: response.status, headers: responseHeaders, body };
+    return { ok: true, status: response.status, headers: responseHeaders, bytes };
   } catch (error) {
     return refuse(`The request to ${providerKey} failed: ${errorMessage(error)}`);
   }
+}
+
+export async function connectionsFetch(
+  callerPlugin: string,
+  ctx: unknown,
+  providerKey: string,
+  url: string,
+  init: ConnectionsFetchInit = {},
+  deps: ConnectionHttpDeps = defaultConnectionHttpDeps,
+): Promise<ConnectionsFetchResult> {
+  const result = await sendConnectionRequest(
+    callerPlugin,
+    ctx,
+    providerKey,
+    url,
+    init,
+    deps,
+    CONNECTION_HTTP_TIMEOUT_MS,
+  );
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    status: result.status,
+    headers: result.headers,
+    body: new TextDecoder().decode(result.bytes),
+  };
+}
+
+/** Same as `connectionsFetch`, with the body returned as undecoded bytes and a longer timeout for downloads. */
+export async function connectionsFetchBytes(
+  callerPlugin: string,
+  ctx: unknown,
+  providerKey: string,
+  url: string,
+  init: ConnectionsFetchInit = {},
+  deps: ConnectionHttpDeps = defaultConnectionHttpDeps,
+): Promise<ConnectionsFetchBytesResult> {
+  const result = await sendConnectionRequest(
+    callerPlugin,
+    ctx,
+    providerKey,
+    url,
+    init,
+    deps,
+    CONNECTION_DOWNLOAD_TIMEOUT_MS,
+  );
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    status: result.status,
+    headers: result.headers,
+    body: Buffer.from(result.bytes),
+  };
 }

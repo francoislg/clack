@@ -197,6 +197,31 @@ describe("sweepManagedFiles", () => {
     expect(h.ledger()).toEqual([ledger[0], ledger[1]]);
   });
 
+  it("deletes a never-uploaded private file past keepUnuploadedHours when its owner is not live", async () => {
+    const e = entry({ path: "private+U1+S1/a.pdf", createdAt: hoursAgo(30) });
+    const h = createHarness({ ledger: [e], files: ["/data/downloads/private+U1+S1/a.pdf"] });
+
+    const result = await sweepManagedFiles(h.deps);
+
+    expect(h.deps.isOwnerLive).toHaveBeenCalledWith(downloads, "private+U1+S1");
+    expect(h.deps.unlink).toHaveBeenCalledWith("/data/downloads/private+U1+S1/a.pdf");
+    expect(result.deleted).toEqual(["downloads/private+U1+S1/a.pdf"]);
+    expect(h.ledger()).toEqual([]);
+  });
+
+  it("keeps a private file while its owner is live", async () => {
+    const e = entry({ path: "private+U1+S1/a.pdf", createdAt: hoursAgo(30) });
+    const h = createHarness({ ledger: [e], files: ["/data/downloads/private+U1+S1/a.pdf"] });
+    h.deps.isOwnerLive.mockResolvedValue(true);
+
+    const result = await sweepManagedFiles(h.deps);
+
+    expect(h.deps.isOwnerLive).toHaveBeenCalledWith(downloads, "private+U1+S1");
+    expect(h.deps.unlink).not.toHaveBeenCalled();
+    expect(result.deleted).toEqual([]);
+    expect(h.ledger()).toEqual([e]);
+  });
+
   it("tags untracked files with their mtime and owner, in one ledger update per root", async () => {
     const mtime = new Date(hoursAgo(2));
     const h = createHarness({
@@ -323,6 +348,16 @@ describe("defaultSweepDeps().isOwnerLive", () => {
     );
     vi.mocked(getByThread).mockReturnValue(stub<ClaudeRunHandle>({}));
     await expect(defaultSweepDeps().isOwnerLive(downloads, "sess")).resolves.toBe(true);
+    expect(getByThread).toHaveBeenCalledWith("C1", "1.2");
+  });
+
+  it("looks up a private owner's session by its session id", async () => {
+    vi.mocked(getSession).mockResolvedValue(
+      stub<SessionContext>({ channelId: "C1", threadTs: "1.2" }),
+    );
+    vi.mocked(getByThread).mockReturnValue(stub<ClaudeRunHandle>({}));
+    await expect(defaultSweepDeps().isOwnerLive(downloads, "private+U1+S1")).resolves.toBe(true);
+    expect(getSession).toHaveBeenCalledWith("S1");
     expect(getByThread).toHaveBeenCalledWith("C1", "1.2");
   });
 

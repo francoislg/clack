@@ -53,6 +53,19 @@ describe("buildQueryContext", () => {
     assert.equal(ctx.changesWorkflowEnabled, false);
   });
 
+  it("copies privateConversationOwner when provided", () => {
+    const ctx = buildQueryContext({
+      userId: "U1",
+      role: "member",
+      session: stub<BuildQueryContextParams["session"]>({}),
+      config: stubConfig,
+      changesWorkflowEnabled: false,
+      privateConversationOwner: "U1",
+    });
+
+    assert.equal(ctx.privateConversationOwner, "U1");
+  });
+
   it("preserves the exact role value", () => {
     for (const role of ["member", "dev", "admin", "owner"] as const) {
       const ctx = buildQueryContext({

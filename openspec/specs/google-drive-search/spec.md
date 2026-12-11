@@ -58,11 +58,11 @@ The Docs feature SHALL register `search_drive`, requiring the `google/docs` conn
 - **THEN** the results are in relevance order and the result notes that sorting applies only without a query
 
 ### Requirement: Result shape
-Each result SHALL carry `id`, `name`, `type` (doc, sheet, slides, form, pdf, folder, image or other), `mimeType`, `modifiedTime`, `owner`, `link` and `readable` (true only for a Google Doc, which `read_doc` can read).
+Each result SHALL carry `id`, `name`, `type` (doc, sheet, slides, form, pdf, folder, image or other), `mimeType`, `modifiedTime`, `owner`, `link` and `readable` (true for a Google Doc, Google Slides, a PDF, an image or a text file, the types `read_drive_file` opens).
 
 #### Scenario: Mixed results
 - **WHEN** a search returns a Doc, a spreadsheet and a PDF
-- **THEN** only the Doc is `readable: true`, and each carries its type and link
+- **THEN** the Doc and the PDF are `readable: true`, the spreadsheet is `readable: false`, and each carries its type and link
 
 ### Requirement: Shortcuts in results
 A Drive shortcut SHALL be reported with its target's id, type, MIME type and readability, its own name and link, and `shortcut: true`, without `modifiedTime` or `owner` (Drive reports those for the shortcut, not its target). A `type` filter SHALL NOT match shortcuts, and date filters and sort SHALL apply to a shortcut's own dates; the tool description SHALL say both.

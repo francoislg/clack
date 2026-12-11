@@ -1,7 +1,7 @@
 # google-plugin Specification
 
 ## Purpose
-The bundled google plugin: its config file and reload, the Google connection provider declaration restricted to one Workspace domain, and the read-only Google Docs feature with its search_drive and read_doc tools and google_doc link reference, all built on core user connections.
+The bundled google plugin: its config file and reload, the Google connection provider declaration restricted to one Workspace domain, and the read-only Google Drive feature with its search_drive and read_drive_file tools and google_doc and google_drive_file link references, all built on core user connections.
 
 ## Requirements
 
@@ -48,7 +48,7 @@ When enabled, the plugin SHALL register provider `google` with Google's authoriz
 - **THEN** the connection is refused
 
 #### Scenario: Docs API host
-- **WHEN** `read_doc` fetches a Doc's content from `docs.googleapis.com`
+- **WHEN** `read_drive_file` fetches a Doc's content from `docs.googleapis.com`
 - **THEN** core allows the request with the connection's token
 
 #### Scenario: Gmail API host
@@ -56,11 +56,11 @@ When enabled, the plugin SHALL register provider `google` with Google's authoriz
 - **THEN** core allows the request with the connection's token
 
 ### Requirement: Google Docs feature
-When `features.docs` is on, the plugin SHALL register feature `docs` (label "Google Docs (read)" from its dictionary, scope `https://www.googleapis.com/auth/drive.readonly`) and the tools `search_drive` and `read_doc`, both requiring the `google/docs` connection, plus a `google_doc` reference kind matching `docs.google.com/document/d/<id>` links with reader `read_doc` and must-open set. The tools SHALL call Google only through `sdk.connections.fetch`.
+When `features.docs` is on, the plugin SHALL register feature `docs` (label "Google Drive (read)", scope `drive.readonly`) and the tools `search_drive` and `read_drive_file`, both requiring the `google/docs` connection, plus the must-open reference kinds `google_doc` (Docs links) and `google_drive_file` (Drive file and Slides links), read by `read_drive_file`. The tools SHALL call Google only through `sdk.connections.fetch` and `sdk.connections.fetchBytes`.
 
 #### Scenario: Search
 - **WHEN** a connected user asks in a DM for a doc about onboarding
-- **THEN** `search_drive` returns up to `limit` (1–20, default 10) files the user can access, with id, name, type, modified time, owner, link and whether `read_doc` can read it, excluding trashed files
+- **THEN** `search_drive` returns up to `limit` (1–20, default 10) files the user can access, with id, name, type, modified time, owner, link and whether `read_drive_file` can read it, excluding trashed files
 
 #### Scenario: Query with quotes
 - **WHEN** the search query contains a single quote or a backslash
@@ -75,24 +75,28 @@ When `features.docs` is on, the plugin SHALL register feature `docs` (label "Goo
 - **THEN** the result notes that more files match and the search can be narrowed
 
 #### Scenario: Long document
-- **WHEN** a Doc's Markdown is longer than one `read_doc` page
-- **THEN** `read_doc` returns an outline and the first page instead of truncating, and every part stays reachable
+- **WHEN** a Doc's Markdown is longer than one `read_drive_file` page
+- **THEN** `read_drive_file` returns an outline and the first page instead of truncating, and every part stays reachable
 
 #### Scenario: Read by link
 - **WHEN** a connected user pastes a Docs link in a DM
-- **THEN** the link is listed as a `google_doc` reference and `read_doc` returns the document, or its outline and first page, as Markdown
+- **THEN** the link is listed as a `google_doc` reference and `read_drive_file` returns the document, or its outline and first page, as Markdown
+
+#### Scenario: Drive file link
+- **WHEN** a connected user pastes a `drive.google.com/file/d/<id>` link to a PDF in a DM
+- **THEN** the link is listed as a `google_drive_file` reference that must be opened, and `read_drive_file` opens the PDF
 
 #### Scenario: Unrecognized doc argument
-- **WHEN** `read_doc` is given text that is neither a Docs link nor a file id
-- **THEN** the tool refuses without calling Google and says to give a Docs link or a file id
+- **WHEN** `read_drive_file` is given text that is neither a supported link nor a file id
+- **THEN** the tool refuses without calling Google and says to give a Docs, Slides or Drive file link, or a file id
 
 #### Scenario: No access
-- **WHEN** Drive answers 403 or 404 for the requested doc
+- **WHEN** Drive answers 403 or 404 for the requested file
 - **THEN** the tool returns "not found or you don't have access"
 
 #### Scenario: Not a Google Doc
-- **WHEN** `read_doc` is given the id of a file that is not a Google Doc, or a shortcut to such a file
-- **THEN** the tool returns that only Google Docs are supported, naming the file's type
+- **WHEN** `read_drive_file` is given the id of a Google Sheet, or a shortcut to one
+- **THEN** the tool returns that this type cannot be read, naming the file's type and link
 
 #### Scenario: Upstream failure
 - **WHEN** Drive or the Docs API answers with another non-2xx status, or core refuses the request

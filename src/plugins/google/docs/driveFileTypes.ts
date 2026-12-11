@@ -64,3 +64,23 @@ export function classifyMimeType(mimeType: string | undefined): DriveResultType 
 export function describeMimeType(mimeType: string | undefined): string {
   return findRow(mimeType)?.label ?? `a file of type ${mimeType ?? "unknown"}`;
 }
+
+const SLIDES_MIME_TYPE = "application/vnd.google-apps.presentation";
+
+const DOWNLOADABLE_MIME_TYPES: ReadonlySet<string> = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/json",
+]);
+
+/** How read_drive_file reads a MIME type: as a Doc, a Slides deck exported to PDF, a download, or not at all. */
+export function readingOf(mimeType: string | undefined): "doc" | "slides" | "download" | "none" {
+  if (mimeType === undefined) return "none";
+  if (mimeType === GOOGLE_DOC_MIME_TYPE) return "doc";
+  if (mimeType === SLIDES_MIME_TYPE) return "slides";
+  if (DOWNLOADABLE_MIME_TYPES.has(mimeType) || mimeType.startsWith("text/")) return "download";
+  return "none";
+}

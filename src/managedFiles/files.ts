@@ -113,13 +113,25 @@ async function prepareTarget(
 }
 
 export async function createFile(
-  opts: { root: ManagedRootName; owner: string; name: string; data: string | Buffer },
+  opts: {
+    root: ManagedRootName;
+    owner: string;
+    name: string;
+    data: string | Buffer;
+    meta?: { sourceId?: string; version?: string; pageCount?: number };
+  },
   deps: FilesDeps = defaultFilesDeps,
 ): Promise<string> {
   const { absPath, relPath } = await prepareTarget(opts, deps);
   await deps.writeFile(absPath, opts.data);
   await recordEntry(
-    { root: opts.root, path: relPath, owner: opts.owner, createdAt: deps.now().toISOString() },
+    {
+      root: opts.root,
+      path: relPath,
+      owner: opts.owner,
+      createdAt: deps.now().toISOString(),
+      ...opts.meta,
+    },
     deps,
   );
   return absPath;

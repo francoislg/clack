@@ -1,7 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestClackSdk, NoopFileWatcher } from "../../plugins-sdk/testHelpers.js";
-import { GOOGLE_DOC_URL_PATTERN } from "./docs/readDoc.js";
+import { GOOGLE_DOC_URL_PATTERN, GOOGLE_DRIVE_FILE_URL_PATTERN } from "./docs/readDriveFile.js";
 import { googlePlugin } from "./index.js";
 import {
   buildCalendarEditFeature,
@@ -98,10 +98,10 @@ describe("google plugin load", () => {
         buildGoogleProvider("example.com"),
       );
       expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledWith(
-        expect.objectContaining({ label: "Google Docs (read)" }),
+        expect.objectContaining({ label: "Google Drive (read)" }),
       );
       const result = ctx.harvest();
-      expect(result.tools.map((tool) => tool.name)).toEqual(["search_drive", "read_doc"]);
+      expect(result.tools.map((tool) => tool.name)).toEqual(["search_drive", "read_drive_file"]);
       for (const tool of result.tools) {
         expect(tool.requiresConnection).toEqual(
           expect.objectContaining({ provider: "google", feature: "google:docs" }),
@@ -115,22 +115,32 @@ describe("google plugin load", () => {
       expect(ctx.spies.registerRefKind).toHaveBeenCalledWith({
         key: "google_doc",
         pattern: GOOGLE_DOC_URL_PATTERN,
-        reader: "read_doc",
+        reader: "read_drive_file",
         mustOpen: true,
       });
+      expect(ctx.spies.registerRefKind).toHaveBeenCalledWith({
+        key: "google_drive_file",
+        pattern: GOOGLE_DRIVE_FILE_URL_PATTERN,
+        reader: "read_drive_file",
+        mustOpen: true,
+      });
+      expect(ctx.spies.registerRefKind).toHaveBeenCalledTimes(2);
     });
 
-    it("lets read_doc share in the thread by Doc id, and search_drive not", async () => {
+    it("lets read_drive_file share in the thread by file id, and search_drive not", async () => {
       await googlePlugin(ctx.sdk);
 
       const tools = ctx.harvest().tools;
-      const readDoc = tools.find((tool) => tool.name === "read_doc");
+      const readDriveFile = tools.find((tool) => tool.name === "read_drive_file");
       const searchDrive = tools.find((tool) => tool.name === "search_drive");
-      const shareInThread = readDoc?.requiresConnection?.shareInThread;
-      expect(shareInThread?.resourceArg).toBe("doc");
+      const shareInThread = readDriveFile?.requiresConnection?.shareInThread;
+      expect(shareInThread?.resourceArg).toBe("file");
       expect(
         shareInThread?.resourceId("https://docs.google.com/document/d/abcDEF123_-xyz/edit"),
       ).toBe("abcDEF123_-xyz");
+      expect(
+        shareInThread?.resourceId("https://drive.google.com/file/d/fileABC123_-xyz/view"),
+      ).toBe("fileABC123_-xyz");
       expect(searchDrive?.requiresConnection?.shareInThread).toBeUndefined();
     });
   });
@@ -159,7 +169,7 @@ describe("google plugin load", () => {
       await googlePlugin(ctx.sdk);
 
       expect(ctx.spies.error).toHaveBeenCalledWith(
-        "The google plugin could not register its Google Docs connection feature: bad feature",
+        "The google plugin could not register its Google Drive connection feature: bad feature",
       );
       expect(ctx.spies.registerRefKind).not.toHaveBeenCalled();
       expect(ctx.harvest().tools).toEqual([]);
@@ -236,9 +246,12 @@ describe("google plugin load", () => {
       await googlePlugin(ctx.sdk);
 
       expect(ctx.spies.error).toHaveBeenCalledWith(
-        "The google plugin could not register its Google Docs link reference: bad kind",
+        "The google plugin could not register its Google Drive link reference: bad kind",
       );
-      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual(["search_drive", "read_doc"]);
+      expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual([
+        "search_drive",
+        "read_drive_file",
+      ]);
     });
   });
 
@@ -412,7 +425,7 @@ describe("google plugin load", () => {
       expect(ctx.spies.registerConnectionFeature).toHaveBeenCalledTimes(4);
       expect(ctx.harvest().tools.map((tool) => tool.name)).toEqual([
         "search_drive",
-        "read_doc",
+        "read_drive_file",
         "list_calendars",
         "search_calendar",
         "get_event",
@@ -434,7 +447,7 @@ describe("google plugin load", () => {
       const result = ctx.harvest();
       expect(result.tools.map((tool) => [tool.name, tool.serverKey])).toEqual([
         ["search_drive", undefined],
-        ["read_doc", undefined],
+        ["read_drive_file", undefined],
         ["list_calendars", "calendar"],
         ["search_calendar", "calendar"],
         ["get_event", "calendar"],

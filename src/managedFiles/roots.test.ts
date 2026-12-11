@@ -11,7 +11,10 @@ import {
   getManagedRoots,
   isSafeSegment,
   ownerOf,
+  parsePrivateOwner,
   pluginOwner,
+  privateOwner,
+  privateOwnerPrefix,
   resolveInRoot,
   TESTER_OWNER,
   type ManagedRoot,
@@ -60,6 +63,28 @@ describe("findRoot / pluginOwner / ownerOf", () => {
     expect(ownerOf({ name: "recordings", dir: "/rec", fixedOwner: "tester" }, "x/y.mp4")).toBe(
       "tester",
     );
+  });
+});
+
+describe("privateOwner / parsePrivateOwner / privateOwnerPrefix", () => {
+  it("builds the private folder name", () => {
+    expect(privateOwner("U1", "S1")).toBe("private+U1+S1");
+  });
+
+  it("parses a private folder name back", () => {
+    expect(parsePrivateOwner(privateOwner("U1", "S1"))).toEqual({ userId: "U1", sessionId: "S1" });
+  });
+
+  it.each(["S123", "plugin:x", "private+", "private+U1", "private++S1", "private+U1+"])(
+    "rejects %j",
+    (owner) => {
+      expect(parsePrivateOwner(owner)).toBeUndefined();
+    },
+  );
+
+  it("matches only the user's own folders by prefix", () => {
+    expect(privateOwner("U1", "S1").startsWith(privateOwnerPrefix("U1"))).toBe(true);
+    expect(privateOwner("U10", "S1").startsWith(privateOwnerPrefix("U1"))).toBe(false);
   });
 });
 

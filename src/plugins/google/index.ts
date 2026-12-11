@@ -16,7 +16,12 @@ import {
   GMAIL_FEATURE_KEY,
   GOOGLE_PROVIDER_KEY,
 } from "./constants.js";
-import { createReadDocTool, GOOGLE_DOC_URL_PATTERN, parseDocId } from "./docs/readDoc.js";
+import {
+  createReadDriveFileTool,
+  GOOGLE_DOC_URL_PATTERN,
+  GOOGLE_DRIVE_FILE_URL_PATTERN,
+  parseDriveFileId,
+} from "./docs/readDriveFile.js";
 import { createSearchDriveTool } from "./docs/searchDrive.js";
 import { createGetEmailTool } from "./gmail/tools/getEmail.js";
 import { createGetEmailThreadTool } from "./gmail/tools/getEmailThread.js";
@@ -84,21 +89,28 @@ function registerDocs(sdk: ClackSdk): void {
   sdk.registerInlineTool("member", createSearchDriveTool(sdk), sdk.t("label.search_drive"), {
     requires,
   });
-  sdk.registerInlineTool("member", createReadDocTool(sdk), sdk.t("label.read_doc"), {
+  sdk.registerInlineTool("member", createReadDriveFileTool(sdk), sdk.t("label.read_drive_file"), {
     requires: {
       connection: {
         ...requires.connection,
-        shareInThread: { resourceArg: "doc", resourceId: parseDocId },
+        shareInThread: { resourceArg: "file", resourceId: parseDriveFileId },
       },
     },
   });
-  const refKind = sdk.registerRefKind({
+  const docRefKind = sdk.registerRefKind({
     key: "google_doc",
     pattern: GOOGLE_DOC_URL_PATTERN,
-    reader: "read_doc",
+    reader: "read_drive_file",
     mustOpen: true,
   });
-  if (!refKind.ok) reportRefused(sdk, "what.ref_kind", refKind.error);
+  if (!docRefKind.ok) reportRefused(sdk, "what.ref_kind", docRefKind.error);
+  const fileRefKind = sdk.registerRefKind({
+    key: "google_drive_file",
+    pattern: GOOGLE_DRIVE_FILE_URL_PATTERN,
+    reader: "read_drive_file",
+    mustOpen: true,
+  });
+  if (!fileRefKind.ok) reportRefused(sdk, "what.ref_kind", fileRefKind.error);
 }
 
 function registerCalendar(sdk: ClackSdk, toolGroup: () => ToolGroupHandle): void {
