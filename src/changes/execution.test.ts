@@ -1,8 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  SDKMessage,
+  SDKResultError,
+  SDKResultSuccess,
+  SDKSessionStateChangedMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { UUID } from "node:crypto";
 import {
   executeChange,
@@ -37,6 +42,7 @@ import { isCodeChannel } from "../codeChannels/registry.js";
 import { getActiveChange, type ActiveChangeState } from "./activeState.js";
 import { stub } from "../testStubs.js";
 import { prepareRepoServices } from "../repoServices/prepare.js";
+import { MONITOR_WAITING_GUIDANCE } from "./monitorGuidance.js";
 
 vi.mock("node:fs", async (importActual) => {
   const actual = await importActual<typeof import("node:fs")>();
@@ -325,6 +331,172 @@ describe("runClaude — usage capture", () => {
 });
 
 // ============================================================================
+// runClaude — settling past a result
+// ============================================================================
+
+function sessionIdle(): SDKSessionStateChangedMessage {
+  return {
+    type: "system",
+    subtype: "session_state_changed",
+    state: "idle",
+    uuid: "00000000-0000-0000-0000-000000000002" as UUID,
+    session_id: "test",
+  };
+}
+
+function resultError(error: string): SDKResultError {
+  return stub<SDKResultError>({
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: [error],
+    usage: {} as SDKResultError["usage"],
+    modelUsage: {},
+    total_cost_usd: 0,
+    session_id: "test",
+  });
+}
+
+function isIdle(message: SDKMessage): boolean {
+  return (
+    message.type === "system" &&
+    message.subtype === "session_state_changed" &&
+    message.state === "idle"
+  );
+}
+
+/**
+ * A run that yields `messages`, then either throws `after` or hangs until the run is
+ * stopped (rejecting with an AbortError, like the SDK). `shouldSettle` decides when
+ * `runClaude` stops reading.
+ */
+function makeSettlingRun(
+  messages: SDKMessage[],
+  shouldSettle: (message: SDKMessage) => boolean,
+  after?: Error,
+): ClackSessionRun {
+  const driver = createRunHandle({ push: () => {}, closeInput: () => {}, shouldSettle });
+  const iterable: AsyncIterable<SDKMessage> = {
+    async *[Symbol.asyncIterator](): AsyncGenerator<SDKMessage> {
+      for (const m of messages) yield m;
+      if (after) throw after;
+      await new Promise<never>((_resolve, reject) => {
+        const abort = () => {
+          const err = new Error("aborted by user");
+          err.name = "AbortError";
+          reject(err);
+        };
+        if (driver.abortController.signal.aborted) abort();
+        else driver.abortController.signal.addEventListener("abort", abort, { once: true });
+      });
+    },
+  };
+  return Object.assign(driver, { messages: iterable });
+}
+
+describe("runClaude — settling past a result", () => {
+  const usage = {} as SDKResultSuccess["usage"];
+
+  function runWith(run: ClackSessionRun, extra: { abortController?: AbortController } = {}) {
+    return runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      dataAccess: ACCESS,
+      timeout: 1,
+      ...extra,
+      _deps: { getConfig: vi.fn(() => makeConfig()), clackSession: vi.fn(() => run) },
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(existsSync).mockReturnValue(false);
+  });
+
+  it("reads past a result until the run settles and keeps the last result's text", async () => {
+    const shouldSettle = vi.fn(isIdle);
+    const idle = sessionIdle();
+    const run = makeSettlingRun(
+      [resultSuccessWithUsage("first", usage), resultSuccessWithUsage("second", usage), idle],
+      shouldSettle,
+    );
+
+    const result = await runWith(run);
+
+    expect(result).toMatchObject({ success: true, text: "second" });
+    expect(shouldSettle).toHaveBeenCalledTimes(3);
+    expect(shouldSettle).toHaveLastReturnedWith(true);
+    expect(shouldSettle).toHaveBeenLastCalledWith(idle);
+  });
+
+  it("fails when a later result fails after a success", async () => {
+    const run = makeSettlingRun(
+      [resultSuccessWithUsage("first", usage), resultError("boom"), sessionIdle()],
+      isIdle,
+    );
+
+    const result = await runWith(run);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("boom");
+  });
+
+  describe("while waiting for the run to settle", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("stops the run and reports the timeout", async () => {
+      const shouldSettle = vi.fn(() => false);
+      const run = makeSettlingRun([resultSuccessWithUsage("first", usage)], shouldSettle);
+      const stop = vi.spyOn(run, "stop");
+
+      const pending = runWith(run);
+      await vi.advanceTimersByTimeAsync(60_001);
+      const result = await pending;
+
+      expect(shouldSettle).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledWith("timeout");
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Execution timed out after 1 minutes");
+    });
+
+    it("reports a cancellation when stopped", async () => {
+      const shouldSettle = vi.fn(() => false);
+      const ac = new AbortController();
+      const run = makeSettlingRun([resultSuccessWithUsage("first", usage)], shouldSettle);
+
+      const pending = runWith(run, { abortController: ac });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shouldSettle).toHaveBeenCalledTimes(1);
+      ac.abort();
+      const result = await pending;
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Execution cancelled");
+    });
+  });
+
+  it("reports an SDK error thrown after the first result", async () => {
+    const run = makeSettlingRun(
+      [resultSuccessWithUsage("first", usage)],
+      () => false,
+      new Error("stream broke"),
+    );
+
+    const result = await runWith(run);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Agent SDK error: stream broke");
+  });
+});
+
+// ============================================================================
 // runClaude — worker settings forwarding
 // ============================================================================
 
@@ -456,7 +628,23 @@ describe("runClaude — worker settings forwarding", () => {
     ]);
   });
 
-  it("passes only the git identity as env extras, never the process environment", async () => {
+  it("asks the CLI to emit session state events", async () => {
+    vi.mocked(existsSync).mockReturnValue(false);
+    const { deps, getOptions } = captureOptions();
+
+    await runClaude({
+      prompt: "go",
+      cwd: "/tmp",
+      tools: [],
+      toolRedactions: new Map(),
+      dataAccess: ACCESS,
+      _deps: deps,
+    });
+
+    assert.equal(getOptions()?.env?.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, "1");
+  });
+
+  it("passes only the git identity and session-state flag as env extras, never the process environment", async () => {
     vi.mocked(existsSync).mockReturnValue(false);
     const { deps, getOptions } = captureOptions();
 
@@ -470,6 +658,7 @@ describe("runClaude — worker settings forwarding", () => {
     });
 
     assert.deepEqual(Object.keys(getOptions()?.env ?? {}).sort(), [
+      "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
       "GIT_AUTHOR_EMAIL",
       "GIT_AUTHOR_NAME",
       "GIT_COMMITTER_EMAIL",
@@ -761,6 +950,16 @@ describe("executeChange — reply without changes", () => {
     const params = vi.mocked(clackSession).mock.lastCall![0];
     expect(String(params.options.systemPrompt)).toContain("call reply_without_changes");
   });
+
+  it("gives the worker the Monitor tool and its waiting guidance", async () => {
+    stageIntents([]);
+
+    await run();
+
+    const params = vi.mocked(clackSession).mock.lastCall![0];
+    expect(params.options.tools).toContain("Monitor");
+    expect(String(params.options.systemPrompt)).toContain(MONITOR_WAITING_GUIDANCE);
+  });
 });
 
 // ============================================================================
@@ -956,13 +1155,14 @@ describe("executeChange — repo services", () => {
     return vi.mocked(clackSession).mock.lastCall![0].options;
   }
 
-  it("runs with only the git identity env when the repository declares no services", async () => {
+  it("runs with only the git identity and session-state env when the repository declares no services", async () => {
     vi.mocked(prepareRepoServices).mockResolvedValue(null);
 
     await run();
 
     expect(prepareRepoServices).toHaveBeenCalledWith("my-repo", "s1");
     expect(Object.keys(sessionOptions().env ?? {}).sort()).toEqual([
+      "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
       "GIT_AUTHOR_EMAIL",
       "GIT_AUTHOR_NAME",
       "GIT_COMMITTER_EMAIL",

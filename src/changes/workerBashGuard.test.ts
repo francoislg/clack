@@ -541,6 +541,75 @@ describe("buildWorkerBashGuardHook", () => {
     assert.equal(out.continue, true);
   });
 
+  interface MonitorToolInput {
+    command?: string;
+    ws?: { url: string };
+    description: string;
+  }
+
+  function monitorInput(toolInput: MonitorToolInput): HookInput {
+    return {
+      hook_event_name: "PreToolUse",
+      tool_name: "Monitor",
+      tool_input: toolInput,
+      tool_use_id: "x",
+      session_id: "s",
+      transcript_path: "/tmp/t",
+      cwd: "/repo",
+    } satisfies HookInput;
+  }
+
+  it("matches Bash and Monitor", () => {
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
+    assert.equal(hook.matcher, "Bash|Monitor");
+  });
+
+  it("denies Monitor commands the Bash checks deny", async () => {
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
+    for (const command of ["tail -f /app/secure/auth/.env", "printenv", "git push origin main"]) {
+      const out = syncOut(
+        await hook.hooks[0]!(monitorInput({ command, description: "x" }), "id", { signal }),
+      );
+      const hso = out.hookSpecificOutput;
+      if (hso?.hookEventName !== "PreToolUse")
+        throw new Error(`expected a PreToolUse output: ${command}`);
+      assert.equal(hso.permissionDecision, "deny", command);
+    }
+  });
+
+  it("allows an ordinary Monitor command", async () => {
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
+    const out = syncOut(
+      await hook.hooks[0]!(
+        monitorInput({
+          command: 'npm test 2>&1 | grep --line-buffered -E "FAIL|passed"',
+          description: "x",
+        }),
+        "id",
+        { signal },
+      ),
+    );
+    assert.equal(out.continue, true);
+  });
+
+  it("denies Monitor's WebSocket mode", async () => {
+    const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
+    const out = syncOut(
+      await hook.hooks[0]!(
+        monitorInput({ ws: { url: "wss://example.test" }, description: "x" }),
+        "id",
+        { signal },
+      ),
+    );
+    const hso = out.hookSpecificOutput;
+    if (hso?.hookEventName !== "PreToolUse") throw new Error("expected a PreToolUse output");
+    assert.equal(hso.permissionDecision, "deny");
+    assert.equal(
+      hso.permissionDecisionReason,
+      "Monitor's WebSocket mode (ws) is not allowed here. Monitor a shell command instead.",
+    );
+  });
+
   it("ignores non-Bash tools", async () => {
     const hook = buildWorkerBashGuardHook(DIRS, GUARD_DEPS);
     const input = {

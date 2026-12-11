@@ -6,6 +6,7 @@ import type {
 import { z } from "zod";
 import { GIT_CEILING_ENV } from "../gitCeiling.js";
 import { logger } from "../logger.js";
+import { COMMAND_TOOL_MATCHER, isCommandTool } from "./commandTools.js";
 
 /**
  * Environment variables passed to the Claude Code CLI. The CLI and its stdio
@@ -77,22 +78,22 @@ const bashInputZod = z.object({ command: z.string() }).passthrough();
 const UNSET_PREFIX = `unset ${CLI_CREDENTIAL_ENV_NAMES.join(" ")};\n`;
 
 /**
- * The Bash child process inherits the CLI's environment, which holds the CLI credential; this
- * hook makes every command start without it by prefixing an `unset` of the credential variables.
- * It runs after the credential guard and the worker bash guard have judged the original command,
- * and sets no permission decision, so those hooks' decisions stand.
+ * The Bash and Monitor child processes inherit the CLI's environment, which holds the CLI
+ * credential; this hook makes every command start without it by prefixing an `unset` of the
+ * credential variables. It runs after the credential guard and the worker bash guard have judged
+ * the original command, and sets no permission decision, so those hooks' decisions stand.
  */
 export function createBashEnvStripHook(): HookCallbackMatcher {
   return {
-    matcher: "Bash",
+    matcher: COMMAND_TOOL_MATCHER,
     hooks: [
       async (input: HookInput): Promise<HookJSONOutput> => {
-        if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
+        if (input.hook_event_name !== "PreToolUse" || !isCommandTool(input.tool_name)) {
           return { continue: true };
         }
         const parsed = bashInputZod.safeParse(input.tool_input);
         if (!parsed.success) {
-          logger.warn("Bash env strip skipped: tool input has no command string");
+          logger.warn(`${input.tool_name} env strip skipped: tool input has no command string`);
           return { continue: true };
         }
         return {

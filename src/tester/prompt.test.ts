@@ -10,6 +10,7 @@ import {
   formatExportBlock,
 } from "./prompt.js";
 import type { TesterConfig } from "../config.js";
+import { MONITOR_WAITING_GUIDANCE } from "../changes/monitorGuidance.js";
 
 const tmpBase = resolve(tmpdir(), `tester-prompt-${process.pid}`);
 
@@ -323,26 +324,38 @@ describe("TEST DATA section", () => {
   });
 });
 
-describe("turn-end hard rule", () => {
+describe("waiting on slow work", () => {
   beforeEach(() => {
+    rmSync(tmpBase, { recursive: true, force: true });
+    mkdirSync(tmpBase, { recursive: true });
     resolveInstructionFileMock.mockReturnValue(null);
   });
 
-  it("is present in every assembled system prompt", () => {
+  it("carries the Monitor waiting guidance", () => {
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("Your run TERMINATES the instant you stop calling tools"));
-    assert.ok(prompt.includes("NEVER end your turn"));
-    assert.ok(prompt.includes("poll it with Bash"));
+    assert.ok(prompt.includes(MONITOR_WAITING_GUIDANCE));
   });
 
-  it("survives repo-specific instruction overrides", () => {
+  it("no longer tells Claude to keep its turn open and poll with Bash", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    assert.ok(!prompt.includes("TERMINATES the instant you stop calling tools"));
+    assert.ok(!prompt.includes("poll it with Bash inside the open turn"));
+  });
+
+  it("health-checks the app with a Monitor", () => {
+    const prompt = buildTesterSystemPrompt(makeOpts());
+    const step4 = prompt.split("\n").find((line) => line.startsWith("4. Health-check:"));
+    assert.ok(step4?.includes("Monitor"));
+  });
+
+  it("keeps the guidance alongside repo-specific instruction overrides", () => {
     const instructionsPath = join(tmpBase, "test_instructions.md");
     writeFileSync(instructionsPath, "Always test on staging.");
     resolveInstructionFileMock.mockImplementation((filename: string) =>
       filename.endsWith("test_instructions.md") ? instructionsPath : null,
     );
     const prompt = buildTesterSystemPrompt(makeOpts());
-    assert.ok(prompt.includes("Your run TERMINATES the instant you stop calling tools"));
+    assert.ok(prompt.includes(MONITOR_WAITING_GUIDANCE));
     assert.ok(prompt.includes("Always test on staging."));
   });
 });

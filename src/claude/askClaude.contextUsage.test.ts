@@ -201,10 +201,14 @@ function makeQuery(): Query {
 }
 
 /** A run that hands `queries` to `onQuery` in order, then yields one successful result. */
-function useResultRun(queries: Query[], resultText = ""): void {
+function useResultRun(
+  queries: Query[],
+  resultText = "",
+  shouldSettle?: (message: SDKMessage) => boolean,
+): void {
   vi.mocked(clackSession).mockImplementation((params) => {
     for (const query of queries) params.onQuery?.(query);
-    const driver = createRunHandle({ push: () => {}, closeInput: () => {} });
+    const driver = createRunHandle({ push: () => {}, closeInput: () => {}, shouldSettle });
     const result = stub<SDKResultSuccess>({
       type: "result",
       subtype: "success",
@@ -292,6 +296,33 @@ describe("askClaude context usage", () => {
 
     expect(captureContextUsage).toHaveBeenCalledTimes(1);
     expect(captureContextUsage).toHaveBeenCalledWith(second, "session sess-123");
+  });
+});
+
+describe("askClaude settling", () => {
+  it("does not give the query the Monitor built-in tool", async () => {
+    vi.mocked(captureContextUsage).mockResolvedValue(undefined);
+    useResultRun([makeQuery()]);
+
+    const handle = await askClaude(makeSession(), { requester: { userId: "U_CREATOR" } });
+    await handle.futureResponse;
+
+    const tools = vi.mocked(clackSession).mock.lastCall![0].options?.tools;
+    expect(Array.isArray(tools)).toBe(true);
+    expect(tools).not.toContain("Monitor");
+  });
+
+  it("settles on the first result when the run says it should settle", async () => {
+    vi.mocked(captureContextUsage).mockResolvedValue(undefined);
+    const shouldSettle = vi.fn((message: SDKMessage) => message.type === "result");
+    useResultRun([makeQuery()], "the answer", shouldSettle);
+
+    const handle = await askClaude(makeSession(), { requester: { userId: "U_CREATOR" } });
+    const response = await handle.futureResponse;
+
+    expect(shouldSettle).toHaveBeenCalledWith(expect.objectContaining({ type: "result" }));
+    expect(shouldSettle).toHaveReturnedWith(true);
+    expect(response.success).toBe(true);
   });
 });
 

@@ -31,6 +31,7 @@ import {
   type SpareProcess,
 } from "@anthropic-ai/claude-agent-sdk";
 import { buildAgentEnv, createBashEnvStripHook } from "../agentSandbox/agentEnv.js";
+import { isCommandTool } from "../agentSandbox/commandTools.js";
 import {
   createCredentialGuard,
   FILE_FREE_TOOLS,
@@ -46,6 +47,7 @@ import { withTimeout } from "../errors.js";
 import { getClaudeConfigDir, getDataDir } from "../config.js";
 import { isResumeMissingError } from "./messageParser.js";
 import { createPushableAsyncIterable, type PushableAsyncIterable } from "./pushableIterable.js";
+import { createMonitorTracker } from "./monitorTracker.js";
 import { createRunHandle, type ClaudeRunDriver } from "./runHandle.js";
 
 /** Session title used when the caller gives none; any set title skips the CLI's title model call. */
@@ -81,7 +83,8 @@ export type SandboxedOptions = Omit<Options, "tools"> & { tools: string[] };
 
 /**
  * Throws when `tools` names a built-in the credential guard neither inspects nor lists as
- * file-free, or enables `Bash` without the worker bash guard among the PreToolUse hooks.
+ * file-free, or enables `Bash` or `Monitor` without the worker bash guard among the PreToolUse
+ * hooks.
  */
 function assertSandboxedTools(options: Pick<SandboxedOptions, "tools" | "hooks">): void {
   const known = new Set<string>([...GUARDED_FILE_TOOLS, ...Object.keys(FILE_FREE_TOOLS)]);
@@ -91,12 +94,13 @@ function assertSandboxedTools(options: Pick<SandboxedOptions, "tools" | "hooks">
       `Built-in tools not covered by the agent sandbox: ${unknown.join(", ")}. Add them to GUARDED_FILE_TOOLS or FILE_FREE_TOOLS (src/agentSandbox/credentialGuard.ts).`,
     );
   }
+  const commandTools = options.tools.filter(isCommandTool);
   if (
-    options.tools.includes("Bash") &&
+    commandTools.length > 0 &&
     !(options.hooks?.PreToolUse ?? []).some((matcher) => isWorkerBashGuard(matcher))
   ) {
     throw new Error(
-      "Bash is enabled without the worker bash guard (buildWorkerBashGuardHook) in the PreToolUse hooks.",
+      `${commandTools.join(" and ")} ${commandTools.length > 1 ? "are" : "is"} enabled without the worker bash guard (buildWorkerBashGuardHook) in the PreToolUse hooks.`,
     );
   }
 }
@@ -104,7 +108,7 @@ function assertSandboxedTools(options: Pick<SandboxedOptions, "tools" | "hooks">
 /**
  * The `hooks` and `env` every SDK run gets: the credential guard runs before any
  * caller-supplied `PreToolUse` matcher (other hook events pass through unchanged), a run with
- * `Bash` gets the Bash env strip (`createBashEnvStripHook`) after the caller's matchers, and the
+ * `Bash` or `Monitor` gets the env strip (`createBashEnvStripHook`) after the caller's matchers, and the
  * environment is the allowlisted agent env with the caller's `env` merged in as extras.
  * The guard limits the file tools inside Clack's data directory to `access()`.
  * Validates the run's `tools` first (`assertSandboxedTools`).
@@ -125,7 +129,7 @@ function withAgentSandbox(
       PreToolUse: [
         guard,
         ...(options.hooks?.PreToolUse ?? []),
-        ...(options.tools.includes("Bash") ? [createBashEnvStripHook()] : []),
+        ...(options.tools.some(isCommandTool) ? [createBashEnvStripHook()] : []),
       ],
     },
     env: buildAgentEnv(options.env),
@@ -495,6 +499,7 @@ export function clackSession(
   // the gate forever. See `src/tools/presentation/submitResponse.ts` for the gate.
   const pendingPushedTexts: string[] = [];
   let awaitingNextTurnStart = false;
+  const monitors = createMonitorTracker();
 
   const driver = createRunHandle({
     push: (text) => {
@@ -506,6 +511,7 @@ export function clackSession(
     },
     isInputPending: () => pendingPushedTexts.length > 0,
     consumePendingPushedTexts: () => pendingPushedTexts.splice(0, pendingPushedTexts.length),
+    shouldSettle: (message) => monitors.shouldSettle(message),
     ...((onTerminal || spare) && { onTerminal: fireTerminal }),
     ...(spare && { abortController: spare.abortController }),
   });
@@ -541,6 +547,12 @@ export function clackSession(
     if (stopReason && stopReason !== "tool_use") {
       awaitingNextTurnStart = true;
     }
+  }
+
+  /** Feeds a yielded SDK message to the turn-boundary and monitor tracking. */
+  function observeMessage(message: SDKMessage): void {
+    observeTurnBoundary(message);
+    monitors.observe(message);
   }
 
   function startSdkQuery(useResume: boolean): Query {
@@ -627,7 +639,7 @@ export function clackSession(
       const claimed = await claimSpare(spare);
       if (claimed) {
         for await (const message of claimed) {
-          observeTurnBoundary(message);
+          observeMessage(message);
           captureSessionId(message, onSessionId);
           yield message;
         }
@@ -662,7 +674,7 @@ export function clackSession(
           resumeMissing = true;
           break;
         }
-        observeTurnBoundary(message);
+        observeMessage(message);
         captureSessionId(message, onSessionId);
         yield message;
       }
@@ -703,7 +715,7 @@ export function clackSession(
     await prepareQuery(stream);
 
     for await (const message of stream) {
-      observeTurnBoundary(message);
+      observeMessage(message);
       captureSessionId(message, onSessionId);
       yield message;
     }

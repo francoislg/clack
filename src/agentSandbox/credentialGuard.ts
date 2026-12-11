@@ -45,6 +45,8 @@ export const GUARDED_FILE_TOOLS = [
 /** Built-in tools that take no filesystem path, so the credential guard has nothing to check. */
 export const FILE_FREE_TOOLS: Readonly<Record<string, string>> = {
   Bash: "commands are checked by the worker bash guard (src/changes/workerBashGuard.ts)",
+  Monitor:
+    "runs a command checked by the worker bash guard (src/changes/workerBashGuard.ts), which denies its WebSocket mode",
   Skill: "loads skills from the installed skill plugins, not from a caller-chosen path",
   WebSearch: "takes a search query, not a path or URL",
   ToolSearch: "searches the deferred tool catalog",

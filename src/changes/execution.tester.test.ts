@@ -256,6 +256,18 @@ describe("executeChange — tester runs (kind: 'test')", () => {
     assert.ok(!params.options.allowedTools.includes("Write"));
   });
 
+  it("gives the tester run the Monitor built-in tool", async () => {
+    await executeChange({
+      plan: makeTestPlan(),
+      worktree,
+      request: makeRequest(),
+      sessionId: "s1",
+    });
+
+    const params = clackSessionMock.mock.calls[0][0];
+    assert.ok(params.options.tools.includes("Monitor"));
+  });
+
   it("injects learned setup notes into the tester system prompt", async () => {
     const notes = "## Services\n- web: pnpm dev, port 3000";
     loadSetupNotesMock.mockResolvedValue({ notes, updatedAt: "2026-01-02T00:00:00.000Z" });

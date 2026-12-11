@@ -145,8 +145,30 @@ async function run(input: HookInput): Promise<SyncHookJSONOutput> {
 }
 
 describe("createBashEnvStripHook", () => {
-  it("matches Bash", () => {
-    expect(createBashEnvStripHook().matcher).toBe("Bash");
+  it("matches Bash and Monitor", () => {
+    expect(createBashEnvStripHook().matcher).toBe("Bash|Monitor");
+  });
+
+  it("prefixes a Monitor command and keeps its other input fields", async () => {
+    const out = await run(
+      preToolUse("Monitor", { command: "echo hi", description: "d", timeout_ms: 1000 }),
+    );
+
+    expect(out.hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      updatedInput: { command: `${PREFIX}echo hi`, description: "d", timeout_ms: 1000 },
+    });
+  });
+
+  it("skips and warns on a Monitor input without a command", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    expect(await run(preToolUse("Monitor", { ws: "ws://localhost:1234" }))).toEqual({
+      continue: true,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      "Monitor env strip skipped: tool input has no command string",
+    );
   });
 
   it("prefixes the command with an unset of the CLI credential variables", async () => {

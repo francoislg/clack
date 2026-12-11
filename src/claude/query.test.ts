@@ -31,6 +31,7 @@ import {
 import { createScrubbingLineLogger } from "../scrubbingLineLogger.js";
 import { logger } from "../logger.js";
 import { createWarmSpareMock } from "./testWarmSpare.js";
+import { createMonitorTracker, type MonitorTracker } from "./monitorTracker.js";
 
 vi.mock("../secureDir.js", () => ({ getSecureDirSync: vi.fn(), getSidecarSecretsDir: vi.fn() }));
 vi.mock(import("../config.js"), async (importOriginal) => ({
@@ -48,6 +49,7 @@ vi.mock("../agentSandbox/agentEnv.js", () => ({
   createBashEnvStripHook: vi.fn(),
 }));
 vi.mock("../scrubbingLineLogger.js", () => ({ createScrubbingLineLogger: vi.fn() }));
+vi.mock("./monitorTracker.js", () => ({ createMonitorTracker: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -265,7 +267,15 @@ function guardAccess(n = 0): DataAccess | undefined {
   return vi.mocked(createCredentialGuard).mock.calls[n]?.[0].access();
 }
 
+let monitors: {
+  observe: ReturnType<typeof vi.fn<MonitorTracker["observe"]>>;
+  hasRunningMonitor: ReturnType<typeof vi.fn<MonitorTracker["hasRunningMonitor"]>>;
+  shouldSettle: ReturnType<typeof vi.fn<MonitorTracker["shouldSettle"]>>;
+};
+
 beforeEach(() => {
+  monitors = { observe: vi.fn(), hasRunningMonitor: vi.fn(), shouldSettle: vi.fn() };
+  vi.mocked(createMonitorTracker).mockReturnValue(monitors);
   vi.mocked(getSecureDirSync).mockReturnValue("/secure");
   vi.mocked(getSidecarSecretsDir).mockReturnValue("/sidecar-secrets");
   vi.mocked(getClaudeConfigDir).mockReturnValue("/home/.claude");
@@ -392,6 +402,37 @@ describe("agent sandbox", () => {
     const preToolUse = mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse;
     expect(preToolUse).toEqual([GUARD, bashGuard, callerMatcher, ENV_STRIP]);
     expect(preToolUse?.[3]).toBe(ENV_STRIP);
+  });
+
+  it("rejects Monitor without the worker bash guard", () => {
+    expect(() =>
+      clackQuery({ prompt: "test", options: { tools: ["Monitor"] } }, makeDeps()),
+    ).toThrow("Monitor is enabled without the worker bash guard");
+    expect(() =>
+      clackSession({ prompt: "test", options: { tools: ["Bash", "Monitor"] } }, makeDeps()),
+    ).toThrow("Bash and Monitor are enabled without the worker bash guard");
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("accepts Monitor with the worker bash guard and appends the env strip without Bash", () => {
+    const bashGuard = buildWorkerBashGuardHook({
+      credentialsDir: "/secure",
+      claudeConfigDir: "/home/.claude",
+      dataDir: "/data",
+      allowedDataPaths: ["/data/repositories"],
+    });
+
+    clackQuery(
+      { prompt: "test", options: { tools: ["Monitor"], hooks: { PreToolUse: [bashGuard] } } },
+      makeDeps(),
+    );
+
+    expect(createBashEnvStripHook).toHaveBeenCalledTimes(1);
+    expect(mockQuery.mock.calls[0]?.[0].options?.hooks?.PreToolUse).toEqual([
+      GUARD,
+      bashGuard,
+      ENV_STRIP,
+    ]);
   });
 
   it("does not add the env strip to a run without Bash", () => {
@@ -1888,5 +1929,72 @@ describe("prewarmSpare", () => {
   it("rejects options the sandbox does not cover before prewarming", async () => {
     await expect(prewarmSpare({ tools: ["Bash"] }, prewarm)).rejects.toThrow(/worker bash guard/);
     expect(prewarm).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Monitor tracking
+// ---------------------------------------------------------------------------
+
+describe("clackSession monitor tracking", () => {
+  const COLD = [makeInitMessage("cold-id"), makeResultMessage("done")];
+
+  beforeEach(() => {
+    mockQuery = vi.fn<typeof sdkQuery>();
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  it("observes every message of a cold run", async () => {
+    mockQuery.mockImplementation(() => makeMockQuery(COLD));
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] } }, makeDeps());
+    const messages = await collectMessages(run.messages);
+
+    expect(monitors.observe.mock.calls.map(([m]) => m)).toEqual(messages);
+    expect(messages).toEqual(COLD);
+  });
+
+  it("observes every message of a run on a warm spare", async () => {
+    const items = [makeInitMessage("warm-id"), makeResultMessage("done")];
+    const spare = createWarmSpareMock({ claim: makeClaimedQuery(items).claim });
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] }, spare }, makeDeps());
+    const messages = await collectMessages(run.messages);
+
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(monitors.observe.mock.calls.map(([m]) => m)).toEqual(messages);
+    expect(messages).toEqual(items);
+  });
+
+  it("observes every message of the fresh run after a resume fallback", async () => {
+    mockQuery
+      .mockReturnValueOnce(
+        makeMockQuery([
+          makeResultErrorMessage(["No conversation found with session ID: broken-session"]),
+        ]),
+      )
+      .mockReturnValueOnce(makeMockQuery(COLD));
+
+    const run = clackSession(
+      { prompt: "hello", options: { tools: [] }, resumeSessionId: "broken-session" },
+      makeDeps(),
+    );
+    const messages = await collectMessages(run.messages);
+
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(monitors.observe.mock.calls.map(([m]) => m)).toEqual(messages);
+    expect(messages).toEqual(COLD);
+  });
+
+  it("settles when the tracker says so", () => {
+    mockQuery.mockImplementation(() => makeMockQuery(COLD));
+    const message = makeResultMessage("done") as SDKMessage;
+
+    const run = clackSession({ prompt: "hello", options: { tools: [] } }, makeDeps());
+    monitors.shouldSettle.mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    expect(run.shouldSettle(message)).toBe(false);
+    expect(run.shouldSettle(message)).toBe(true);
+    expect(monitors.shouldSettle).toHaveBeenCalledWith(message);
   });
 });

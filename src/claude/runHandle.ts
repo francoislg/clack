@@ -1,3 +1,4 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeResponse } from "./index.js";
 
 export type ClaudeRunStatus = "running" | "settled" | "stopped";
@@ -15,8 +16,8 @@ export type RunFailureError = Error | string;
 export interface ClaudeRunHandle {
   /**
    * Push a follow-up user message into the live Query. Non-interrupting: the model sees it
-   * after the current turn finishes (which, under first-result-wins semantics, means the
-   * message lands only if it arrives before the first `result`).
+   * after the current turn finishes (the message lands only if it arrives before the run
+   * settles).
    *
    * Resolves once the message is queued. Rejects if the run is no longer `running`.
    */
@@ -94,6 +95,13 @@ export interface ClaudeRunDriver extends ClaudeRunHandle {
    * first call has effect. Once set, `sendUpdate` rejects so later follow-ups spawn fresh runs.
    */
   markDelivered(): void;
+
+  /**
+   * Whether the consumer loop should stop reading and settle after `message`: on the first
+   * `result` while no Monitor task has started or awaits its start, otherwise on the CLI's idle report once no
+   * monitor runs (see `src/claude/monitorTracker.ts`).
+   */
+  shouldSettle(message: SDKMessage): boolean;
 }
 
 export interface CreateRunHandleOptions {
@@ -134,6 +142,12 @@ export interface CreateRunHandleOptions {
    * process passes the controller that process was started with.
    */
   abortController?: AbortController;
+
+  /**
+   * Whether the consumer loop should stop reading and settle after `message`. Defaults to
+   * settling on every `result`.
+   */
+  shouldSettle?: (message: SDKMessage) => boolean;
 }
 
 /**
@@ -238,5 +252,6 @@ export function createRunHandle(options: CreateRunHandleOptions): ClaudeRunDrive
     hasDelivered: () => delivered,
     hasPendingInput: () => options.isInputPending?.() ?? false,
     consumePendingPushedTexts: () => options.consumePendingPushedTexts?.() ?? [],
+    shouldSettle: options.shouldSettle ?? ((message) => message.type === "result"),
   };
 }

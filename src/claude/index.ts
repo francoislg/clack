@@ -871,7 +871,7 @@ export async function askClaude(
           }
         }
 
-        if (parser.result) {
+        if (parser.result && run.shouldSettle(message)) {
           if (parser.result.success) {
             answer = parser.result.text || parser.lastAssistantText;
             if (parser.result.usage) {

@@ -1,11 +1,12 @@
 /**
- * Worker-mode PreToolUse guard for the `Bash` tool.
+ * Worker-mode PreToolUse guard for the `Bash` and `Monitor` tools.
  *
- * It denies raw `git push`, access to the docker control plane, environment dumps,
- * and commands that reference the credentials directory, the Claude config
- * directory, Clack's data directory outside the run's allowed paths, `/proc/<pid>`
- * paths, `/dev/fd`, or any `.git/config`. It matches command text and resolves path
- * tokens against the command's cwd, through symlinks.
+ * It judges a `Monitor` command exactly as a `Bash` command and denies Monitor's
+ * WebSocket mode (`ws`). It denies raw `git push`, access to the docker control
+ * plane, environment dumps, and commands that reference the credentials directory,
+ * the Claude config directory, Clack's data directory outside the run's allowed
+ * paths, `/proc/<pid>` paths, `/dev/fd`, or any `.git/config`. It matches command
+ * text and resolves path tokens against the command's cwd, through symlinks.
  *
  * It is defense in depth. It does not withstand deliberate obfuscation,
  * interpreters building paths at runtime (`node -e`, `python -c`), paths held in
@@ -25,6 +26,7 @@ import {
   isWithinOrEqual,
   samePath,
 } from "../pathContainment.js";
+import { COMMAND_TOOL_MATCHER, isCommandTool } from "../agentSandbox/commandTools.js";
 import { errorMessage } from "../errors.js";
 import { logger } from "../logger.js";
 
@@ -317,26 +319,43 @@ function extractCommand(toolInput: unknown): string {
 const CREDENTIAL_PATH_DENY_REASON =
   "This command references credentials, Clack's runtime data outside this run's allowed folders, or the process environment (credentials or Claude config directory, data paths such as sessions/state/config, /proc/<pid>, /dev/fd, .git/config, or an environment dump), which is not allowed. Work only with the repository's source files and this run's own folders.";
 
+const MONITOR_WS_DENY_REASON =
+  "Monitor's WebSocket mode (ws) is not allowed here. Monitor a shell command instead.";
+
+function usesMonitorWebSocket(toolInput: unknown): boolean {
+  if (!toolInput || typeof toolInput !== "object" || !("ws" in toolInput)) return false;
+  return toolInput.ws !== undefined && toolInput.ws !== null;
+}
+
 const workerBashGuards = new WeakSet<HookCallbackMatcher>();
 
 /**
- * PreToolUse hook matcher that denies any `Bash` command invoking `git push`
- * (steering the worker to the `git_push` tool, which enforces protected-branch
- * and force-with-lease rules), reaching the docker control plane, referencing
- * credentials or Clack's runtime data outside the run's allowed folders, or dumping
- * the environment. Registered on every worker SDK
- * invocation.
+ * PreToolUse hook matcher that denies any `Bash` or `Monitor` command invoking
+ * `git push` (steering the worker to the `git_push` tool, which enforces
+ * protected-branch and force-with-lease rules), reaching the docker control plane,
+ * referencing credentials or Clack's runtime data outside the run's allowed folders,
+ * or dumping the environment. It also denies Monitor's WebSocket mode (`ws`).
+ * Registered on every worker SDK invocation.
  */
 export function buildWorkerBashGuardHook(
   paths: BashGuardPaths,
   deps: DeniedPathTokenDeps = {},
 ): HookCallbackMatcher {
   const matcher: HookCallbackMatcher = {
-    matcher: "Bash",
+    matcher: COMMAND_TOOL_MATCHER,
     hooks: [
       async (input: HookInput): Promise<HookJSONOutput> => {
         if (input.hook_event_name !== "PreToolUse") return { continue: true };
-        if (input.tool_name !== "Bash") return { continue: true };
+        if (!isCommandTool(input.tool_name)) return { continue: true };
+        if (input.tool_name === "Monitor" && usesMonitorWebSocket(input.tool_input)) {
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: MONITOR_WS_DENY_REASON,
+            },
+          };
+        }
         const command = extractCommand(input.tool_input);
         if (isGitPushCommand(command)) {
           return {

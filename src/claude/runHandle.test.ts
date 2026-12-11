@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createRunHandle } from "./runHandle.js";
 
 interface DriverHarness {
@@ -209,5 +210,24 @@ describe("createRunHandle — fail", () => {
     h.driver.fail(new Error("boom"));
     h.driver.fail(new Error("again"));
     assert.equal(h.closeCount, 1);
+  });
+});
+
+describe("createRunHandle — shouldSettle", () => {
+  const result = { type: "result", subtype: "success" } as SDKMessage;
+  const assistant = { type: "assistant" } as SDKMessage;
+
+  it("defaults to settling on a result and not on other messages", () => {
+    const h = makeDriver();
+    expect(h.driver.shouldSettle(result)).toBe(true);
+    expect(h.driver.shouldSettle(assistant)).toBe(false);
+  });
+
+  it("uses the passed shouldSettle", () => {
+    const shouldSettle = vi.fn<(message: SDKMessage) => boolean>().mockReturnValue(false);
+    const driver = createRunHandle({ push: vi.fn(), closeInput: vi.fn(), shouldSettle });
+
+    expect(driver.shouldSettle(result)).toBe(false);
+    expect(shouldSettle).toHaveBeenCalledWith(result);
   });
 });

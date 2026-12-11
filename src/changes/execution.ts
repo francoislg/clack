@@ -30,6 +30,7 @@ import type { ChangePlan, ChangeRequest, ExecutionResult } from "./types.js";
 import type { SpinoffIntentData } from "./spinoff.js";
 import { appendExecutionLog } from "./persistence.js";
 import { appendWorkerSkillsCatalog } from "./workerSkillsCatalog.js";
+import { MONITOR_WAITING_GUIDANCE } from "./monitorGuidance.js";
 import {
   loadSetupNotes,
   buildSetupMemoryPromptSections,
@@ -89,6 +90,7 @@ export const WORKER_BUILT_IN_TOOLS: readonly string[] = [
   "Write",
   "Edit",
   "Bash",
+  "Monitor",
   "ToolSearch",
 ];
 
@@ -97,6 +99,7 @@ export const TESTER_BUILT_IN_TOOLS: readonly string[] = [
   "Glob",
   "Grep",
   "Bash",
+  "Monitor",
   "ToolSearch",
 ];
 
@@ -246,6 +249,7 @@ export async function runClaude(options: {
         GIT_AUTHOR_EMAIL: botEmail,
         GIT_COMMITTER_NAME: botName,
         GIT_COMMITTER_EMAIL: botEmail,
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
       },
     },
   });
@@ -295,20 +299,17 @@ export async function runClaude(options: {
         log?.(`Event: assistant text: ${truncate(parsed.assistantText.replace(/\n/g, " "), 200)}`);
       }
 
-      // Handle result — first-result-wins: break out of the loop so the input stream closes
-      if (parser.result) {
-        if (parser.result.success) {
-          resultSuccess = true;
-          if (parser.result.text) {
-            finalText = parser.result.text;
-          }
-        } else {
-          resultError = parser.result.error;
+      // Record each result; the loop stops when the run says it should settle (a run that
+      // called Monitor keeps reading past a result until the CLI reports it idle).
+      if (message.type === "result" && parser.result) {
+        resultSuccess = parser.result.success;
+        resultError = parser.result.success ? undefined : parser.result.error;
+        if (parser.result.success && parser.result.text) {
+          finalText = parser.result.text;
         }
         log?.(
           `Event: result (subtype: ${"subtype" in message ? String(message.subtype) : "unknown"})`,
         );
-        break;
       } else if (message.type === "system" && "subtype" in message && message.subtype === "init") {
         const sessionId =
           "session_id" in message ? String(message.session_id).substring(0, 8) : "unknown";
@@ -326,6 +327,8 @@ export async function runClaude(options: {
         const subtype = "subtype" in message ? message.subtype : undefined;
         log?.(`Event: ${message.type}${subtype ? ":" + subtype : ""}`);
       }
+
+      if (run.shouldSettle(message)) break;
     }
   } catch (error) {
     clearTimeout(timeoutId);
@@ -452,6 +455,8 @@ Instructions:
 6. Create or update the pull request using the ensure_pr tool
 7. Verify CI using the await_ci tool. Only sign off as successful when it returns "passed". On "failed", surface the failing checks and fix them (then push and await_ci again) or report the failure via report_status. On "timed_out" or "pending", report via report_status that CI did not conclusively pass — do NOT claim success
 8. Report your final status using the report_status tool
+
+${MONITOR_WAITING_GUIDANCE}
 
 On starting this task, call the remember tool to tag your work in Clack's memory: id "worker:<branch>" (re-key to "pr:<number>" once a PR exists), what = a one-line description of the change, why = the requesting context, and staleAfter.date roughly 30 days out. This makes in-flight work visible in memory; do it once at the start.
 
